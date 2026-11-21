@@ -30,8 +30,8 @@ not f then
 H.warn(L,"PUT denied for "..
 tostring(a):sub(1,8)..": "..tostring(e))return I(a,c.key,e)end
 local d,g=D.put(c.key,
-c.data or"",{ttl=tonumber(c.ttl),overwrite=c.overwrite~=false})if not d then return I(a,c.key,g)end
-N(a,E.TYPE.STORE_PUT_ACK,{key=d.key,lease_id=d.lease_id,expires_at=d.expires_at,size_bytes=d.size_bytes})end
+c.data or"",{ttl=tonumber(c.ttl),overwrite=c.overwrite~=false,version=c.version})if not d then return I(a,c.key,g)end
+N(a,E.TYPE.STORE_PUT_ACK,{key=d.key,lease_id=d.lease_id,expires_at=d.expires_at,size_bytes=d.size_bytes,version=d.version,unchanged=d.unchanged})end
 function A._onExtend(b,a)local c=b.payload or{}local e,f=V(a,c.key or"")if not e then
 return I(a,c.key,f)end
 local d,g=D.extend(c.key,c.lease_id,tonumber(c.extend_by))if not d then return I(a,c.key,g)end
@@ -47,12 +47,13 @@ function A._onPubMessage(b,a,c)if type(a)~="string"or#a>8192 then return end
 local f,d=pcall(P.decode,a,{maxBytes=8192})if not f or type(d)~="table"then return end
 local g=G.validatePubRequest(d)if not g then return end;local function e(h)
 if U then U(c,b,B.read_port,P.encode(h))end end
-if d.op=="GET"then local h,j=D.get(d.key)
+if d.op=="GET"then local h,k=D.get(d.key)
 if not h then return
-e({magic=G.PUB_MAGIC,op="RES",key=d.key,req_id=d.req_id,err=j})end;local i=6144
+e({magic=G.PUB_MAGIC,op="RES",key=d.key,req_id=d.req_id,err=k})end;local i=6144
+local j=D.versionOf and D.versionOf(d.key)or nil
 if#h<=i then
-e({magic=G.PUB_MAGIC,op="RES",key=d.key,req_id=d.req_id,data=h,chunk=1,total=1})else local k=math.ceil(#h/i)for l=1,k do
-e({magic=G.PUB_MAGIC,op="RES",key=d.key,req_id=d.req_id,data=h:sub((l-1)*i+1,l*i),chunk=l,total=k})end end elseif d.op=="LIST"then local i=D.list(d.prefix or"",128)local h={}for j,k in ipairs(i)do
+e({magic=G.PUB_MAGIC,op="RES",key=d.key,req_id=d.req_id,data=h,chunk=1,total=1,version=j})else local l=math.ceil(#h/i)for m=1,l do
+e({magic=G.PUB_MAGIC,op="RES",key=d.key,req_id=d.req_id,data=h:sub((m-1)*i+1,m*i),chunk=m,total=l,version=j})end end elseif d.op=="LIST"then local i=D.list(d.prefix or"",128)local h={}for j,k in ipairs(i)do
 h[j]=k.key end
 e({magic=G.PUB_MAGIC,op="LIST_RES",keys=h,req_id=d.req_id})end end
 local function Z(a)if a.modems then return a.modems end;local b={}if O and O.list then

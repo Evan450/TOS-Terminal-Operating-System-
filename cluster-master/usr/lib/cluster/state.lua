@@ -8,7 +8,7 @@ t={info=function()end,warn=function()end,error=function()end}end end;local w="cl
 r.CLEAR=setmetatable({},{__tostring=function()return"<clear>"end})
 local function F()
 return
-{managers={},domain_id_counter=1,storage_node=nil,jobs={},job_id_counter=1,assignment_id_counter=1,_runtime={compute_bound_in_flight=0,events={},events_head=1,events_size=0,EVENTS_MAX=128,lock_held=false}}end;r._data=F()
+{managers={},domain_id_counter=1,storage_node=nil,shared_store={},jobs={},job_id_counter=1,assignment_id_counter=1,_runtime={compute_bound_in_flight=0,events={},events_head=1,events_size=0,EVENTS_MAX=128,lock_held=false}}end;r._data=F()
 function r.withLock(a,...)local b=r._data._runtime;local c=0
 while b.lock_held do
 local i,j=pcall(E.pull,0.05)
@@ -24,7 +24,9 @@ if
 type(a.job_id_counter)~=C then return false,"job_id_counter not a number"end;if type(a.assignment_id_counter)~=C then
 return false,"assignment_id_counter not a number"end;if a.storage_node~=nil and
 type(a.storage_node)~="table"then
-return false,"storage_node not a table"end;return true end
+return false,"storage_node not a table"end;if a.shared_store~=nil and
+type(a.shared_store)~="table"then
+return false,"shared_store not a table"end;return true end
 function r.load(a)a=a or x;if not a then return false,"no_state_path"end
 if not s.exists or not
 s.exists(a)then
@@ -41,12 +43,12 @@ t.error(w,"deserialize failed: "..tostring(e))return false,"decode_failed: "..to
 if not g then
 t.error(w,"bad state shape: "..f.."; REFUSING to overwrite in-memory state")return false,"bad_state_shape: "..f end;r._data.managers=b.managers;r._data.jobs=b.jobs
 r._data.domain_id_counter=b.domain_id_counter;r._data.job_id_counter=b.job_id_counter
-r._data.assignment_id_counter=b.assignment_id_counter;r._data.storage_node=b.storage_node;local h=v.uptime()local d=0;for j,i in
-pairs(r._data.managers)do i.last_heartbeat=h;d=d+1 end
+r._data.assignment_id_counter=b.assignment_id_counter;r._data.storage_node=b.storage_node
+r._data.shared_store=b.shared_store or{}local h=v.uptime()local d=0
+for j,i in pairs(r._data.managers)do i.last_heartbeat=h;d=d+1 end
 t.info(w,"loaded state: "..
-
-tostring(d).." manager entries, "..
-tostring(b.job_id_counter-1).." historical jobs")return true,"loaded"end
+tostring(d).." manager entries, "..tostring(b.job_id_counter-1)..
+" historical jobs")return true,"loaded"end
 function r.save(a)a=a or x;if not a then return false,"no_state_path"end;local g={}for h,i in
 pairs(r._data)do if h~="_runtime"then g[h]=i end end
 local d=B.encode(g)local b=a..".tmp"local e=a:match("(.+)/[^/]+$")if e and s.exists and not
@@ -80,7 +82,10 @@ if
 not c.storage then c.storage={external_type="none",external_capacity=0}end
 if c.storage.external_type~=a.external_type then
 c.storage.external_type=a.external_type
-r.pushEvent("manager_storage_change",{domain_id=c.domain_id,external_type=a.external_type})u()end end;return true end;local H={active=true,degraded=true,draining=true,offline=true}
+r.pushEvent("manager_storage_change",{domain_id=c.domain_id,external_type=a.external_type})u()end end
+if a and tonumber(a.external_capacity)then if not c.storage then
+c.storage={external_type="none",external_capacity=0}end
+c.storage.external_capacity=tonumber(a.external_capacity)end;return true end;local H={active=true,degraded=true,draining=true,offline=true}
 function r.setManagerState(b,a)
 if not
 H[a]then return false,"invalid_state: "..tostring(a)end;local c=r._data.managers[b]if not c then return false,D end;if c.state==a then return
@@ -131,7 +136,11 @@ b[#b+1]={job_id=c.job_id,state=c.state,submitted_by=c.submitted_by,submitted_at=
 table.sort(b,function(c,d)
 return(c.job_id or 0)< (d.job_id or 0)end)return b end;function r.getJob(a)return r._data.jobs[a]end;function r.setStorageNode(a)
 r._data.storage_node=a;u()
-r.pushEvent("storage_configured",{address=a and a.address})end
+r.pushEvent("storage_configured",{address=a and a.address})end;function r.sharedRecord(a)
+local b=r._data.shared_store;return b and b[a]or nil end;function r.setSharedRecord(a,b)r._data.shared_store=
+r._data.shared_store or{}
+r._data.shared_store[a]=b;u()end;function r.sharedRecords()return
+r._data.shared_store or{}end
 function r.updateStorageUsage(a)if not
 r._data.storage_node then return end
 r._data.storage_node.used=a;r._data.storage_node.last_seen=v.uptime()end

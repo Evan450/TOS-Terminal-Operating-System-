@@ -82,43 +82,51 @@ if not c then
 a("Usage: tape store <path> [--overwrite]",0xAAAAAA)
 a("  Archives a file or directory to the tape.",0xAAAAAA)
 a("  Appends after existing archive data by default.",0xAAAAAA)
-a("  Use --overwrite to replace the entire archive.",0xAAAAAA)return end;local p=false;local l=nil
-for v=2,#b do if b[v]=="--overwrite"then p=true else l=b[v]end end;if l then c=l end;if not c or c==""then
-a("Usage: tape store <path> [--overwrite]",0xAAAAAA)return end;local d,u=at(nil)if not d then
-a(u,0xFF0000)return end
+a("  Use --overwrite to replace the entire archive.",0xAAAAAA)return end;local q=false;local m=nil
+for w=2,#b do if b[w]=="--overwrite"then q=true else m=b[w]end end;if m then c=m end;if not c or c==""then
+a("Usage: tape store <path> [--overwrite]",0xAAAAAA)return end;local d,v=at(nil)if not d then
+a(v,0xFF0000)return end
 if not d.isReady()then a(av,0xFF6600)return end;d.stop()c=ar.normalize(c)if not ar.exists(c)then
-a("Path not found: "..c,0xFF0000)return end;local f={}local m=c
-local function q(v)
-f[#f+1]={path=v,isDir=true}local w=ar.list(v)if not w then return end
-for y,x in ipairs(w)do local z=ar.join(v,x)if
-ar.isDirectory(z)then q(z)else f[#f+1]={path=z,isDir=false}end end end;if ar.isDirectory(c)then q(c)else f[#f+1]={path=c,isDir=false}
-m=ar.split(c)or"/"end;local h=d.getSize()local n=0;local g=0
-if not p then
-aq(d)local v=as(d,4)aq(d)
-if v==ay then local w=aN(d)
-if w.used>ax then g=w.used-ax;n=g
-a(string.format("Existing archive: %d files, %d dirs (%s)",w.files,w.dirs,ap(w.used)),0x00AAFF)a("Appending after existing entries...",0xAAAAAA)end elseif v==az then g=0;n=0 end end;local e=ax;local r=0;local k=0;for w,v in ipairs(f)do local x=aZ(m,v.path)
-if v.isDir then e=e+aY(#x,0)else local y=
-ar.size(v.path)or 0;e=e+aY(#x,y)k=k+y;r=r+1 end end
-local o=h-g
+a("Path not found: "..c,0xFF0000)return end;local f={}local n=c
+local function r(w)
+f[#f+1]={path=w,isDir=true}local x=ar.list(w)if not x then return end
+for z,y in ipairs(x)do local A=ar.join(w,y)if
+ar.isDirectory(A)then r(A)else f[#f+1]={path=A,isDir=false}end end end;if ar.isDirectory(c)then r(c)else f[#f+1]={path=c,isDir=false}
+n=ar.split(c)or"/"end;local i=d.getSize()local o=0;local g=0
+if not q then
+aq(d)local w=as(d,4)aq(d)
+if w==ay then local x=aN(d)
+if x.used>ax then g=x.used-ax;o=g
+a(string.format("Existing archive: %d files, %d dirs (%s)",x.files,x.dirs,ap(x.used)),0x00AAFF)a("Appending after existing entries...",0xAAAAAA)end elseif w==az then g=0;o=0 end end;local e=ax;local s=0;local l=0;for x,w in ipairs(f)do local y=aZ(n,w.path)
+if w.isDir then e=e+aY(#y,0)else local z=
+ar.size(w.path)or 0;e=e+aY(#y,z)l=l+z;s=s+1 end end
+local p=i-g
 a(string.format("Archiving %d entries from %s",#f,c),0x00AAFF)
-a(string.format("  New data size:  %s (%s data + %s overhead)",ap(e),ap(k),ap(e-k-ax)),0xAAAAAA)if g>0 then
+a(string.format("  New data size:  %s (%s data + %s overhead)",ap(e),ap(l),ap(e-l-ax)),0xAAAAAA)if g>0 then
 a(string.format("  Existing data:  %s",ap(g)),0xAAAAAA)end
-a(string.format("  Tape capacity:  %s",aE(h)),0xAAAAAA)
-if e>o then local v=e-o
-a(string.format("  WARNING: Data exceeds available space by %s!",ap(v)),0xFF6600)
-a("  Some files will not fit. Writing what we can...",0xFF6600)else local v=o-e;local w=g+e
-a(string.format("  After write:    %s free (%.1f%% used)",ap(v),w*100/h),0x00FF00)end;a("",0xFFFFFF)aD(d,n)local i=0;local j=0
-for w,v in ipairs(f)do local B=aZ(m,v.path)local C=
-v.isDir and bf or 0;local x=""if not v.isDir then
-x=ar.readFile(v.path)or""j=j+1 end;local y=B;local z=ay..
-string.char(aJ)..string.char(C)..
-bg(#y)..y..aV(#x)..aV(aW(x))
-local A=#z+#x;if g+i+A+ax>h then
-a("WARNING: Tape full after "..j.." files.",0xFF6600)break end;aC(d,z)
-if#x>0 then aC(d,x)end;i=i+A;if j%5 ==0 then aw.pullSignal(0)end end;aC(d,az)i=i+ax;aq(d)local s=g+i;local t=h-s
-a(string.format("Done: %d files, %s written",j,ap(i)),0x00FF00)
-a(string.format("Tape: %s free (%.1f%% used)",ap(t),s*100/h),t<h*0.1 and
+a(string.format("  Tape capacity:  %s",aE(i)),0xAAAAAA)
+if e>p then local w=e-p
+a(string.format("  WARNING: Data exceeds available space by %s!",ap(w)),0xFF6600)
+a("  Some files will not fit. Writing what we can...",0xFF6600)else local w=p-e;local x=g+e
+a(string.format("  After write:    %s free (%.1f%% used)",ap(w),x*100/i),0x00FF00)end;a("",0xFFFFFF)aD(d,o)local j=0;local k=0;local h={}
+for x,w in ipairs(f)do local z=aZ(n,w.path)local B=
+w.isDir and bf or 0;local y,A="",nil;if not w.isDir then
+y,A=ar.readFile(w.path)end
+if y==nil then
+h[#h+1]=z.."  ("..
+tostring(A or"cannot be read")..")"else local C=z
+local D=ay..string.char(aJ)..string.char(B)..bg(#C)..
+C..aV(#y)..aV(aW(y))local E=#D+#y;if g+j+E+ax>i then
+a("WARNING: Tape full after "..k.." files.",0xFF6600)break end;aC(d,D)
+if#y>0 then aC(d,y)end;j=j+E;if not w.isDir then k=k+1 end
+if k%5 ==0 then aw.pullSignal(0)end end end;aC(d,az)j=j+ax;aq(d)local t=g+j;local u=i-t
+a(string.format("Done: %d files, %s written",k,ap(j)),
+#h>0 and 0xFF6600 or 0x00FF00)
+if#h>0 then
+a(string.format("%d file(s) NOT on the tape, because they could not be read:",#h),0xFF0000)
+for w=1,math.min(#h,10)do a("  "..h[w],0xFF6600)end;if#h>10 then
+a(string.format("  ... and %d more",#h-10),0xFF6600)end end
+a(string.format("Tape: %s free (%.1f%% used)",ap(u),t*100/i),u<i*0.1 and
 0xFF6600 or 0x00FF00)end
 local function bl(b,a)
 local e=b[2]or(ar.home and ar.home())or"/home"e=ar.normalize(e)local c,k=at(nil)
