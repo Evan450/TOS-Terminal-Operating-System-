@@ -227,6 +227,37 @@ function M.announceDisk(S, F, kind, mntPath, label)
   return true
 end
 
+--- A whole number typed at the command line, at least `lo` (default 1):
+--- the number, or nil when `s` is not one.
+--! `log 2.5` crashed on lines[2.5] and `cron add job 1.5` failed after
+--! saving the job (audit 2026-11-15 C1, C2). redstone set checks its level
+--! the same way; this is that check, once.
+function M.wholeArg(s, lo)
+  local n = tonumber(s)
+  n = n and math.tointeger(n)
+  if not n or n < (lo or 1) then return nil end
+  return n
+end
+
+--- The Lua code a command was given, from args[from] on: the line as typed
+--- (S.curRest, minus the words before `from`), so its quotes survive --
+--- unless the code is ONE shell-quoted word, which is how `|`, `<` and `>`
+--- get past the shell (`lua 'print(1|2)'`), and then that word.
+--! The tokenizer takes " and ' as shell quotes, so code rebuilt from args
+--! lost them: `rsh 1 print("hi")` reached the peer as print(hi) (audit
+--! 2026-11-15 C4, C5). (test_code_args.lua)
+function M.codeArg(S, args, from)
+  local rest = S and S.curRest
+  for _ = 2, from do
+    if not rest then break end
+    rest = rest:match("^%S+%s+(.*)$")
+  end
+  if not rest or rest == "" or (#args == from and rest:match("^([\"']).*%1$")) then
+    return table.concat(args, " ", from)
+  end
+  return rest
+end
+
 function M.fmtSz(sz)
   if sz >= 1048576 then return string.format("%.1fM", sz / 1048576) end
   if sz >= 1024    then return string.format("%dK", math.floor(sz / 1024)) end

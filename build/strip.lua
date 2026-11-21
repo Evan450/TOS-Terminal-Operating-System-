@@ -298,10 +298,24 @@ if arg and arg[0] and arg[0]:match("strip%.lua$") then
   -- Detect which one we're in by attempting to require both.
   local fs_ok, fs = pcall(require, "filesystem")
 
+  --! NEITHER is the usual case on Linux: a stock Lua has no lfs, and only
+  --! this Windows box had LuaFileSystem installed, so `tos.py build` died
+  --! with "need either openos filesystem or lfs" on a CI runner or a Linux
+  --! contributor's machine, which nothing documented (found adding the
+  --! release build to CI, audit of dev 1183c69 D4). On a POSIX system the
+  --! shell does the walk instead, listing the same names (`ls -A`).
+  local posix = package.config:sub(1, 1) == "/"
+  local function q(p) return "'" .. (tostring(p):gsub("'", "'\\''")) .. "'" end
+  local NEED = "need LuaFileSystem (lfs) or OpenOS to traverse directories on this system"
+
   local function isDir(path)
     if fs_ok then return fs.isDirectory(path) end
     if lfs_ok then return lfs.attributes(path, "mode") == "directory" end
-    error("need either openos filesystem or lfs to traverse directories")
+    if posix then
+      local r = os.execute("test -d " .. q(path))
+      return r == true or r == 0
+    end
+    error(NEED)
   end
 
   local function listDir(path)
@@ -317,13 +331,20 @@ if arg and arg[0] and arg[0]:match("strip%.lua$") then
       end
       return out
     end
-    error("need either openos filesystem or lfs to traverse directories")
+    if posix then
+      local out = {}
+      local p = assert(io.popen("ls -A " .. q(path)))
+      for name in p:lines() do out[#out + 1] = name end
+      p:close()
+      return out
+    end
+    error(NEED)
   end
 
   local function makeDir(path)
     if fs_ok then return fs.makeDirectory(path) end
     if lfs_ok then return lfs.mkdir(path) end
-    os.execute("mkdir -p " .. path)
+    os.execute("mkdir -p " .. q(path))
   end
 
   --! ONE seam for line endings, applied to every file the walk copies.

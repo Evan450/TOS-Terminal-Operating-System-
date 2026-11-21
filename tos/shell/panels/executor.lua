@@ -309,6 +309,13 @@ function M.build(S, deps)
     parts = helpers.expandAlias(S, parts)
     if #parts == 0 then return "" end
     local name = parts[1]:lower()
+    --! The line as typed after the command word, quotes and all, for the
+    --! commands whose argument is Lua code (lua, rsh): the tokenizer above
+    --! has already taken " and ' as shell quotes, so `rsh 1 print("hi")`
+    --! reached the peer as print(hi) (audit 2026-11-15 C4, C5). nil when
+    --! an alias or --live rewrote the command; they fall back to the args.
+    local rawFirst, rawRest = cmdStr:match("^%s*(%S+)%s*(.-)%s*$")
+    S.curRest = (rawFirst and rawFirst:lower() == name) and rawRest or nil
     --! `ps --live` (or `ps -f`, for LIVE_SHORT) IS `watch ps`: the live tab,
     --! reached from the command already being typed. Only on the plain path
     --! (allowHandOff): a pipeline stage's output belongs to the pipe, and
@@ -321,6 +328,7 @@ function M.build(S, deps)
           table.remove(parts, i)
           table.insert(parts, 1, "watch")
           name = "watch"
+          S.curRest = nil
           break
         end
       end

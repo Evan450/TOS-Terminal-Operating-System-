@@ -17,6 +17,7 @@ answers off the real screen.
         [--trace] [--keep] [--internet] [--geolyzer] [--transposer]
         [--robot [--robot-chest [--robot-rubbish]]]
         [--chip FILE [--chip-data TEXT]]
+        [--arch 5.2|5.3|5.4]
         [--ocelot DIR] [--java PATH] [--javac PATH] [--config FILE]
 
 A script is one step per line (HeadlessTOS.java's runScript lists them):
@@ -295,6 +296,9 @@ def main(argv: list[str] | None = None) -> int:
                          "ends; it says where it ended up as the run ends")
     ap.add_argument("--chip-data", metavar="TEXT",
                     help="with --chip: the EEPROM's data field, as `flash --data` leaves it")
+    ap.add_argument("--arch", choices=["5.2", "5.3", "5.4"],
+                    help="the main machine's CPU architecture (default: OC's, Lua 5.3); "
+                         "sets TOS_HEADLESS_ARCH for HeadlessTOS.java")
     ap.add_argument("--transposer", action="store_true",
                     help="a stand-in transposer with a small chest to the north")
     ap.add_argument("--redstone", action="store_true",
@@ -442,8 +446,11 @@ def main(argv: list[str] | None = None) -> int:
     print(f"release: build {stamp or '?'}   os: {args.os}   profile: {args.profile}   machine: {run}")
 
     try:
+        env = dict(os.environ)
+        if args.arch:
+            env["TOS_HEADLESS_ARCH"] = args.arch
         done = subprocess.run(cmd, capture_output=True, text=True, errors="replace",
-                              timeout=args.timeout + 60)
+                              timeout=args.timeout + 60, env=env)
         code, out = done.returncode, done.stdout + done.stderr
     except subprocess.TimeoutExpired as e:
         code, out = 2, str(e.stdout or "") + "\n(the JVM itself had to be killed)"

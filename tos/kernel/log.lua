@@ -98,8 +98,17 @@ function log.setSourceLevel(source, level)
     sourceMinLevel[source] = nil
     return true
   end
+  --! An unknown name became INFO, and the shell then said "Source 'net'
+  --! now logs at 9+." for `log filter net 9` (audit 2026-11-15 E8).
   if type(level) == "string" then
-    level = LOG_LEVELS[level:upper()] or LOG_LEVELS.INFO
+    local named = LOG_LEVELS[level:upper()]
+    if not named then
+      return false, "Unknown level '" .. level .. "': use debug, info, warn or error"
+    end
+    level = named
+  end
+  if math.tointeger(level) == nil or level < LOG_LEVELS.DEBUG or level > LOG_LEVELS.FATAL then
+    return false, "Unknown level '" .. tostring(level) .. "': use debug, info, warn or error"
   end
   sourceMinLevel[source] = level
   return true

@@ -63,7 +63,7 @@ local ok4, res4 = line("1 + 1")
 test("and a value is a value", ok4 and res4 == 2)
 
 print("=== what the REPL does with it ===")
-local f = assert(io.open("tos/shell/panels/commands/admin.lua", "rb"))
+local f = assert(io.open("tos/shell/panels/commands/extras.lua", "rb"))  -- `lua` moved here 2026-11-21
 local src = f:read("a"); f:close()
 local evalAt = src:find("local ok3, res = pcall(fn3)", 1, true)
 local checkAt = evalAt and src:find("sbMod.exitStatus(res) ~= nil", evalAt, true)

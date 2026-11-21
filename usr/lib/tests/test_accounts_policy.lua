@@ -39,6 +39,10 @@ local function machine(callerTier, adminsAllowed)
   local U = {
     getSession = function() return { user = callerTier >= 3 and "root" or "boss", tier = callerTier } end,
     list = function() return accounts end,
+    exists = function(name)
+      for _, a in ipairs(accounts) do if a.username == name then return true end end
+      return false
+    end,
     create = function(_, name, _, tier) calls[#calls + 1] = "create " .. name .. " " .. tier; return true end,
     delete = function(_, name) calls[#calls + 1] = "delete " .. name; return true end,
     setTier = function(_, name, t) calls[#calls + 1] = "tier " .. name .. " " .. t; return true end,
@@ -56,7 +60,8 @@ local function machine(callerTier, adminsAllowed)
     adminOnly = function(o) return helpers.adminOnly(S, o) end,
     promptInput = function() return "Passw0rd99" end,
     confirmBox = function() return true end,
-    confirm = function() return true end, confirmTyped = function() return true end,
+    confirm = function() calls.asked = (calls.asked or 0) + 1; return true end,
+    confirmTyped = function() return true end,
   }
   local C = {}
   assert(loadfile("tos/shell/panels/commands/admin.lua"))()(C, S, deps)
@@ -78,6 +83,13 @@ do
   test("root makes an admin", calls[#calls] == "tier alice 2")
   run("userdel", "boss")
   test("root removes an admin", calls[#calls] == "delete boss")
+  -- audit 2026-11-15 E8: the red box asked about 'nobody' before anything
+  -- found out there was no such account.
+  local n, asked = #calls, calls.asked
+  local text = run("userdel", "nobody")
+  test("userdel of an account that does not exist deletes nothing", #calls == n)
+  test("...says so", text:find("No such user: nobody", 1, true) ~= nil, text)
+  test("...without the confirmation box", calls.asked == asked)
 end
 do
   local run, calls = machine(2, nil)

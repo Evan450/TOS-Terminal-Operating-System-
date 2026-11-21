@@ -275,10 +275,11 @@ return function(C, S, deps)
       if #list == 0 then o("No packages installed.", T.dim); return end
       o(string.format(" %-24s %-10s %s", "name", "version", "kind"), T.title)
       for _, m in ipairs(list) do
-        o(string.format(" %-24s %-10s %s",
+        o(string.format(" %-24s %-10s %s%s",
           m.name:sub(1, 24),
           (m.version or "?"):sub(1, 10),
-          m.kind or "?"), T.fg)
+          m.kind or "?", m.enabled == false and "  (disabled)" or ""),
+          m.enabled == false and T.dim or T.fg)
       end
 
     elseif sub == "search" or sub == "available" then
@@ -1388,7 +1389,34 @@ return function(C, S, deps)
       local on = (sub == "enable")
       local ok2, err = pkgMod.setEnabled(args[2], on, { session = helpers.sessionOf(S) })  -- #SEC CR-5
       if ok2 then o((on and "Enabled: " or "Disabled: ") .. args[2], T.highlight)
-      else o("Failed: " .. tostring(err), T.error) end
+      else o("Failed: " .. tostring(err), T.error); return end
+      --! The package byte gates commands only; kernel.rc never reads it.
+      --! So `pkg disable mail` left the mail service receiving, and it
+      --! started again at the next boot (audit 2026-11-15 A3, Ocelot),
+      --! while man pkg says "its commands and its service stop". Disabling
+      --! stops each service the package ships and keeps it off at boot;
+      --! enabling leaves them off and says how to start them.
+      local stems = pkgMod.serviceStems and pkgMod.serviceStems(args[2]) or {}
+      local okR, rcMod = true, nil
+      if #stems > 0 then okR, rcMod = helpers.requireRoomy(S, "kernel.rc", "admin") end
+      if #stems > 0 and not okR then o(helpers.loadFailure("service", rcMod), T.error); return end
+      for _, stem in ipairs(stems) do
+        if on then
+          local running
+          for _, s in ipairs(rcMod.list()) do if s.name == stem then running = s.running end end
+          if not running then
+            o("Its service " .. stem .. " is off: `service start " .. stem .. "` runs it.", T.dim)
+          end
+        else
+          local okS, errS = rcMod.stop(stem)
+          local okB, errB = rcMod.setBootEnabled(stem, false)
+          if okS then o("Stopped service " .. stem .. ".", T.dim)
+          elseif tostring(errS) ~= "Not running" and tostring(errS):sub(1, 15) ~= "Unknown service" then
+            o("Service " .. stem .. " is still running: " .. tostring(errS), T.warning)
+          end
+          if not okB then o("Service " .. stem .. ": " .. tostring(errB), T.warning) end
+        end
+      end
 
     elseif sub == "commands" then
       -- Which shell commands the installed packages currently provide.
@@ -2249,7 +2277,11 @@ return function(C, S, deps)
     if wantsFile then
       local logPath = "/var/log/kernel.log"
       -- The count can be args[1] (bare `log 50`) or args[2] (`log file 50`).
-      local n = tonumber(args[1]) or tonumber(args[2])
+      local rawN = tonumber(args[1]) and args[1] or args[2]
+      local n = rawN and helpers.wholeArg(rawN)
+      if rawN and not n then
+        o("A count is a whole number, 1 or more, not '" .. tostring(rawN) .. "'.", T.error); return
+      end
 
       -- Make sure the freshest entries are on disk before we read it, so
       -- `log` reflects what just happened rather than the last flush tick.
@@ -2318,7 +2350,10 @@ return function(C, S, deps)
         end
       end
       if #rows == 0 then o("Nothing has been refused since the log began.", T.dim); return end
-      local n = tonumber(args[2])
+      local n = args[2] and helpers.wholeArg(args[2])
+      if args[2] and not n then
+        o("A count is a whole number, 1 or more, not '" .. tostring(args[2]) .. "'.", T.error); return
+      end
       local first = (n and n > 0) and math.max(1, #rows - n + 1) or 1
       local buf = { { string.format(" refusals in /var/log/kernel.log  (%d)", #rows), T.title } }
       for i = first, #rows do buf[#buf + 1] = rows[i] end
@@ -2367,7 +2402,10 @@ return function(C, S, deps)
     end
 
     if args[1] == "ring" or args[1] == "r" or args[1] == "tail" then
-      local count = tonumber(args[2]) or 20
+      local count = args[2] and helpers.wholeArg(args[2]) or 20
+      if args[2] and not helpers.wholeArg(args[2]) then
+        o("A count is a whole number, 1 or more, not '" .. tostring(args[2]) .. "'.", T.error); return
+      end
       local entries = logMod.recent(count)
       if #entries == 0 then o("(no log entries in ring)", T.dim); return end
       for _, e in ipairs(entries) do
@@ -2481,174 +2519,6 @@ return function(C, S, deps)
     for i = 2, #args do runArgs[#runArgs+1] = args[i] end
     local ok2, result = pcall(fn2, table.unpack(runArgs))
     helpers.reportProgramEnd(S, o, ok2, result, "Runtime error: ", runEnv)
-  end
-
-  C.lua = function(args, o)
-    -- REPL has full _ENV access (debugging tool) — restrict to ROOT.
-    -- #SEC M-7 — gate on the LIVE seat tier (rootOnly resolves the seat
-    -- token's current session), not the cached S.userTier snapshot taken at
-    -- panel construction. The cached value goes stale when a session is
-    -- demoted/expires mid-session, which would otherwise leave a root REPL
-    -- reachable after the principal lost root.
-    if not rootOnly(o) then return end
-    -- #SEC M21 — audit every REPL session entry. The REPL grants
-    -- arbitrary code execution at root tier; operators need a log
-    -- entry per session even when the operator IS root (post-hoc
-    -- forensics, "who ran ad-hoc code yesterday at 23:14?").
-    pcall(function()
-      local logMod = require("kernel.log")
-      if logMod and logMod.info then
-        logMod.info("repl", "REPL session opened by " .. tostring(S.who or "?"))
-      end
-    end)
-    local replOpenedAt = computer.uptime()
-    D.fill(1, 1, W, H, " ", T.fg, T.bg)
-    D.fill(1, 1, W, 1, " ", T.bar_fg, T.bar_bg)
-    D.set(1, 1, " Lua REPL  type 'exit' to quit", T.bar_fg, T.bar_bg)
-    D.set(1, 1, " Lua REPL  'exit' to quit | blank line runs/cancels a block",
-      T.bar_fg, T.bar_bg)
-    local row   = 2
-    local hist  = {}
-    local function reout(text, color)
-      if row > H - 1 then
-        local gpu2 = D.getGpu()
-        if gpu2 and gpu2.copy then gpu2.copy(1, 3, W, H-3, 0, -1) end
-        D.fill(1, H-1, W, 1, " ", T.fg, T.bg)
-        row = H - 1
-      end
-      D.set(1, row, tostring(text):sub(1,W), color or T.fg, T.bg)
-      row = row + 1
-    end
-    -- #REV (#13) — multi-line REPL. Lines accumulate into `chunkLines`; the
-    -- buffer is run only once it compiles. An "unexpected <eof>" compile
-    -- error means the statement is unfinished (open function/if/table/…), so
-    -- we keep reading with a ">>" continuation prompt instead of erroring.
-    -- A blank line force-runs (or cancels) the pending block.
-    local function isIncomplete(err)
-      return type(err) == "string" and err:find("<eof>", 1, true) ~= nil
-    end
-    local chunkLines = {}
-    --! One env for the session. This built a new one per line, so `x = 5` was
-    --! gone by the next prompt, and a function could never be called once it
-    --! was defined. (test_lua_repl.lua)
-    local replEnv
-    local okQ, quitkey = pcall(require, "shell.quitkey")
-    local quitting = false
-    while true do
-      if row > H - 1 then
-        D.getGpu().copy(1, 3, W, H-3, 0, -1)
-        D.fill(1, H-1, W, 1, " ", T.fg, T.bg)
-        row = H - 1
-      end
-      local cont = #chunkLines > 0
-      local prompt = cont and ">> " or "> "
-      D.fill(1, row, W, 1, " ", T.fg, T.bg)
-      D.set(1, row, prompt, T.highlight, T.bg)
-      local buf  = ""
-      local hidx2 = #hist + 1
-      local px = #prompt + 1
-      while true do
-        D.fill(px, row, W - px + 1, 1, " ", T.fg, T.bg)
-        D.set(px, row, buf .. "_", T.fg, T.bg)
-        local sig, _, ch2, co2 = deps.pullSignal()
-        if sig == "key_down" then
-          if okQ and quitkey.is(ch2, co2, true) then quitting = true; break
-          elseif co2 == 28 then break
-          elseif co2 == 14 then if #buf > 0 then buf = buf:sub(1,-2) end
-          elseif co2 == 200 then if hidx2 > 1 then hidx2 = hidx2 - 1 buf = hist[hidx2] or "" end
-          elseif co2 == 208 then
-            if hidx2 < #hist then hidx2 = hidx2 + 1 buf = hist[hidx2] or ""
-            else hidx2 = #hist + 1 buf = "" end
-          elseif ch2 and ch2 >= 32 and ch2 < 127 then buf = buf .. string.char(ch2) end
-        elseif sig == "clipboard" and type(ch2) == "string" then
-          -- A pasted multi-line block: split on newlines and queue each.
-          buf = buf .. ch2:gsub("\r", "")
-          local nl = buf:find("\n", 1, true)
-          if nl then
-            -- keep only the first line here; the rest replay as input below
-            -- (simpler: collapse newlines to spaces so it still compiles)
-            buf = buf:gsub("\n", " ")
-          end
-        end
-      end
-      row = row + 1
-
-      -- Exit only when not mid-block, where the word could be code. The quit
-      -- key is not code, so it leaves from anywhere.
-      if quitting or ((buf == "exit" or buf == "quit") and not cont) then break end
-
-      if buf == "" and not cont then
-        -- blank line at top level: nothing to do
-      elseif buf == "" and cont then
-        -- blank line cancels the pending block
-        chunkLines = {}
-        reout("(cancelled)", T.dim)
-      else
-        chunkLines[#chunkLines + 1] = buf
-        local src = table.concat(chunkLines, "\n")
-        -- Try as an expression first (so `1+1` prints 2), then as a chunk.
-        local fnTry, errExpr = load("return " .. src, "=repl", "t")
-        if not fnTry then fnTry, errExpr = load(src, "=repl", "t") end
-        if not fnTry and isIncomplete(errExpr) then
-          -- Unfinished — keep reading more lines (>> prompt next iteration).
-          goto repl_continue
-        end
-        -- Complete (compiled) or a real syntax error: this block is done.
-        chunkLines = {}
-        hist[#hist+1] = src
-        -- #SEC M21 — log each executed REPL chunk so a compromised root
-        -- account leaves a trail (first 120 chars; kernel log sanitizes).
-        pcall(function()
-          local logMod = require("kernel.log")
-          if logMod and logMod.info then
-            logMod.info("repl", "[" .. tostring(S.who or "?") .. "] " ..
-              src:gsub("\n", " ; "):sub(1, 120))
-          end
-        end)
-        replEnv = replEnv or makeProgramEnv{
-          name = "repl",
-          caps = {
-            ["fs.read"]=true, ["fs.write"]=true, ["compat.io"]=true,
-            ["component"]=true, ["load"]=true, ["net"]=true,
-            -- #SEC M21 — REPL is a debug tool; not all sessions need
-            -- peripheral.modem/redstone/etc. Grant the gated caps too
-            -- since this is root-tier already, but the audit log above
-            -- means each grant is attributable.
-            ["peripheral.modem"]=true, ["peripheral.redstone"]=true,
-            ["peripheral.robot"]=true, ["peripheral.inventory"]=true,
-            ["peripheral.tape"]=true,
-          },
-          stdout = function(line) reout(line, T.fg) end,
-        }
-        -- Compile against the sandbox env (the earlier compile used no env
-        -- purely to detect incompleteness). Expression form first so the
-        -- value prints; then statement form.
-        local fn3, err3 = load("return " .. src, "=repl", "t", replEnv)
-        if not fn3 then fn3, err3 = load(src, "=repl", "t", replEnv) end
-        if fn3 then
-          local ok3, res = pcall(fn3)
-          --! os.exit() ends the REPL, as it ends a program. It raises the
-          --! sandbox's exit sentinel, which this pcall caught and printed:
-          --! "exit nil", and the REPL carried on. (test_repl_os_exit.lua)
-          local okSb, sbMod = pcall(require, "kernel.sandbox")
-          local exited = not ok3 and okSb and type(sbMod) == "table"
-            and sbMod.exitStatus and sbMod.exitStatus(res) ~= nil
-          if exited then break end
-          if ok3 then
-            if res ~= nil then reout(tostring(res), T.highlight) end
-          else reout(tostring(res), T.error) end
-        else reout("Error: " .. tostring(err3), T.error) end
-      end
-      ::repl_continue::
-    end
-    -- #SEC M21 — log session close so the audit trail has matched pairs.
-    pcall(function()
-      local logMod = require("kernel.log")
-      if logMod and logMod.info then
-        logMod.info("repl", string.format("REPL session closed by %s (%.1fs, %d cmds)",
-          tostring(S.who or "?"), computer.uptime() - replOpenedAt, #hist))
-      end
-    end)
   end
 
   C.edit = function(args, o)
@@ -3203,6 +3073,9 @@ return function(C, S, deps)
     if not U then o("No user system", T.error); return end
     local name = args[1]
     if not name then o("Usage: userdel <username>", T.dim); return end
+    -- Before the red "Delete the account?" box: it asked about 'nobody'
+    -- and only then said there was no such account (audit 2026-11-15 E8).
+    if U.exists and not U.exists(name) then o("No such user: " .. name, T.error); return end
     if limited and not ordinaryOnly(o, name) then return end
     --! A framed box rather than a one-character prompt: deleting an
     --! account is not recoverable from the shell, and "[y/N]" typed into
@@ -3950,8 +3823,40 @@ return function(C, S, deps)
     elseif args[1] == "stop" and args[2] then
       local ok3, err = rcMod.stop(args[2])
       o(ok3 and "Stopped: " .. args[2] or tostring(err), ok3 and T.highlight or T.error)
+      -- A stop lasts until the next boot. Say so where it matters: a
+      -- service with no .disabled marker starts again then.
+      if ok3 then
+        for _, s in ipairs(rcMod.list()) do
+          if (s.name == args[2] or s.name:match("^%d+%-(.+)$") == args[2]) and s.enabled then
+            o("Off until the next boot. `service disable " .. args[2] .. "` keeps it off.", T.dim)
+          end
+        end
+      end
+    elseif args[1] == "disable" and args[2] and rcMod.setBootEnabled then
+      local ok3, err = rcMod.setBootEnabled(args[2], false)
+      if not ok3 then o(tostring(err), T.error); return end
+      local okS, errS = rcMod.stop(args[2])
+      if okS or tostring(errS) == "Not running" then
+        o("Disabled: " .. args[2] .. (okS and " (stopped; " or " (") .. "it will not start at boot)",
+          T.highlight)
+        o("`service enable " .. args[2] .. "` lets it start at boot again.", T.dim)
+      else
+        o("Disabled at boot, but it is still running: " .. tostring(errS), T.warning)
+      end
+    elseif args[1] == "enable" and args[2] and rcMod.setBootEnabled then
+      local ok3, err = rcMod.setBootEnabled(args[2], true)
+      if not ok3 then o(tostring(err), T.error); return end
+      o("Enabled: " .. args[2] .. " starts at the next boot. `service start "
+        .. args[2] .. "` starts it now.", T.highlight)
+      -- As with `service start`: the operator has chosen to run it, so a
+      -- package that installed disabled follows.
+      local okP, pkgMod = pcall(require, "kernel.pkg")
+      if okP and type(pkgMod) == "table" and pkgMod.noteServiceStarted then
+        local owner = pkgMod.noteServiceStarted(args[2], { session = helpers.sessionOf(S) })
+        if owner then o("Package '" .. owner .. "' enabled with it.", T.dim) end
+      end
     else
-      o("Usage: service [list | start <name> | stop <name>]", T.dim)
+      o("Usage: service [list | start | stop | enable | disable] <name>", T.dim)
     end
   end
 
@@ -4003,6 +3908,7 @@ return function(C, S, deps)
       local script = table.concat(args, " ", 4)
       if not interval then
         o("Invalid interval. Usage: cron add <name> <seconds> <script>", T.error)
+        o("  (whole seconds; jobs are checked every 10 seconds)", T.dim)
         return
       end
       local id, addErr = cronMod.add(name, interval, script)

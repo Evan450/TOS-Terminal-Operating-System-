@@ -104,12 +104,15 @@ test("-- inside a string is not a comment", s and s.caps and s.caps.net)
 print()
 print("-- the restart budget comes back --")
 local crashes = 0
-local CRASHY = 'return { restart = true, maxRestart = 2, start = function() STARTS = (STARTS or 0) + 1 end, '
-  .. 'stop = function() end }'
+-- A crash is the check hook reporting it dead. (rc.stop is an operator's
+-- stop, which the supervisor leaves alone since the audit's A1.)
+local CRASHY = 'return { restart = true, maxRestart = 2, '
+  .. 'start = function() STARTS = (STARTS or 0) + 1; ALIVE = true end, '
+  .. 'stop = function() end, check = function() return ALIVE end }'
 sharedEnv.STARTS = nil
 clock = 0
 local _, rc = boot(CRASHY)
-local function crash() rc.stop("svc"); crashes = crashes + 1 end
+local function crash() sharedEnv.ALIVE = false; crashes = crashes + 1 end
 local function entry() for _, e in ipairs(rc.list()) do if e.name == "svc" then return e end end end
 test("booted once", sharedEnv.STARTS == 1)
 -- A crash loop: three crashes within a minute.

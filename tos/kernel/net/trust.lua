@@ -38,6 +38,12 @@ local PERMISSIONS = {
     -- than by trust level, so we allow them at UNKNOWN.
     cl_pair_init = true,
     cl_pair_conf = true,
+    --! A request only, and only so webproxyd can apply the OPERATOR'S rule:
+    --! its cache can be opened to anyone in radio range (cache_read_trust =
+    --! "unknown", which takes a typed confirmation). webproxyd refuses an
+    --! UNKNOWN peer every op unless that is set, and a fetch below TRUSTED
+    --! always; a machine without webproxyd has no listener for it at all.
+    web_req = true,
   },
   --! The pairing pair is allowed at EVERY level below BLOCKED, not only at
   --! UNKNOWN. A Manager trusts its Master BEFORE the round trip (cluster-
@@ -51,7 +57,8 @@ local PERMISSIONS = {
   [LEVEL.KNOWN]   = { ping = true, pong = true, hello = true, hello_ack = true,
                        info_req = true, info_res = true,
                        trust_req = true, trust_ack = true, trust_deny = true,
-                       cl_pair_init = true, cl_pair_conf = true },
+                       cl_pair_init = true, cl_pair_conf = true,
+                       web_req = true },   -- webproxyd's cache, at its default
   [LEVEL.TRUSTED] = { ping = true, pong = true, hello = true, hello_ack = true,
                        info_req = true, info_res = true,
                        trust_req = true, trust_ack = true, trust_deny = true, trust_rev = true,
@@ -123,7 +130,9 @@ local PERMISSIONS = {
                        --! test_netfs.lua drove a fake net and could not see it;
                        --! test_net_trusted_gate.lua now pins every wire type.
                        nfs_req       = true,
-                       nfs_res       = true },
+                       nfs_res       = true,
+                       web_req       = true,
+                       web_res       = true },
 }
 
 -- Peer database: address -> { level, hostname, lastSeen, firstSeen, sharedSecret, dhPub, notes }

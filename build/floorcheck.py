@@ -97,7 +97,7 @@ CASES: tuple[Case, ...] = (
           "TOS starts there by itself on a machine this size"),
          ("firstboot", "wait 30 TOS CLI") + MEM
          + ("type pkg list", "key enter", "sleep 8", "snap pkg"),
-         free_claim="About 65 KB stays free", probe_pkg=True),
+         free_claim="often under 50 KB", probe_pkg=True),
     Case(1024, "1024", "the command line starts; no command loads",
          ("With one, 1 MB starts the command line but none of its commands load",),
          NO_COMMAND, net=True, down_after="TOS CLI"),
@@ -113,15 +113,15 @@ CASES: tuple[Case, ...] = (
     Case(1536, "768,768", "the panels, and their commands load",
          ("| Recommended | 1.5 MB (two Tier 3 sticks) | The full panels interface",),
          ("firstboot", "wait 30 View:") + MEM,
-         free_claim="about 330 KB free after you log in"),
+         free_claim="about 450 KB free after you log in"),
     Case(1536, "768,768", "the panels, and their commands load",
          ("The panels still run at 1.5 MB",),
          ("firstboot", "wait 30 View:") + MEM, net=True,
-         free_claim="with about 175 KB free"),
+         free_claim="with about 280 KB free"),
     Case(2048, "1024,1024", "the panels, with room for add-ons",
          ("| Comfortable | 2 MB (two Tier 3.5 sticks) |",),
          ("firstboot", "wait 30 View:") + MEM,
-         free_claim="about 800 KB free after you log in"),
+         free_claim="about 950 KB free after you log in"),
 )
 
 
@@ -151,7 +151,14 @@ def parse_snaps(output: str) -> dict[str, str]:
 
 
 def free_kb(mem_screen: str) -> int | None:
+    # `mem` prints "used, NNNK" at the command line. In the panels on a T1
+    # screen the output area is one line tall and shows only "=== Memory
+    # ===", so the three panels cases never had a figure and the README's
+    # were never compared with anything (audit 2026-11-15 D8). The status
+    # bar shows the same number, computer.freeMemory(), as "Memory:401K".
     m = re.search(r"used, (\d+)K", mem_screen or "")
+    if not m:
+        m = re.search(r"Memory:\s*(\d+)K", mem_screen or "")
     return int(m.group(1)) if m else None
 
 

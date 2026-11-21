@@ -119,7 +119,11 @@ print()
 print("=== the picker shows a suffixed version whole ===")
 print()
 local picker
-for _, path in ipairs({ "../TOS-Dev/tos/shell/pkgpicker.lua", "TOS-Dev/tos/shell/pkgpicker.lua" }) do
+-- Beside TOS-Extras in the monorepo; TOS-Extras is INSIDE the source tree on
+-- the published dev branch, so the picker is ../tos/ there (audit 2026-11-15
+-- D3: without it the check said "no TOS-Dev" and passed on every clone).
+for _, path in ipairs({ "../TOS-Dev/tos/shell/pkgpicker.lua", "TOS-Dev/tos/shell/pkgpicker.lua",
+                        "../tos/shell/pkgpicker.lua" }) do
   picker = picker or readAll(path)
 end
 if not picker then

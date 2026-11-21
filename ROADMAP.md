@@ -2,16 +2,16 @@
 
 What is actually open. Generated from our working notes, which are not published — the notes interleave open work with a long done-history and occasional machine-local paths, so this is the extracted, scrubbed view of it. Do not hand-edit; raise an item in an issue or pull request instead.
 
-**35 open items.** This is the honest list, including the things deliberately *not* done and the reasons why — those entries are often the most useful ones to read before proposing a change.
+**36 open items.** This is the honest list, including the things deliberately *not* done and the reasons why — those entries are often the most useful ones to read before proposing a change.
 
 | Status | Count | Meaning |
 |---|---:|---|
 | Open bug | 0 | Known broken. Fixing one of these is the most valuable thing you can do. |
 | In progress | 1 | Started, unfinished. Ask before duplicating the work. |
-| Planned | 16 | Planned or under investigation. Most contributions belong here. |
+| Planned | 17 | Planned or under investigation. Most contributions belong here. |
 | Idea / far future | 18 | Idea, no commitment. Discuss before building. |
 
-**By area:** [Testing in the game](#testing-in-the-game) (5) · [Add-ons](#add-ons) (4) · [Packages](#packages) (6) · [Networking](#networking) (3) · [Security and accounts](#security-and-accounts) (2) · [Boot, memory and the kernel](#boot-memory-and-the-kernel) (4) · [Files and storage](#files-and-storage) (1) · [Shell and interface](#shell-and-interface) (5) · [The project](#the-project) (5)
+**By area:** [Testing in the game](#testing-in-the-game) (5) · [Add-ons](#add-ons) (4) · [Packages](#packages) (6) · [Networking](#networking) (3) · [Security and accounts](#security-and-accounts) (2) · [Boot, memory and the kernel](#boot-memory-and-the-kernel) (4) · [Files and storage](#files-and-storage) (1) · [Shell and interface](#shell-and-interface) (5) · [The project](#the-project) (6)
 
 The *Testing in the game* items need a real OpenComputers machine to check — the off-box suite runs on stock Lua and cannot see that class of bug. Many can now be run without Minecraft on the headless machine (`build/headless-session.py`); the rest are good contributions if you play the mod.
 
@@ -364,6 +364,12 @@ Translate TOS to other languages by the following priority table:
 |   10 | 🇺🇦 Ukrainian            | **Lower, but worthwhile if community interest appears** |
 
 ## The project
+
+### E8 `verify` takes the screen for about half a minute on a 4 MB install and keys typed…
+
+*Planned* · from the round *An outside audit of dev 1183c69 (2026-11-15), fixed 2026-11-21*
+
+E8 `verify` TAKES THE SCREEN FOR ABOUT HALF A MINUTE ON A 4 MB INSTALL and keys typed meanwhile are lost. Not looked into: it is a design question (yield and show progress, or say up front how long), not a bug with one fix.
 
 ### The loot disk is whatever TOS-Release was when the mod last built
 

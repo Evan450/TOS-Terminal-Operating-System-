@@ -69,6 +69,16 @@ def test_ci_runs_the_suite_and_guards_the_base_branch():
     assert on["push"]["branches"] == ["dev"]
 
 
+def test_ci_builds_the_release_before_the_suite():
+    # Without ../TOS-Release, test_manifest_digests.lua and
+    # test_release_budget.lua skip on every run (audit 2026-11-15, D4).
+    wf = load(SRC / "workflows" / "ci.yml")
+    runs = [s.get("run", "") for s in wf["jobs"]["tests"]["steps"]]
+    build = [i for i, r in enumerate(runs) if "python3 tos.py build" in r]
+    suite = [i for i, r in enumerate(runs) if "python3 run_tests.py" in r]
+    assert build and suite and build[0] < suite[0]
+
+
 def test_dependabot_watches_the_actions_the_workflows_use():
     cfg = load(SRC / "dependabot.yml")
     assert {u["package-ecosystem"] for u in cfg["updates"]} == {"github-actions"}

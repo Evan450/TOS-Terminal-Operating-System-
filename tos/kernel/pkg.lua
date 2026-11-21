@@ -786,8 +786,9 @@ function pkg.isEnabled(name)
 end
 
 --- Mark a package enabled or disabled.
--- Service start/stop is the caller's responsibility — pkg.lua just
--- records the bit; rc.d hooks (commit 2) will read it and act.
+-- Service start/stop is the caller's responsibility: pkg.lua records the
+-- bit, and kernel.rc never reads it. `pkg disable` stops each of
+-- pkg.serviceStems(name) and keeps it off at boot (rc.setBootEnabled).
 --- @tier admin
 function pkg.setEnabled(name, on, opts)
   local g, gErr = adminGate(opts)  -- #SEC CR-5
@@ -1078,6 +1079,18 @@ function pkg.noteServiceStarted(svcName, opts)
   if not owner or pkg.isEnabled(owner) then return nil end
   if pkg.setEnabled(owner, true, opts) then return owner end
   return nil
+end
+
+--- The rc.d services an installed package ships, as `service` names
+--- (the stems of its /etc/rc.d/*.lua files), sorted. Empty for none.
+function pkg.serviceStems(name)
+  local m, out = installed[name], {}
+  for _, f in ipairs(type(m) == "table" and type(m.files) == "table" and m.files or {}) do
+    local stem = type(f) == "string" and f:match("^/etc/rc%.d/([^/]+)%.lua$")
+    if stem then out[#out + 1] = stem end
+  end
+  table.sort(out)
+  return out
 end
 
 --! Why a package's entry would not load. Every way of failing here returned

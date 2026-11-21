@@ -443,10 +443,11 @@ local function handlePing(addr, frame)
   if managerAddr and addr ~= managerAddr then return end
   --! INTEGER, not the raw float. The MAC covers canonicalFrame, which
   --! renders a number with tostring: Lua 5.3+ prints an integral float as
-  --! "100.0" and Lua 5.2 prints it as "100". OpenComputers offers both
-  --! architectures and OpenOS runs on either, so a worker and a Manager on
-  --! different CPUs canonicalize the same frame differently and the MAC
-  --! fails. computer.uptime() advances in 0.05 steps, so it lands on an
+  --! "100.0" and Lua 5.2 prints it as "100". This file does not parse on
+  --! 5.2 (it needs 5.3's operators; cluster-worker-setup.lua refuses a 5.2
+  --! CPU), and TOS needs 5.3 too, so today both ends agree -- but a frame
+  --! that crossed architectures would canonicalize differently and the MAC
+  --! would fail. computer.uptime() advances in 0.05 steps, so it lands on an
   --! integral value about once a second -- roughly one ping in twenty
   --! would have been dropped, and the worker marked unresponsive for no
   --! reason anyone could see.

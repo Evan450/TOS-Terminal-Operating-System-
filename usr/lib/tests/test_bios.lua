@@ -83,6 +83,85 @@ do
   end
   test("probe passes on a 5.3+ interpreter (this one)",
     load("return 1<<1") ~= nil)
+
+  -- The two files OpenOS runs before TOS exists. On a Lua 5.2 CPU the
+  -- bootstrap died with "unexpected symbol near '>'" and a traceback, and
+  -- the installer installed anyway (audit 2026-11-15 B4). Both now probe
+  -- the same way and stop before anything changes.
+  local installSrc, bootSrc = findUp("install.lua"), findUp("bootstrap.lua")
+  test("install.lua and bootstrap.lua readable", installSrc ~= nil and bootSrc ~= nil)
+  if installSrc and bootSrc then
+    test("install.lua uses the same parser-feature probe",
+      installSrc:find('load("return 1<<1")', 1, true) ~= nil)
+    test("...and refuses before the install disk is even looked for",
+      (installSrc:find("if hw.lua53 == false then", 1, true) or 1e9)
+        < (installSrc:find("local srcDisk = ", 1, true) or 0))
+    test("bootstrap.lua uses the same parser-feature probe",
+      bootSrc:find('load("return 1<<1")', 1, true) ~= nil)
+    test("...and stops before it looks for an internet card",
+      (bootSrc:find('if not load("return 1<<1") then', 1, true) or 1e9)
+        < (bootSrc:find("local card = internetCard()", 1, true) or 0))
+  end
+
+  -- What a 5.2 parser cannot read: 5.3's bitwise and integer-division
+  -- operators. No Lua 5.2 here or in CI, so scan the code outside strings
+  -- and comments of every file that must get as far as its probe on 5.2.
+  -- (A probe after a parse error never runs: that is the whole of B4.)
+  local function codeOnly(src)
+    local out, i, n = {}, 1, #src
+    while i <= n do
+      local c = src:sub(i, i)
+      local lvl = src:match("^%[(=*)%[", i)
+      if src:sub(i, i + 1) == "--" then
+        local cl = src:match("^%-%-%[(=*)%[", i)
+        if cl then
+          local _, e = src:find("]" .. cl .. "]", i, true); i = (e or n) + 1
+        else
+          local e = src:find("\n", i, true); i = (e or n) + 1; out[#out + 1] = "\n"
+        end
+      elseif lvl then
+        local _, e = src:find("]" .. lvl .. "]", i, true); i = (e or n) + 1; out[#out + 1] = " S "
+      elseif c == '"' or c == "'" then
+        local j = i + 1
+        while j <= n do
+          local d = src:sub(j, j)
+          if d == "\\" then j = j + 2 elseif d == c then break else j = j + 1 end
+        end
+        i = j + 1; out[#out + 1] = " S "
+      else
+        out[#out + 1] = c; i = i + 1
+      end
+    end
+    return table.concat(out)
+  end
+  local function ops53(src)
+    local code, hits = codeOnly(src), {}
+    local ln = 1
+    for line in (code .. "\n"):gmatch("([^\n]*)\n") do
+      if line:find("<<", 1, true) or line:find(">>", 1, true) or line:find("//", 1, true)
+         or line:find("[&|]") or line:find("~[^=]") or line:find("~$") then
+        hits[#hits + 1] = ln .. ": " .. line:gsub("^%s+", "")
+      end
+      ln = ln + 1
+    end
+    return hits
+  end
+  test("the scanner sees an operator in code", #ops53("local x = a >> 3") == 1)
+  test("...but not in a string, a comment or ~=",
+    #ops53('local s = "a >> b" -- x | y\nif a ~= b then end\n--[[ a & b ]]\nlocal t = [==[ x // y ]==]') == 0)
+  local mustParse52 = { { "bios.lua", biosSrc }, { "init.lua", findUp("init.lua") },
+    { "install.lua", installSrc }, { "bootstrap.lua", bootSrc } }
+  for _, rel in ipairs({ "bios.lua", "init.lua", "install.lua", "bootstrap.lua" }) do
+    local built = readAll("../TOS-Release/" .. rel)
+    if built then mustParse52[#mustParse52 + 1] = { "the release's " .. rel, built } end
+  end
+  for _, f in ipairs(mustParse52) do
+    if f[2] then
+      local hits = ops53(f[2])
+      test(f[1] .. " has no 5.3-only operator a 5.2 parser would stop at", #hits == 0)
+      for k = 1, math.min(3, #hits) do print("      " .. hits[k]) end
+    end
+  end
 end
 
 -- ── Shared stubs ───────────────────────────────────────────────────

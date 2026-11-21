@@ -1,12 +1,24 @@
 # web — a text-mode browser
 
-Reads a page with this machine's own internet card: no JavaScript, no CSS, no images, no tables-as-layout, no forms. Headings, paragraphs, lists, links and `<pre>` blocks cover most documentation and nearly all plain articles, which is what anyone is realistically reading from inside Minecraft. HTML → readable text is the actual feature; the fetch is the easy 10%.
+Reads a page with this machine's internet card, or a TRUSTED peer's through its `webproxyd`: no JavaScript, no CSS, no images, no tables-as-layout, no forms. Headings, paragraphs, lists, links and `<pre>` blocks cover most documentation and nearly all plain articles, which is what anyone is realistically reading from inside Minecraft. HTML → readable text is the actual feature; the fetch is the easy 10%.
 
-This is steps 1-2 of [`../browser-spec-draft.md`](../browser-spec-draft.md)'s build order: the pure renderer and the local browser, with no fetch proxy, no shared cache, and no cross-machine trust decision anywhere in it. Steps 3-5 (`webproxyd`, the cache, a cluster back end for the cache) are a separate, not-yet-built piece — see [`../README.md`](../README.md).
+This is steps 1-2 of [`../browser-spec-draft.md`](../browser-spec-draft.md)'s build order: the pure renderer and the browser. The proxy and its cache (steps 3-4) are the [`webproxy`](../proxy/README.md) package; 1.1.0 of this one reads through it.
 
 ## Install
 
-As admin, with the Optional Utilities disk inserted: `pkg install web`. No disk? [Install it over the network](../../README.md#installing-them). Needs an internet card on this machine; there is no borrowing a peer's yet.
+As admin, with the Optional Utilities disk inserted: `pkg install web`. No disk? [Install it over the network](../../README.md#installing-them). Needs an internet card on this machine, or a proxy.
+
+## Borrowing a peer's card
+
+On a machine with no card, an admin chooses a proxy, once:
+
+```
+web proxy list            TRUSTED peers that answer as a proxy
+web proxy set <peer>      use one (its address, the start of it, or its name)
+web proxy clear           stop
+```
+
+Only a peer this machine TRUSTS can be chosen, and none is ever taken just because it answered (the spec's answer 1). A page from the proxy says so on the status line, `[via 1a2b3c4d]`, and one from its cache says how old it is, `cached 3d ago`, in red with `(stale)` once it is past the proxy's TTL. Setting a proxy up is [`../proxy/README.md`](../proxy/README.md).
 
 ## Use
 
@@ -32,8 +44,8 @@ Every link in the text gets a bracketed ordinal (`[12]`) inline and is listed ag
 
 ## What it is not
 
-- **Not a fetch proxy.** A machine with no internet card, or whose card is disabled, simply cannot browse with this package alone — there is no asking a peer to fetch on your behalf yet. `web <url>` says so plainly (`no internet card: ...`) rather than hanging or guessing.
-- **Not a cache.** Nothing fetched is kept; load the same page twice and it is fetched twice.
+- **Not a fetch proxy.** With no card and no proxy set, `web <url>` says both (`no internet card: ...; and no proxy set`) rather than hanging or guessing.
+- **Not a cache.** Nothing fetched is kept on this machine; a proxy keeps what it fetched.
 - **Not a way around the capability system.** This package declares `internet`; a machine with no card and no proxy cannot browse no matter how it's configured.
 
 ## Files
@@ -43,7 +55,7 @@ Every link in the text gets a bracketed ordinal (`[12]`) inline and is listed ag
 | `/usr/modules/web/init.lua` | the program: fetching, drawing, keys |
 | `/usr/modules/web/render.lua` | `render(html, width) -> { lines, links }` — pure, no network, no screen, no filesystem |
 
-Asks for `internet` (the fetch) and `component` (the screen). No `fs.read`/`fs.write` — nothing in this package touches the disk. When backgrounded it freezes: a rendered page is static, so nothing should keep running while you're not looking at it.
+Asks for `internet` (the fetch, here or through a proxy), `component` (the screen), and `fs.read`/`fs.write` for one file, `/etc/web.cfg`, which holds the chosen proxy and which only an admin can write. When backgrounded it freezes: a rendered page is static, so nothing should keep running while you're not looking at it.
 
 ## Tests
 

@@ -67,8 +67,9 @@ Grouped as the picker groups them. Each name links to that add-on's README: what
 | [mail](modules/mail/README.md) | `mail` | Store-and-forward email between TOS machines, sealed end to end, with no server. Root. |
 | [intercom](modules/intercom/README.md) | `intercom` | Facility announcements: a recorded message plays from tape, and the same words go out over the network. Root. |
 | [cluster](cluster/README.md) | `cluster-setup` | Spreads jobs across machines: one Master, any number of Managers, and optional OpenOS workers. Root. |
-| [cluster-storage](cluster/storage-skeleton/README.md) | service | A single Storage Node: the scratch tier the cluster Master spills oversized task lists into. Not the distributed pool its spec also describes. Root. |
-| [web](web/browser/README.md) | `web` | A text-mode browser: headings, paragraphs, lists, links and `<pre>`, read with this machine's own internet card. No fetch proxy yet — see its README. |
+| [cluster-storage](cluster/storage-skeleton/README.md) | service | A Storage Node: the scratch tier the cluster Master spills oversized task lists into, alone or as one member of a pool the Master spreads keys across. Root. |
+| [web](web/browser/README.md) | `web` | A text-mode browser: headings, paragraphs, lists, links and `<pre>`, read with this machine's internet card or a trusted peer's `webproxy`. |
+| [webproxy](web/proxy/README.md) | service, `webproxy` | Fetches allowed pages for trusted peers with no internet card, and keeps what it fetched. Root. |
 
 **Control and automation**
 

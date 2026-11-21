@@ -65,7 +65,7 @@ local EXPECTED = { "tetris", "tape", "rc-pilot", "mouse",
                    "tape-authenticator", "cluster-manager", "cluster-master",
                    "blockfs", "mail", "calc", "snake", "ttt",
                    "stock", "printer", "write", "intercom", "selftest", "warhead",
-                   "web", "rbmk-control", "cluster-storage", "pic" }
+                   "web", "rbmk-control", "cluster-storage", "pic", "webproxy" }
 
 -- The other half of the same guarantee. build-disk.lua's SKIP table holds
 -- packages below 1.0.0 back off the public pack, and an exclusion is only
@@ -506,6 +506,8 @@ do
       ["cluster-master"] = "1.2.0: storage_pool, the distributed Public tier",
       ["cluster-manager"] = "1.4.0: reads a pool's second replica; reports local free space",
       ["cluster-storage"] = "1.1.0: versioned shared/ writes for a pool",
+      ["web"] = "1.1.0: pages through a TRUSTED peer's webproxyd",
+      ["webproxy"] = "1.0.0: new, the fetch proxy and its cache",
     }
 
     if nShipped == 0 then

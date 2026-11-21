@@ -67,6 +67,18 @@ local function fail(msg)
   color(0xFF0000); print("  X " .. msg); color(0xFFFFFF)
 end
 
+--! What one read at a prompt means. OpenOS's term.read returns FALSE on
+--! Ctrl+C and nil on Ctrl+D, and ask() took both for an empty line, i.e.
+--! the default -- "y": Ctrl+C at "Download TOS...?" started the download
+--! (audit 2026-11-15 B1). Only an empty line is the default; anything
+--! else that is not a string is nil, a no. install.lua has the same.
+local function answerOf(okRead, raw, default)   --[[TEST-EXTRACT]]
+  if not okRead or type(raw) ~= "string" then return nil end
+  raw = raw:gsub("\r?\n$", "")
+  if raw == "" then return default end
+  return raw
+end                                             --[[/TEST-EXTRACT]]
+
 local function ask(question, options, default)
   color(0xFFFF00)
   io.write(question)
@@ -80,23 +92,18 @@ local function ask(question, options, default)
   end
   color(0xFFFFFF)
   io.write(": ")
-  local answer
-  if term and term.read then
-    local okT, result = pcall(term.read)
-    if okT then
-      answer = result
-      if answer then answer = answer:gsub("\n$", "") end
-    end
-  else
-    answer = io.read()
-  end
-  if not answer or answer == "" then return default end
+  local okRead, raw
+  if term and term.read then okRead, raw = pcall(term.read)
+  else okRead, raw = pcall(io.read) end
+  local answer = answerOf(okRead, raw, default)
+  if answer == nil then print() end
   return answer
 end
 
-local function confirm(question)
-  local answer = ask(question, {"y", "n"}, "y")
-  return answer and (answer:lower() == "y" or answer:lower() == "yes")
+-- nil from ask (interrupted) is a no, whatever the default.
+local function confirm(question, default)
+  local answer = ask(question, {"y", "n"}, default or "y")
+  return answer ~= nil and (answer:lower() == "y" or answer:lower() == "yes")
 end
 
 local function pause(seconds)
@@ -330,7 +337,7 @@ local function printHelp()
   print()
   print("You need:")
   print("  - an Internet Card in this computer")
-  print("  - about 1.4 MB free for the download (it picks")
+  print("  - about 1.5 MB free for the download (it picks")
   print("    the drive with the most room)")
   print()
   print("It checks every file against the release's")
@@ -364,6 +371,21 @@ end
 if not fs then
   fail("OpenOS filesystem library unavailable — cannot stage a download.")
   warn("Run this from OpenOS, not a bare Lua interpreter.")
+  return
+end
+
+--! A Lua 5.2 CPU. This file used to use 5.3's bitwise operators directly,
+--! so on 5.2 it did not even parse: a raw "unexpected symbol near '>'" and
+--! a nine-line traceback (audit 2026-11-15 B4, Ocelot, Lua 5.2 CPU). It
+--! now parses on 5.2 -- the hasher below is compiled from a string -- and
+--! stops here with the fix, as bios.lua and init.lua do. The same
+--! parser-feature probe: never a version-string compare (test_bios.lua).
+if not load("return 1<<1") then
+  fail("TOS needs the Lua 5.3 or 5.4 CPU architecture.")
+  fail("This CPU is set to Lua 5.2.")
+  warn("Fix: take the CPU out, hold it, and sneak + right-click")
+  warn("until it says Lua 5.3. Put it back and run this again.")
+  warn("Nothing was downloaded or changed.")
   return
 end
 
@@ -502,6 +524,10 @@ print()
 --! to be used on, which proved nothing against a hostile server and said so.
 
 --- SHA-256, as hex. Lives in this file so that it is not a download.
+--! SHA-256 needs 5.3's bitwise operators, so it is compiled from a string:
+--! a Lua 5.2 parser has to be able to read this file to reach the CPU
+--! probe above and say what is wrong. (audit 2026-11-15 B4)
+local sha256hex = assert(load([==[
 local function sha256hex(msg)                  --[[TEST-EXTRACT]]
   local K = {
     0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
@@ -538,6 +564,8 @@ local function sha256hex(msg)                  --[[TEST-EXTRACT]]
   end
   return (string.format("%08x%08x%08x%08x%08x%08x%08x%08x", table.unpack(h)))
 end                                            --[[/TEST-EXTRACT]]
+return sha256hex
+]==], "=sha256hex", "t", _ENV))()
 
 local hashes = {}
 for _, entry in ipairs(manifest) do
@@ -643,7 +671,7 @@ end
 
 -- ── Staging directory, chosen by FREE SPACE ────────────────────────
 --! /tmp used to be picked unconditionally. On a real machine that is a
---! tmpfs of a few hundred KB, and the release is ~1.2 MB across 152
+--! tmpfs of a few hundred KB, and the release is ~1.4 MB across 174
 --! files -- so it filled, and every remaining write failed with "cannot
 --! open staging file for write". The operator saw 142 identical errors
 --! and no mention of space, which is the least useful way to say "the
@@ -668,19 +696,21 @@ end
 
 local function kb(n) return string.format("%.0f KB", n / 1024) end
 
---! REMOVE A TREE, LEAVES FIRST. OpenComputers' filesystem component does
---! not recurse: the disk-backed one compiles down to Java's File.delete(),
---! which refuses a non-empty directory, and OpenOS's filesystem.remove
---! hands the path straight to it (its own `rm` implements -r itself, in
---! the shell). So `fs.remove(stagingDir)` on a staging tree full of files
---! has always returned false.
+--! REMOVE A TREE, LEAVES FIRST. This used to say OpenComputers' filesystem
+--! component does not recurse. It does: the component's `remove` callback
+--! deletes a directory's children before the directory (FileSystem.scala's
+--! `def recurse`, in OC 1.7.5 and 1.8.10; Ocelot Brain 1.14.2's bytecode
+--! does the same), and only the low-level delete under it is Java's
+--! non-recursive File.delete(). install.lua's comment was the right one
+--! (audit of dev 1183c69, 2026-11-15, E3). Walking leaves first is harmless
+--! and keeps this independent of which filesystem layer answers.
 --!
 --! Operator report, real emulator: the bootstrap "doesn't clean up after
---! itself". It believed it did -- the cleanup below is written, and its
---! comment explains why reclaiming ~1.2 MB matters on a 4 MB boot drive
---! -- but the call could not work, so every install left a second full
---! copy of the release behind, and the stale-directory sweep at the top
---! of a retry could not clear it either.
+--! itself", leaving a second full copy of the release behind. Since the
+--! call does recurse, the cause is the one the hand-off note below gives:
+--! the cleanup sat after the installer, and the installer reboots on
+--! success, so it never ran. --temporary makes the tree the installer's
+--! to remove.
 local function removeTree(path)
   if not fs.exists(path) then return true end
   if fs.isDirectory(path) then
@@ -705,9 +735,13 @@ local function removeTree(path)
 end
 
 --! Roughly what the payload needs. Not read from the manifest, which
---! declares no sizes -- it is a floor for WARNING only, never a refusal,
---! so an unusual layout that knows better is not blocked by our guess.
-local NEED_BYTES = 1400 * 1024
+--! declares no sizes -- below it the operator is ASKED, never refused, so
+--! an unusual layout that knows better is not blocked by our guess. It was
+--! 1400 KB; the release staged 1412 KB by the audit of 2026-11-15 (B3),
+--! counting OpenComputers' 512 bytes per file and directory, and 1419 KB
+--! a week on. test_install_bootstrap.lua measures the built release
+--! against it, as it does MAX_FILE_BYTES, so it cannot drift under again.
+local NEED_BYTES = 1536 * 1024
 
 local stagingDir, stagingFree
 do
@@ -730,10 +764,14 @@ do
 
   if stagingFree then
     ok("Staging in " .. stagingDir .. " (" .. kb(stagingFree) .. " free)")
+    --! It used to say all this and then "Continuing.", and start a
+    --! two-minute download it had just predicted would fail -- which it
+    --! did (audit 2026-11-15 B7). Ask, defaulting to no.
     if stagingFree < NEED_BYTES then
       warn("That is under the ~" .. kb(NEED_BYTES) .. " the release needs.")
       warn("The download will likely run out of space partway through.")
-      warn("Free some room, or install from a disk instead. Continuing.")
+      warn("Free some room, or install from a disk instead.")
+      if not confirm("Download anyway?", "n") then print("Cancelled."); return end
     end
   end
 end
@@ -759,6 +797,27 @@ for _, entry in ipairs(manifest) do
 end
 if not seen["/install.lua"] then fileList[#fileList + 1] = "/install.lua" end
 if not seen["/bios.lua"] then fileList[#fileList + 1] = "/bios.lua" end
+
+--! Write one staged file and say whether ALL of it arrived. On
+--! OpenComputers a write is all or nothing: the component throws "not
+--! enough space" when the whole chunk does not fit, while opening a new
+--! file costs only 512 bytes. OpenOS turns the throw into nil, "not enough
+--! space", and buffer:close() discards the result of its own flush. So an
+--! unchecked f:write left a 0-byte file, counted as downloaded: on a drive
+--! ~15 KB short the staged system_manifest.lua was empty and the installer
+--! said "Cannot load install manifest", never mentioning space (audit
+--! 2026-11-15 B2, Ocelot). install.lua's copyFileChunked was fixed for the
+--! same thing ("AUDIT 5"). Returns true, or false and "open" / "write".
+local function stageWrite(staged, body, open, size)   --[[TEST-EXTRACT]]
+  local f = open(staged, "w")
+  if not f then return false, "open" end
+  local okW, res = pcall(f.write, f, body)
+  local okF, resF = true, true
+  if okW and res and f.flush then okF, resF = pcall(f.flush, f) end
+  pcall(f.close, f)
+  if okW and res and okF and resF and size(staged) == #body then return true end
+  return false, "write"
+end                                                   --[[/TEST-EXTRACT]]
 
 -- ── Download ─────────────────────────────────────────────────────
 color(0x00AAFF)
@@ -790,24 +849,28 @@ for i, path in ipairs(fileList) do
     end
   end
   if body then
-    local f = io.open(stagingDir .. path, "w")
-    if f then
-      f:write(body); f:close()
+    local staged = stagingDir .. path
+    local wrote, why = stageWrite(staged, body, io.open, fs.size)
+    if wrote then
       copied = copied + 1
     else
       failed = failed + 1
+      if why ~= "open" then pcall(fs.remove, staged) end   -- no 0-byte file left behind
       --! A write that fails because the filesystem is FULL will fail for
       --! every remaining file too, so stop and say so once. Grinding on
       --! produced 142 identical "cannot open staging file for write"
       --! lines that never mentioned space -- the operator was left to
-      --! infer the cause from the volume of the noise.
+      --! infer the cause from the volume of the noise. "Full" is "this
+      --! file does not fit", not "under 4 KB left": a 100 KB file fails
+      --! with 90 KB free.
       local freeNow = freeSpace(stagingDir)
-      if freeNow and freeNow < 4096 then
+      if freeNow and freeNow < #body + 512 then
         outOfSpace = true
         failedPaths[#failedPaths + 1] = path .. ": OUT OF SPACE (" .. kb(freeNow) .. " free)"
         break
       end
-      failedPaths[#failedPaths + 1] = path .. ": cannot open staging file for write"
+      failedPaths[#failedPaths + 1] = path .. (why == "open"
+        and ": cannot open staging file for write" or ": write did not complete")
     end
   elseif err == nil then
     -- Already counted as a digest failure above; nothing more to say.
@@ -1001,7 +1064,13 @@ end                                    --[[/TEST-EXTRACT]]
 --! failure message says), and --temporary makes the tree the installer's to
 --! move from and to remove.
 do
-  local self = selfPathToReclaim((arg and arg[0]) or nil)
+  --! OpenOS defines no global `arg`: process.load passes a program's
+  --! arguments as `...` and records its resolved path as os.getenv("_").
+  --! So arg[0] was always nil here and /bootstrap.lua stayed behind after
+  --! every network install (audit 2026-11-15 B5, seen on real OpenOS).
+  --! install.lua already reads "_". arg[0] stays as the fallback for a
+  --! stock Lua interpreter.
+  local self = selfPathToReclaim((os.getenv and os.getenv("_")) or (arg and arg[0]) or nil)
   if self and fs.exists(self) and not fs.isDirectory(self) then
     if pcall(fs.remove, self) and not fs.exists(self) then
       ok("Removed " .. self .. " (re-download it with the same one-liner)")
@@ -1011,6 +1080,9 @@ do
   end
 end
 
+-- Ctrl+C at one of the installer's prompts is not an error: install.lua
+-- catches it, prints "Cancelled." and returns "cancelled", and the staging
+-- copy goes below, as after any other answered "no".
 local hok, herr = pcall(chunk, stagingDir, "--temporary")
 if not hok then
   fail("install.lua exited with an error: " .. tostring(herr))
@@ -1022,7 +1094,7 @@ end
 
 --! Reclaim the staging tree once it has served its purpose.
 --!
---! It is a second full copy of the release -- ~1.2 MB, and on a machine
+--! It is a second full copy of the release -- ~1.4 MB, and on a machine
 --! whose tmpfs was too small it lands on a real disk. A 4 MB boot drive
 --! carrying OpenOS plus TOS plus an abandoned copy of TOS was left with
 --! 550 KB free after an install, which is most of the way to the next
@@ -1030,7 +1102,13 @@ end
 --! success there is nothing left to want from it.
 do
   local freed = stagingFree and freeSpace(stagingDir)
-  if removeTree(stagingDir) then
+  -- The installer (run with --temporary) removes the tree itself and says
+  -- so; removeTree answers true for a path that is already gone, so this
+  -- then said "Removed the staging copy" a second time for the same
+  -- directory (audit 2026-11-15 E7). Only report what this removed.
+  if not fs.exists(stagingDir) then
+    -- nothing left to do
+  elseif removeTree(stagingDir) then
     local after = freeSpace("/")
     if after and freed then
       ok("Removed the staging copy (" .. kb(after) .. " free now)")

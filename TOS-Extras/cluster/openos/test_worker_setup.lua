@@ -30,14 +30,14 @@ end
 
 local here = (arg and arg[0]) or "TOS-Extras/cluster/openos/test_worker_setup.lua"
 local base = here:gsub("[^/\\]*$", "")
-local M
+local M, setupPath
 for _, p in ipairs({ base .. "cluster-worker-setup.lua",
     "TOS-Extras/cluster/openos/cluster-worker-setup.lua",
     "cluster/openos/cluster-worker-setup.lua" }) do
   local chunk = loadfile(p)
-  -- Pass a name so the file's `if not (...)` entry guard treats it as a
-  -- library load and does NOT run the interactive flow.
-  if chunk then M = chunk("test"); break end
+  -- Pass M.LIBRARY ("--library") so the entry guard treats it as a library
+  -- load and does NOT run the interactive flow.
+  if chunk then M = chunk("--library"); setupPath = p; break end
 end
 if not M then
   print("FAIL: could not load cluster-worker-setup.lua")
@@ -320,6 +320,87 @@ do
   local c = newCtx({ probe = probeFor(OPENOS), answers = { "\0CANCEL" } })
   eq("cancelling aborts", false, (M.run(c)))
   eq("nothing written", nil, c.files[M.CFG_PATH])
+end
+
+do
+  -- A Lua 5.2 CPU: the worker it would install does not parse there
+  -- (audit 2026-11-15 F1), so refuse before asking anything.
+  local c = newCtx({ probe = probeFor(OPENOS),
+    answers = { "0", "wk-d", "0123456789abcdef" } })
+  c.lua53 = false
+  local ok, why = M.run(c)
+  eq("refuses on a Lua 5.2 CPU", false, ok)
+  eq("...and says why", "lua52", why)
+  eq("...before asking anything", 3, #c._answers)
+  eq("...writing nothing", nil, c.files[M.CFG_PATH])
+  test("...and names the fix", said(c):find("sneak + right-click", 1, true) ~= nil)
+  -- This interpreter is 5.3+, so the real probe lets setup through.
+  local c2 = newCtx({ probe = probeFor(OPENOS), answers = { "0", "wk-e", "0123456789abcdef" } })
+  test("the real probe passes on this (5.3+) interpreter", (M.run(c2)))
+end
+
+do
+  -- The worker really does need 5.3: it uses the operators. If it ever
+  -- stops needing them, this test should change with the refusal above.
+  local h = io.open(base .. "cluster-worker.lua", "rb") or io.open("cluster/openos/cluster-worker.lua", "rb")
+    or io.open("openos/cluster-worker.lua", "rb")
+  local src = h and h:read("a") or ""
+  if h then h:close() end
+  test("cluster-worker.lua still uses a 5.3 operator (so the refusal is needed)",
+    src:find("x >> n", 1, true) ~= nil or src:find(">>", 1, true) ~= nil)
+end
+
+-- ── The real side effects (audit 2026-11-15 E6) ─────────────────
+do
+  eq("an answer is trimmed", "wk-a", M.answerOf("  wk-a \n", "x"))
+  eq("an empty line is the default", "0", M.answerOf("", "0"))
+  eq("Ctrl+C (io.read gives false) is a cancel, not a crash", nil, M.answerOf(false, "0"))
+  eq("Ctrl+D (nil) is a cancel", nil, M.answerOf(nil, "0"))
+
+  -- writeAtomic against a fake disk whose writes can be refused for space.
+  local disk = {}
+  local function opener(mode)
+    return function(p)
+      local buf = ""
+      return {
+        write = function(self, s)
+          if mode == "full" then return nil, "not enough space" end
+          buf = buf .. s; return self
+        end,
+        flush = function(self) disk[p] = buf; return self end,
+        close = function(self) disk[p] = disk[p] or buf; return true end,
+      }
+    end
+  end
+  local fsFake = {
+    size = function(p) return disk[p] and #disk[p] or 0 end,
+    exists = function(p) return disk[p] ~= nil end,
+    remove = function(p) disk[p] = nil; return true end,
+    rename = function(a, b) disk[b] = disk[a]; disk[a] = nil; return true end,
+  }
+  disk["/etc/cluster-worker.cfg"] = "the old config"
+  local ok, why = M.writeAtomic("/etc/cluster-worker.cfg", "new = 1", opener("full"), fsFake)
+  eq("a write refused for space fails", false, ok)
+  test("...says the disk may be full", tostring(why):find("full", 1, true) ~= nil)
+  eq("...keeps the old config", "the old config", disk["/etc/cluster-worker.cfg"])
+  eq("...and leaves no temp file", nil, disk["/etc/cluster-worker.cfg.tmp"])
+  ok = M.writeAtomic("/etc/cluster-worker.cfg", "new = 1", opener("ok"), fsFake)
+  eq("a write that lands replaces the config", true, ok and disk["/etc/cluster-worker.cfg"] == "new = 1")
+
+  -- The entry guard: only M.LIBRARY means "library"; --help prints usage.
+  local chunk = loadfile(setupPath)
+  local printed = {}
+  local realPrint = print
+  print = function(s) printed[#printed + 1] = tostring(s) end
+  chunk("--help")
+  local helpOut = table.concat(printed, "\n")
+  printed = {}
+  chunk("--bogus")
+  local bogusOut = table.concat(printed, "\n")
+  print = realPrint
+  test("--help prints the usage", helpOut:find("Usage: cluster-worker-setup", 1, true) ~= nil)
+  test("an unknown argument is named, with the usage",
+    bogusOut:find("'--bogus'", 1, true) ~= nil and bogusOut:find("Usage:", 1, true) ~= nil)
 end
 
 print()

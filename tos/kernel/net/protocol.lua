@@ -147,6 +147,14 @@ protocol.TYPE = {
   NETFS_REQ             = "nfs_req",
   NETFS_RES             = "nfs_res",
 
+  -- The webproxy add-on: a peer fetching pages on this machine's card, or
+  -- reading the pages it kept (web/browser-spec-draft.md §5). One request
+  -- type with an `op` field, for netfs's reason: webproxyd's one handler
+  -- holds the arm check, the per-op trust check, verifyPeer and the rate
+  -- limit, and an op added later cannot skip them.
+  WEB_REQ               = "web_req",
+  WEB_RES               = "web_res",
+
   -- Administrative
   DENY          = "deny",        -- Generic denial (wrong trust level)
   ERROR         = "error",       -- Error response

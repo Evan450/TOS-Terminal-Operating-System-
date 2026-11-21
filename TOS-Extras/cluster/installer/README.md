@@ -119,6 +119,9 @@ are the one exception, because they run **OpenOS**, which TOS's package
 manager has no reach into. Skip this entirely unless you want it — a Manager
 runs work inline perfectly well on its own.
 
+A worker's CPU must be on the **Lua 5.3 or 5.4** architecture, as TOS's is:
+the worker does not load on 5.2, and `cluster-worker-setup.lua` refuses one.
+
 1. **On the Manager**, add to `/etc/cluster-manager.cfg`:
 
    ```lua

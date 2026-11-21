@@ -84,6 +84,23 @@ local function readCatalogs(dir, list, read)   --[[TEST-EXTRACT]]
   return out
 end                                            --[[/TEST-EXTRACT]]
 
+--! What one read at a prompt means. OpenOS's term.read returns FALSE on
+--! Ctrl+C and nil on Ctrl+D, and ask() took both for an empty line, i.e.
+--! the default -- "y" for every confirm. So Ctrl+C at "Continue?" replaced
+--! /init.lua and copied TOS (audit 2026-11-15 B1, on real OpenOS). Only an
+--! empty line is the default; a read that failed, false or nil is nil:
+--! the operator wants out. (test_install_ask.lua)
+local function answerOf(okRead, raw, default)   --[[TEST-EXTRACT]]
+  if not okRead or type(raw) ~= "string" then return nil end
+  raw = raw:gsub("\r?\n$", "")
+  if raw == "" then return default end
+  return raw
+end                                             --[[/TEST-EXTRACT]]
+
+-- Raised by ask() when the operator interrupts a prompt; caught around the
+-- main flow at the bottom of this file, which prints "Cancelled." and stops.
+local CANCELLED = setmetatable({}, { __tostring = function() return "Cancelled." end })
+
 local function ask(question, options, default)
   color(0xFFFF00)
   io.write(question)
@@ -98,23 +115,18 @@ local function ask(question, options, default)
   color(0xFFFFFF)
   io.write(": ")
   -- Use term.read if available (OpenOS provides it), fall back to io.read
-  local answer
-  if term and term.read then
-    local ok2, result = pcall(term.read)
-    if ok2 then
-      answer = result
-      if answer then answer = answer:gsub("\n$", "") end
-    end
-  else
-    answer = io.read()
-  end
-  if not answer or answer == "" then return default end
+  local okRead, raw
+  if term and term.read then okRead, raw = pcall(term.read)
+  else okRead, raw = pcall(io.read) end
+  local answer = answerOf(okRead, raw, default)
+  if answer == nil then print(); error(CANCELLED, 0) end
   return answer
 end
 
-local function confirm(question)
-  local answer = ask(question, {"y", "n"}, "y")
-  return answer and (answer:lower() == "y" or answer:lower() == "yes")
+-- `default` is "y" unless given: a destructive or optional question passes "n".
+local function confirm(question, default)
+  local answer = ask(question, {"y", "n"}, default or "y")
+  return answer:lower() == "y" or answer:lower() == "yes"
 end
 
 --! The key the Optional Utilities are signed with, and the one bootstrap.lua
@@ -281,6 +293,10 @@ local function surveyHardware()
     elseif ctype == "keyboard" then hw.hasKeyboard = true
     end
   end
+  -- The same parser-feature probe as bios.lua and init.lua (test_bios.lua):
+  -- 5.3 and 5.4 parse `1<<1`, 5.2 does not.
+  hw.lua53 = load("return 1<<1") ~= nil
+  hw.luaName = type(_VERSION) == "string" and _VERSION or "Lua"
   return hw
 end
 
@@ -294,6 +310,9 @@ local function printHardwareReport(hw)
   print(string.format("  Network:  %s", hw.hasModem and (hw.hasWireless and "Wireless" or "Wired") or "None"))
   if hw.hasTunnel then print("  Tunnel:   Linked card detected") end
   print(string.format("  Crypto:   %s", hw.hasDataCard and "Hardware (data card)" or "Software"))
+  if hw.lua53 ~= nil then
+    print(string.format("  CPU:      %s%s", hw.luaName or "Lua", hw.lua53 and "" or "  (TOS needs 5.3 or 5.4)"))
+  end
   color(0xFFFFFF)
   print()
   -- Measured on a headless OpenComputers machine (`tos.py floorcheck`):
@@ -844,6 +863,13 @@ local function copyFromDisk(srcDisk, root, preloaded)
     if not fs.exists(src) then
       failed = failed + 1
       errs[#errs + 1] = "missing on disk: " .. entry.path
+    --! No file in a release is empty (test_install_bootstrap.lua checks the
+    --! built one), so an empty source is a write that never landed -- the
+    --! bootstrap's staging used to leave them -- and verifyCopy, comparing
+    --! 0 bytes with 0, would call it verified. (audit 2026-11-15 B2)
+    elseif (fs.size(src) or 0) == 0 then
+      failed = failed + 1
+      errs[#errs + 1] = "empty on the install disk (out of space?): " .. entry.path
     else
       local cok, cerr
       if moving then
@@ -1128,7 +1154,8 @@ local function offerBiosFlash(srcDisk)
   local fingerprint = digest and (digest:sub(1, 16) .. "...") or "(unavailable)"
 
   color(0xFFFF00)
-  print("A TOS BIOS was found on the install disk.")
+  -- A network install hands over a download, not a disk (audit 2026-11-15 E7).
+  print(MOVE_STAGED and "The download includes a TOS BIOS." or "A TOS BIOS was found on the install disk.")
   print("Flashing it replaces your current EEPROM code.")
   print("  size:        " .. #biosCode .. " bytes")
   print("  SHA-256:     " .. fingerprint)
@@ -1284,7 +1311,7 @@ local function runQuestionnaire(hw)
     print()
   end
 
-  cfg.verbose = confirm(t("install.verbose", "Verbose boot? (shows debug messages)"))
+  cfg.verbose = confirm(t("install.verbose", "Verbose boot? (shows debug messages)"), "n")
   print()
 
   return cfg
@@ -1323,6 +1350,11 @@ end
 -- or bear any fixed relation to this script's own path. A leading "-" is an
 -- option, not a directory: --help explains, anything else is refused rather
 -- than being treated as a path that does not exist.
+--
+-- The main flow is one function so that an interrupted prompt (ask raises
+-- CANCELLED) has somewhere to land: see the bottom of the file. Its body
+-- keeps the indentation it had as top-level code.
+local function main(...)
 local parsed = classifyArgs({...})
 MOVE_STAGED = parsed.temporary == true
 -- The old system: what was on the drive before TOS, what is left of it, and
@@ -1370,6 +1402,20 @@ end
 
 local hw = surveyHardware()
 printHardwareReport(hw)
+
+--! A Lua 5.2 CPU. The installer said nothing about the CPU, installed TOS,
+--! moved OpenOS into /openos on the default answer, and the machine then
+--! stopped at the BIOS's C1 or init.lua's screen after the reboot: the one
+--! place the problem could be named before anything changed was the one
+--! place that was silent (audit 2026-11-15 B4, Ocelot, Lua 5.2 CPU).
+if hw.lua53 == false then
+  fail("TOS needs the Lua 5.3 or 5.4 CPU architecture.")
+  fail("This CPU is set to Lua 5.2.")
+  warn("Fix: take the CPU out, hold it, and sneak + right-click")
+  warn("until it says Lua 5.3. Put it back and run this again.")
+  warn("Nothing was installed or changed.")
+  return
+end
 
 -- Detect install disk.
 -- --configure skips the search: an installed TOS on a second drive has
@@ -1533,7 +1579,8 @@ if diskMode then
     print("This happens last, right before reboot — OpenOS won't be")
     print("bootable afterward, but TOS will be.")
     color(0xFFFFFF)
-    cleanInstall = confirm("Remove OpenOS leftovers for a clean install?")
+    -- Defaults to no: Enter through the installer must not delete OpenOS.
+    cleanInstall = confirm("Remove OpenOS leftovers for a clean install?", "n")
     ok(cleanInstall and "Will clean OpenOS leftovers before reboot"
        or "Leaving OpenOS files in place")
     print()
@@ -1743,3 +1790,16 @@ print()
 if confirm(t("install.reboot_q", "Reboot now?")) then
   computer.shutdown(true)
 end
+end   -- main
+
+-- Ctrl+C or Ctrl+D at any prompt stops the run here, with nothing further
+-- done. "cancelled" tells bootstrap.lua, which runs this file with pcall,
+-- that it was not an error. Any other error is raised again as it was.
+local okMain, whyMain = xpcall(main, function(e)
+  if e == CANCELLED then return e end
+  return (debug and debug.traceback) and debug.traceback(tostring(e), 2) or tostring(e)
+end, ...)
+if okMain then return whyMain end
+if whyMain ~= CANCELLED then error(whyMain, 0) end
+color(0xFFFF00); print("Cancelled."); color(0xFFFFFF)
+return "cancelled"

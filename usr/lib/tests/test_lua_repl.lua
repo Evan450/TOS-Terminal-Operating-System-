@@ -26,7 +26,7 @@ package.loaded["computer"] = { uptime = function() return 0 end, freeMemory = fu
 package.loaded["component"] = { list = function() return function() end end,
   isAvailable = function() return false end, proxy = function() end }
 
-local register = require("shell.panels.commands.admin")
+local register = require("shell.panels.commands.extras")  -- `lua` moved here 2026-11-21
 local shown, keys, builds = {}, {}, 0
 local D = {
   fill = function() end,

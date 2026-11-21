@@ -115,9 +115,17 @@ end
 --        will run as themselves.
 -- @return number: Job ID
 function cron.add(name, intervalSec, script, opts)
-  if type(intervalSec) ~= "number" or intervalSec <= 0 then
-    return nil, "Invalid interval (must be a positive number)"
+  --! A WHOLE number. 1.5 passed the old `> 0` test, was stored and saved,
+  --! and only then did the log line's %d raise "number has no integer
+  --! representation": the command reported an error for a job that existed
+  --! and ran, and a retry made two (audit 2026-11-15 C1, Ocelot). Checked
+  --! before anything is stored. The scheduler looks every 10 s anyway.
+  local whole = type(intervalSec) == "number" and math.tointeger and math.tointeger(intervalSec)
+  if not whole or whole < 1 then
+    return nil, "Invalid interval: a whole, positive number of seconds "
+      .. "(jobs are checked every 10 seconds)"
   end
+  intervalSec = whole
   if type(script) ~= "string" or script == "" then
     return nil, "Script must be a non-empty string"
   end

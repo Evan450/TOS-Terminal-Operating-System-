@@ -249,6 +249,108 @@ do
       end
     end
 
+    -- ── NEED_BYTES vs the actual release ──────────────────────────
+    --! The space floor was 1400 KB, written once and never measured; the
+    --! release had grown to stage 1412 KB (audit 2026-11-15 B3), so a
+    --! drive in the gap got no warning and an empty file instead. This
+    --! measures what the bootstrap stages -- every manifest entry plus
+    --! /install.lua and /bios.lua, as served (LF), plus OpenComputers'
+    --! 512 bytes per file and per directory -- against the floor.
+    local needExpr = bootstrapSrc:match("local NEED_BYTES%s*=%s*([%d%s%*]+)")
+    local needFn = needExpr and load("return " .. needExpr, "=need", "t")
+    local need = needFn and select(2, pcall(needFn)) or nil
+    test("bootstrap declares a staging-space floor", type(need) == "number")
+    local relRoot
+    for _, r in ipairs({ "../TOS-Release", "../../TOS-Release" }) do
+      local h = io.open(r .. "/tos/system_manifest.lua", "rb")
+      if h then h:close(); relRoot = r; break end
+    end
+    if not relRoot then
+      print("  SKIP: no built TOS-Release beside this tree; NEED_BYTES and the")
+      print("        no-empty-file rule are not measured (run: python tos.py build)")
+    elseif type(need) == "number" then
+      local mh = io.open(relRoot .. "/tos/system_manifest.lua", "rb")
+      local manSrc = mh:read("a"); mh:close()
+      local paths, seenP = {}, {}
+      for p in manSrc:gmatch('path%s*=%s*"([^"]+)"') do
+        if not seenP[p] then seenP[p] = true; paths[#paths + 1] = p end
+      end
+      for _, extra in ipairs({ "/install.lua", "/bios.lua" }) do
+        if not seenP[extra] then paths[#paths + 1] = extra end
+      end
+      local bytes, files, dirs, nDirs, empty = 0, 0, {}, 0, {}
+      for _, p in ipairs(paths) do
+        local h = io.open(relRoot .. p, "rb")
+        if h then
+          local n = #((h:read("a") or ""):gsub("\r\n", "\n")); h:close()
+          bytes, files = bytes + n, files + 1
+          if n == 0 then empty[#empty + 1] = p end
+          local d = p:match("^(.+)/[^/]+$")
+          while d and d ~= "" and not dirs[d] do
+            dirs[d] = true; nDirs = nDirs + 1; d = d:match("^(.+)/[^/]+$")
+          end
+        end
+      end
+      local staged = bytes + 512 * (files + nDirs)
+      test(string.format("the release stages under NEED_BYTES (%d KB of %d KB, %d files, %d dirs)",
+        math.floor(staged / 1024), math.floor(need / 1024), files, nDirs), staged < need)
+      test("...with room to grow (under 95% of it)", staged < need * 0.95)
+      --! install.lua refuses an empty source file as a write that never
+      --! landed. That is only safe while no release file is empty.
+      test("no file in the release is empty (install.lua refuses one)", #empty == 0,
+        table.concat(empty, ", "))
+    end
+
+    -- ── A staged write that did not land is not a download ─────────
+    --! On OC a write that does not fit fails whole and OpenOS returns nil,
+    --! "not enough space"; buffer:close() drops its own flush's result.
+    --! The loop counted such a file as copied and left it at 0 bytes
+    --! (audit 2026-11-15 B2). stageWrite is lifted out and run.
+    local swBody = bootstrapSrc:match("(local function stageWrite.-end)%s*%-%-%[%[/TEST%-EXTRACT%]%]")
+    test("stageWrite can be lifted out of bootstrap.lua", swBody ~= nil)
+    local stageWrite = swBody and assert(load(swBody .. "\nreturn stageWrite", "=stageWrite"))()
+    if stageWrite then
+      local disk = {}
+      local function opener(mode)
+        return function(path)
+          if mode == "noopen" then return nil, "no such directory" end
+          local buf = ""
+          disk[path] = ""
+          return {
+            write = function(_, s)
+              if mode == "nospace" then return nil, "not enough space" end
+              buf = buf .. s; return true
+            end,
+            flush = function()
+              if mode == "noflush" then return nil, "not enough space" end
+              disk[path] = (mode == "short") and buf:sub(1, -2) or buf; return true
+            end,
+            close = function() return true end,
+          }
+        end
+      end
+      local function size(p) return #(disk[p] or "") end
+      local body = string.rep("x", 1000)
+      local okS, why = stageWrite("/s/a.lua", body, opener("nospace"), size)
+      test("a write refused for space is a failure, not a download", okS == false and why == "write")
+      okS, why = stageWrite("/s/b.lua", body, opener("noflush"), size)
+      test("a flush refused for space is a failure too", okS == false and why == "write")
+      okS, why = stageWrite("/s/c.lua", body, opener("short"), size)
+      test("a file shorter than the body is a failure", okS == false and why == "write")
+      okS, why = stageWrite("/s/d.lua", body, opener("noopen"), size)
+      test("a file that cannot be opened says 'open'", okS == false and why == "open")
+      okS = stageWrite("/s/e.lua", body, opener("ok"), size)
+      test("a write that landed whole is a download", okS == true and disk["/s/e.lua"] == body)
+    end
+    test("a failed staged write is removed, not left empty",
+      bootstrapSrc:find('if why ~= "open" then pcall(fs.remove, staged) end', 1, true) ~= nil)
+    test("out of space means this file does not fit, not under 4 KB left",
+      bootstrapSrc:find("freeNow < #body + 512", 1, true) ~= nil)
+    test("below the floor the bootstrap asks, defaulting to no (B7)",
+      bootstrapSrc:find('confirm("Download anyway?", "n")', 1, true) ~= nil)
+    test("install.lua refuses an empty source file",
+      (install or ""):find("empty on the install disk", 1, true) ~= nil)
+
     test("an incomplete download refuses the install",
       bootstrapSrc:find("Refusing to install an incomplete release", 1, true) ~= nil)
     test("a successful install reclaims the staging copy",
@@ -267,15 +369,14 @@ do
       bootstrapSrc:find("outOfSpace", 1, true) ~= nil)
     test("and the out-of-space message names space, not just the write",
       bootstrapSrc:find("OUT OF SPACE", 1, true) ~= nil)
-    --! This used to assert the presence of `pcall(fs.remove, stagingDir)`
-    --! -- a call that CANNOT do what the assertion's name claims. OC's
-    --! filesystem component does not recurse (the disk-backed one is
-    --! Java's File.delete(), which refuses a non-empty directory), so
-    --! every one of those calls returned false and the staging tree
-    --! survived. An operator reported exactly that: "the bootstrap
-    --! doesn't clean up after itself." The test passed throughout,
-    --! because it was checking that a line existed rather than that it
-    --! worked.
+    --! This used to assert the presence of `pcall(fs.remove, stagingDir)`,
+    --! on the belief that OC's filesystem component does not recurse. It
+    --! does (the component's remove walks children first; only the Java
+    --! File.delete() under it is non-recursive -- audit 2026-11-15 E3).
+    --! The operator's "the bootstrap doesn't clean up after itself" came
+    --! from the cleanup sitting after an installer that reboots. These
+    --! checks still hold: removeTree walks leaves first whatever layer
+    --! answers.
     test("the staging tree is removed with a RECURSIVE delete",
       bootstrapSrc:find("removeTree(stagingDir)", 1, true) ~= nil)
     test("...and removeTree actually walks children",
@@ -284,7 +385,7 @@ do
     test("no bare fs.remove is left on the staging directory",
       bootstrapSrc:find("pcall(fs.remove, stagingDir)", 1, true) == nil)
     test("the bootstrap removes ITSELF once the install succeeds",
-      bootstrapSrc:find("arg and arg%[0%]") ~= nil
+      bootstrapSrc:find('selfPathToReclaim((os.getenv and os.getenv("_")) or (arg and arg[0]) or nil)', 1, true) ~= nil
       and bootstrapSrc:find("re%-download it with the same one%-liner") ~= nil)
 
     --! ...and WHICH file it removes, run rather than grepped. The comment

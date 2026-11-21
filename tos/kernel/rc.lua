@@ -433,6 +433,9 @@ local function loadService(name)
             services[svcName] = {
               start   = result.start,
               stop    = result.stop,
+              -- The supervisor's liveness hook (see rc.supervise). It was
+              -- never copied here, so no service could ever use it.
+              check   = type(result.check) == "function" and result.check or nil,
               running = false,
               disabledAtBoot = disabledAtBoot,
               path    = path,
@@ -586,6 +589,7 @@ function rc.start(name)
     -- to give back (see RESTART_DECAY).
     svc.startedAt = now()
     svc.restartCount = 0
+    svc.operatorStopped = nil
     -- #SVC — an explicit operator start persists the enable: clear the
     -- disabled marker so the service also auto-starts on the next boot.
     if svc.disabledAtBoot and fs then
@@ -607,9 +611,51 @@ function rc.stop(name)
   local ok, err = pcall(svc.stop)
   if ok then
     svc.running = false
+    --! #SEC — an operator's stop is not a crash. Nothing told the two apart,
+    --! so the supervisor's next tick (30 s) started every restart = true
+    --! service again: `service stop 20-rshd` printed "Stopped" and a peer
+    --! was running code on the machine 21 s later (Ocelot, two machines,
+    --! audit 2026-11-15 A1). rc.supervise leaves an operator-stopped
+    --! service alone; rc.start clears the flag. (test_rc_disabled.lua)
+    svc.operatorStopped = true
     return true
   end
   return false, tostring(err)
+end
+
+--! `service start` removes the marker (that persists the enable), and
+--! there was no way back short of recreating the file by hand: the
+--! marker's own text said to `touch` it, which the /etc guard refuses, so
+--! a remote shell tried once listened on every boot after (audit
+--! 2026-11-15 A2). Not rc.disable, which deletes the script.
+--- Whether a service starts at boot. on = false writes its `.disabled`
+--- marker, on = true removes it. Starts and stops nothing.
+function rc.setBootEnabled(name, on)
+  if not fs then return false, "No filesystem" end
+  name = fullName(name)
+  if type(name) ~= "string" or not name:match("^[%w_][%w_.%-]*$") or name:find("..", 1, true) then
+    return false, "Unknown service: " .. tostring(name)
+  end
+  local svc = services[name]
+  if not svc and not fs.exists(RC_DIR .. "/" .. name .. ".lua") then
+    return false, "Unknown service: " .. name
+  end
+  local marker = RC_DIR .. "/" .. name .. ".disabled"
+  if on and fs.exists(marker) then
+    pcall(fs.remove, marker)
+  elseif not on and not fs.exists(marker) then
+    pcall(fs.writeFile, marker,
+      "Written by `service disable " .. name .. "`: the service is registered\n"
+      .. "at boot but not started. `service enable " .. name .. "` removes this\n"
+      .. "marker so it starts at boot again; `service start " .. name .. "`\n"
+      .. "starts it now and removes the marker too.\n")
+  end
+  -- Judge by the file, not by what the calls returned.
+  if fs.exists(marker) == (on and true or false) then
+    return false, "Could not " .. (on and "remove " or "write ") .. marker
+  end
+  if svc then svc.disabledAtBoot = not on end
+  return true
 end
 
 --- List all known services
@@ -679,8 +725,10 @@ function rc.supervise()
     -- supervisor must NOT resurrect it, or the security default is silently
     -- defeated ~30s after boot (caught in the emulator: rshd came back up).
     -- A manual `service start` clears disabledAtBoot, so a genuine crash of
-    -- an operator-enabled service is still restarted.
-    if svc.restart and not svc.running and not svc.disabledAtBoot then
+    -- an operator-enabled service is still restarted. An operator's
+    -- `service stop` (operatorStopped) is not a crash and is left alone.
+    if svc.restart and not svc.running and not svc.disabledAtBoot
+       and not svc.operatorStopped then
       rc.tryRestart(name)
     end
   end

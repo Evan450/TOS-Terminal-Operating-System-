@@ -41,7 +41,7 @@ print()
 
 local okLfs, lfs = pcall(require, "lfs")
 if not okLfs then
-  print("  SKIP: LuaFileSystem is not installed; the CLI walk needs it")
+  print("  SKIP: LuaFileSystem is not installed; this test builds its scratch trees with it")
   print()
   print("Results: 0 passed, 0 failed")
   print("All tests passed.")

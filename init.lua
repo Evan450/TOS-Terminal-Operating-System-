@@ -46,10 +46,15 @@ if not load("return 1<<1") then
     pcall(g.setBackground, 0x000000)
     pcall(g.setForeground, 0xFFFFFF)
     pcall(g.fill, 1, 1, 80, 25, " ")
-    pcall(g.set, 2, 2, "TOS requires the Lua 5.3 or 5.4 CPU architecture.")
-    pcall(g.set, 2, 3, "This CPU is running an older one (Lua 5.2).")
-    pcall(g.set, 2, 5, "Fix: sneak-click (crouch + right-click) the CPU in its")
-    pcall(g.set, 2, 6, "computer-case slot to cycle architectures, then reboot.")
+    -- Each line under 48 columns: a Tier 1 screen is 50 wide. And OC
+    -- switches the architecture when the CPU is used from the HAND while
+    -- sneaking (CPULike.onItemRightClick); shift-clicking it in the case
+    -- only moves it out. The old wording said the slot, and ran off a T1
+    -- screen mid-word (audit 2026-11-15 B6, Ocelot, T1 Lua 5.2).
+    pcall(g.set, 2, 2, "TOS needs the Lua 5.3 or 5.4 CPU architecture.")
+    pcall(g.set, 2, 3, "This CPU is set to Lua 5.2.")
+    pcall(g.set, 2, 5, "Fix: take the CPU out, hold it, and sneak +")
+    pcall(g.set, 2, 6, "right-click until it says Lua 5.3. Put it back.")
     pcall(g.set, 2, 8, "Press any key to power off.")
   end
   pcall(computer.beep, 800, 0.3)

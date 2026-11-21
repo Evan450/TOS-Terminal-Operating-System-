@@ -1,15 +1,15 @@
 -- Optional Utilities — web: a text-mode browser for TOS.
 --
--- browser-spec-draft.md's build order, steps 1-2 only: the pure HTML
--- renderer (render.lua, §6) and the local browser (init.lua) -- one
--- machine, its own internet card, no fetch proxy. The spec's later
--- steps (webproxyd, the cache, a cluster back end for the cache, §9
--- steps 3-5) are NOT in this package: they depend on open trust
--- decisions (§10 -- proxy discovery, cache-read defaults, the
--- canonical URL key, whether the proxy strips anything) that are not
--- this package's to make alone, and the spec itself calls steps 1-2
--- out as the half with "no security surface at all" and "useful on
--- its own" -- which is exactly why they shipped first.
+-- 1.1.0 — with no internet card here, pages come through a TRUSTED peer
+--   running webproxyd, named with `web proxy set` (never discovered and
+--   taken); `web proxy list` shows the TRUSTED peers that answer. A page
+--   from the proxy's cache says how old it is, and "stale" past its TTL.
+--
+-- browser-spec-draft.md's steps 1-2 are this package: the pure HTML
+-- renderer (render.lua, §6) and the browser (init.lua). Steps 3-4, the
+-- proxy and its cache, are the `webproxy` package; the exchange with a
+-- proxy runs in kernel.internet, not here, so no program can listen in
+-- on the pages another user fetched.
 --
 -- render(html, width) is pure and unit-tested off-box against fixture
 -- HTML (test_web.lua, §6.3 — "touches no network, no screen, no
@@ -18,14 +18,12 @@
 -- drive theirs (test_web_ui.lua): a fake GPU, a scripted keyboard, a
 -- fake `internet` capability.
 --
--- `internet` is the only capability with any real weight here, and it
--- is exactly as much as the spec's own non-goal list promises: this
--- package can read what ITS OWN card reaches, never anyone else's
--- (that borrowing is the proxy, not built yet), and it declares no
--- `fs.write` at all -- there is no cache in this package to write to.
+-- `internet` is the capability with real weight here: this machine's
+-- card, or a proxy this machine trusts. fs.read and fs.write are for one
+-- file, /etc/web.cfg (the chosen proxy), which only an admin can write.
 return {
   name        = "web",
-  version     = "1.0.1",
+  version     = "1.1.0",
   kind        = "command",
   category    = "network",
   description = "Text-mode browser: headings, paragraphs, lists, links and <pre>, read with this machine's own internet card.",
@@ -44,6 +42,6 @@ return {
   background  = "freeze",
 
   commands     = { web = "/usr/modules/web/init.lua" },
-  capabilities = { "internet", "component" },
+  capabilities = { "internet", "component", "fs.read", "fs.write" },
   requires    = {},
 }

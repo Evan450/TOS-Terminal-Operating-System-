@@ -165,6 +165,9 @@ class Result:
     seconds: float
     output: str
     returncode: int
+    # Why a skip was a skip: "extras" / "reference" (a tree this checkout
+    # lacks), else "" -- the test's own SKIP: line says why.
+    reason: str = ""
 
     @property
     def ok(self) -> bool:
@@ -253,6 +256,7 @@ def run_one(test: Path, cwd: Path, timeout: int) -> Result:
     started = time.monotonic()
     is_py = test.suffix == ".py"
     cmd = [sys.executable, "-m", "pytest", "-q", str(test)] if is_py else ["lua", str(test)]
+    reason = ""
     try:
         proc = subprocess.run(
             cmd,
@@ -269,9 +273,9 @@ def run_one(test: Path, cwd: Path, timeout: int) -> Result:
         # the EXTRAS_ABSENT note above. Only ever downgrades a fail, and
         # only when the sibling tree genuinely is not there.
         if status == "fail" and EXTRAS_ABSENT and needs_extras(test):
-            status = "skip"
+            status, reason = "skip", "extras"
         if status == "fail" and REFERENCE_ABSENT and needs_reference(test):
-            status = "skip"
+            status, reason = "skip", "reference"
     except subprocess.TimeoutExpired as e:
         out = (e.stdout or "") if isinstance(e.stdout, str) else ""
         out += f"\n*** TIMED OUT after {timeout}s ***"
@@ -279,7 +283,7 @@ def run_one(test: Path, cwd: Path, timeout: int) -> Result:
     except FileNotFoundError:
         print(f"error: `{cmd[0]}` not found in PATH", file=sys.stderr)
         raise SystemExit(2)
-    return Result(display_path(test, cwd), status, time.monotonic() - started, out, rc)
+    return Result(display_path(test, cwd), status, time.monotonic() - started, out, rc, reason)
 
 
 SYMBOL = {"pass": "ok  ", "skip": "skip", "fail": "FAIL", "timeout": "TIME"}
@@ -367,12 +371,18 @@ def main() -> int:
     passed = sum(1 for r in results if r.status == "pass")
     skipped = sum(1 for r in results if r.status == "skip")
     failed = [r for r in results if not r.ok]
+    # Counted, not inferred from the tree being absent: with Reference/
+    # missing, every skip was printed as "SKIP(needs Reference)=6" and the
+    # note said 6 tests needed it, when one did -- the other five skip for
+    # their own reasons (no built TOS-Release, no built pack, no TODO.txt),
+    # which their SKIP: lines give (audit 2026-11-15 D2).
+    ref_skipped = sum(1 for r in results if r.status == "skip" and r.reason == "reference")
 
     print()
     print("-" * 43)
     if EXTRAS_ABSENT:
         label = "SKIP(needs TOS-Extras)"
-    elif REFERENCE_ABSENT and skipped:
+    elif ref_skipped and ref_skipped == skipped:
         label = "SKIP(needs Reference)"
     elif any(WHOLE_SKIP_LINE.search(r.output) for r in results if r.status == "skip"):
         label = "SKIP"
@@ -393,11 +403,13 @@ def main() -> int:
         print("      that drive add-on packages were skipped rather than failed.")
         print("      That tree is not published yet; see CONTRIBUTING.md. Everything")
         print("      testable without it ran.")
-    elif REFERENCE_ABSENT and skipped:
+    elif ref_skipped:
         print()
         print("note: Reference/oc-component-api/ is not present (it is vendored in the")
-        print(f"      maintainer's monorepo, not on the dev branch), so {skipped} test(s)")
+        print(f"      maintainer's monorepo, not on the dev branch), so {ref_skipped} test(s)")
         print("      that check component calls against it were skipped, not failed.")
+        if skipped > ref_skipped:
+            print(f"      The other {skipped - ref_skipped} skip(s) say why above.")
 
     # Slowest few — worth knowing which tests dominate the wall clock.
     if args.verbose or not failed:

@@ -143,6 +143,21 @@ do
     pkg.noteServiceStarted("other", { session = ADMIN }) == nil)
   test("a name that would leave /etc/rc.d is refused",
     pkg.noteServiceStarted("../usr/lib/svc", { session = ADMIN }) == nil)
+
+  -- `pkg disable` stops and boot-disables these (audit 2026-11-15 A3).
+  local stems = pkg.serviceStems("svc")
+  test("serviceStems names the package's rc.d service",
+    #stems == 1 and stems[1] == "svc")
+  test("serviceStems of a package that is not installed is empty",
+    #pkg.serviceStems("nosuch") == 0)
+end
+
+do
+  local pkg, fs = newPkg()
+  local dir = putPkg(fs, "tool", { name = "tool", version = "1.0.0", kind = "app",
+    files = { "/usr/bin/tool.lua" } }, { ["/usr/bin/tool.lua"] = "print('t')" })
+  test("a plain package installs", (pkg.install(dir, { session = ROOT })))
+  test("serviceStems of a package with no service is empty", #pkg.serviceStems("tool") == 0)
 end
 
 print()

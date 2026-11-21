@@ -19,6 +19,19 @@ cd "$(dirname "$0")" || exit 1
 DEV_DIR="$(pwd)"
 pass=0; fail=0; skip=0; failed_list=""
 
+# The add-on tree is TOS-Extras/ BESIDE TOS-Dev in the maintainer's
+# monorepo and INSIDE it on the published dev branch; run_tests.py has
+# always tried both (_NESTED_EXTRAS). This script tried only the first, so
+# on a clone of dev none of the add-on tests ran (audit 2026-11-15 D1).
+EXTRAS="$DEV_DIR/../TOS-Extras"
+[ -d "$EXTRAS" ] || EXTRAS="$DEV_DIR/TOS-Extras"
+EXTRAS_ABSENT=0; [ -d "$EXTRAS" ] || EXTRAS_ABSENT=1
+# Reference/ (the vendored mod API table) is not on the dev branch either:
+# a test that needs it is a skip there, as in run_tests.py, not the one red
+# line in a green suite. Where Reference/ exists, its failure is real.
+REFERENCE_ABSENT=1
+{ [ -d "$DEV_DIR/../Reference" ] || [ -d "$DEV_DIR/Reference" ]; } && REFERENCE_ABSENT=0
+
 # Per-test timeout (seconds): a hung test must not block the whole suite
 # (review finding). `timeout` exits 124 on expiry — treated as failure below.
 TEST_TIMEOUT="${TEST_TIMEOUT:-120}"
@@ -42,6 +55,20 @@ run_one() {
   echo "$out" | grep -qE "All tests passed\.|\*\*\* ALL TESTS PASSED \*\*\*" && has_pass=1
   echo "$out" | grep -q "\*\*\* TESTS FAILED \*\*\*" && has_fail=1
   echo "$out" | grep -qi "not available; run inside TOS\|run inside TOS" && has_skip=1
+  # A test that skipped its whole body prints the pass marker after a
+  # "SKIP: <why>" line and counts nothing: a skip (run_tests.py's rule).
+  if [ "$has_pass" -eq 1 ] \
+     && echo "$out" | grep -qE "Results:[[:space:]]*0 passed,[[:space:]]*0 failed" \
+     && echo "$out" | grep -qE "^[[:space:]]*SKIP:"; then
+    has_pass=0; has_skip=1
+  fi
+  # A failure that is really "this checkout lacks that tree".
+  if [ "$rc" -ne 0 ] || [ "$has_fail" -eq 1 ]; then
+    if { [ "$EXTRAS_ABSENT" -eq 1 ] && grep -q "TOS-Extras" "$t"; } \
+       || { [ "$REFERENCE_ABSENT" -eq 1 ] && grep -q "Reference/oc-component-api" "$t"; }; then
+      skip=$((skip+1)); echo "  skip  $t  (needs a tree this checkout does not have)"; return
+    fi
+  fi
 
   if [ "$rc" -eq 124 ]; then
     fail=$((fail+1)); failed_list="$failed_list $t"
@@ -74,7 +101,6 @@ done
 
 # ── Optional Utilities (TOS-Extras) package + build tests ───
 # Run from the Extras root so each test's relative module paths resolve.
-EXTRAS="$DEV_DIR/../TOS-Extras"
 if [ -d "$EXTRAS" ]; then
   cd "$EXTRAS" || exit 1
   # Add-ons that don't live under modules/ still ship tests. rbmk/ and

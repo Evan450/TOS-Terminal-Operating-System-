@@ -1754,6 +1754,16 @@ function sandbox.build(opts)
         socket   = function(addr, port) return inet.socket(addr, port) end,
         status   = function() return inet.status() end,
         available = function() return inet.available() end,
+        --! Another machine's card, through webproxyd (kernel.internet says
+        --! why the exchange lives in the kernel). Still `internet`: a machine
+        --! with no card and no proxy cannot browse, and nothing in a program
+        --! changes that. Only maxBytes is forwarded.
+        viaProxy = function(proxy, url, o)
+          return inet.viaProxy(proxy, url,
+            { maxBytes = type(o) == "table" and o.maxBytes or nil })
+        end,
+        proxyStatus = function(proxy) return inet.proxyStatus(proxy) end,
+        proxies  = function() return inet.proxies() end,
       }
     end
   end

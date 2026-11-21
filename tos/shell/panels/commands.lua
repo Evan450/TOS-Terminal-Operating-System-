@@ -134,7 +134,7 @@ local REGISTRY = {
   lang     = { category = "core", tier = 0, help = "Show or set the UI language (data catalogs in /usr/lang)" },
   tree     = { category = "core", tier = 0, help = "Show directory tree" },
   whoami   = { category = "core", tier = 0, help = "Show current user" },
-  passwd   = { category = "core", tier = 0, help = "Change own password" },
+  passwd   = { category = "core", tier = 0, help = "Change your password, or (admin) another's" },
   -- sudo is USER+ (guests can't elevate); its own body prompts for the
   -- elevation password and enforces the cap. `sudo setup/off` self-gate root.
   sudo     = { category = "core", tier = 1, help = "Run a command with elevated privileges (sudo <cmd> | -s | -k | setup)" },
@@ -189,7 +189,7 @@ local REGISTRY = {
   log      = { category = "admin", tier = 2, help = "Show recent kernel log" },
   bg       = { category = "admin", tier = 2, help = "Run a script in the background" },
   run      = { category = "admin", tier = 2, help = "Run a Lua file directly" },
-  lua      = { category = "admin", tier = 3, help = "Open the Lua REPL (root only)" },
+  lua      = { category = "extras", tier = 3, help = "Run Lua code, or open the Lua REPL (root only)" },
   edit     = { category = "admin", tier = 2, help = "Open a file in the editor" },
   flash    = { category = "admin", tier = 3, help = "Flash a BIOS to EEPROM (root only)" },
   protect  = { category = "admin", tier = 3, help = "Stand down protected-path guards for this session (root only)" },

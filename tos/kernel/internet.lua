@@ -398,4 +398,150 @@ function internet.socket(address, port)
   return sock
 end
 
+-- ============================================================
+-- Through a proxy: another machine's card (the webproxy add-on)
+-- ============================================================
+-- web/browser-spec-draft.md §5, on the answers approved 2026-11-07. A
+-- machine with no card asks a peer running webproxyd to fetch for it, and
+-- reads the pages that peer kept.
+--
+--! In the KERNEL, not a program, on purpose. A program holding `net` may
+--! speak only the packet types sandbox.lua's facade lists, and WEB_RES is
+--! not one: a program listening for it would read every page fetched
+--! through a proxy by anyone on this machine. Here the request is this
+--! caller's alone, matched by proxy address and request id, and what the
+--! program gets back is the page it asked for.
+--!
+--! The proxy must be TRUSTED (§10 answer 1): a proxy decides what this
+--! machine is shown, so whoever answers first must never become it. And
+--! nothing here discovers one: `proxies()` lists the TRUSTED peers that
+--! answer, and the caller chooses.
+local PROXY_TIMEOUT  = 15     -- seconds for one reply
+local PROXY_RETRIES  = 2      -- per chunk: chunks are idempotent by (key, idx)
+local PROXY_MAX_CHUNKS = 192  -- 576 KB at 3 KB a chunk, above HARD_MAX_BYTES
+
+local _proxyReq = 0
+
+local function proxyNet()
+  local okN, net = pcall(require, "kernel.net")
+  if not (okN and type(net) == "table" and net.send and net.on) then return nil, "no network" end
+  local P = net.getProtocol and net.getProtocol()
+  if not (P and P.TYPE and P.TYPE.WEB_REQ) then return nil, "this TOS has no WEB_REQ packet type" end
+  local tm = net.getTrust and net.getTrust()
+  if not (tm and tm.getLevel and tm.LEVEL) then return nil, "no trust manager" end
+  return net, P, tm
+end
+
+local function short(a) return tostring(a):sub(1, 8) end
+
+-- One WEB_REQ, its WEB_RES. `match(payload)` picks our reply out of any
+-- others from the same proxy.
+local function proxyAsk(net, P, proxy, payload, match, timeout)
+  _proxyReq = _proxyReq + 1
+  payload.req_id = _proxyReq
+  local got
+  local id = net.on(P.TYPE.WEB_RES, function(packet, from)
+    if from ~= proxy or got then return end
+    local p = type(packet) == "table" and packet.payload
+    if type(p) == "table" and p.req_id == payload.req_id and (not match or match(p)) then got = p end
+  end)
+  local okS = net.send(proxy, P.makePacket(P.TYPE.WEB_REQ, payload, { to = proxy }))
+  if okS ~= false and net.waitFor then net.waitFor(function() return got ~= nil end, timeout or PROXY_TIMEOUT) end
+  pcall(net.off, P.TYPE.WEB_RES, id)
+  if okS == false then return nil, "could not send to proxy " .. short(proxy) end
+  if not got then return nil, "proxy " .. short(proxy) .. " did not answer" end
+  return got
+end
+
+local function proxyErr(proxy, err)
+  err = tostring(err)
+  if err == "denied" then
+    return "proxy " .. short(proxy) .. " refused this machine (does it trust this one?)"
+  end
+  -- §7: name WHOSE allowlist to edit.
+  if err:find("^host_not_allowed") then return err .. " (allowlist of proxy " .. short(proxy) .. ")" end
+  return err
+end
+
+--- What a proxy reports about itself, or nil and why. This is what tells
+--- "no proxy will serve me" from "the proxy is there and said no".
+function internet.proxyStatus(proxy, timeout)
+  local net, P, tm = proxyNet()
+  if not net then return nil, P end
+  local r, err = proxyAsk(net, P, proxy, { op = "status" }, nil, timeout or PROXY_TIMEOUT)
+  if not r then return nil, err end
+  if r.err then return nil, proxyErr(proxy, r.err) end
+  r.trusted = tm.getLevel(proxy) >= tm.LEVEL.TRUSTED     -- answer 1: only these are used
+  return r
+end
+
+--- TRUSTED peers that answer `status`. Lists; never chooses.
+function internet.proxies(timeout)
+  local net, P, tm = proxyNet()
+  if not net then return nil, P end
+  local out = {}
+  for _, peer in ipairs(tm.listPeers and tm.listPeers() or {}) do
+    if (tonumber(peer.level) or -1) >= tm.LEVEL.TRUSTED then
+      local st = internet.proxyStatus(peer.address, timeout or 2)
+      if st then
+        out[#out + 1] = { address = peer.address, hostname = peer.hostname,
+          has_card = st.has_card, allow_count = st.allow_count,
+          cache_entries = st.cache_entries, public = st.public }
+      end
+    end
+  end
+  return out
+end
+
+--- Fetch `url` through `proxy`. Returns body, err, meta as get() does;
+--- meta adds { proxy, cached, stale, age (seconds), mime, fetch_err }.
+--- A fetch the proxy cannot make (no card, rate limit, far host down) is
+--- answered from its cache when it has the page, marked stale (§7).
+function internet.viaProxy(proxy, url, opts)
+  if type(proxy) ~= "string" or proxy == "" then return nil, "no proxy given" end
+  local net, P, tm = proxyNet()
+  if not net then return nil, P end
+  if tm.getLevel(proxy) < tm.LEVEL.TRUSTED then
+    return nil, "proxy " .. short(proxy) .. " is not TRUSTED here (net trust it first)"
+  end
+  local limit = maxBytesLimit(opts)
+
+  local r, err = proxyAsk(net, P, proxy, { op = "fetch", url = url })
+  if r and r.err and not tostring(r.err):find("^host_not_allowed")
+     and tostring(r.err) ~= "denied" and not tostring(r.err):find("^bad_url")
+     and not tostring(r.err):find("^scheme_not_allowed") then
+    local c = proxyAsk(net, P, proxy, { op = "cache_get", url = url })
+    if c and not c.err then c.stale, c.fetch_err = true, r.err; r = c end
+  end
+  if not r then return nil, err end
+  if r.err then return nil, proxyErr(proxy, r.err) end
+
+  local size, total = tonumber(r.size) or 0, math.tointeger(tonumber(r.total_chunks)) or 0
+  if size > limit then
+    return nil, string.format("the page is %d KB, over the %d KB limit", size // 1024, limit // 1024)
+  end
+  if total < 1 or total > PROXY_MAX_CHUNKS then return nil, "proxy sent a bad chunk count" end
+  local parts, have = {}, 0
+  for idx = 1, total do
+    local c, cerr
+    for _ = 0, PROXY_RETRIES do
+      c, cerr = proxyAsk(net, P, proxy, { op = "chunk", key = r.key, idx = idx },
+        function(p) return p.idx == idx end)
+      if c then break end
+    end
+    if not c then return nil, "page incomplete at chunk " .. idx .. " of " .. total .. ": " .. tostring(cerr) end
+    if c.err then return nil, proxyErr(proxy, c.err) end
+    if type(c.data) ~= "string" then return nil, "proxy sent a chunk with no data" end
+    have = have + #c.data
+    if have > limit then return nil, "the page grew past the limit while it arrived" end
+    parts[idx] = c.data
+    if idx % READ_CHUNK_YIELD == 0 then coopYield() end
+  end
+  return table.concat(parts), nil, {
+    status = 200, bytes = have, proxy = proxy, cached = r.cached == true,
+    stale = r.stale == true, age = tonumber(r.age) or 0, mime = r.mime,
+    fetch_err = r.fetch_err,
+  }
+end
+
 return internet

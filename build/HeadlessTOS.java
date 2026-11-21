@@ -583,6 +583,24 @@ public class HeadlessTOS {
     }
   }
 
+  /** TOS_HEADLESS_ARCH=5.2|5.3|5.4 picks the main machine's CPU architecture
+   *  (headless-session.py --arch). Ocelot Brain's CPU and APU have
+   *  setArchitecture and the jar carries native Lua 5.2, 5.3 and 5.4.
+   *  Unset: OC's default, Lua 5.3. From the 2026-11-15 audit's appendix,
+   *  which used it to put the installer and the boot guards on Lua 5.2. */
+  static void applyArch(Object cpu) {
+    String want = System.getenv("TOS_HEADLESS_ARCH");
+    if (want == null || want.isEmpty()) return;
+    try {
+      Class<?> arch = Class.forName("totoro.ocelot.brain.entity.machine.luac.NativeLua"
+          + want.replace(".", "") + "Architecture");
+      cpu.getClass().getMethod("setArchitecture", Class.class).invoke(cpu, arch);
+      System.out.println("[headless] CPU architecture: Lua " + want);
+    } catch (Exception e) {
+      throw new RuntimeException("cannot set CPU architecture " + want, e);
+    }
+  }
+
   static void build(String profile, Path bootDir, Path diskDir, byte[] bios, boolean internet, String ram,
                     String bootTier, String diskAddress, List<String> floppySpecs, String floppyIn,
                     int seats, List<String> peerBoots) {
@@ -637,9 +655,13 @@ public class HeadlessTOS {
     }
     if (t1) {
       pc.inventory().apply(1).put(new GraphicsCard(Tier.One()));
-      pc.inventory().apply(8).put(new CPU(Tier.One()));
+      CPU cpu1 = new CPU(Tier.One());
+      applyArch(cpu1);
+      pc.inventory().apply(8).put(cpu1);
     } else {
-      pc.inventory().apply(8).put(new APU(Tier.Two()));
+      APU apu1 = new APU(Tier.Two());
+      applyArch(apu1);
+      pc.inventory().apply(8).put(apu1);
     }
     pc.inventory().apply(9).put(eeprom);
     mainEeprom = eeprom;

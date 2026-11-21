@@ -1,4 +1,4 @@
-﻿<!-- Check the base branch shown at the top of this page. It must be `dev`. -->
+<!-- Check the base branch shown at the top of this page. It must be `dev`. -->
 
 ## Targeting
 
@@ -17,6 +17,6 @@ says `main`, change it before opening this.
 
 - [ ] `python run_tests.py` passes
 - [ ] New/changed runtime files are listed in `tos/system_manifest.lua`
-- [ ] Security-relevant comments use the `--!` marker so the release build keeps them
+- [ ] Security notes and cross-file invariants use the `--!` marker (it marks them for readers of `dev`; the release build keeps only notices and the rc.d scripts' comments, see CONTRIBUTING.md)
 
 <!-- Paste the test summary line. -->

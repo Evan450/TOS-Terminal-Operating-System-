@@ -19,7 +19,7 @@ Both ends share a secret of at least 16 characters. Every frame carries an HMAC-
    ```
 
    `flash` warns that the file does not look like a BIOS. It is right, because this is a robot program: type `force`. Then type the shared secret when asked, twice; it is not shown. Last, type `flash` to write the program and the secret together. The secret goes in the chip's data field, which is where the robot reads it.
-2. Swap your own EEPROM back, and build the chip into the robot or drone, with a wireless network card.
+2. Swap your own EEPROM back, and build the chip into the robot or drone, with a wireless network card and a CPU on the Lua 5.3 or 5.4 architecture. On a 5.2 CPU the chip's program does not load, and nothing on the robot says so: `rc scan` just never hears it.
 3. **Keep the secret to hand.** `rc` asks for it each time it starts.
 
 A chip that starts with no secret beeps once and moves for nobody.

@@ -1,6 +1,6 @@
 # Browser + Fetch Proxy Spec (Draft v0.1)
 
-> **Scope:** a text-mode web browser package, the TOS-to-TOS fetch proxy that lets a machine without an internet card borrow one that has it, and the shared page cache that falls out of having both. Extends the cluster protocol spec's trust topology (§1) and reuses the storage tier's namespace and TTL model where it fits. Nothing here is implemented; every section is design.
+> **Scope:** a text-mode web browser package, the TOS-to-TOS fetch proxy that lets a machine without an internet card borrow one that has it, and the shared page cache that falls out of having both. Extends the cluster protocol spec's trust topology (§1) and reuses the storage tier's namespace and TTL model where it fits. Steps 1-4 of §9 are built (§9 says where); step 5 is design.
 >
 > **Starting point:** the deferred "text-mode WEB BROWSER" idea of 2026-08-04 in `ROADMAP.md`. Its three conclusions are taken as settled and not re-argued: the browser is a **package** declaring `internet` + `fullscreen` and never ships in the base image; **HTML→text layout is the work**, not the fetch; and `kernel.internet`'s size caps want raising **per-call, never globally**, because a page is bigger than 64 K.
 
@@ -88,6 +88,7 @@ Five rules, each with a reason:
 2. **Host matching is exact or one leading `*.` suffix.** No regex, no substring. `evil-wikipedia.org` must not match `*.wikipedia.org`, and a substring check is exactly how it would.
 3. **The URL is parsed and re-rendered before use**, never passed through as the peer sent it. Userinfo (`http://allowed.com@evil.com/`) is the classic bypass and it is defeated by parsing rather than by matching harder.
 4. **No redirect following across the allowlist.** A 302 to a non-allowed host is a refusal, not a follow — otherwise the allowlist only constrains the *first* hop.
+   **Found while building (2026-11-07): this rule cannot be kept for a same-scheme redirect.** OpenComputers' internet card makes its request with Java's `HttpURLConnection` and never turns redirect-following off (its classes name no `setInstanceFollowRedirects`; checked in Ocelot's jar), so a redirect to the same scheme is followed inside the card, to any host, and the reply does not say so. A redirect that changes scheme comes back as a 3xx and is refused. So the allowlist does constrain only the first hop, and the config says to allow only hosts whose redirects you accept.
 5. **Fail closed, armed by the rc service**, exactly as `20-netfsd.lua` and `20-fileshare.lua` are: a handler registered at boot keeps answering forever, so "service stop" has to actually disarm the backend.
 
 ### 3.2 Size is the proxy's problem, not the asker's
@@ -195,8 +196,8 @@ Deliberate non-goals, listed so nobody treats them as gaps: no JavaScript, no CS
 
 1. **`render(html, width)`** — pure, off-box, fixture-tested. It is the actual work and it needs nothing else to exist.
 2. **The local browser** — `internet` + `fullscreen` package over §6, one machine, no proxy. Useful on its own.
-3. **`webproxyd` fetch path** — allowlist, size cap, rate limit, chunked reply, fail-closed arming.
-4. **The cache** — standalone store behind an interface, plus stale marking.
+3. ~~**`webproxyd` fetch path**~~ **Built 2026-11-07** as the `webproxy` package (`web/proxy/`): allowlist, size cap, rate limit, chunked reply, fail-closed by the service (stopping it removes the listener). The client half is `kernel.internet.viaProxy` in the base OS, so that no program can listen for another user's pages; `web` 1.1.0 uses it. `web/proxy/test_webproxy.lua` (73) and TOS-Dev's `test_internet_proxy.lua` (19, the real client against the real daemon over a loopback).
+4. ~~**The cache**~~ **Built** — `webproxy.cache`, behind adopt/lookup/read/list/stats so a cluster back end can replace it, with stale marking.
 5. **Cluster back end for the cache** — the `web/` namespace in `cluster.store`.
 
 Steps 1 and 2 are shippable alone and are worth doing first for a reason beyond dependency order: they are the half with no security surface at all, so they can be built quickly and reviewed lightly, which leaves attention for step 3, where every mistake is someone else's problem.
@@ -211,9 +212,9 @@ Steps 1 and 2 are shippable alone and are worth doing first for a reason beyond 
 4. **What is the canonical URL key?** Query strings, fragments and trailing slashes all decide whether two requests share a cache entry. Fragments clearly drop; query strings clearly stay; the rest needs a rule written down before anything caches.
 5. **Does the proxy strip anything from the response?** Serving raw HTML to a peer means the *renderer* is the thing parsing untrusted input, on every machine rather than one. Rendering proxy-side would centralise that risk but hard-codes a width.
 
-### Recommended answers (drafted 2026-11-05, awaiting the operator's approval)
+### Answers (drafted 2026-11-05, approved by the operator 2026-11-07, built the same day)
 
-Nothing below is built or decided. Each answer is a recommendation with its cost, so it can be argued with.
+Each answer keeps its cost. Two were built differently from how they read, for reasons found in the code; `web/proxy/README.md` gives both. **Answer 3:** rc loads a service's library with the service's authority, so an `internet.proxy` capability would gate nothing; the proxy's own byte cap, rate limit and log of who asked keep the asker and the payer apart. **Answers 1 and 2 meet:** the kernel seals traffic between TRUSTED peers and drops anything unsealed from a TRUSTED peer it shares a secret with, so a proxy answering a peer it holds below TRUSTED sends a reply that a client holding the proxy TRUSTED (answer 1) drops. The below-TRUSTED cache levels are built and enforced, but the TOS browser reads a proxy that trusts it back. Recorded for the operator.
 
 1. **Configured, never discovered.** `web proxy set <peer>` accepts only a TRUSTED peer. `web proxy list` shows the TRUSTED peers that answer `status`: discovery lists, it never chooses. This is the leaning, and the reason is the cluster README's: whoever answers first must not become the gateway. *Cost:* one command at setup.
 2. **Yes, a second confirmation, in one direction only.** Setting `cache_read_trust = "unknown"` requires typing `public`, is logged, and leaves "public cache" on the proxy's status line for as long as it holds. Tightening it again needs no confirmation. The difference cannot be seen from the machine's own screen, which is the case for an explicit step. *Cost:* one typed word, once.

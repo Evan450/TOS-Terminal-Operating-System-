@@ -48,10 +48,15 @@ local EXTRAS = positional[1] or (scriptDir() .. "/..")
 local DIST   = EXTRAS .. "/dist/optional-utilities"
 local OUT    = positional[2] or (DIST .. "/programs.cfg")
 
-package.path = EXTRAS .. "/../TOS-Dev/tos/?.lua;" .. package.path
+-- The kernel is ../TOS-Dev/tos/ in the monorepo (TOS-Extras beside TOS-Dev)
+-- and ../tos/ on the published dev branch (TOS-Extras inside it), as
+-- build-disk.lua and sign-package.lua already allow. With only the first,
+-- `tos.py pack` stopped at this step on every clone of dev (audit
+-- 2026-11-15 D6).
+package.path = EXTRAS .. "/../TOS-Dev/tos/?.lua;" .. EXTRAS .. "/../tos/?.lua;" .. package.path
 local okS, serialize = pcall(require, "kernel.serialize")
 if not okS then
-  io.stderr:write("error: cannot load kernel.serialize from the sibling TOS-Dev tree\n")
+  io.stderr:write("error: cannot load kernel.serialize from ../TOS-Dev/tos/ or ../tos/\n")
   os.exit(2)
 end
 

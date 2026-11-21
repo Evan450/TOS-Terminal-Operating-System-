@@ -20,8 +20,23 @@ SemVer: MAJOR.MINOR.PATCH. Codenames are tracked in `Codenames.txt`.
 
 The details follow, newest first.
 
-Everything since v1.5.0, in 154 rounds of work:
+Everything since v1.5.0, in 169 rounds of work:
 
+- [A network install says what it did](#a-network-install-says-what-it-did)
+- [userdel says an account does not exist before asking](#userdel-says-an-account-does-not-exist-before-asking)
+- [The cluster worker setup survives Ctrl+C and a full disk](#the-cluster-worker-setup-survives-ctrlc-and-a-full-disk)
+- [lua runs its code, and rsh keeps its quotes](#lua-runs-its-code-and-rsh-keeps-its-quotes)
+- [A count or an interval is a whole number](#a-count-or-an-interval-is-a-whole-number)
+- [The network bootstrap removes itself](#the-network-bootstrap-removes-itself)
+- [The add-ons that run outside TOS say they need Lua 5.3](#the-add-ons-that-run-outside-tos-say-they-need-lua-53)
+- [A Lua 5.2 CPU is named before anything changes](#a-lua-52-cpu-is-named-before-anything-changes)
+- [A download that runs out of room says so](#a-download-that-runs-out-of-room-says-so)
+- [Ctrl+C at an installer question cancels](#ctrlc-at-an-installer-question-cancels)
+- [passwd <user> resets that account](#passwd-user-resets-that-account)
+- [pkg disable stops the package's service](#pkg-disable-stops-the-packages-service)
+- [service disable keeps a service off](#service-disable-keeps-a-service-off)
+- [service stop holds](#service-stop-holds)
+- [A machine with no internet card can borrow a peer's](#a-machine-with-no-internet-card-can-borrow-a-peers)
 - [A cluster can keep its scratch on several Storage Nodes](#a-cluster-can-keep-its-scratch-on-several-storage-nodes)
 - [Installing through oppm checks the signature](#installing-through-oppm-checks-the-signature)
 - [TOS can strip itself](#tos-can-strip-itself)
@@ -176,6 +191,66 @@ Everything since v1.5.0, in 154 rounds of work:
 - [A crash you can read from across the room](#a-crash-you-can-read-from-across-the-room)
 - [A failed write changes nothing](#a-failed-write-changes-nothing)
 - [Findable](#findable)
+
+### A network install says what it did
+
+A network install said "Removed the staging copy" a second time for a folder the installer had already removed, and said the TOS BIOS was "found on the install disk" when there was no disk. Both now say what happened. The README's first-ten-minutes step for themes says that `theme list` opens a viewer, closed with Ctrl+Q, so what you type next does not go into it.
+
+### userdel says an account does not exist before asking
+
+`userdel nobody` showed the red "Delete the account?" box for an account that does not exist, and only after Delete said there was no such user. It now says "No such user" straight away, without the box.
+
+### The cluster worker setup survives Ctrl+C and a full disk
+
+The cluster's OpenOS worker setup crashed with a raw Lua error when Ctrl+C was pressed at a question, and on a full disk it replaced the worker's configuration with an empty file, the one thing its careful write was meant to prevent. Ctrl+C now cancels, a write that does not fit leaves the old configuration in place and says the disk may be full, and `cluster-worker-setup --help` prints how to use it instead of doing nothing.
+
+### lua runs its code, and rsh keeps its quotes
+
+The manual's one-liners, such as `lua 2^16`, opened an empty Lua prompt and ran nothing: `lua` never read the code after it. And `rsh` lost every quote in the code it sent, because the command line had already taken them as its own, so `rsh two print("hi")` reached the other machine as `print(hi)`. Both now take the code as you typed it: `lua <code>` runs it and prints the result, and `rsh` sends it quotes and all. Code that uses `|`, `<` or `>`, which the command line reads first, goes in single quotes as a whole. The manual no longer says the Lua prompt has unrestricted access (it runs in your session's sandbox), or that remote commands run with a step budget, which OpenComputers does not allow.
+
+### A count or an interval is a whole number
+
+`cron add` accepted an interval like 1.5 seconds, saved the job and only then failed with a raw Lua error, so the command reported a failure for a job that existed and ran, and trying again made two. `log 2.5` crashed with "attempt to index a nil value", `log ring 2.5` said the ring was empty when it was not, and `log filter net 9` quietly set the source to INFO while saying it logged at "9+". A count or an interval is now a whole number, checked before anything is stored, and a wrong one is answered with what is wanted. `cron`'s usage and the manual say intervals are whole seconds and that jobs are checked every 10 seconds, and `log filter` takes only debug, info, warn or error.
+
+### The network bootstrap removes itself
+
+The network bootstrap looked for its own path in `arg`, which OpenOS does not define, so `/bootstrap.lua` stayed on the disk after every network install and its "Removed /bootstrap.lua" line could never print. It now asks OpenOS where it was run from, as the installer already does, and still removes itself only from the root of the drive, never the copy oppm keeps in `/usr/bin`.
+
+### The add-ons that run outside TOS say they need Lua 5.3
+
+The cluster's OpenOS worker and the rc-pilot robot chip both use Lua 5.3's bitwise operators, so on a CPU set to Lua 5.2 neither loads, and nothing said so: the worker's setup wizard finished and the worker then died at start with a raw parse error, and a robot with the chip simply never answered. The setup wizard now refuses a 5.2 CPU before asking anything, with the fix, and the cluster and robot READMEs say both need Lua 5.3 or 5.4.
+
+### A Lua 5.2 CPU is named before anything changes
+
+On a CPU set to Lua 5.2, the network bootstrap ended in a raw "unexpected symbol near '>'" and a nine-line traceback, and the installer said nothing about the CPU, installed TOS, moved OpenOS out of the way and left a machine that stopped at the next boot. Both now check the CPU first and stop with the fix before anything is downloaded or changed, and the installer's hardware list names the CPU's Lua. The screen TOS shows on a 5.2 CPU said to sneak-click the CPU in its slot, which only moves it out of the case, and ran off a Tier 1 screen mid-word; it now says to hold the CPU and sneak + right-click, in lines that fit. The README and manual say the same, and that OpenComputers offers Lua 5.4 only where the server has turned it on.
+
+### A download that runs out of room says so
+
+On OpenComputers a write that does not fit fails whole, and the network bootstrap never checked its writes, so a file that ran out of room was left empty and counted as downloaded. On a drive about 15 KB short the installer then said "Cannot load install manifest" and that a retry would work, with 6 KB free and no word about space. Each staged file is now checked to have arrived whole, a short one is removed, and a file that does not fit stops the download with the out-of-space explanation. The installer refuses an empty file from the install disk as a second line of defence. The bootstrap's estimate of the room it needs had fallen behind the release, so it is now about 1.5 MB and a test measures the built release against it. Below it, the bootstrap asks "Download anyway?", defaulting to no, instead of warning and starting a download it had just predicted would fail.
+
+### Ctrl+C at an installer question cancels
+
+OpenOS reports Ctrl+C at a prompt as an answer of its own, and the installer and the network bootstrap took it for an empty line, which means the default, and the default of every yes/no question was yes. So the key everyone presses to get out accepted the question instead: at "Continue?" it went on to replace `/init.lua` and copy TOS, and it would equally have accepted "Remove OpenOS leftovers?", "Boot from the TOS drive from now on?", "Reboot now?" or the bootstrap's "Download TOS?". Ctrl+C or Ctrl+D at any question now stops the installer there with "Cancelled.", and only an empty line takes the default. Pressing Enter through the installer no longer removes OpenOS's files or turns on verbose boot: both questions default to no.
+
+### passwd <user> resets that account
+
+The manual documents `passwd [user]` for an admin resetting another account, but `passwd` never read its argument: it asked for "Current password:" with no account named and changed the caller's own password. An admin resetting a locked-out user by the book set their own password to the one meant for the user, and `passwd nobody` answered "Password changed." `passwd <user>` now resets that account: it asks only for the new password, twice, names the account in every prompt and in the result, refuses an account that does not exist before asking anything, and passes on the kernel's refusal for an account that outranks you and its note that a reset cannot re-key the user's keychain. Bare `passwd` still changes your own, and names you in its prompts.
+
+### pkg disable stops the package's service
+
+`pkg disable` switched off a package's commands and nothing else: the package's state is something the service loader never reads, so after `pkg disable mail` the mail service kept receiving and started again at the next boot, while `man pkg` and the manual said its service stops. Disabling a package now stops each service it ships and keeps it off at boot. Enabling brings the commands back and leaves the service off, saying `service start <svc>` runs it, and `pkg list` marks a disabled package. This affects every service package: mail, intercom, the cluster packages and rbmk-control.
+
+### service disable keeps a service off
+
+`service start 20-rshd` turns the remote shell on for every boot after, by removing the `.disabled` marker it ships with, and nothing could turn it back off: `service` had no such command, and the marker's own advice, to `touch` it again, is refused because `/etc` is protected. So a remote shell tried once listened on every boot after. `service disable <name>` stops a service and keeps it off at boot, and `service enable <name>` lets it start at boot again without starting it now. `service stop` says when a stop will last only until the next boot, and the marker, README and manual name `service disable`.
+
+### service stop holds
+
+`service stop` on a service that is restarted when it crashes, which is every shipped one (`discoveryd`, `chatrelay`, `fileshare`, `netfsd`, `rshd` and the cluster's storage node), lasted until the supervisor's next look, at most 30 seconds later, and it was started again with only a log line to say so. On two machines in Ocelot, `service stop 20-rshd` printed "Stopped" and a trusted peer was running code on that machine again 21 seconds later. A stop now holds until `service start` or the next boot, and a crash is still restarted. The supervisor's liveness check, which no service could use because its hook was never kept, works as its comment says.
+
+### A machine with no internet card can borrow a peer's
+
+The new `webproxy` add-on fetches pages for machines that have no internet card, from a list of sites its operator allows, and keeps what it fetched. On the other machine, `web proxy list` shows the trusted peers that offer it and `web proxy set` picks one; after that `web` reads pages through it, says which machine they came from, and says how old a kept page is, marking it stale past a day. Only a trusted peer can fetch, at most six pages a minute each, 256 KB a page, and only the proxy's own fetches are ever kept. Who may read the kept pages is the operator's choice, and opening them to anyone in range asks for the word `public` to be typed. The exchange runs inside TOS rather than in a program, so no program can see another user's pages. These are the answers drafted in the browser spec and approved on 2026-11-07. `web` is 1.1.0 and `webproxy` 1.0.0, and they reach the published pack with the next signing.
 
 ### A cluster can keep its scratch on several Storage Nodes
 

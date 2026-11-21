@@ -13,7 +13,7 @@ The operator commands are `cluster` on the Master and `cluster-manager` on a Man
 | `master-skeleton/` | the `cluster-master` package: the `clusterd` service for the one control machine, and the `cluster` command |
 | `manager-skeleton/` | the `cluster-manager` package: the service for each compute machine, and the `cluster-manager` command |
 | `storage-skeleton/` | the `cluster-storage` package (1.0.0): one Storage Node over its own disk, the scratch tier the Master spills oversized task lists into. The distributed pool in its spec is not built. See its [README](storage-skeleton/README.md). |
-| `openos/` | the OpenOS worker, `cluster-worker.lua`, and its setup wizard, `cluster-worker-setup.lua`. These are copied onto OpenOS machines by hand, since TOS's package manager does not reach OpenOS. |
+| `openos/` | the OpenOS worker, `cluster-worker.lua`, and its setup wizard, `cluster-worker-setup.lua`. These are copied onto OpenOS machines by hand, since TOS's package manager does not reach OpenOS. A worker needs a CPU on the Lua 5.3 or 5.4 architecture, as TOS does; the setup wizard refuses a 5.2 one. |
 | `installer/` | the setup guide. `cluster-install.lua` and `cluster-make-floppy.lua` there are older tools, superseded by `cluster-setup`; the guide says what each still does. |
 
 Both packages are services, so installing either needs root.

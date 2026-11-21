@@ -119,24 +119,59 @@ end
 
 -- ── Fetching ──────────────────────────────────────────────────────────
 
---- Fetch `url` and return (body) or (nil, message). The message is
+-- ── The proxy (web 1.1.0; browser-spec §10 answer 1) ────────────────
+-- A machine with no card can borrow a TRUSTED peer's through webproxyd.
+-- The operator NAMES it (`web proxy set`): nothing here takes whichever
+-- peer answers first, because whoever answers first must never become
+-- the gateway. /etc/web.cfg holds the choice for the machine.
+local WEB_CFG = "/etc/web.cfg"
+
+local function proxyConfigured()
+  if not (fs and fs.exists and fs.readFile) or not fs.exists(WEB_CFG) then return nil end
+  local raw = fs.readFile(WEB_CFG) or ""
+  local addr = raw:match('proxy%s*=%s*"([%w%-]+)"')
+  return addr
+end
+
+local function ago(sec)
+  sec = tonumber(sec) or 0
+  if sec < 90 then return "just now" end
+  if sec < 5400 then return math.floor(sec / 60 + 0.5) .. "m ago" end
+  if sec < 129600 then return math.floor(sec / 3600 + 0.5) .. "h ago" end
+  return math.floor(sec / 86400 + 0.5) .. "d ago"
+end
+
+--- Fetch `url` and return (body, note) or (nil, message). The message is
 -- written to read well on the status line, not as a bare error code --
--- §7's table is the model, cut down to what applies with no proxy: the
--- two real causes here are "no card at all" and whatever the far host
--- or kernel.internet itself said.
+-- §7's table is the model. `note` says where the page came from when it
+-- was not this machine's own card: "via 1a2b3c4d, cached 3d ago (stale)".
+-- Staleness is shown, never hidden (§4.4).
 local function fetchPage(url)
   if not internet then
     return nil, "this package was not granted the internet capability"
   end
   local okS, st = pcall(internet.status)
-  if okS and st and not (st.present and st.http and st.enabled) then
-    return nil, "no internet card: " .. tostring(st.reason or "unavailable")
+  local haveCard = okS and st and st.present and st.http and st.enabled
+  if haveCard then
+    local body, err = internet.get(url, { maxBytes = MAX_PAGE })
+    if not body then return nil, tostring(err or "fetch failed") end
+    return body
   end
-  local body, err = internet.get(url, { maxBytes = MAX_PAGE })
-  if not body then
-    return nil, tostring(err or "fetch failed")
+  local proxy = proxyConfigured()
+  if not proxy or not internet.viaProxy then
+    -- §7: say both, since the fix differs, and keep the kernel's own
+    -- reason for the card (missing, or switched off in the config).
+    local why = okS and st and st.reason or "unavailable"
+    return nil, "no internet card: " .. tostring(why)
+      .. "; and no proxy set (web proxy list, then web proxy set)"
   end
-  return body
+  local body, err, meta = internet.viaProxy(proxy, url, { maxBytes = MAX_PAGE })
+  if not body then return nil, tostring(err or "fetch failed") end
+  local note = "via " .. proxy:sub(1, 8)
+  if meta and meta.cached then
+    note = note .. ", cached " .. ago(meta.age) .. (meta.stale and " (stale)" or "")
+  end
+  return body, note
 end
 
 -- ── Normalizing what the operator typed ─────────────────────────────
@@ -176,6 +211,7 @@ local function run(initialUrl, o)
     D.fill(1, D.H, D.W, 1, " ", T.fg, T.bg)
     D.set(2, D.H, pad(state.status, D.W - 2), state.statusColor, T.bg)
     local body, err = fetchPage(url)
+    local note = body and err or nil
     if not body then
       state.lines, state.links = {}, {}
       state.status = "Failed: " .. tostring(err)
@@ -189,8 +225,8 @@ local function run(initialUrl, o)
     local out = render.render(body, D.W)
     state.lines, state.links = out.lines, out.links
     state.scroll, state.hscroll = 0, 0
-    state.status = url
-    state.statusColor = T.dim
+    state.status = note and (url .. "  [" .. note .. "]") or url
+    state.statusColor = (note and note:find("stale", 1, true)) and T.warn or T.dim
   end
 
   local function draw()
@@ -303,15 +339,67 @@ end
 -- ══════════════════════════════════════════════════════════════════════
 -- Command entry
 -- ══════════════════════════════════════════════════════════════════════
+-- `web proxy ...`: choose the peer whose card this machine borrows.
+local function proxyCmd(args, o)
+  local sub = args[2] and tostring(args[2]):lower() or "show"
+  if not (internet and internet.proxies) then
+    o("This TOS has no proxy support in kernel.internet; update TOS.", 0xFF5555); return
+  end
+  if sub == "list" then
+    o("Asking every TRUSTED peer whether it runs webproxyd ...", 0xAAAAAA)
+    local list, err = internet.proxies()
+    if not list then o("Cannot list: " .. tostring(err), 0xFF5555); return end
+    if #list == 0 then
+      o("No TRUSTED peer answered as a proxy.", 0xAAAAAA); return
+    end
+    for _, p in ipairs(list) do
+      o(string.format("  %s  %-12s %s, %d host(s), %d cached%s", p.address:sub(1, 8),
+        tostring(p.hostname or "?"), p.has_card and "card" or "NO CARD",
+        p.allow_count or 0, p.cache_entries or 0, p.public and ", PUBLIC CACHE" or ""), 0xFFFFFF)
+    end
+    o("Choose one with: web proxy set <address or name>", 0xAAAAAA)
+  elseif sub == "set" then
+    local want = args[3] and tostring(args[3]) or ""
+    if #want < 3 then o("Usage: web proxy set <address (or its first characters) or name>", 0xFF6600); return end
+    local list = internet.proxies() or {}
+    local pick
+    for _, p in ipairs(list) do
+      if p.address:sub(1, #want) == want or p.hostname == want then
+        if pick then o("'" .. want .. "' matches more than one proxy; give more of the address.", 0xFF6600); return end
+        pick = p
+      end
+    end
+    if not pick then
+      o("No TRUSTED peer answering as a proxy matches '" .. want .. "' (web proxy list).", 0xFF5555)
+      return
+    end
+    local okW, why = fs.writeFile(WEB_CFG, "-- web: the proxy this machine borrows a card from\n"
+      .. '{ proxy = "' .. pick.address .. '" }\n')
+    if not okW then o("Cannot write " .. WEB_CFG .. ": " .. tostring(why) .. " (admin only).", 0xFF5555); return end
+    o("Pages now come through " .. pick.address:sub(1, 8) .. " when this machine has no card.", 0x55FF55)
+  elseif sub == "clear" then
+    if fs.exists(WEB_CFG) then
+      local okR, why = fs.remove(WEB_CFG)
+      if not okR then o("Cannot remove " .. WEB_CFG .. ": " .. tostring(why) .. " (admin only).", 0xFF5555); return end
+    end
+    o("No proxy set.", 0x55FF55)
+  else
+    local p = proxyConfigured()
+    o(p and ("Proxy: " .. p) or "No proxy set (web proxy list, then web proxy set).", 0xFFFFFF)
+  end
+end
+
 local function webCmd(args, o)
   args = args or {}
   local url = args[1]
+  if url == "proxy" then return proxyCmd(args, o) end
   if not url or url == "help" then
     o("web -- a text-mode browser", 0xFFFF55)
     o("  web <url>        Fetch and read a page", 0xFFFFFF)
+    o("  web proxy list   TRUSTED peers that will fetch for this machine", 0xFFFFFF)
+    o("  web proxy set <peer> | clear   Use one when there is no card here", 0xFFFFFF)
     o("", 0xFFFFFF)
-    o("Needs this machine's own internet card -- no fetch proxy yet", 0xAAAAAA)
-    o("(that is a separate, not-yet-built piece; see the README).", 0xAAAAAA)
+    o("Uses this machine's internet card, or the proxy you set.", 0xAAAAAA)
     o("Inside: o open a url, digits+Enter follow a numbered link,", 0xAAAAAA)
     o("b back, arrows scroll (left/right for a wide <pre> block),", 0xAAAAAA)
     o("F10/^Q quit.", 0xAAAAAA)

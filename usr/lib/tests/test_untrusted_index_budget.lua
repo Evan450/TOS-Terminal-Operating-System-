@@ -68,7 +68,7 @@ if realIndex then
   test(string.format("the real Optional Utilities index (%d B) still decodes: %d packages", #realIndex, n), n > 10)
   BODY = nil
 else
-  print("  SKIP: TOS-Extras is not beside TOS-Dev")
+  print("  SKIP: no built add-on pack (TOS-Extras/dist/); run: python tos.py pack")
 end
 
 print()
@@ -119,7 +119,7 @@ if good then
   test("a real package.lua (cluster-master, " .. #good .. " B) still loads",
     type(mG) == "table" and type(mG.name) == "string")
 else
-  print("  SKIP: TOS-Extras is not beside TOS-Dev")
+  print("  SKIP: no built add-on pack (TOS-Extras/dist/); run: python tos.py pack")
 end
 
 print()

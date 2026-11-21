@@ -253,6 +253,19 @@ end
 --   readFile(path) -> string|nil     writeFile(path, data) -> ok, err
 --   probe  (optional) -> passed to probeEnvironment
 
+--! cluster-worker.lua uses Lua 5.3's bitwise operators (its SHA-256 and
+--! HMAC), so on a Lua 5.2 CPU it does not parse: setup succeeded and the
+--! worker then died at start with "unexpected symbol near '>'" (audit
+--! 2026-11-15 F1, Ocelot). Making it 5.2-capable would also need the
+--! canonical number format fixed (TODO, at the next protocol bump), so a
+--! worker needs 5.3 or 5.4 and setup says so before asking anything.
+M.LUA52_MESSAGE = {
+  "cluster-worker needs the Lua 5.3 or 5.4 CPU architecture.",
+  "This CPU is set to Lua 5.2. Fix: take the CPU out, hold it,",
+  "and sneak + right-click until it says Lua 5.3. Put it back,",
+  "reboot, and run this setup again. Nothing was written.",
+}
+
 function M.run(ctx)
   local env = M.probeEnvironment(ctx.probe)
   local osName, _, reasons = M.classify(env)
@@ -262,6 +275,14 @@ function M.run(ctx)
       ctx.say(line, "err")
     end
     return false, osName
+  end
+
+  -- The parser-feature probe TOS's boot files use (ctx.lua53 for tests).
+  local lua53 = ctx.lua53
+  if lua53 == nil then lua53 = load("return 1<<1") ~= nil end
+  if not lua53 then
+    for _, line in ipairs(M.LUA52_MESSAGE) do ctx.say(line, "err") end
+    return false, "lua52"
   end
 
   ctx.say("OpenOS cluster worker setup", "title")
@@ -330,10 +351,73 @@ function M.run(ctx)
 end
 
 -- ============================================================
+-- The real side effects (pure enough to test with fakes)
+-- ============================================================
+
+--- What one io.read() at a question means: the answer, the default for
+--- an empty line, or nil when the operator wants out.
+--! OpenOS's io.read() returns FALSE on Ctrl+C, and this tested `== nil`
+--! only, so Ctrl+C reached s:gsub and died with "attempt to index a
+--! boolean value" (audit 2026-11-15 E6).
+function M.answerOf(s, default)
+  if type(s) ~= "string" then return nil end
+  s = s:gsub("^%s+", ""):gsub("%s+$", "")
+  if s == "" then return default end
+  return s
+end
+
+--- Write `data` to `path` through `path`.tmp and a rename, judging the
+--- write by what landed. `open` is io.open; `fsMod` OpenOS's filesystem
+--- (or nil, then os.rename).
+--! The write was unchecked. On OpenComputers a write that does not fit
+--! fails whole and OpenOS returns nil, "not enough space", so on a full
+--! disk an EMPTY temp file was renamed over the worker's config -- the
+--! thing the temp + rename was there to prevent (audit 2026-11-15 E6;
+--! the bootstrap's staging had the same bug, B2).
+function M.writeAtomic(path, data, open, fsMod)
+  local tmp = path .. ".tmp"
+  local h, err = open(tmp, "w")
+  if not h then return false, err end
+  local okW, res, werr = pcall(h.write, h, data)
+  local okF, fres, ferr = true, true, nil
+  if okW and res and h.flush then okF, fres, ferr = pcall(h.flush, h) end
+  pcall(h.close, h)
+  local size = fsMod and fsMod.size and fsMod.size(tmp)
+  if not (okW and res and okF and fres) or (size and size ~= #data) then
+    if fsMod and fsMod.remove then pcall(fsMod.remove, tmp) else os.remove(tmp) end
+    return false, "the write did not complete (is the disk full?) "
+      .. tostring(werr or ferr or (not okW and res) or "")
+  end
+  if fsMod and fsMod.rename then
+    if fsMod.exists(path) then pcall(fsMod.remove, path) end
+    return fsMod.rename(tmp, path)
+  end
+  return os.rename(tmp, path)
+end
+
+M.USAGE = {
+  "Usage: cluster-worker-setup",
+  "  Sets this OpenOS machine up as a cluster worker. It takes no",
+  "  arguments: it asks for the domain id, a name and the shared secret.",
+}
+-- What the tests pass to load this file without running the wizard.
+M.LIBRARY = "--library"
+
+-- ============================================================
 -- Entry point (skipped when loaded as a library by the tests)
 -- ============================================================
 
-if not (...) then
+--! Any argument at all used to mean "loaded as a library", so
+--! `cluster-worker-setup --help` did nothing and printed nothing (audit
+--! 2026-11-15 E6). Only M.LIBRARY means that now; --help prints the usage,
+--! and anything else says the wizard takes no arguments.
+local arg1 = ...
+if arg1 == "--help" or arg1 == "-h" then
+  for _, line in ipairs(M.USAGE) do print(line) end
+elseif arg1 ~= nil and arg1 ~= M.LIBRARY then
+  print("cluster-worker-setup: unexpected argument '" .. tostring(arg1) .. "'")
+  for _, line in ipairs(M.USAGE) do print(line) end
+elseif arg1 == nil then
   local ctx = {}
   function ctx.say(text, kind)
     local prefix = (kind == "err" and "  !! ") or (kind == "ok" and "  ok ")
@@ -342,15 +426,15 @@ if not (...) then
   end
   function ctx.ask(prompt, default)
     io.write("  " .. prompt .. (default and (" [" .. default .. "]") or "") .. ": ")
-    local s = io.read()
-    if s == nil then return nil end
-    s = s:gsub("^%s+", ""):gsub("%s+$", "")
-    if s == "" then return default end
+    local s = M.answerOf(io.read(), default)
+    if s == nil then print() end
     return s
   end
   function ctx.confirm(prompt)
     io.write("  " .. prompt .. " [y/N]: ")
-    local s = (io.read() or ""):gsub("%s+", ""):lower()
+    local s = io.read()
+    if type(s) ~= "string" then print(); return false end
+    s = s:gsub("%s+", ""):lower()
     return s == "y" or s == "yes"
   end
   function ctx.readFile(path)
@@ -359,19 +443,8 @@ if not (...) then
     local s = h:read("*a"); h:close(); return s
   end
   function ctx.writeFile(path, data)
-    -- Temp + rename, so a failure part-way cannot leave a worker holding a
-    -- half-written config it will refuse to parse at boot.
-    local tmp = path .. ".tmp"
-    local h, err = io.open(tmp, "w")
-    if not h then return false, err end
-    h:write(data)
-    h:close()
     local okF, fsMod = pcall(require, "filesystem")
-    if okF and fsMod and fsMod.rename then
-      if fsMod.exists(path) then pcall(fsMod.remove, path) end
-      return fsMod.rename(tmp, path)
-    end
-    return os.rename(tmp, path)
+    return M.writeAtomic(path, data, io.open, okF and fsMod or nil)
   end
   M.run(ctx)
 end

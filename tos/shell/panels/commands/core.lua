@@ -209,7 +209,8 @@ return function(C, S, deps)
       o("", T.fg)
       o("  Subcommands:", T.dim)
       o("    list                Show all cron jobs", T.dim)
-      o("    add <interval> <cmd> Schedule a command", T.dim)
+      o("    add <name> <secs> <lua>  Schedule Lua (whole seconds;", T.dim)
+      o("                        jobs are checked every 10 s)", T.dim)
       o("    rm <id>             Remove a cron job", T.dim)
     elseif topic == "service" then
       o("service [subcommand]", T.title)
@@ -217,8 +218,10 @@ return function(C, S, deps)
       o("", T.fg)
       o("  Subcommands:", T.dim)
       o("    (none)              List all services and status", T.dim)
-      o("    start <name>        Start a service", T.dim)
-      o("    stop <name>         Stop a service", T.dim)
+      o("    start <name>        Start it now and at every boot", T.dim)
+      o("    stop <name>         Stop it until the next boot", T.dim)
+      o("    enable <name>       Start it at boot (not now)", T.dim)
+      o("    disable <name>      Stop it, and not at boot", T.dim)
     elseif topic == "users" or topic == "useradd" or topic == "userdel" or topic == "usermod" then
       o("User Management  (admin/root)", T.title)
       o("  users                   List all user accounts", T.fg)
@@ -228,7 +231,7 @@ return function(C, S, deps)
       o("    lock / unlock         Lock or unlock an account", T.dim)
       o("    admin / user          Set role to admin or user", T.dim)
       o("  whoami                  Show current user", T.fg)
-      o("  passwd                  Change your password", T.fg)
+      o("  passwd [user]           Change a password (others: admin)", T.fg)
     elseif topic == "disk" then
       o("disk [subcommand]", T.title)
       o("  Manage removable disks (floppies, HDDs).", T.fg)
@@ -412,7 +415,7 @@ return function(C, S, deps)
       o("", T.fg)
       o(" Environment & Services", T.highlight)
       o("  env [KEY=VAL]   Show/set environment variables", T.fg)
-      o("  service [start|stop <n>]  Manage startup services", T.fg)
+      o("  service [start|stop|disable <n>]  Manage services", T.fg)
       o("  cron [list|add|rm]        Scheduled tasks", T.fg)
       end
       -- Install-aware: only list peripherals actually attached / installed.
@@ -2843,13 +2846,31 @@ return function(C, S, deps)
   end
   C.passwd = function(args, o)
     if not U then o("No user system", T.error); return end
-    local old = promptInput("Current password: ", 64, true)
-    if not old then return end
-    local new = promptInput("New password: ",     64, true)
+    --! `passwd <user>` never read its argument: it changed the CALLER's
+    --! password, prompting with no account named, so an admin resetting a
+    --! locked-out user by the manual set their own password to the one
+    --! meant for the user, and `passwd nobody` said "Password changed."
+    --! (audit 2026-11-15 C3, Ocelot). Another account: an admin reset, no
+    --! current password (users.changePassword checks tier and rank).
+    local s = U.getSession(st)
+    local me = s and s.user or "root"
+    local who = args and args[1] or me
+    if who ~= me then
+      if (S.userTier or 0) < 2 then
+        o("Only an admin can change another account's password.", T.error); return
+      end
+      if U.exists and not U.exists(who) then o("No such user: " .. who, T.error); return end
+    end
+    local old
+    if who == me then
+      old = promptInput("Current password for " .. who .. ": ", 64, true)
+      if not old then return end
+    end
+    local new = promptInput("New password for " .. who .. ": ", 64, true)
     if not new then return end
     -- Confirm the new password so a typo doesn't silently lock the
     -- user out. useradd has done this forever; passwd should too.
-    local confirm = promptInput("Confirm new password: ", 64, true)
+    local confirm = promptInput("Confirm new password for " .. who .. ": ", 64, true)
     if confirm ~= new then
       S.lastOut = { "Passwords do not match — unchanged.", T.error }
       return
@@ -2858,13 +2879,12 @@ return function(C, S, deps)
       S.lastOut = { "Password cannot be empty.", T.error }
       return
     end
-    local s = U.getSession(st)
-    local w2 = s and s.user or "root"
-    local ok2, err2 = U.changePassword(w2, w2, old, new)
+    local ok2, err2 = U.changePassword(me, who, old, new)
     -- On success the second value is a note about the keychain, when it
     -- could not follow the new password (see users.changePassword).
-    if ok2 and err2 then S.lastOut = { "Password changed. " .. tostring(err2), T.warning }
-    elseif ok2 then S.lastOut = { "Password changed.", T.highlight }
+    local done = "Password changed for " .. who .. "."
+    if ok2 and err2 then S.lastOut = { done .. " " .. tostring(err2), T.warning }
+    elseif ok2 then S.lastOut = { done, T.highlight }
     else        S.lastOut = { tostring(err2), T.error } end
   end
   -- ── sudo / doas — temporary privilege elevation ──────────
