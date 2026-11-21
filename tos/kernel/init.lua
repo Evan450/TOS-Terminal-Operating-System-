@@ -250,7 +250,12 @@ if B then _G._TOS.net=z
 aa.info(ab,"Network ready (".. (z.getHostname())..")")local D,C=pcall(require,"kernel.net.aliases")
 if D and C and C.init then
 C.init({fs=ae,securefs=_G._TOS.securefs,users=_G._TOS.users,log=aa,serialize=require(at)})_G._TOS.net.aliases=C
-aa.info(ab,"Peer aliases ready")end else aa.warn(ab,"Network init failed")end else
+aa.info(ab,"Peer aliases ready")end else aa.warn(ab,"Network init failed")end elseif
+ae.exists("/etc/stripped.cfg")and
+(function()
+local C,B=pcall(require,"kernel.strip")return
+C and type(B)=="table"and B.isStripped("/tos/kernel/net/init.lua")end)()then
+aa.info(ab,"Network: stripped from this machine ('strip restore network' brings it back)")else
 aa.warn(ab,"Network module not available: "..tostring(z))end else
 if
 not(ai.has("modem")or ai.has("tunnel"))then aa.info(ab,"No network hardware - skipping")elseif i()then
@@ -454,7 +459,7 @@ pcall(function()
 if r then local D,E=r.getSize()local C=r.getTheme()
 r.fill(1,2,D,3," ",C.fg,C.bg)r.set(2,2,"Shell crashed:",C.error,C.bg)
 r.set(2,3,r.fit(B,D-2),C.dim,C.bg)ad.pullSignal(2)end end)end;ah.push("tos_shell_exited",p)end,{priority=1,source=ab,tsr=false,principal=s,token=q,cwd=
-s and s.home or"/",caps=n,display=p})local x,y=ac.setForeground(v,p)if not x then
+s and s.home or"/",caps=n,display=p,inherit=false})local x,y=ac.setForeground(v,p)if not x then
 aa.error(ab,"Seat "..
 p..": foreground handoff FAILED ("..tostring(y)..
 ") — input will not reach the shell")end;return v end
@@ -857,62 +862,69 @@ b(string.format("Free: %dKB / Total: %dKB",math.floor(ad.freeMemory()/1024),math
 ad.totalMemory()/1024)))elseif s=="verify"then ag.verifySystem(b)elseif s=="reboot"then ag.reboot()return elseif
 s=="shutdown"then ag.shutdown()return elseif s~=""then b("Unknown: "..s,a.warning)end end end
 function ag.verifySystem(a)a=a or function()end
-local l=af and af.c("success")or 0xFFFFFF;local g=af and af.c("warning")or 0xFFFFFF;local d=af and
+local m=af and af.c("success")or 0xFFFFFF;local g=af and af.c("warning")or 0xFFFFFF;local e=af and
 af.c("error")or 0xFFFFFF
-local j=af and af.c("dim")or 0xFFFFFF;local m
-do local p,o=pcall(require,"system_manifest")
+local h=af and af.c("dim")or 0xFFFFFF;local n
+do local r,q=pcall(require,"system_manifest")
 if
-p and type(o)=="table"then m=o else
-m={{path="/init.lua",critical=true},{path="/tos/kernel/init.lua",critical=true},{path="/tos/shell/init.lua",critical=true}}
-a("  WARN: system_manifest.lua not found, using minimal verify list",g)end end;local c,e,b=0,0,0;local h=0;local i=nil
-do local o,p=pcall(require,aw)if o then i=p end end;local k=0
-local function n(o)local p=ae.open(o,"r")
-if not p then return nil,nil,"unreadable"end;local r,s={},0
-local u,v=pcall(function()while true do local y=p:read(4096)if y==nil then break end
-if#y>0 then s=s+1;r[s]=y end end end)pcall(p.close,p)if not u then return nil,v,aE end;local q=0
-local w,t,x=pcall(load,function()q=q+1
-local y=r[q]r[q]=nil;return y end,"="..o,"t")if not w then return nil,t,aE end;return t,x,nil end
-for p,o in ipairs(m)do
-if ae.exists(o.path)then
+r and type(q)=="table"then n=q else
+n={{path="/init.lua",critical=true},{path="/tos/kernel/init.lua",critical=true},{path="/tos/shell/init.lua",critical=true}}
+a("  WARN: system_manifest.lua not found, using minimal verify list",g)end end;local c,f,b=0,0,0;local i=0;local j=nil
+do local q,r=pcall(require,aw)if q then j=r end end;local k=0
+local function p(q)local r=ae.open(q,"r")
+if not r then return nil,nil,"unreadable"end;local t,u={},0
+local w,x=pcall(function()while true do local A=r:read(4096)if A==nil then break end
+if#A>0 then u=u+1;t[u]=A end end end)pcall(r.close,r)if not w then return nil,x,aE end;local s=0
+local y,v,z=pcall(load,function()s=s+1
+local A=t[s]t[s]=nil;return A end,"="..q,"t")if not y then return nil,v,aE end;return v,z,nil end;local l=0;local o=function()return false end
+if ae.exists("/etc/stripped.cfg")then
+local r,q=pcall(require,"kernel.strip")
+if r and type(q)=="table"and q.isStripped then o=function(s)return
+(q.isStripped(s))end end end
+for r,q in ipairs(n)do
+if ae.exists(q.path)then
 do
-if o.hash and i and i.hash then
-if type(o.hash)~=an or
-#o.hash~=64 or o.hash:find("[^%x]")then
+if q.hash and j and j.hash then
+if type(q.hash)~=an or
+#q.hash~=64 or q.hash:find("[^%x]")then
 a(av..
-o.path.." (malformed hash in manifest)",g)b=b+1
-if type(collectgarbage)==al then pcall(collectgarbage,ap)end;goto continue_verify end;local q=ae.readFile(o.path)if not q then a(av..o.path..aI,d)
+q.path.." (malformed hash in manifest)",g)b=b+1
+if type(collectgarbage)==al then pcall(collectgarbage,ap)end;goto continue_verify end;local s=ae.readFile(q.path)if not s then a(av..q.path..aI,e)
 b=b+1
 if type(collectgarbage)==al then pcall(collectgarbage,ap)end;goto continue_verify end
-local r=i.hash(q)q=nil
-if not i.ctEquals(r,o.hash)then
-a("  HASH "..o.path..
-" (manifest="..o.hash:sub(1,12).." actual="..
-r:sub(1,12)..")",d)k=k+1;b=b+1;if type(collectgarbage)==al then
-pcall(collectgarbage,ap)end;goto continue_verify end;a(aH..o.path,l)c=c+1;if type(collectgarbage)==al then
+local t=j.hash(s)s=nil
+if not j.ctEquals(t,q.hash)then
+a("  HASH "..q.path..
+" (manifest="..q.hash:sub(1,12).." actual="..
+t:sub(1,12)..")",e)k=k+1;b=b+1;if type(collectgarbage)==al then
+pcall(collectgarbage,ap)end;goto continue_verify end;a(aH..q.path,m)c=c+1;if type(collectgarbage)==al then
 pcall(collectgarbage,ap)end;goto continue_verify end
-if not o.path:match("%.lua$")then local r=false
-local q=ae.open(o.path,"r")if q then
-r=pcall(function()repeat local s=q:read(4096)until s==nil end)pcall(q.close,q)end
-if r then
-a(aH..o.path,l)c=c+1 else a(av..o.path..aI,d)b=b+1 end else local s,q,r=n(o.path)
-if s then a(aH..o.path,l)c=c+1 elseif r=="unreadable"then a(av..
-o.path..aI,d)b=b+1 else local t
-if r==aE then t="OOM"else t="error"if q then if q:find("memory")then
-t="low RAM"else t="syntax"end end end;a(av..o.path.." ("..t..")",g)
+if not q.path:match("%.lua$")then local t=false
+local s=ae.open(q.path,"r")if s then
+t=pcall(function()repeat local u=s:read(4096)until u==nil end)pcall(s.close,s)end
+if t then
+a(aH..q.path,m)c=c+1 else a(av..q.path..aI,e)b=b+1 end else local u,s,t=p(q.path)
+if u then a(aH..q.path,m)c=c+1 elseif t=="unreadable"then a(av..
+q.path..aI,e)b=b+1 else local v
+if t==aE then v="OOM"else v="error"if s then if s:find("memory")then
+v="low RAM"else v="syntax"end end end;a(av..q.path.." ("..v..")",g)
 if
-r~=aE and q then a("      "..tostring(q),j)end;b=b+1 end end end
-if type(collectgarbage)==al then pcall(collectgarbage,ap)end else local q=o.critical and"MISS"or"GONE"
-local r=o.critical and d or g
-a("  "..q..
-" "..o.path..
-(o.critical and" (critical, not installed)"or" (not installed)"),r)e=e+1;if o.critical then h=h+1 end end::continue_verify::
-if ac and ac.yieldCooperative then pcall(ac.yieldCooperative)end end;a("",j)local f=tostring(e)
-if h>0 then
-f=string.format("%d missing (%d CRITICAL)",e,h)else f=string.format("%d missing",e)end
+t~=aE and s then a("      "..tostring(s),h)end;b=b+1 end end end
+if type(collectgarbage)==al then pcall(collectgarbage,ap)end else
+if o(q.path)then
+a("  STRIPPED "..q.path.." (removed on purpose: `strip list`)",h)l=l+1 else local s=q.critical and"MISS"or"GONE"
+local t=q.critical and e or g
+a("  "..s..
+" "..q.path..
+(q.critical and" (critical, not installed)"or" (not installed)"),t)f=f+1;if q.critical then i=i+1 end end end::continue_verify::
+if ac and ac.yieldCooperative then pcall(ac.yieldCooperative)end end;a("",h)local d=tostring(f)
+if i>0 then
+d=string.format("%d missing (%d CRITICAL)",f,i)else d=string.format("%d missing",f)end
+if l>0 then d=d..string.format(", %d stripped",l)end
 if k>0 then
-a(string.format("Result: %d OK, %s, %d damaged (incl. %d HASH MISMATCH)",c,f,b,k),d)elseif h>0 or b>0 then a(string.format(aM,c,f,b),d)elseif e>0 then
-a(string.format(aM,c,f,b),g)
-a("Missing files are absent, not corrupt — reinstall to restore them.",j)else a(string.format(aM,c,f,b),j)end;return e==0 and b==0 end
+a(string.format("Result: %d OK, %s, %d damaged (incl. %d HASH MISMATCH)",c,d,b,k),e)elseif i>0 or b>0 then a(string.format(aM,c,d,b),e)elseif f>0 then
+a(string.format(aM,c,d,b),g)
+a("Missing files are absent, not corrupt — reinstall to restore them.",h)else a(string.format(aM,c,d,b),h)end;return f==0 and b==0 end
 local function a_()local a="/tos/system_manifest.lua"
 if not ae.exists(a)then return nil,"manifest missing"end;return ae.readFile(a)end
 function ag.computeManifestHash()local b,c=a_()if not b then return nil,c end

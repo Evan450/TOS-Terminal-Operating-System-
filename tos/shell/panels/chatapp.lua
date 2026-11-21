@@ -51,26 +51,28 @@ pcall(c.off,d.TYPE.MSG,a._listenerId)end;a._listenerId=nil end
 if a._ackListenerId and c and c.off and c.getProtocol then
 local d=c.getProtocol()
 if d then pcall(c.off,d.TYPE.MSG_ACK,a._ackListenerId)end;a._ackListenerId=nil end end
-function q.draw(a,b)local d,c,e,f=a.D,a.T,a.W,a.H;d.fill(1,2,e,f-1," ",c.fg,c.bg)local n=
+function q.drawInput(a,b)local e,c,g,f=a.D,a.T,a.W,a.H;e.fill(1,f-1,g,1," ",c.fg,c.bg)e.set(1,
+f-1,"> ",c.highlight,c.bg)local h=g-3
+local d=b.input or""if#d>h then d=d:sub(#d-h+1)end
+e.set(3,f-1,d.."_",c.fg,c.bg)end
+function q.draw(a,b)local d,c,f,g=a.D,a.T,a.W,a.H;d.fill(1,2,f,g-1," ",c.fg,c.bg)local l=
 (a.NM and
 a.NM.getHostname and a.NM.getHostname())or"local"
-local o=#u(a.NM and
+local m=#u(a.NM and
 a.NM.getTrust and a.NM.getTrust())
-w.drawRail(d,c,2,e,{{label="§ Chat — "..n},{text="peers:"..o}},{labelFg=
-c.title or c.fg})local j,p=3,f-2;local i=p-j+1;local k=# (y(0).." ")
-local G=math.max(1,e-k)local g={}
-for J,I in ipairs(b.messages or{})do local K=y(I.time).." "for L,M in
-ipairs(r.wrapLine(I.text,G))do
-g[#g+1]={prefix=(L==1)and K or string.rep(" ",k),text=M,color=I.color}end end;local l=math.max(0,#g-i)
-if(b.scroll or 0)>l then b.scroll=l end
-local H=math.max(1,#g-i+1- (b.scroll or 0))
-for I=0,i-1 do local J=g[H+I]if J then local K=j+I;d.set(1,K,J.prefix,c.dim,c.bg)
+w.drawRail(d,c,2,f,{{label="§ Chat — "..l},{text="peers:"..m}},{labelFg=
+c.title or c.fg})local i,n=3,g-2;local h=n-i+1;local j=# (y(0).." ")
+local o=math.max(1,f-j)local e={}
+for H,G in ipairs(b.messages or{})do local I=y(G.time).." "for J,K in
+ipairs(r.wrapLine(G.text,o))do
+e[#e+1]={prefix=(J==1)and I or string.rep(" ",j),text=K,color=G.color}end end;local k=math.max(0,#e-h)
+if(b.scroll or 0)>k then b.scroll=k end
+local p=math.max(1,#e-h+1- (b.scroll or 0))
+for G=0,h-1 do local H=e[p+G]if H then local I=i+G;d.set(1,I,H.prefix,c.dim,c.bg)
 d.set(#
-J.prefix+1,K,J.text,J.color or c.fg,c.bg)end end;d.set(1,f-1,"> ",c.highlight,c.bg)local m=e-3
-local h=b.input or""if#h>m then h=h:sub(#h-m+1)end
-d.set(3,f-1,h.."_",c.fg,c.bg)
-w.drawRampBar(d,c,f,e,"Enter Send · peer:msg Direct · /help · PgUp/Dn Scroll · "..require(v).quitHint(a.who)..
-" Close",nil,
+H.prefix+1,I,H.text,H.color or c.fg,c.bg)end end;q.drawInput(a,b)
+w.drawRampBar(d,c,g,f,"Enter Send · peer:msg Direct · /help · PgUp/Dn Scroll · "..
+require(v).quitHint(a.who).." Close",nil,
 c.statusbar_fg or c.bar_fg,c.statusbar_bg or c.bar_bg)b.unread=0;b.label=q.label(0)b._dirty=false end
 local function D(b,a)local c,e=b.T,b.NM;local h=a.input or""a.input=""local d=r.parseInput(h)if d.kind==
 "empty"then return end;if not e then
@@ -170,12 +172,12 @@ q.addMessage(a,"  run: net trust gen <addr>   (as admin)",c.dim)end end end end 
 function q.handleKey(b,a,c,d,e)
 if require(v).isQuit(c,d,true,b.who)then t.close(b)return 3 elseif d==28 then
 D(b,a)a.scroll=0;return 3 elseif d==14 then if# (a.input or"")>0 then
-a.input=a.input:sub(1,-2)end;return 3 elseif d==201 then a.scroll=(a.scroll or 0)+
-math.max(1,b.H-5)return 3 elseif d==209 then
-a.scroll=math.max(0,
-(a.scroll or 0)-math.max(1,b.H-5))return 3 elseif c and c>=32 and c<127 then
+a.input=a.input:sub(1,-2)end;q.drawInput(b,a)return 0 elseif d==201 then a.scroll=
+(a.scroll or 0)+math.max(1,b.H-5)return 3 elseif d==209 then
+a.scroll=math.max(0,(
+a.scroll or 0)-math.max(1,b.H-5))return 3 elseif c and c>=32 and c<127 then
 if# (a.input or"")<200 then a.input=(a.input or
-"")..string.char(c)end;return 3 end;return 0 end
+"")..string.char(c)end;q.drawInput(b,a)return 0 end;return 0 end
 function q.handleScroll(c,a,b)local e=(b.dir or 0)>0 and 1 or-1;local d=math.max(0,(
 a.scroll or 0)+e*2)if d==a.scroll then
 return 0 end;a.scroll=d;return 3 end

@@ -2,77 +2,22 @@
 
 What is actually open. Generated from our working notes, which are not published — the notes interleave open work with a long done-history and occasional machine-local paths, so this is the extracted, scrubbed view of it. Do not hand-edit; raise an item in an issue or pull request instead.
 
-**49 open items.** This is the honest list, including the things deliberately *not* done and the reasons why — those entries are often the most useful ones to read before proposing a change.
+**37 open items.** This is the honest list, including the things deliberately *not* done and the reasons why — those entries are often the most useful ones to read before proposing a change.
 
 | Status | Count | Meaning |
 |---|---:|---|
 | Open bug | 0 | Known broken. Fixing one of these is the most valuable thing you can do. |
-| In progress | 2 | Started, unfinished. Ask before duplicating the work. |
-| Planned | 25 | Planned or under investigation. Most contributions belong here. |
-| Idea / far future | 22 | Idea, no commitment. Discuss before building. |
+| In progress | 1 | Started, unfinished. Ask before duplicating the work. |
+| Planned | 18 | Planned or under investigation. Most contributions belong here. |
+| Idea / far future | 18 | Idea, no commitment. Discuss before building. |
 
-**By area:** [Testing in the game](#testing-in-the-game) (6) · [Add-ons](#add-ons) (5) · [Packages](#packages) (7) · [Networking](#networking) (4) · [Security and accounts](#security-and-accounts) (4) · [Boot, memory and the kernel](#boot-memory-and-the-kernel) (8) · [Files and storage](#files-and-storage) (2) · [Shell and interface](#shell-and-interface) (8) · [The project](#the-project) (5)
+**By area:** [Testing in the game](#testing-in-the-game) (5) · [Add-ons](#add-ons) (4) · [Packages](#packages) (7) · [Networking](#networking) (3) · [Security and accounts](#security-and-accounts) (2) · [Boot, memory and the kernel](#boot-memory-and-the-kernel) (4) · [Files and storage](#files-and-storage) (1) · [Shell and interface](#shell-and-interface) (5) · [The project](#the-project) (6)
 
 The *Testing in the game* items need a real OpenComputers machine to check — the off-box suite runs on stock Lua and cannot see that class of bug. Many can now be run without Minecraft on the headless machine (`build/headless-session.py`); the rest are good contributions if you play the mod.
 
 See [`CONTRIBUTING.md`](CONTRIBUTING.md) before opening a pull request.
 
 ## Testing in the game
-
-### In-emulator boot smoke test, in CI
-
-*In progress* · from the round *From the OCOS survey (2026-08-10)*
-
-IN-EMULATOR BOOT SMOKE TEST, in CI. The one class of failure our suite structurally cannot see. We have hundreds of tests and every one is off-box pure Lua: nothing in them catches "the kernel does not actually boot on a T1." The EMULATOR CHECK notes scattered through this file are that gap showing — they're manual, so they're done when someone remembers.
-
-- Shape: a boot-time battery loaded ONLY when a marker file is present (so its bytecode never bloats a production boot), running checks, then shutting the machine down with an exit code CI can read. Distinguish pass / fail / STALLED — a hung boot is the failure mode that matters most and it isn't a nonzero exit, it's no exit at all.
-- ocvm or Ocelot as the runner; both already boot us.
-- \[\~\] BUILT 2026-08-21, shape exactly as specified above. kernel/selftest.lua is gated on /etc/selftest.on EXISTING, and the require sits INSIDE the gate, so a production boot never loads it. Checks live on a test disk (TOS-Extras/selftest/checks) and are discovered from any mounted /mnt/&lt;label&gt;/selftest/, so nothing ships in the base image but the dormant runner.
-- STALL detection works as the note demanded. Each check writes `RUN <name>` and flushes BEFORE its body runs, so a wedged machine leaves a file whose last line names the culprit and which has no `SELFTEST END`. Results append line-by-line for that reason -- a buffered report is precisely the report a hang does not give you.
-- No exit code needed: results go to /var/selftest.log, beside kernel.log, which on Ocelot and ocvm is an ordinary host directory. `shutdown=true` in the marker powers the machine off for CI.
-- Each check runs with package.loaded snapshotted and restored, because a check that stubs kernel.fs the way the off-box tests freely do would otherwise break the machine it is running on.
-- REMAINING: wire it to CI. Nine checks now (10 through 90); see the triage note below for what is left of the \~15 "Emulator checklist" items and why most of what remains is not portable into this shape. 2026-10-02: the unattended half is done -- `python tos.py selftest` boots a fresh headless machine (THE HEADLESS BOOT TEST) and exits 0/2/1. What is left is a CI host to run it on, and there is none: the monorepo has no remote, and a hosted runner on the public repo would have to fetch Ocelot's jar each run. Sixteen checks now.
-- First four checks: boot invariants, the GPU colour cache after a scroll (the status-bar-goes-black bug), how big an input this machine can actually hash (the sha256 stack overflow, measured on OC's Lua rather than a desktop's), and a filesystem round trip that audits what our mocks claim list()/writeFileAtomic do.
-- Three more followed: SRM baseline/scan/repair against real files and real crypto (50), the capability sandbox read -- no raw component/computer, no real \_G, fs.read alone does not expose a writer (60) -- and screen truth: does the glass hold what we drew, on a real GPU, including the forwarded-draw and two-proxies-one-screen cases behind the status-bar-goes-black and selection-fragment bugs (70).
-- \[\~\] TRIAGED 2026-08-28: read all 15 "Emulator checklist" items and sorted every bullet into one of four bins -- single-machine-automatable, needs specific hardware (a printer, a live internet card + server, an rbmk block), needs a second machine/seat, or is inherently an eyeball check (timing, layout, "does it look right"). Most of the 15 are the LATTER three, which is exactly why they were still open: they were never a battery's job. Ported the two automatable ones found:
-- SIGNED MANIFESTS round (L957): 80-pkg-signing.lua. Real ed25519 + the real /etc/pkg\_trust.cfg write path through securefs -- the off-box test mocks the disk and never exercises that ACL at all. Hand-edit one byte -&gt; INVALID with no override; pkg.\_signGate's require-signature refusal names the setting and --allow-unsigned still works; trust add/remove round- trips through the real store. Snapshots and restores the operator's real policy either way, including on the throw path -- this must never be the round that leaves a stranger's key trusted.
-- INTERNET CARD round (L1793): 90-internet-absence.lua. The no-card path and the kill switch, both provable without a live card or server: status()/available() agree and get() fails clean (no throw) when absent; config.internet=false is honoured and the reason names the switch, not the card. Never calls config.save(), so the toggle never reaches disk.
-
-Not portable into this shape, for the record so it is not
-
-re-litigated: PRINTER round (needs real OpenPrinter), STOCK
-
-add-on (needs a real transposer/chest world), most of
-
-INTERNET CARD (needs a live card + server), CLUSTER SETUP
-
-and INTERCOM (need a second machine/seat), NOTIFY's cross-
-
-seat delivery (needs two seats). CLI PARITY, SHELL GAPS,
-
-the PICKER rounds, PKG COMPLETENESS and MULTI-DISK are
-
-mostly shell/session state that assumes an interactive
-
-shell already running -- the battery runs BEFORE the TUI
-
-comes up, so there is no shell here to drive, and their
-
-automatable pieces (alias engine, `which` ordering, PATH
-
-security, pkg conflict/upgrade logic) are already covered
-
-off-box against fakes. PKG COMPLETENESS's "real package
-
-installs and runs" and the PICKER rounds' install flags
-
-are deliberately NOT done here either way: 60-sandbox.lua's
-
-own header already draws this line -- a battery that
-
-installs software on the machine it is auditing is a
-
-different and much worse tool.
 
 ### In-world checks the headless runner cannot do
 
@@ -86,6 +31,7 @@ IN-WORLD CHECKS THE HEADLESS RUNNER CANNOT DO. Belongs with NEXT REAL-MINECRAFT 
 - `stock` on a transposer, then a slot number from `inventory` against the same stack through inv.stacks().
 - `components` with OpenSecurity's readers and door controller, an adapter on an ME controller and on an NTM battery, and the OpenGlasses terminal, recording the exact names the candidates below need.
 - after the key-table fix: `keys set quit F4`, then the picker, a delete confirm, both mail UIs, intercom and `rbmk skala`.
+- docs/screenshots/rbmk.png: the supervisor's core map on a linked console, 640x400 at 80x25 (SHOTS.md has the method). The README shows files.png in its place until it exists.
 
 ### Next real-minecraft round
 
@@ -118,6 +64,8 @@ HEADLESS 2026-10-09 -- everything here a machine with no mods can show, run on t
 - the two-floppy flow: see MULTI-DISK. The 192K `reboot` line is moot: TOS needs 1 MB (THE RAM FLOOR IS 1 MB below).
 
 STILL FOR A REAL WORLD: printer/write, stock on a transposer, redstone/robot/inventory from a shell, a read-only boot disk (a managed hard drive cannot be made read-only here, and TOS does not fit a floppy), Esc closing the Minecraft screen.
+
+SINCE, ON THE RUNNER (2026-11-01..07): a read-only boot disk (--readonly-boot, 802e916: noticed, and the copy-to-hard-drive offer run end to end); stock on a stand-in transposer (stock 1.0.3); and `redstone` and `inventory` from a shell, which had NEVER worked: the shell held no caps at all (f647ab8), `redstone set` lied about bad levels (c3e5c03), plain `inventory` could not read (c1f5944). The runner gained --redstone for it. LEFT FOR A REAL WORLD, each needing what Ocelot does not have: printer/write (OpenPrinter), `robot` from a shell (TOS running inside a robot body), stock against a real chest with many slots, Esc closing the Minecraft screen.
 
 ### Emulator checklist - the RBMK SKALA panel (Extras, v0.2.0)
 
@@ -165,14 +113,6 @@ Run a verification round in REAL Minecraft OpenComputers: the Ocelot emulator ha
 
 ## Add-ons
 
-### The distributed storage pool waits on five operator decisions
-
-*Planned* · from the round *What nobody wrote down (2026-10-26)*
-
-THE DISTRIBUTED STORAGE POOL WAITS ON FIVE OPERATOR DECISIONS. cluster-storage shipped 1.0.0 on 2026-10-23 as ONE node; the pool, inputs\_ref and result\_sink = "public" are not built. TOS-Extras/cluster/storage-spec-draft.md section 10 holds the questions: a coordinator or none; shared/ replication to all members or a quorum; capacity in a contributing Manager's heartbeat; what happens to a lease when its member leaves; and whether netfs read-only exports may go to PAIRED-but-untrusted peers.
-
-DRAFT ANSWERS 2026-11-05, as asked: section 10 of the spec now holds a recommendation for each, with its cost. Nothing is built until they are approved or changed.
-
 ### Optional Utilities candidates from the pack's own components
 
 *Idea / far future* · from the round *What nobody wrote down (2026-10-26)*
@@ -199,13 +139,27 @@ Tape "personal menu" ecosystem polish.
 
 ## Packages
 
-### Add-on versioning: decided 2026-09-12, not built
+### Get listed in `oppm list`
 
-*Planned* · from the round *What nobody wrote down (2026-10-26)*
+*In progress* · from the round *Planned (near future)*
 
-ADD-ON VERSIONING: DECIDED 2026-09-12, NOT BUILT. The operator's rule: MAJOR.MINOR.PATCH, an optional two-character stage suffix (-a, -b), release notes per package, no codenames. pkg already accepts and orders suffixes (validVersion, compareVersion). Left: build-disk.lua's SKIP (L528) is still a table of NAMES, empty today, so a new 0.x package ships unless someone lists it -- make it compareVersion(v, "1.0.0") &lt; 0, and decide whether a suffixed pre-1.0 package may ship labelled; the picker fits "v" .. version into 8 columns (pkgpicker.lua:584-588), so v1.10.0-b is cut; a `tos.py check` rule that a version bump carries a notes entry; blockfs.lua still says \_VERSION = "1.2.0" against its manifest's 1.2.1. Full write-up on the audit branch.
+Get listed in `oppm list`: a PR adding this repo to OpenPrograms/openprograms.github.io's repos.cfg. The `master` branch (build/oppm/) makes `oppm register` work; repos.cfg is what makes TOS show up for people who never heard of it.
 
-THREE OF FOUR BUILT 2026-10-26: build-disk holds back any package whose major number is 0 (preRelease), suffix or not, beside the SKIP list; the picker drops the "v" when a version would not fit its 8 cells, so 1.10.0-b shows whole; blockfs's \_VERSION matches (blockfs 1.2.2, pending re-sign), and so do mail's and intercom's, which today's quit-key bumps had made drift too. No package is 0.x today, so the pack's contents do not change. build/ test\_addon\_versions.lua (22; 6 fail on the old files) checks all three and every modules/&lt;pkg&gt;/usr/lib/&lt;pkg&gt;.lua \_VERSION against its manifest. STILL OPEN: the notes rule -- there is no per-package release notes file yet for a `tos.py check` step to look in, so where the notes live comes first; and whether a SUFFIXED pre-1.0 package may ship labelled (operator; held back for now, as every 0.x is).
+PR OPENED 2026-11-07, the operator's yes: https://github.com/OpenPrograms/openprograms.github.io/pull/28 (three lines). WAITS ON OPENPROGRAMS: that repo last merged a pull request in 2019, so it may sit. Close this when it merges, or when it is refused.
+
+FOUND FIRST, AND FIXED: the master branch's bootstrap was a copy of the 2026-09-07 source, from before releases were signed, so `oppm install tos` installed TOS without the signature check the wget one-liner makes. programs.cfg now names main/bootstrap.lua (oppm fetches raw.githubusercontent.com/&lt;repo&gt;/&lt;key&gt;, so the first segment is the branch), the copy is gone from master, and the note's stale figures (\~1.5 MB; Lua 5.4 needing 1.8.0) match the README, which test\_oppm\_index.lua now ties them to. SEEN on OpenOS 1.8.9 with upstream oppm and a live Internet Card: register, info, install, then `bootstrap` from /usr/bin: "checking the publisher's signature... valid", 172 files in 139 s, Setup v1.5.0's language prompt.
+
+### The boot battery's signing check can trip OC's 5 s watchdog on a loaded host
+
+*Planned* · from the round *An outside audit of dev 1183c69 (2026-11-15), fixed 2026-11-21*
+
+THE BOOT BATTERY'S SIGNING CHECK CAN TRIP OC's 5 s WATCHDOG ON A LOADED HOST. Seen once (publish, 2026-11-21 13:11): 80-pkg-signing crashed with "too long without yielding". The kept run's file times show the first verifyManifest took 3.7 s (0.05 s natively; the whole battery is normally 6.5 s), so the host was running the machine very slowly; the next verify crossed 5 s. Four reruns on the same release passed. Why it can happen at all: the battery runs in kernel context, where proc.yieldCooperative is a no-op (no process to slice), so ed25519's every-16-steps yield never yields there. Real `pkg install` runs in a process and does yield. Options, none tried: retry the battery once on a watchdog crash, or give kernel context a yield that keeps the signal queue intact. Not worth either on one sighting; worth it if it recurs.
+
+### Sign a release (operator)
+
+*Planned* · from the round *Found by round trips on the runner (2026-11-06)*
+
+SIGN A RELEASE (operator). main is the signed build 07bf795; every fix above reaches a bootstrap install only after `tos.py sign-release` and a main publish. Five of them lose data silently.
 
 ### Slice 3: resolution
 
@@ -219,15 +173,13 @@ Still not built: known repos (an upgrade has no floor, so it only reads configur
 
 WINNER ORDER DRAFTED 2026-11-06, NOT MERGED (the draft is kept apart from the release until it is finished). pkg.plan ranks every root's copy (shared copy in passes, claimed-signer trust, newer, smaller; ties to opts.chooseCopy or the earliest root, recorded in plan.ties), with slice 1's own-disk rule above it; the decisions are in docs/FEDERATED-REPOS.md. The existing package tests pass on it. Before merging: its own test (test\_pkg\_winner\_order.lua, named in the code, not written), the full suite and selftest, ties shown by `pkg install --dry-run`, and the shell passing a chooseCopy that asks.
 
+WINNER ORDER MERGED 2026-11-06 with all four: test\_pkg\_winner\_order.lua (47; 22 of its first 42 fail on the old first-found code), the shell's chooseCopy (a box per other copy, --yes and seats that cannot ask keep the earliest; test\_pkg\_tie\_shell.lua, 26), ties in --dry-run and in every install's output, suite and selftest green. Two things the draft had wrong, both found by running it: the passes asked the operator the same question once per pass (answers are remembered now), and two unhashed copies with one package.lua and different files counted as identical, so a real tie was never asked (the files are compared when the manifest has no hashes). SEEN on the headless runner: --dry-run showed the tie, the box named both paths, "Use other" installed the other disk's file.
+
+Still not built: known repos for upgrades, private copies, mirror consensus, upgrading a shared dependency.
+
 FOUND ON THE WAY, the operator's call: a fresh machine does not trust the Optional Utilities key, so everything fetched from the official repo says "valid, but the key was not trusted at install time". Shipping it trusted would make that read "trusted", and would make the key the one that decides what installs without asking.
 
 ANSWERED 2026-11-05: the installer asks whether to trust the Optional Utilities key, showing its fingerprint, and the operator decides (8bda89c). Seen through real GitHub on 2026-11-06: a signed install answered yes lists discover at 335F F7B2 43C5 1D97.
-
-### Get listed in `oppm list`
-
-*Planned* · from the round *Planned (near future)*
-
-Get listed in `oppm list`: a PR adding this repo to OpenPrograms/openprograms.github.io's repos.cfg. The `master` branch (build/oppm/) makes `oppm register` work; repos.cfg is what makes TOS show up for people who never heard of it.
 
 ### Slice 4: discovery and revocation
 
@@ -240,12 +192,6 @@ SLICE 4: DISCOVERY AND REVOCATION. Opt-in bounded crawl over index `siblings`; s
 *Idea / far future* · from the round *Internet card + remote pkg round (2026-08-04)*
 
 NOT DONE, deliberate: OPPM's MASTER LIST (the index-of- indexes at openprograms.github.io that lets `oppm` search every registered repo). TOS works one repo at a time by URL. Adding it means trusting a list of hosts you did not write down, which is exactly what the allowlist exists to prevent — it needs an operator-facing "add all of these?" step, not a silent federation.
-
-### Later, and the reason the OPPM work stops here: OPPM proper downloads from GitHub
-
-*Idea / far future* · from the round *Shell gaps + real OPPM round (2026-08-04)*
-
-Later, and the reason the OPPM work stops here: OPPM proper downloads from GitHub. TOS has NO internet-card support anywhere (zero occurrences of "internet" in the tree), so a repo still has to arrive as a directory. Doing it properly is a chain — compat/internet.lua, an `internet` entry in the sandbox's gated component types, sysinfo/lsdev detection, then remote pkg repos with host allowlisting and hash pinning. That is the first time TOS would fetch executable code from outside the world and wants its own round. Same bucket: the compat layer shims 11 OpenOS libs; `thread` (widely used, maps onto kernel.process) and `uuid` (trivial) are the two most-missed. `thread` needs a decision about what a sandboxed program spawning a process may inherit — it must be exactly the caller's caps, never more.
 
 ### Later: teach `pkg install` to refresh the baseline for files it replaces, so an upgrade…
 
@@ -269,12 +215,6 @@ DRAFT ANSWERS 2026-11-05, as asked: section 10 of the spec now holds a recommend
 
 THE CANONICAL NUMBER FORMAT IS STILL ARCHITECTURE-DEPENDENT. The fix above removes the only float that crosses the wire; it does not make the FORMAT safe for the next one. A field carrying an integral float still canonicalizes differently on 5.2 and 5.3. The fix is one line in each half -- render numbers with a subtype-independent rule ("%d" when the value is integral, else "%.14g") -- but it changes the MAC for every frame, so both sides must be upgraded together AND the OpenOS worker is hand-copied to each worker box. Worth doing at the next protocol version bump, not on its own.
 
-### Operator idea (raised 2026-08-04, deferred)
-
-*Idea / far future* · from the round *Internet card + remote pkg round (2026-08-04)*
-
-OPERATOR IDEA (raised 2026-08-04, deferred): a text-mode WEB BROWSER package over the internet card. Notes on shape before anyone starts — see the discussion, but the short version: the fetch is the easy 10%; HTML -&gt; text layout is the work, and the 80x25 T2 screen is the real constraint. Build it as a PACKAGE declaring `internet` + `fullscreen`, never in the base image. It is also the first thing that would want kernel.internet's caps RAISED (a page is bigger than 64K), which is a good reason to keep that per-call rather than global.
-
 ### Later: per-group mesh sealing
 
 *Idea / far future* · from the round *Intercom round (2026-07-28)*
@@ -282,16 +222,6 @@ OPERATOR IDEA (raised 2026-08-04, deferred): a text-mode WEB BROWSER package ove
 Later: per-group mesh sealing (today a group send is N sealed unicasts, which is correct but O(N) floods); and letting `intercom cue add` write catalog lines from the shell instead of hand-editing /etc/intercom.cues.
 
 ## Security and accounts
-
-### Who may manage accounts, read the log, use scp
-
-*Planned* · from the round *Second pass: the compat number (2026-09-20)*
-
-WHO MAY MANAGE ACCOUNTS, READ THE LOG, USE SCP. Found 2026-10-03 walking the README's new "first ten minutes" on the headless machine: five commands' REGISTRY tier disagreed with the gate their own body runs. useradd/userdel/usermod were registered ADMIN (and documented admin in MANUAL 3.3 and ch.14) but call rootOnly; log and scp were registered USER ("log: filtered by tier") but call adminOnly. So `help` offered admins (users) a command that then refused them. Fixed the safe way: the registry and MANUAL now follow the code (no change in who can do what), and test\_command\_gate\_tiers.lua fails on any future mismatch.
-
-DECISION NEEDED, if any should be LOOSER: kernel users.create already accepts an ADMIN creator (effective tier &gt;= ADMIN), so admin account management is a one-word change in admin.lua -- but usermod's admin/root promotions and userdel need checking against users.setTier/delete's own guards first. `log` "filtered by tier" implies a user-visible log that the body has never allowed.
-
-ACCOUNTS DECIDED 2026-11-05, the operator's answer: "up to the Operator with Root being the default". The installer asks, root changes it with `users manage root|admins`, and with admins allowed an admin manages ordinary accounts only and never makes an admin (test\_accounts\_policy). SEEN on the runner both ways. `log` and `scp` are still as found.
 
 ### Run-this-once confinement
 
@@ -314,77 +244,7 @@ NOT GAPS from this pair, recorded so they are not re- investigated: Plan9k's MOD
 - BLOCKED ON A DESIGN ANSWER, which is why it's \[\*\]: KittenOS is single-user, single-seat, GUI. We are multi-seat with rc.d services and sandboxed daemons that have NO operator attached — that is why notify.lua exists at all. A naive port hangs a service forever waiting for an answer nobody is there to give.
 - If we do it: "ask" is legal ONLY in an interactive session and resolves to DENY everywhere else. Decide that first, in writing, before any code.
 
-### Audit log for capability denials
-
-*Idea / far future* · from the round *From the OCOS survey (2026-08-10)*
-
-AUDIT LOG FOR CAPABILITY DENIALS. When the sandbox refuses a program a cap we log it, but there's no single place an operator can read "what got refused, to whom, when". Worth a dedicated append-only log rather than digging through the general log. (OCOS's permissive-mode flag that logs instead of denying is NOT for us — we're fail-closed by design and that stays. It's the record that's worth having, not the escape hatch.)
-
 ## Boot, memory and the kernel
-
-### Self-stripping, not build-time config — operator decision, 2026-08-11
-
-*In progress* · from the round *From the Cynosure 2 survey (2026-08-10)*
-
-SELF-STRIPPING, NOT BUILD-TIME CONFIG — OPERATOR DECISION, 2026-08-11. Supersedes the build-time item below; keep that text for the Cynosure argument it came from, but the shape has changed and this is the one to build.
-
-THE DECISION: the choice belongs to the OPERATOR, IN GAME,
-
-whenever they want it — TOS strips ITSELF. Not a .config
-
-chosen by whoever built the image, months before the
-
-machine had a job.
-
-WHY IT IS BETTER, and this is the operator's argument
-
-rather than a rationalisation of it: a build-time config
-
-forces the decision at the moment you know LEAST about the
-
-machine. Deciding in-game means deciding after the box has
-
-been doing its actual work, with its real RAM, its real
-
-peripherals and its real disk pressure in front of you.
-
-It also means the decision is REVISITABLE while the
-
-machine is alive.
-
-THE TWO FLOORS, non-negotiable, both operator-set:
-
-- SAFE MODE always boots. It is what you fall back TO, so it cannot be a thing you can strip. Anything Safe Mode needs is in the floor by definition.
-- The EMERGENCY TERMINAL always exists. Same reason: it is the diagnostic of last resort and a diagnostic you can delete is not one.
-
-Everything else is on the table.
-
-DESIGN NOTES, so whoever builds it does not re-derive them:
-
-- The floor must be COMPUTED AND TESTED, never a hand-kept list — a hand-kept floor drifts and you find out on the boot where you needed it. Shape: system\_manifest.lua grows `floor = true`, and a test asserts the floor is CLOSED UNDER REQUIRE (nothing in the floor requires anything outside it). That test is the feature.
-- FEATURE GROUPS, not files. The operator picks cluster / internet / tape / blockfs / mesh / i18n / rbmk — the axes the build-time note already identified. Nobody should be ticking individual .lua files.
-- STRIPPING IS DESTRUCTIVE AND NEEDS MEDIA TO REVERSE, and the UI has to say so in those words. `srm baseline --full` first is the honest prerequisite: the SRM store is what makes an un-strip possible at all, and it already exists. Refuse to strip with no baseline unless the operator overrides, exactly as `srm repair --restore` refuses without one.
-- THE MANIFEST MUST BE UPDATED BY THE SAME OPERATION, or `verify` and `srm scan` cry deletion about every removed file forever and the operator learns to ignore them — which costs more than the disk saved. Stripped entries get marked, not deleted, so the difference between "removed on purpose" and "missing" survives.
-- BOOT PROFILES AND STRIPPING ARE DIFFERENT LAYERS and now interact: a profile gates what LOADS, stripping removes what EXISTS. A profile that would load a stripped feature must degrade with a clear line in the boot log, never panic. Today the load paths pcall-and-warn, which is most of the way there — but it has never been tested against a file that is genuinely absent rather than merely skipped.
-- NOT a package. `pkg uninstall` already covers add-ons; this is about the BASE IMAGE, which pkg does not own.
-
-### Next if still tight: i18n catalogs, and the display-layer work already queued in the OC…
-
-*Planned* · from the round *Memory round (2026-07-24)*
-
-NEXT if still tight: i18n catalogs, and the display-layer work already queued in the OC optimization playbook.
-
-### Support-ceiling policy (design decision, operator-approved direction)
-
-*Planned* · from the round *Polish - operator feedback (round 4)*
-
-Support-ceiling policy (design decision, operator-approved direction): instead of degrading everything for T1 GPUs / tiny RAM, set a floor - refuse to boot (clean message) or fall back to the CLI shell on hardware below it. Sweep the T1/low-RAM special cases once decided.
-
-### Screenshots
-
-*Planned* · from the round *Planned (near future)*
-
-Screenshots. There is not one image in the repository, and every venue worth posting in is one where the screenshot IS the post. Six stills plus a boot GIF; the shot list, the capture method and the publish prerequisite are in docs/screenshots/SHOTS.md. The README already has the markup, commented out, waiting for the files.
 
 ### Line disciplines — direction, not a task, and expensive
 
@@ -438,12 +298,6 @@ NOT a gap, recorded so it isn't re-investigated: their "fastest VT100 in OC" is 
 
 ## Files and storage
 
-### Still \~8 sector writes per tiny file
-
-*Planned* · from the round *TBFS: the cost was writes, and a second handle (2026-09-06)*
-
-STILL \~8 SECTOR WRITES PER TINY FILE (inode alloc, directory append + its inode, data block, bitmap, file inode, super). Half of those are per-operation metadata that a "close-time flush" could merge across a create-write-close sequence, at the cost of "written" meaning "on close" -- an operator decision, and not one to make for a filesystem on hardware that vanishes when someone breaks the block.
-
 ### A read-only foreign-volume reader
 
 *Idea / far future* · from the round *What the rest of the field does better (2026-09-20)*
@@ -451,18 +305,6 @@ STILL \~8 SECTOR WRITES PER TINY FILE (inode alloc, directory append + its inode
 A READ-ONLY FOREIGN-VOLUME READER. Split from the entry above: now TOS can NAME another OS's disk, the next step would be listing and copying files off it (OSDI/MTPT partitions, SimpleFS), which is a real base-admin task. A line, not a round.
 
 ## Shell and interface
-
-### Smaller, noted in passing
-
-*Planned* · from the round *Found running the 2026-10 work on the runner (2026-10-30)*
-
-SMALLER, NOTED IN PASSING.
-
-- The chat tab repaints in full on every keystroke (handleKey returns 3): about 16 keys a second on the runner's T2 APU. Past human speed, so not a bug, but a pasted line lags.
-- DONE 2026-11-01: desktop.keys says the bound key, swapped in where it is drawn, so no catalog changed.
-- DONE 2026-11-01: the CLI path follows the key table. shell/quitkey.lua answers ^Q until a keys file exists, and only then loads shell.keys, so a machine that never bound quit pays almost nothing. Floorcheck: every README claim holds, 67K free at 1024K against \~65K. SEEN in CLI mode: after `keys set quit F4` ^Q left "abcdef" on the line and F4 cleared it; after `keys reset` ^Q did. kernel/init.lua's notice viewer stays as it is: `q` closes it whatever quit is bound to.
-- DONE 2026-11-01: the 297 test files that reported failure by marker alone exit non-zero now. test\_install\_preinit.lua is the one left: it carries the operator's uncommitted edit, so it was not touched.
-- check\_lootdisk.py reports radbridge 0.5.0 stale: rebuild the mod against this release and bump its version.
 
 ### The shadow buffer is tuned for TUI redraw
 
@@ -491,18 +333,6 @@ Deliberately NOT the kernel log ring: it is 64 entries (16/32 on low RAM) and it
 *Planned* · from the round *Log wall / streaming-console appliance (2026-08-10)*
 
 Open question worth settling first: is the feed LOCAL (this machine's own events) or REMOTE (mesh packets from the whole base)? Remote is the interesting one and the one that justifies a dedicated machine — but it means the log wall is a network endpoint, so it inherits the whole trust-tier question. A display that renders whatever any peer sends it is an injection surface, not a feature.
-
-### `Service`/`cron` are read-only in the Monitor tab
-
-*Planned* · from the round *Planned (near future)*
-
-`service`/`cron` are read-only in the Monitor tab; consider a dedicated services pane if it earns its keep.
-
-### Shell lexer + parser
-
-*Idea / far future* · from the round *From the OCOS survey (2026-08-10)*
-
-SHELL LEXER + PARSER. Only if we ever want `&&`, `||` or `$?`. Today the executor string-parses through kernel.pipe.parse, which is fine for `|` and redirects and will not stretch to conjunction or exit-status expansion. A real lexer/parser is the honest way to get there. Filed as far-future because nothing is currently ASKING for it — don't build it on spec.
 
 ### Split tabs — two or more tabs sharing one screen
 
@@ -541,6 +371,12 @@ Translate TOS to other languages by the following priority table:
 
 ## The project
 
+### E8 `verify` takes the screen for about half a minute on a 4 MB install and keys typed…
+
+*Planned* · from the round *An outside audit of dev 1183c69 (2026-11-15), fixed 2026-11-21*
+
+E8 `verify` TAKES THE SCREEN FOR ABOUT HALF A MINUTE ON A 4 MB INSTALL and keys typed meanwhile are lost. Not looked into: it is a design question (yield and show progress, or say up front how long), not a bug with one fix.
+
 ### The loot disk is whatever TOS-Release was when the mod last built
 
 *Planned* · from the round *What nobody wrote down (2026-10-26)*
@@ -548,6 +384,12 @@ Translate TOS to other languages by the following priority table:
 THE LOOT DISK IS WHATEVER TOS-Release WAS WHEN THE MOD LAST BUILT. AUDIT 1 found Irradiated Circuits (radbridge 0.4.0) bundling TOS 1.4.0. Its newest jar, radbridge-0.5.0 (built 2026-10-09, unreleased), carries that day's release: its kernel/init.lua differs from today's, and kernel/x25519.lua and curve25519field.lua are absent. The fix is in the mod's repo: rebuild, and bump the mod version, because LootDiskInstaller stamps the extracted disk with it and an unchanged version never reaches an existing world. Nothing on this side notices the drift. Wanted: a `tos.py check` step that, when it can find a radbridge jar, compares its bundled system\_manifest.lua with TOS-Release's.
 
 THE CHECK IS BUILT, 2026-10-26: build/check\_lootdisk.py, a step of `tos.py check`. It finds the newest radbridge-X.Y.Z.jar (or --jar / $TOS\_LOOTDISK\_JAR), compares assets/radbridge/loot/tos/ with TOS-Release file by file, and names what differs. Advisory (exit 0; --strict fails): the mod is its own repo, and a stale disk is no reason to hold a TOS publish. build/test\_check\_lootdisk.py (6). Today it says radbridge-0.5.0.jar's disk is build 1448305: 143 files differ and 6 are missing (x25519, curve25519field, pkgops, diskmount, open + its man page). STILL OPEN, in the mod's repo and so not done here: rebuild radbridge against this release and bump its version.
+
+### Public storage's other two pointers are still dead
+
+*Planned* · from the round *What nobody wrote down (2026-10-26)*
+
+PUBLIC STORAGE'S OTHER TWO POINTERS ARE STILL DEAD: inputs\_ref and result\_sink = "public" (storage-spec section 9 step 5). Inputs are job-wide rather than per-slice, so they want a different key and a lifetime that outlasts any one assignment; the public result sink needs the MANAGER to write its result and send back a ref, which means a store client on the Manager and the Master granting it job\_assignee for that job (cluster-storaged's writerFor says why it does not today). Both are design work the spec names but does not settle. The same Manager-side store client would let a Manager write its own domain-&lt;id&gt;/ scratch, which the nodes already accept from a declared Manager and cluster.placement already knows where to put.
 
 ### GitHub, now that CI has run
 
@@ -558,28 +400,6 @@ GITHUB, NOW THAT CI HAS RUN. CI, Issue triage and Push on dev have all run green
 - DONE 2026-11-01, the operator's call: main and dev refuse force pushes and deletion. No pull requests or status checks are required, because publish.ps1 pushes directly and that must keep working. master and optional-utilities are unprotected, as asked.
 - triage's match thresholds (list 0.35, label 0.60) were tuned on CHANGELOG and ROADMAP text. Re-check them on the first real reports; there are none yet.
 - Dependabot opens its PRs against dev, which publish.ps1 replaces whole, so a bump is taken in the workflow source and the PR closed by hand, as PR #1 was. Nothing automates that, by the never-decline rule.
-
-### Build the survey suggestions in this order, after the bugs
-
-*Planned* · from the round *The os-survey suggestions, scheduled (2026-10-26)*
-
-BUILD THE SURVEY SUGGESTIONS IN THIS ORDER, AFTER THE BUGS. Work starts on this list only once the open \[!\] entries and the bug entries in WHAT NOBODY WROTE DOWN are done or waiting on the operator. Each line points at the entry that holds the design; the design stays there, this is only the order and the reason. Ordered by what each unblocks, then by value to an operator against its cost.
-
-1. ADDRESSABLE LOCAL IPC (survey 5; WHAT THE REST OF THE FIELD). DONE 2026-11-01 (kernel/ipc.lua); the cluster CLIs use it. rc-pilot hearing its robot still waits on its own decision.
-2. SELF-STRIPPING, FIRST STEP ONLY (Cynosure, \[\~\]). DONE 2026-11-01: 33 of 167 files carry floor = true, test\_manifest\_floor.lua proves them closed under require, and build/floorboot.py deletes the other 134 and boots: password set, a file written and read, doctor run. 472 KB, 488 KB on a managed disk, so the floor fits the 1 MB drive a full install is 330 KB over. The UI and the strip itself come later.
-3. DRY-RUN CAPABILITY ENFORCEMENT + AN AUDIT LOG OF DENIALS (survey 16; OCOS \[\*\]). THE LOG HALF DONE 2026-11-01: sandbox refusals reach `log` once per program and refusal, capped so a program cannot fill it. A mode that logs instead of refusing is the other half, and how that is exposed is the operator's. DONE 2026-11-05, the operator's answer "build it, root-only, per package": `pkg audit <pkg>` runs a package under a sandbox that records what it reaches for instead of refusing (0dbc1ee).
-4. A RECOVERY MENU IN THE BIOS, VIA THE SPLIT (survey 1 + 17). DONE 2026-11-01 in stage 2 (kernel/recovery.lua), seen restoring a machine that could not boot.
-5. A DRIVER REGISTRY WITH PER-DEVICE PROBING (survey 4). PARKED 2026-11-01 until a second driver exists: see its entry.
-6. CONSOLIDATE THE SECURITY POLICY INTO ONE FILE (KittenOS). DONE 2026-11-01: kernel/policy.lua, failing closed.
-7. SHARED getopt (OCOS \[\*\]). DONE 2026-11-01: helpers.getopt, on the commands where a flag could become a file name.
-8. LOCALISE THE INSTALLER (survey 10). DONE 2026-11-01.
-9. MOUNT PACKAGES AS READ-ONLY ARCHIVES, IN mtar (survey 2 + 18). DONE 2026-11-01: `pkg compact` / `pkg expand`, kernel/pkgfs.lua.
-10. COPY-ON-WRITE OVERLAY MOUNTS (survey 3). DONE 2026-11-01: the `overlay` command, on the root, and the read-only boot offer.
-11. A SHELL LEXER + PARSER for &amp;&amp; and || (OCOS \[\*\]).
-12. /proc-STYLE READ-ONLY INTROSPECTION (Cynosure \[\*\]).
-13. FAR: RUN-THIS-ONCE CONFINEMENT (survey 11), "ASK" AS A THIRD STATE (KittenOS), LINE DISCIPLINES (survey 19), the LOG WALL appliance (settle its local-or-feed question first).
-
-NOT ON THIS LIST, because they are the operator's to decide, not to build: the boot battery in CI (it runs on the headless runner today; the CI host is the open question), and PUT THE COMPAT NUMBER IN THE README (an editorial call).
 
 ### Error registry: the rest of the migration
 
@@ -596,6 +416,8 @@ Same day, vault and deploy (both touched that day): E-305 ERR\_VAULT\_UNLOCK, ta
 2026-10-16, federated slice 2's floor: E-606 ERR\_PKG\_UNTRUSTED\_SOURCE. Same day, the rest of pkg's install and upgrade gates: E-607 unverified (no hashes), E-608 hash mismatch, E-609 a signature that does not verify, E-610 `pkg trust require on`, E-611 the wrong publisher (a pin, or an upgrade's key change), E-612 a protected target, E-613 a conflict (test\_pkg\_refusal\_codes.lua drives each through the real pkg.install). Still untagged: the network layer proper, drive format/mount failures, hardware.
 
 2026-11-06, the network layer's two refusals that this week's mesh work touched: E-502 ERR\_NET\_NO\_SECRET (net.send and the mesh, with nothing sent) and E-503 ERR\_NET\_PAIR\_FAILED (no confirmation). `why` explains both and says pairing crosses the mesh. Still untagged: drive format/mount failures, whose text is blockfs's and would cost a re-sign, and hardware.
+
+2026-11-07, the hardware range's first code, for the device commands touched that day: E-701 ERR\_NO\_DEVICE on `redstone`, `inventory` and `robot` when the device is not attached; `why` explains it, Appendix C lists it. Tagged at the command, not in peripheral/\*.lua, whose strings OpenOS programs see through compat. Still untagged: drive format/mount failures (blockfs's text, a re-sign). This entry is a standing rule -- tag as touched -- so it stays open by design.
 
 ### A prefab base designer
 

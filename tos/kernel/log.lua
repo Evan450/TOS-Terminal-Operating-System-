@@ -12,8 +12,14 @@ local d,c=pcall(require,"kernel.users")
 if d and c and c.currentSession then local e=c.currentSession()if
 e and not e.isKernel and
 (e.tier or 0)< (c.TIER and c.TIER.ADMIN or 2)then
-return false,"admin required to change source-level filtering"end end;if a==nil then N[b]=nil;return true end;if type(a)=="string"then a=B[a:upper()]or
-B.INFO end;N[b]=a;return true end
+return false,"admin required to change source-level filtering"end end;if a==nil then N[b]=nil;return true end;if type(a)=="string"then
+local e=B[a:upper()]
+if not e then return false,
+"Unknown level '"..a.."': use debug, info, warn or error"end;a=e end
+if
+math.tointeger(a)==nil or a<B.DEBUG or a>B.FATAL then return
+false,
+"Unknown level '"..tostring(a).."': use debug, info, warn or error"end;N[b]=a;return true end
 local U={auth=true,users=true,repl=true,crypto=true,trust=true,securefs=true}
 local function V(a,b)if not a then return false end;local c=a.tier or 0;local d=3;local e=2;local f=1
 if c>=d then return true end;if c>=e then return true end;if c<f then return false end;if U[b]then return false end;return
@@ -55,8 +61,10 @@ if z.appendFile then local e,f=z.appendFile(C,b)if not e then return false,f end
 local e,g=z.open(C,"a")
 if not e then return false,g or"open(append) failed"end;local f
 if z.write then f=z.write(e,b)elseif e.write then f=e:write(b)end;if z.close then z.close(e)elseif e.close then e:close()end;if f==false then return false,
-"append write failed"end elseif z.writeFile then local e=
-z.readFile and z.readFile(C)or""
-local f,g=z.writeFile(C,(e or"")..b)if not f then return false,g end else
-return false,"fs supports neither appendFile, open, nor writeFile"end;G=D;return true end;local X=A.fatal
+"append write failed"end elseif z.writeFile then local e=""
+if z.exists==nil or
+z.exists(C)then local h,i=nil,nil;if z.readFile then h,i=z.readFile(C)end;if
+h==nil and z.exists then
+return false,"cannot read the log to append to it: "..tostring(i)end;e=h or""end;local f,g=z.writeFile(C,e..b)if not f then return false,g end else return false,
+"fs supports neither appendFile, open, nor writeFile"end;G=D;return true end;local X=A.fatal
 function A.fatal(a,b)X(a,b)if z and C then pcall(A.flush)end end;A.LEVELS=B;return A

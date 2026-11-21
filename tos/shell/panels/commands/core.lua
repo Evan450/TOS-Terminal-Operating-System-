@@ -93,11 +93,15 @@ E("    up/down move   Enter switch-to   K kill   T suspend/resume (TSR)",d.dim)
 E("    Enter start-stop a service (admin)   R refresh   "..T(a).." close",d.dim)elseif ay=="cron"then E("cron [subcommand]",d.title)
 E("  Manage scheduled tasks.  (admin+)",d.fg)E("",d.fg)E(M,d.dim)
 E("    list                Show all cron jobs",d.dim)
-E("    add <interval> <cmd> Schedule a command",d.dim)
+E("    add <name> <secs> <lua>  Schedule Lua (whole seconds;",d.dim)
+E("                        jobs are checked every 10 s)",d.dim)
 E("    rm <id>             Remove a cron job",d.dim)elseif ay=="service"then E("service [subcommand]",d.title)
 E("  Manage startup services.  (admin+)",d.fg)E("",d.fg)E(M,d.dim)
-E("    (none)              List all services and status",d.dim)E("    start <name>        Start a service",d.dim)
-E("    stop <name>         Stop a service",d.dim)elseif ay=="users"or ay=="useradd"or ay=="userdel"or
+E("    (none)              List all services and status",d.dim)
+E("    start <name>        Start it now and at every boot",d.dim)
+E("    stop <name>         Stop it until the next boot",d.dim)
+E("    enable <name>       Start it at boot (not now)",d.dim)
+E("    disable <name>      Stop it, and not at boot",d.dim)elseif ay=="users"or ay=="useradd"or ay=="userdel"or
 ay=="usermod"then
 E("User Management  (admin/root)",d.title)
 E("  users                   List all user accounts",d.fg)
@@ -106,7 +110,7 @@ E("  usermod <user> <action> Modify a user:",d.fg)
 E("    lock / unlock         Lock or unlock an account",d.dim)
 E("    admin / user          Set role to admin or user",d.dim)
 E("  whoami                  Show current user",d.fg)
-E("  passwd                  Change your password",d.fg)elseif ay=="disk"then E("disk [subcommand]",d.title)
+E("  passwd [user]           Change a password (others: admin)",d.fg)elseif ay=="disk"then E("disk [subcommand]",d.title)
 E("  Manage removable disks (floppies, HDDs).",d.fg)E("",d.fg)E(M,d.dim)
 E("    list                List removable disks",d.dim)
 E("    info <mount>        Show disk contents",d.dim)
@@ -211,7 +215,7 @@ E("  deploy <mount>                   Copy TOS to another disk",d.fg)end
 if a.userTier>=2 then E("",d.fg)
 E(" Environment & Services",d.highlight)
 E("  env [KEY=VAL]   Show/set environment variables",d.fg)
-E("  service [start|stop <n>]  Manage startup services",d.fg)
+E("  service [start|stop|disable <n>]  Manage services",d.fg)
 E("  cron [list|add|rm]        Scheduled tasks",d.fg)end;local aB,aC=az("component:redstone"),az("component:robot")
 local aD,aE=az("inventory"),az("module:tape")
 if aB or aC or aD or aE or a.userTier>=2 then E("",d.fg)
@@ -247,7 +251,8 @@ E("",d.fg)E(" Pipes & Redirects",d.highlight)
 E("  cmd1 | cmd2        Pipe output of cmd1 into cmd2",d.fg)
 E("  cmd > file         Redirect output to file",d.fg)
 E("  cmd >> file        Append output to file",d.fg)
-E("  One command per line: there is no && or ||.",d.dim)E("",d.fg)
+E("  cmd1 && cmd2       Run cmd2 only if cmd1 succeeded",d.fg)
+E("  cmd1 || cmd2       Run cmd2 only if cmd1 failed",d.fg)E("",d.fg)
 E("Showing only what's installed here. 'man <topic>' for detail; MANUAL.md for the book.",d.dim)end end
 b.man=function(ax,E)local az="/usr/man"local ay=ax and ax[1]
 if not ay then
@@ -499,13 +504,13 @@ E(tostring(aE or"restore failed"),d.error)end else
 E("Usage: trash [list|empty|restore <name> [dest] [--force]]",d.dim)end end
 b.vault=function(ax,E)local aF,az=K.requireRoomy(a,"kernel.vault","core")
 if
-not aF or not az then E(K.loadFailure("vault",az),d.error)return end;local ay=ax[1]local aD=K.sessionOf(a)
+not aF or not az then E(K.loadFailure("vault",az),d.error)return end;local ay=ax[1]local aB=K.sessionOf(a)
 local aA=_G._TOS and _G._TOS.securefs
-local function aB(aG)if aA and aA.readFile then return aA.readFile(aG,aD)end;return
+local function aC(aG)if aA and aA.readFile then return aA.readFile(aG,aB)end;return
 nil,"securefs unavailable (refusing unchecked read)"end
 local function aE(aG,aH)
-if aA and aA.writeFile then return aA.writeFile(aG,aH,aD)end;return false,"securefs unavailable (refusing unchecked write)"end
-local function aC(aG,aH)
+if aA and aA.writeFile then return aA.writeFile(aG,aH,aB)end;return false,"securefs unavailable (refusing unchecked write)"end
+local function aD(aG,aH)
 if aG~=nil and aG~="-"then
 E("Note: a typed passphrase stays in this seat's command history;",d.dim)
 E("leave it off, or use -, to be asked for it instead.",d.dim)return aG end;if not j then
@@ -516,30 +521,35 @@ local aJ=j("Again, to confirm: ",256,true)if aJ~=aI then
 E(aJ and"The two did not match; nothing was changed."or ae,d.error)return nil end end;return aI end
 if ay==L or ay==al then local aJ,aL=ax[2],ax[3]if not aJ or not aL then
 E("Usage: vault "..ay..
-" <src> <dst> [passphrase | -]",d.dim)return end;local aG=aB(f(aJ))if not aG then E(N..
+" <src> <dst> [passphrase | -]",d.dim)return end;local aG=aC(f(aJ))if not aG then E(N..
 aJ,d.error)return end;if ay==al and
 not az.isEncrypted(aG)then
 E("Source is not a TOS vault blob.",d.warning)return end
-local aK=aC(ax[4],ay==L)if not aK then return end;local aH,aI;if ay==L then aH,aI=az.encrypt(aG,aK)else
+local aK=aD(ax[4],ay==L)if not aK then return end;local aH,aI;if ay==L then aH,aI=az.encrypt(aG,aK)else
 aH,aI=az.decrypt(aG,aK)end;if not aH then
 E("Failed: "..tostring(aI),d.error)return end;local aM,aN=aE(f(aL),aH)if not aM then
 E(aj..tostring(aN),d.error)return end
 E(string.format("%s %d -> %d bytes (algo=%s)",ay==L and"Encrypted"or
 "Decrypted",#aG,#aH,tostring(aI.algo)),d.highlight)elseif ay=="encrypt-in-place"or ay=="decrypt-in-place"then
-local aJ=ax[2]if not aJ then
-E("Usage: vault "..ay.." <file> [passphrase | -]",d.dim)return end;local aM=f(aJ)local aG=aB(aM)if not aG then
-E(N..aJ,d.error)return end;local aI=ay:sub(1,7)==L
+local aL=ax[2]if not aL then
+E("Usage: vault "..ay.." <file> [passphrase | -]",d.dim)return end;local aJ=f(aL)local aH=aC(aJ)if not aH then
+E(N..aL,d.error)return end;local aK=ay:sub(1,7)==L
 if
-aI and az.isEncrypted(aG)then
-E("Already encrypted — refusing to double-encrypt.",d.warning)return elseif not aI and not az.isEncrypted(aG)then
-E("Not a vault blob — nothing to decrypt.",d.warning)return end;local aK=aC(ax[3],aI)if not aK then return end;local aH,aL;if aI then
-aH,aL=az.encrypt(aG,aK)else aH,aL=az.decrypt(aG,aK)end
-if not aH then E("Failed: "..
-tostring(aL),d.error)return end;local aN,aO=aE(aM,aH)if not aN then E(aj..tostring(aO),d.error)
-return end
+aK and az.isEncrypted(aH)then
+E("Already encrypted — refusing to double-encrypt.",d.warning)return elseif not aK and not az.isEncrypted(aH)then
+E("Not a vault blob — nothing to decrypt.",d.warning)return end;local aM=aD(ax[3],aK)if not aM then return end;local aG,aN;if aK then
+aG,aN=az.encrypt(aH,aM)else aG,aN=az.decrypt(aH,aM)end
+if not aG then E("Failed: "..
+tostring(aN),d.error)return end
+local aI=aA and aA.spaceFree and tonumber((aA.spaceFree(aJ)))local aO,aP
+if aI and aI>=#aG+1024 and aA.writeFileAtomic then
+aO,aP=aA.writeFileAtomic(aJ,aG,aB)elseif aI and aI+#aH<#aG then
+E(string.format("Not enough room to write it back: %d bytes short. Nothing was changed.",
+#aG-aI-#aH),d.error)return else aO,aP=aE(aJ,aG)end;if not aO then
+E(aj..tostring(aP):gsub("^Write failed: ",""),d.error)return end
 E(string.format("%s in place: %d -> %d bytes",
-ay:sub(1,7)==L and"Encrypted"or"Decrypted",#aG,#aH),d.highlight)elseif ay=="info"then local aG=ax[2]if not aG then
-E("Usage: vault info <file>",d.dim)return end;local aH=aB(f(aG))if not aH then
+ay:sub(1,7)==L and"Encrypted"or"Decrypted",#aH,#aG),d.highlight)elseif ay=="info"then local aG=ax[2]if not aG then
+E("Usage: vault info <file>",d.dim)return end;local aH=aC(f(aG))if not aH then
 E(N..aG,d.error)return end;if not az.isEncrypted(aH)then
 E("Not a vault blob (no TVAULT1 magic).",d.warning)return end
 E(string.format(" file:     %s",aG),d.title)
@@ -550,7 +560,7 @@ E(string.format(" ctLen:    encrypted body inside this blob"),d.dim)
 E(" (decrypt with the right passphrase to access contents)",d.dim)elseif ay=="tape"then local aG=ax[2]if aG~=L and aG~=al then
 E("Usage: vault tape encrypt|decrypt [passphrase | -]",d.dim)return end;local aH=b.tape;if not aH then
 E("Tape module not installed (run `pkg install tape`).",d.warning)return end
-local aI=aC(ax[3],aG==L)if not aI then return end;aH({aG,aI},E)else
+local aI=aD(ax[3],aG==L)if not aI then return end;aH({aG,aI},E)else
 E("Usage: vault [encrypt|decrypt|encrypt-in-place|decrypt-in-place|info|tape] ...",d.dim)
 E("  vault encrypt <src> <dst> [passphrase]",d.dim)
 E("  vault decrypt <src> <dst> [passphrase]",d.dim)
@@ -1264,16 +1274,22 @@ E(string.format("(truncated at %d entries; raise the limit or narrow the path)",
 b.whoami=function(ax,E)if g then local ay=g.getSession(i)
 E(ay and ay.user or"root",d.fg)else E(a.who,d.fg)end end
 b.passwd=function(ax,E)
-if not g then E("No user system",d.error)return end;local aA=j("Current password: ",64,true)if not aA then return end
-local ay=j("New password: ",64,true)if not ay then return end;local aE=j("Confirm new password: ",64,true)if
-aE~=ay then
-a.lastOut={"Passwords do not match — unchanged.",d.error}return end;if ay==""then
-a.lastOut={"Password cannot be empty.",d.error}return end;local aB=g.getSession(i)local aC=
-aB and aB.user or"root"
-local aD,az=g.changePassword(aC,aC,aA,ay)
-if aD and az then
-a.lastOut={"Password changed. "..tostring(az),d.warning}elseif aD then a.lastOut={"Password changed.",d.highlight}else
-a.lastOut={tostring(az),d.error}end end
+if not g then E("No user system",d.error)return end;local aD=g.getSession(i)local az=aD and aD.user or"root"local ay=
+ax and ax[1]or az
+if ay~=az then if(a.userTier or 0)<2 then
+E("Only an admin can change another account's password.",d.error)return end
+if g.exists and
+not g.exists(ay)then E("No such user: "..ay,d.error)return end end;local aB;if ay==az then
+aB=j("Current password for "..ay..": ",64,true)if not aB then return end end;local aA=j("New password for "..
+ay..": ",64,true)if not aA then
+return end
+local aG=j("Confirm new password for "..ay..": ",64,true)if aG~=aA then
+a.lastOut={"Passwords do not match — unchanged.",d.error}return end;if aA==""then
+a.lastOut={"Password cannot be empty.",d.error}return end
+local aE,aC=g.changePassword(az,ay,aB,aA)local aF="Password changed for "..ay.."."
+if aE and aC then a.lastOut={aF.." "..
+tostring(aC),d.warning}elseif aE then
+a.lastOut={aF,d.highlight}else a.lastOut={tostring(aC),d.error}end end
 local function I(E,ax,ay)local aC=a.st
 local aA=g.registerSession and g.registerSession(E)or nil;local aD,aB=pcall(require,Z)
 local az=aD and aB.current and aB.current()local aE=az and az.principal;if aA then a.st=aA end

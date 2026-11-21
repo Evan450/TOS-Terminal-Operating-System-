@@ -1,38 +1,42 @@
-local L,D,H,M="backup not initialized","backup","entry ","no session"local z={}
-local A="TOSBAK1\0"local I=256;local E=1024*1024;local F=4096
-local N={[".trash"]=true,["tmp"]=true}local w=nil;local B=nil;local x=nil;local y=nil
-function z.init(a)w=a.securefs;B=a.fs;x=a.crypto;y=a.log end;local function O(a)return string.char(a&0xFF)end
+local L,E,H,M="backup not initialized","backup","entry ","no session"local z={}
+local A="TOSBAK1\0"local I=256;local B=1024*1024;local F=4096
+local N={[".trash"]=true,["tmp"]=true}local w=nil;local C=nil;local x=nil;local y=nil
+function z.init(a)w=a.securefs;C=a.fs;x=a.crypto;y=a.log end;local function O(a)return string.char(a&0xFF)end
 local function J(a)return string.char(a&0xFF,(a>>
 8)&0xFF)end
-local function C(a)a=math.floor(a)return
+local function D(a)a=math.floor(a)return
 string.char(a&0xFF,(a>>8)&0xFF,(a>>16)&0xFF,(a>>24)&0xFF)end;local function P(b,a)return b:byte(a),a+1 end;local function K(b,a)return b:byte(a)|
 (b:byte(a+1)<<8),a+2 end;local function G(b,a)
 return
 b:byte(a)| (b:byte(
 a+1)<<8)| (b:byte(a+2)<<16)| (b:byte(a+3)<<24),a+4 end
-local function Q(c,a,b)local e={}b=b or N;local d=0
-local function f(g)if d>=F then
-return end;local h=(g=="")and c or(c..g)if
-not w.exists(h,a)then return end
-if w.isDirectory(h,a)then
-if g~=""then d=d+1;e[d]={rel=g,isDir=true}end;local i=w.list(h,a)if type(i)=="table"then
-for k,j in ipairs(i)do local l=j:gsub("/$","")if
-not b[l]then f(g.."/"..l)end end end else d=d+1
-local i=w.size(h,a)or 0
-if i>E then if y then
-y.warn(D,"Skipping oversized file: "..h.." ("..i.." > "..E..")")end;d=d-1;return end;e[d]={rel=g,isDir=false,size=i}end end;f("")return e end
-local function R(a,b,c)local f={}local function e(l)f[#f+1]=l end;local g={}local function d(l)g[#g+1]=l end
-for m,l in
-ipairs(b)do local n=l.isDir and 1 or 0;d(O(n))d(J(#l.rel))
-d(l.rel)
-if l.isDir then d(C(0))d(string.rep("0",64))else local o=
-w.readFile(a..l.rel,c)or""d(C(#o))d(o)d(x and x.hash(o)or
-string.rep("0",64))end end;local h=table.concat(g)local i=a
-local j=math.floor(
-(B.hostTime and B.hostTime())or(os.time and os.time())or 0)e(A)e(C(j))e(C(#b))e(J(#i))e(i)local k=x and x.hash(h)or
-string.rep("0",64)e(k)e(h)return table.concat(f),
-{entries=#b,bytes=0,root=a,created=j,hash=k}end
-function z.snapshot(a,b,c)if not w or not B then return false,L end;c=c or{}
+local function Q(d,a,b,c)local f={}b=b or N;local e=0
+local function g(h)if e>=F then
+return end;local i=(h=="")and d or(d..h)if
+not w.exists(i,a)then return end
+if w.isDirectory(i,a)then
+if h~=""then e=e+1;f[e]={rel=h,isDir=true}end;local j=w.list(i,a)if type(j)=="table"then
+for l,k in ipairs(j)do local m=k:gsub("/$","")if
+not b[m]then g(h.."/"..m)end end end else e=e+1
+local j=w.size(i,a)or 0
+if j>B then if y then
+y.warn(E,"Skipping oversized file: "..i.." ("..j.." > "..B..")")end;if c then
+c[#c+1]={rel=h,why="larger than "..B.." bytes"}end;e=e-1;return end;f[e]={rel=h,isDir=false,size=j}end end;g("")return f end
+local function R(a,c,d,b)local h={}local function f(p)h[#h+1]=p end;local i={}local function e(p)i[#i+1]=p end
+local g,j,k=0,0,0
+for q,p in ipairs(c)do local r,s
+if not p.isDir then r,s=w.readFile(a..p.rel,d)if r==nil then
+b[#b+1]={rel=p.rel,why=tostring(
+s or"cannot be read")}end end
+if p.isDir or r~=nil then g=g+1
+e(O(p.isDir and 1 or 0))e(J(#p.rel))e(p.rel)if p.isDir then k=k+1;e(D(0))
+e(string.rep("0",64))else j=j+1;e(D(#r))e(r)
+e(x and x.hash(r)or string.rep("0",64))end end end;local l=table.concat(i)local m=a
+local n=math.floor(
+(C.hostTime and C.hostTime())or(os.time and os.time())or 0)f(A)f(D(n))f(D(g))f(J(#m))f(m)local o=x and x.hash(l)or
+string.rep("0",64)f(o)f(l)return table.concat(h),
+{entries=g,files=j,dirs=k,skipped=b,bytes=0,root=a,created=n,hash=o}end
+function z.snapshot(a,b,c)if not w or not C then return false,L end;c=c or{}
 local d=c.session or
 (_G._TOS and
 _G._TOS.users and _G._TOS.users.currentSession())or nil;if not d then return false,M end;a=w.normalize(a)
@@ -42,12 +46,13 @@ if not w.exists(a,d)then return false,"source not found: "..a end;if not w.isDir
 return false,"source is not a directory: "..a end;b=w.normalize(b)
 if
 w.isDirectory(b,d)then return false,"destination is a directory; pass a file path"end
-if b:sub(1,#a+1)==a.."/"then return false,"destination must be outside source"end;local f=Q(a,d,c.exclude)if#f==0 then
+if b:sub(1,#a+1)==a.."/"then return false,"destination must be outside source"end;local g={}local f=Q(a,d,c.exclude,g)if#f==0 then
 return false,"no files to back up under "..a end;if#f>=F then
-return false,"tree exceeds "..F.." entries"end;local g,e=R(a,f,d)e.bytes=#g
-local h,i=w.writeFile(b,g,d)
-if not h then return false,"write failed: "..tostring(i)end;if y then
-y.info(D,string.format("Snapshot %s -> %s (%d entries, %d bytes)",a,b,e.entries,e.bytes))end;return true,e end
+return false,"tree exceeds "..F.." entries"end;local h,e=R(a,f,d,g)
+if e.entries==0 then return false,"nothing under "..a..
+" could be read"end;e.bytes=#h;local i,j=w.writeFile(b,h,d)if not i then return false,
+"write failed: "..tostring(j)end;if y then
+y.info(E,string.format("Snapshot %s -> %s (%d entries, %d bytes)",a,b,e.entries,e.bytes))end;return true,e end
 function z.inspect(b,a)if not w then return nil,L end;a=a or{}
 local f=
 a.session or(_G._TOS and _G._TOS.users and
@@ -61,37 +66,42 @@ return{magic=A,created=g,entries=h,root=i,metaHash=j,bodyOff=c,size=#d}end
 function z.restore(b,a)if not w then return false,L end;a=a or{}
 local d=a.session or
 (
-_G._TOS and _G._TOS.users and _G._TOS.users.currentSession())or nil;if not d then return false,M end;local g,j=z.inspect(b,{session=d})if not g then return false,
-j end
+_G._TOS and _G._TOS.users and _G._TOS.users.currentSession())or nil;if not d then return false,M end;local g,m=z.inspect(b,{session=d})if not g then return false,
+m end
 local e=w.normalize(a.destRoot or g.root)if e=="/"then return false,"refusing to restore to /"end
 if
-w.exists(e,d)and not a.force then
-if w.isDirectory(e,d)then local k=w.list(e,d)if
-type(k)=="table"and#k>0 then
-return false,"destRoot non-empty; pass force=true to overwrite: "..e end end end;if not w.exists(e,d)then w.makeDirectory(e,d)end
-local i=w.readFile(b,d)if not i then return false,"cannot read: "..b end
-local f=i:sub(g.bodyOff)if x then local k=x.hash(f)
-if not x.ctEquals(k,g.metaHash)then return false,
+w.exists(e,d)and not w.isDirectory(e,d)then return false,
+"the destination is a file, not a directory: "..e end
+if w.exists(e,d)and not a.force then local n=w.list(e,d)
+if type(n)=="table"and
+#n>0 then return false,
+"the destination is not empty: "..e.." (--force writes over it)"end end;if not w.exists(e,d)then w.makeDirectory(e,d)end
+local l=w.readFile(b,d)if not l then return false,"cannot read: "..b end
+local f=l:sub(g.bodyOff)if x then local n=x.hash(f)
+if not x.ctEquals(n,g.metaHash)then return false,
 "backup integrity check failed (metaHash mismatch)"end end;local c=1
-local h=0
-for k=1,g.entries do
-if c>#f then return false,"truncated body at entry "..k end;local q;q,c=P(f,c)local n;n,c=K(f,c)if n>I then
-return false,H..k..": path too long"end;local m=f:sub(c,c+n-1)c=c+n
+local i,j,k,h=0,0,0,{}
+for n=1,g.entries do
+if c>#f then return false,"truncated body at entry "..n end;local s;s,c=P(f,c)local q;q,c=K(f,c)if q>I then
+return false,H..n..": path too long"end;local o=f:sub(c,c+q-1)c=c+q
 if
-m:sub(1,1)~="/"then return false,H..k..": unsafe path "..m end;local o;o,c=G(f,c)
-if o>E then return false,H..k..": data too large"end;local p=f:sub(c,c+o-1)c=c+o;local r=f:sub(c,c+63)c=c+64
-local l=w.normalize(e..m)
-if l~=e and l:sub(1,#e+1)~=e.."/"then return false,H..k..
-": path escapes destRoot: "..m end;local s=(q&1)==1
-if s then
-if not w.exists(l,d)then w.makeDirectory(l,d)end else
-if x and#p>0 then local t=x.hash(p)
-if not x.ctEquals(t,r)then if y then
-y.warn(D,"Skipping entry with bad hash: "..m)end else local u=l:match("^(.+)/[^/]+$")if
-u and u~=""and not w.exists(u,d)then local T=""
-for U in u:gmatch("[^/]+")do
-T=T.."/"..U;if not w.exists(T,d)then w.makeDirectory(T,d)end end end
-local v,S=w.writeFile(l,p,d)if v then h=h+1 elseif y then
-y.warn(D,"Restore write failed: "..l..": "..tostring(S))end end end end end;if y then
-y.info(D,string.format("Restored %d files from %s -> %s",h,b,e))end
-return true,{entries=g.entries,restored=h,destRoot=e}end;return z
+o:sub(1,1)~="/"then return false,H..n..": unsafe path "..o end;local r;r,c=G(f,c)
+if r>B then return false,H..n..": data too large"end;local t=f:sub(c,c+r-1)c=c+r;local u=f:sub(c,c+63)c=c+64
+local p=w.normalize(e..o)
+if p~=e and p:sub(1,#e+1)~=e.."/"then return false,H..n..
+": path escapes destRoot: "..o end;local v=(s&1)==1
+if v then k=k+1
+if not w.exists(p,d)then w.makeDirectory(p,d)end else j=j+1;local S=true;if x then S=x.ctEquals(x.hash(t),u)end
+if not S then
+h[
+#h+1]={rel=o,why="its contents do not match their hash"}if y then
+y.warn(E,"Skipping entry with bad hash: "..o)end else local T=p:match("^(.+)/[^/]+$")if
+T and T~=""and not w.exists(T,d)then local W=""
+for X in T:gmatch("[^/]+")do
+W=W.."/"..X;if not w.exists(W,d)then w.makeDirectory(W,d)end end end
+local V,U=w.writeFile(p,t,d)
+if V then i=i+1 else
+h[#h+1]={rel=o,why="could not be written: "..tostring(U)}if y then
+y.warn(E,"Restore write failed: "..p..": "..tostring(U))end end end end end;if y then
+y.info(E,string.format("Restored %d of %d files from %s -> %s",i,j,b,e))end;return true,
+{entries=g.entries,files=j,dirs=k,restored=i,skipped=h,destRoot=e}end;return z

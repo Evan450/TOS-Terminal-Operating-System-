@@ -6,10 +6,9 @@ ai.list("gpu")do local e,d=pcall(ai.proxy,c)if e and d then a=d;break end end;lo
 if a and b then pcall(a.bind,b)
 pcall(a.setBackground,0x000000)pcall(a.setForeground,0xFFFFFF)
 pcall(a.fill,1,1,80,25," ")
-pcall(a.set,2,2,"TOS requires the Lua 5.3 or 5.4 CPU architecture.")
-pcall(a.set,2,3,"This CPU is running an older one (Lua 5.2).")
-pcall(a.set,2,5,"Fix: sneak-click (crouch + right-click) the CPU in its")
-pcall(a.set,2,6,"computer-case slot to cycle architectures, then reboot.")pcall(a.set,2,8,"Press any key to power off.")end;pcall(af.beep,800,0.3)
+pcall(a.set,2,2,"TOS needs the Lua 5.3 or 5.4 CPU architecture.")pcall(a.set,2,3,"This CPU is set to Lua 5.2.")
+pcall(a.set,2,5,"Fix: take the CPU out, hold it, and sneak +")
+pcall(a.set,2,6,"right-click until it says Lua 5.3. Put it back.")pcall(a.set,2,8,"Press any key to power off.")end;pcall(af.beep,800,0.3)
 while true do
 local c=af.pullSignal(math.huge)if c==ar then af.shutdown()end end end
 if not ae and _G._TOS_UNMANAGED_ROOT then ae=_G._TOS_UNMANAGED_ROOT end;if not ae then local a=af.getBootAddress
@@ -114,7 +113,7 @@ h(q,"TOS installed to hard drive!",0x00FF00)q=q+1;h(q,"Rebooting in 3 seconds...
 af.pullSignal(3)af.shutdown(true)else
 h(10,"install.lua not found on floppy!",0xFF0000)h(11,"Booting from floppy instead...",0xAAAAAA)
 af.pullSignal(2)end;break elseif n==50 then break elseif n==51 and k then _G._TOS_OVERLAY_DISK=d.address;break end elseif not o then break end end end end end end
-_G._TOS={version="1.5.0",codename="Aletheia",build="07bf795",variant="minified",bootFS=ae,bootAddr=ae and ae.address or nil,bootTime=af.uptime(),startMem=af.freeMemory(),totalMem=af.totalMemory()}local ap={}local aC={}local aM={}
+_G._TOS={version="1.5.0",codename="Aletheia",build="2a3d2665",variant="minified",bootFS=ae,bootAddr=ae and ae.address or nil,bootTime=af.uptime(),startMem=af.freeMemory(),totalMem=af.totalMemory()}local ap={}local aC={}local aM={}
 local aV={"/tos/?.lua","/tos/?/init.lua","/usr/lib/?.lua","/usr/modules/?.lua","/usr/modules/?/init.lua"}_G.package={loaded=nil}
 local function aN(a)if not ae.exists(a)then return nil end
 local b=ae.open(a,"r")if not b then return nil end;local c={}while true do local d=ae.read(b,4096)if not d then break end;c[#

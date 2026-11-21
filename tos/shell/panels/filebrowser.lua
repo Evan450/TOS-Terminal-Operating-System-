@@ -13,8 +13,8 @@ a.browser.scroll=0;i.loadFiles(a,a.browser)a.cwd=a.browser.path end
 local function m(a,b)local d,c,e=a.D,a.T,a.W;d.fill(1,a.OUT_ROW,e,1," ",c.fg,c.bg)
 d.set(1,a.OUT_ROW,(
 b.." (y/n)"):sub(1,e),c.warning,c.bg)
-while true do local g,h,f=p()if g=="key_down"then if f==121 or f==89 then return true end
-return false end end end
+while true do local g,h,f=p()if g=="key_down"and f~=0 then
+if f==121 or f==89 then return true end;return false end end end
 function j.doCopy(a)local b=a.T
 if a.clipboard then
 local c=a.F.join(a.browser.path,a.clipboard.name)

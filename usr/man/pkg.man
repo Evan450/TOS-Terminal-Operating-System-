@@ -72,9 +72,11 @@ SUBCOMMANDS
     expand <name>  Back to loose files. An edit made since is kept, and a file
                    removed since stays removed. An upgrade or an uninstall
                    needs neither: they deal with the archive themselves.
-    enable <name>  Switch an installed package back on.
+    enable <name>  Switch an installed package back on. Its service stays
+                   off: `service start <svc>` runs it.
     disable <name> Switch it off without removing it (its commands and its
-                   service stop; its files stay).
+                   service stop, and the service stays off at boot; its
+                   files stay).
     make-disk <mount> [name ...]
                    Build an Optional Utilities disk from your INSTALLED add-ons
                    (parity with `deploy`). Targets removable media only.

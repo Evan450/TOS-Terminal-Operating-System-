@@ -13,18 +13,17 @@ The details are under [Requirements](#requirements).
 
 Current release: **v1.5.0 "Aletheia"** — see [`CHANGELOG.md`](CHANGELOG.md) for what changed.
 
-<!-- SCREENSHOTS -- see docs/screenshots/SHOTS.md for the shot list and how to
-     capture them. Delete this comment wrapper once the files exist on `dev`;
-     the URLs are absolute so the same README renders on every branch.
-
+<!-- Screenshots: real captures from Ocelot Desktop. docs/screenshots/SHOTS.md
+     has the shot list, how they were taken, and the one still missing (rbmk.png,
+     which needs an HBM reactor). The URLs are absolute so the same README
+     renders on every branch. -->
 <p align="center">
-  <img src="https://raw.githubusercontent.com/Evan450/TOS-Terminal-Operating-System-/dev/docs/screenshots/desktop.png"  alt="The Desktop: a tile home screen" width="49%">
-  <img src="https://raw.githubusercontent.com/Evan450/TOS-Terminal-Operating-System-/dev/docs/screenshots/rbmk.png"     alt="The RBMK reactor supervisor" width="49%">
+  <img src="https://raw.githubusercontent.com/Evan450/TOS-Terminal-Operating-System-/dev/docs/screenshots/desktop.png" alt="The Desktop: a tile home screen" width="49%">
+  <img src="https://raw.githubusercontent.com/Evan450/TOS-Terminal-Operating-System-/dev/docs/screenshots/files.png"   alt="The file browser with a delete dialog open" width="49%">
 </p>
 <p align="center">
-  <img src="https://raw.githubusercontent.com/Evan450/TOS-Terminal-Operating-System-/dev/docs/screenshots/boot.gif"     alt="Boot to login to Desktop to a theme switch" width="80%">
+  <img src="https://raw.githubusercontent.com/Evan450/TOS-Terminal-Operating-System-/dev/docs/screenshots/boot.gif"    alt="Boot to login to Desktop to a theme switch" width="80%">
 </p>
--->
 
 **Contents:** [Install it](#install-it) · [Your first ten minutes](#your-first-ten-minutes) · [What's in it](#whats-in-it) · [Why not just use OpenOS?](#why-not-just-use-openos) · [Requirements](#requirements) · [Add-ons](#add-ons) · [Known limitations](#known-limitations) · [Where to go next](#where-to-go-next) · [License](#license)
 
@@ -48,7 +47,7 @@ The installer asks which drive TOS goes on when the machine has more than one (`
 3. **Look around.** The Home tab shows your files, or tiles of everything this machine can do; F2 flips between the two. The prompt sits at the bottom of both.
 4. **Ask for help.** `help` lists every command you can use, `help <name>` explains one, and `why` explains the last thing that refused you.
 5. **Make an everyday account.** `useradd alice` asks for her password twice; the account starts as a USER, and `usermod alice admin` raises it. `logout`, then log in as her: root is for administration, not for living in.
-6. **Pick a look.** `theme list`, then `theme set midnight`.
+6. **Pick a look.** `theme list` opens the list in a viewer (Ctrl+Q closes it), then `theme set midnight`.
 7. **Install an add-on.** As an admin, see [Add-ons](#add-ons).
 
 ## What's in it
@@ -70,16 +69,16 @@ It is **keyboard-first and built to run infrastructure**: a base that has to kee
 
 | | Memory | What you get |
 |---|---|---|
-| Minimum | 1 MB (one Tier 3.5 stick) | The command line, which loads each command as you use it. TOS starts there by itself on a machine this size. About 65 KB stays free: too little to count on the package manager, which needs 1.25 MB (add a Tier 1.5 stick) and says so. |
-| Recommended | 1.5 MB (two Tier 3 sticks) | The full panels interface, with about 330 KB free after you log in. |
-| Comfortable | 2 MB (two Tier 3.5 sticks) | Room for add-ons, themes and the OpenOS compatibility layer: about 800 KB free after you log in. |
+| Minimum | 1 MB (one Tier 3.5 stick) | The command line, which loads each command as you use it. TOS starts there by itself on a machine this size. Very little stays free, often under 50 KB and some boots almost nothing: too little to count on the package manager, which needs 1.25 MB (add a Tier 1.5 stick) and says so. |
+| Recommended | 1.5 MB (two Tier 3 sticks) | The full panels interface, with about 450 KB free after you log in. |
+| Comfortable | 2 MB (two Tier 3.5 sticks) | Room for add-ons, themes and the OpenOS compatibility layer: about 950 KB free after you log in. |
 
-**A network card needs another 256 KB.** A network card or linked card brings up the network stack and its services: about 170 KB that a machine without one never loads. With one, 1 MB starts the command line but none of its commands load, so the minimum is 1.25 MB, which also runs the package manager. The panels still run at 1.5 MB, with about 175 KB free.
+**A network card needs another 256 KB.** A network card or linked card brings up the network stack and its services: about 170 KB that a machine without one never loads. With one, 1 MB starts the command line but none of its commands load, so the minimum is 1.25 MB, which also runs the package manager. The panels still run at 1.5 MB, with about 280 KB free.
 
-Below 1 MB TOS does not reach a usable shell. At 768 KB the command line starts, but its commands do not load; at 384 KB or less the kernel itself does not fit. (Measured on a fresh install with a T1 CPU, logged in, after one command. `python tos.py floorcheck` re-measures every figure in this section.)
+Below 1 MB TOS does not reach a usable shell. At 768 KB the command line starts, but its commands do not load; at 384 KB or less the kernel itself does not fit. (Measured on a fresh install with a T1 CPU, logged in, after one command; free memory moves by tens of KB from one boot to the next, so each figure is about the lowest seen. `python tos.py floorcheck` re-measures every figure in this section.)
 
 - **Drive**: about 1.9 MB free. A Tier 2 drive (2 MB) holds TOS on its own, with about 150 KB left after first boot: enough to run, not to grow, so add-ons and `srm baseline --full` (about 220 KB) want a Tier 3 drive (4 MB). Installing from OpenOS onto the same drive needs a Tier 3 drive (4 MB), since OpenOS is still there while TOS copies. TOS does not fit on a floppy.
-- **CPU**: any tier, on the Lua 5.3 or 5.4 architecture — sneak-click the CPU to switch it. OpenComputers added Lua 5.4 in 1.8.0, so on an older version use 5.3. On a 5.2 CPU the BIOS stops and says so.
+- **CPU**: any tier, on the Lua 5.3 or 5.4 architecture. A new CPU is 5.3; to switch one, hold it and sneak + right-click until it names the architecture you want. Lua 5.4 is offered only on OpenComputers 1.8.0 or later, and only where the server has turned it on (`enableLua54` is off by default), so 5.3 is the one to expect. On a 5.2 CPU the installer, the BIOS and TOS all stop and say so.
 - **GPU**: any tier, detected automatically. Tier 1 is monochrome, so themes are off there; Tier 2 snaps themes to its 16 colours; Tier 3 shows them exactly.
 - **Several screens**: each GPU and screen pair is its own seat, with its own login. One computer has one CPU, so it works best when people take turns — see [MANUAL Chapter 1](MANUAL.md#1-what-tos-is).
 
@@ -99,7 +98,7 @@ Or insert an Optional Utilities disk and run `pkg install` to pick from a menu. 
 
 - **OpenOS programs run on a best-effort basis.** A program that reaches for raw components or the global environment runs into the sandbox. Programs that use OpenOS's documented libraries generally work, but OpenOS's own `bin/` does not: it needs `tty` and `loadfile`, which TOS does not provide, and TOS has its own commands in their place.
 - **One theme for every seat.** The last person to log in, or to change the theme, sets the colours everyone sees.
-- **The remote shell is off by default.** `rshd` is registered but not started; `service start 20-rshd` turns it on, and even then only TRUSTED peers can use it.
+- **The remote shell is off by default.** `rshd` is registered but not started; `service start 20-rshd` turns it on for this boot and every one after, and even then only TRUSTED peers can use it. `service disable 20-rshd` turns it off again for good; `service stop` lasts only until the next boot.
 - **An unverified package needs a deliberate yes.** `pkg install` refuses a package that does not list a SHA-256 for every file, unless you add `--allow-unverified`. A *service* package's setup runs with the authority it declares, so installing one trusts its author with the machine.
 - **Seats are bound at boot.** Swapping or renaming screens while TOS runs can leave a seat without input until the next reboot.
 - **TOS cannot stop a runaway program.** OpenComputers keeps the hook that preemption would need, so a program that never yields runs until OpenComputers restarts the computer.

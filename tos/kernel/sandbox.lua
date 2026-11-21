@@ -368,7 +368,9 @@ return false,"internet.download needs the fs.write capability"end;local y={}
 if type(v)=="table"then for A,z in
 ipairs({"maxBytes","timeout","headers","method","body"})do y[z]=v[z]end end;y.fs=d;return t.download(w,x,y)end,socket=function(v,w)return
 t.socket(v,w)end,status=function()return t.status()end,available=function()
-return t.available()end}end end
+return t.available()end,viaProxy=function(w,x,v)return
+t.viaProxy(w,x,{maxBytes=type(v)=="table"and v.maxBytes or nil})end,proxyStatus=function(v)return
+t.proxyStatus(v)end,proxies=function()return t.proxies()end}end end
 if c["swap"]then local u,t=pcall(require,"kernel.swap")if u and t and t.table then
 b.swap={table=function(v)return
 t.table(v)end,freeTable=function(v)return t.freeTable(v)end,usage=t.usage}end end

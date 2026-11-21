@@ -1,20 +1,20 @@
-local V,W,K,X="Copied","clipboard","key_down","scroll"
+local V,W,J,X="Copied","clipboard","key_down","scroll"
 local C=require("computer")local D=require("shell.panels.helpers")
-local Q=require("shell.panels.tabs")local R=require("shell.panels.dialogs")
-local B=require("shell.panels.draw")local I=require("shell.panels.filebrowser")
-local S=require("shell.panels.editor")local L=require("shell.panels.context")
-local N=require("shell.panels.menus")local Y=require("shell.panels.mouse")
-local H=require("shell.panels.apps")local E=require("shell.panels.home")
-local M=require("shell.keys")local F=require("shell.panels.selection")
-local J=require("shell.panels.textcol")local G=require("kernel.clipboard")local T=nil;local function Z()if T==nil then
+local R=require("shell.panels.tabs")local S=require("shell.panels.dialogs")
+local B=require("shell.panels.draw")local K=require("shell.panels.filebrowser")
+local H=require("shell.panels.editor")local M=require("shell.panels.context")
+local O=require("shell.panels.menus")local Y=require("shell.panels.mouse")
+local I=require("shell.panels.apps")local E=require("shell.panels.home")
+local N=require("shell.keys")local F=require("shell.panels.selection")
+local L=require("shell.panels.textcol")local G=require("kernel.clipboard")local T=nil;local function Z()if T==nil then
 local a,b=pcall(require,"shell.panels.desktop")T=a and b or false end
-return T or nil end;local U={}local O
+return T or nil end;local U={}local P
 local function _()if
-O~=nil then return O or nil end;local a=_G._TOS
+P~=nil then return P or nil end;local a=_G._TOS
 if not(a and
-(a.powerIdleSec or a.screenBlankSec))then return nil end;local c,b=pcall(require,"kernel.power")O=
-(c and type(b)=="table")and b or false;return O or nil end
-local aa={[200]=true,[208]=true,[203]=true,[205]=true,[199]=true,[207]=true,[201]=true,[209]=true}local function P()if coroutine.isyieldable and coroutine.isyieldable()then return
+(a.powerIdleSec or a.screenBlankSec))then return nil end;local c,b=pcall(require,"kernel.power")P=
+(c and type(b)=="table")and b or false;return P or nil end
+local aa={[200]=true,[208]=true,[203]=true,[205]=true,[199]=true,[207]=true,[201]=true,[209]=true}local function Q()if coroutine.isyieldable and coroutine.isyieldable()then return
 coroutine.yield()end
 return C.pullSignal(0.1)end
 function U.run(a,b)
@@ -30,25 +30,25 @@ B.outMessage(a,a.lastOut[1],a.lastOut[2])elseif E.isTiles(a)then local aF=a.tabs
 w(aG,a.T.dim)E.markToggle(a,a.OUT_ROW,aH,aI)else w(nil)end end;local function ac()B.cmdRow(a)end;local function x()B.statusBar(a,t)end;local function ar(aF)
 B.viewTab(a,aF)end;local function as(aF)B.editTab(a,aF)end;local function at()
 B.menuDropdown(a)end;local function au()B.contextMenu(a)end;local function j(aF)
-return Q.close(a,aF)end;local function ad(aF)return Q.cycle(a,aF)end;local function ae()return
+return R.close(a,aF)end;local function ad(aF)return R.cycle(a,aF)end;local function ae()return
 D.selPath(a)end
 local function av(aF,aG)return D.canRead(a,aF,aG)end;local function af(aF,aG)return D.canWrite(a,aF,aG)end;local function u()return
 D.refreshBrowser(a)end
-local function ag(aF,aG)return S.openViewTab(a,aF,aG)end;local function ah()return L.open(a)end
+local function ag(aF,aG)return H.openViewTab(a,aF,aG)end;local function ah()return M.open(a)end
 local function ai()local aH,aF=ae()if
 not(aH and aF)or aF.dir then return end;if not av(aH)then return end
 local aG={{" Viewing: "..aF.name,c.title}}
 local aI,aJ,aK=D.readLinesCapped(d,aH,function(aL)aG[#aG+1]={aL,c.fg}end)if not aI then
 a.lastOut={"Cannot read: "..aF.name,c.error}return end;if aK then
-aG[#aG+1]={string.format(D.VIEW_STOPPED,aJ),c.warning}end;ag(aG,aF.name)end;local function y()return I.navigateUp(a)end;local function aj(aF)
-return I.navigateInto(a,aF)end;local function aw()return I.doCopy(a)end;local function ax()return
-I.doMove(a)end;local function ay()return I.doMkdir(a)end;local function az()return
-I.doDelete(a)end
-local function ak(aF,aG,aH)return R.promptInput(a,aF,aG,aH)end;local function al(aF)return R.promptSearch(a,aF)end;local function aA(aF)
+aG[#aG+1]={string.format(D.VIEW_STOPPED,aJ),c.warning}end;ag(aG,aF.name)end;local function y()return K.navigateUp(a)end;local function aj(aF)
+return K.navigateInto(a,aF)end;local function aw()return K.doCopy(a)end;local function ax()return
+K.doMove(a)end;local function ay()return K.doMkdir(a)end;local function az()return
+K.doDelete(a)end
+local function ak(aF,aG,aH)return S.promptInput(a,aF,aG,aH)end;local function al(aF)return S.promptSearch(a,aF)end;local function aA(aF)
 return D.expandBuf(a,aF)end;local function r()
-return M.modDown(a.mods,"shift",C.uptime())end
-local function m(aF,aG,aH)return M.is(aF,aG,aH,a.who,a.mods)end
-local function n(aF,aG,aH)return M.isQuit(aF,aG,aH,a.who,a.mods)end;local function e()return a.displayIdx end;local function s(aF)
+return N.modDown(a.mods,"shift",C.uptime())end
+local function m(aF,aG,aH)return N.is(aF,aG,aH,a.who,a.mods)end
+local function n(aF,aG,aH)return N.isQuit(aF,aG,aH,a.who,a.mods)end;local function e()return a.displayIdx end;local function s(aF)
 a.lastOut={aF..": "..G.describe(e()),c.dim}end
 local function k(aF)
 local aG=a.cmdCursor or(#a.cmdline+1)
@@ -72,8 +72,8 @@ if not aH or aH==
 G.count(e())>1 then
 a.lastOut={"Pasted "..G.count(e()).." lines joined with spaces",c.warning}end;return 1 end;return nil end
 local aC={menuDefs=a.menuDefs or B.menuDefs,menuExecute=function(aF)return
-N.execute(a,aF.action,{exec=h,drawAll=i,widgetDefs=t})end,ctxExecute=function(aF)return
-L.execute(a,aF,A,h)end,openContextMenu=ah,viewFile=ai,navigateUp=y,navigateInto=aj,closeTab=j,drawFileListRow=function(aF)B.fileListRow(a,aF)end,cmdColAt=function(aF)return
+O.execute(a,aF.action,{exec=h,drawAll=i,widgetDefs=t})end,ctxExecute=function(aF)return
+M.execute(a,aF,A,h)end,openContextMenu=ah,viewFile=ai,navigateUp=y,navigateInto=aj,closeTab=j,drawFileListRow=function(aF)B.fileListRow(a,aF)end,cmdColAt=function(aF)return
 B.cmdIndexAt(a,aF)end,exec=h}D.loadFiles(a,a.browser)
 pcall(function()local aF=D.scanMountedMedia(d)
 if aF then
@@ -86,34 +86,34 @@ if not aG or aG.type=="shell"then
 if aF==1 then p()ab()ac()x()elseif aF==2 then if E.isTiles(a,aG)then
 i()else p()an()ap()ao()ab()ac()x()end elseif aF>=3 then i()end;if a.menuOpen then at()end;if a.ctxOpen then au()end elseif aG.type=="view"or
 aG.type=="output"then p()ar(aG)elseif aG.type=="edit"then p()as(aG)else
-H.ensureBuiltins()local aH=H.get(aG.type)
+I.ensureBuiltins()local aH=I.get(aG.type)
 if aH and aH.draw then p()aH.draw(a,aG)end end end
 while true do if a._exitTo then local aS=a._exitTo;a._exitTo=nil;return aS end
-local aJ,aO,aI,aH,aP=P()local aG=0
+local aJ,aO,aI,aH,aP=Q()local aG=0
 do
 local aS=
 
-aJ==K or aJ=="key_up"or aJ=="touch"or aJ=="drag"or aJ=="drop"or aJ==X or aJ==W
+aJ==J or aJ=="key_up"or aJ=="touch"or aJ=="drag"or aJ=="drop"or aJ==X or aJ==W
 if aS then a._lastInputAt=C.uptime()if a._blanked then a._blanked=nil;i()
-aJ,aO,aI,aH,aP=nil,nil,nil,nil,nil end end end;local aQ=false;if aJ==K or aJ=="key_up"then
-aQ=M.trackMods(a.mods,aJ,aI,aH,C.uptime())end;local aR=a.outLines~=nil;local aM=a.browser and
+aJ,aO,aI,aH,aP=nil,nil,nil,nil,nil end end end;local aQ=false;if aJ==J or aJ=="key_up"then
+aQ=N.trackMods(a.mods,aJ,aI,aH,C.uptime())end;local aR=a.outLines~=nil;local aM=a.browser and
 a.browser.sel
 local aN=a.browser and a.browser.scroll;local aF=a.tabs[a.activeTab]
 if a.suspendIdleDraw and
 (
 
-aJ==K or aJ=="touch"or aJ=="drag"or aJ=="drop"or aJ==X or aJ==W or aJ=="tos_focus"or aJ=="tos_monitor")then
+aJ==J or aJ=="touch"or aJ=="drag"or aJ=="drop"or aJ==X or aJ==W or aJ=="tos_focus"or aJ=="tos_monitor")then
 a.suspendIdleDraw=nil end
-if aJ==K and not aQ then
+if aJ==J and not aQ then
 if a.ctxOpen then
-if aH==200 then L.nextItem(a,-1)elseif aH==208 then
-L.nextItem(a,1)elseif aH==28 then local aS=a.ctxItems[a.ctxSel]if aS and not aS.sep then
-L.execute(a,aS.action,A,h)end elseif n(aI,aH,true)then a.ctxOpen=false end;aG=3 elseif a.menuOpen then local aS=a.menuDefs or B.menuDefs
+if aH==200 then M.nextItem(a,-1)elseif aH==208 then
+M.nextItem(a,1)elseif aH==28 then local aS=a.ctxItems[a.ctxSel]if aS and not aS.sep then
+M.execute(a,aS.action,A,h)end elseif n(aI,aH,true)then a.ctxOpen=false end;aG=3 elseif a.menuOpen then local aS=a.menuDefs or B.menuDefs
 if aH==200 then
-N.menuNextItem(a,-1)elseif aH==208 then N.menuNextItem(a,1)elseif aH==28 then
+O.menuNextItem(a,-1)elseif aH==208 then O.menuNextItem(a,1)elseif aH==28 then
 local aT=aS[a.menuOpen].items[a.menuSel]
 if aT and not aT.sep then
-local aU=N.execute(a,aT.action,{exec=h,drawAll=i,widgetDefs=t})if aU then return aU end end elseif n(aI,aH,true)then a.menuOpen=nil;a.menuFocused=false elseif aH==203 then a.menuOpen=a.menuOpen>1 and
+local aU=O.execute(a,aT.action,{exec=h,drawAll=i,widgetDefs=t})if aU then return aU end end elseif n(aI,aH,true)then a.menuOpen=nil;a.menuFocused=false elseif aH==203 then a.menuOpen=a.menuOpen>1 and
 a.menuOpen-1 or#aS;a.menuSel=1 elseif aH==205 then
 a.menuOpen=
 a.menuOpen<#aS and a.menuOpen+1 or 1;a.menuSel=1 end;aG=3 elseif a.menuFocused then local aS=a.menuDefs or B.menuDefs
@@ -130,14 +130,15 @@ not(aF and aF.type=="shell")then
 if aF and aF.type~="shell"then
 if
 aF.type=="edit"and aF.modified then f.fill(1,o,l,1," ",c.fg,c.bg)
-f.set(1,o," Unsaved! [y]Close [n]Cancel",c.warning,c.bg)while true do local aU,aV,aT=P()
-if aU==K then if aT==121 or aT==89 then j()break else break end end end else j()end;aG=3 end;aS=true elseif aH==g.menu then
+f.set(1,o," Unsaved! [y]Close [n]Cancel",c.warning,c.bg)
+while true do local aU,aV,aT=Q()if aU==J and aT~=0 then
+if aT==121 or aT==89 then j()break else break end end end else j()end;aG=3 end;aS=true elseif aH==g.menu then
 if aF and aF.type~="shell"then a.activeTab=1 end;a.menuFocused=not a.menuFocused
 if not a.menuFocused then a.menuOpen=nil end;aG=3;aS=true elseif aH==g.quit then a.activeTab=1;i()
 f.fill(1,a.OUT_ROW,l,1," ",c.fg,c.bg)
-f.set(1,a.OUT_ROW,(" [1]Reboot [2]Shut down [3]Log out [4]CLI Mode ["..M.quitHint(a.who).."]Cancel"):sub(1,l),c.title,c.bg)
-while true do local aU,aW,aT,aV=P()
-if aU==K then
+f.set(1,a.OUT_ROW,(" [1]Reboot [2]Shut down [3]Log out [4]CLI Mode ["..N.quitHint(a.who).."]Cancel"):sub(1,l),c.title,c.bg)
+while true do local aU,aW,aT,aV=Q()
+if aU==J then
 if aT==49 or aT==50 then local aX,aY=D.canPowerOff(a)
 if not aX then
 f.fill(1,a.OUT_ROW,l,1," ",c.fg,c.bg)f.set(1,a.OUT_ROW,aY:sub(1,l),c.error,c.bg)else if
@@ -265,7 +266,7 @@ aF.offset+aU<#aT then aF.offset=aF.offset+1;aG=1 elseif aH==201 then
 aF.offset=math.max(0,aF.offset-aU)aG=1 elseif aH==209 then
 aF.offset=math.min(math.max(0,#aT-aU),aF.offset+aU)aG=1 elseif aH==199 then aF.offset=0;aG=1 elseif aH==207 then aF.offset=math.max(0,#aT-aU)
 aG=1 else aG=1 end elseif aF.live and(aI==114 or aI==82)then
-S.refreshLiveTab(a,aF)aF.lastRefresh=C.uptime()aG=3 elseif aI==6 then local aW=al(aF.searchTerm)
+H.refreshLiveTab(a,aF)aF.lastRefresh=C.uptime()aG=3 elseif aI==6 then local aW=al(aF.searchTerm)
 aF.searchTerm=aW
 if aW then
 for aX=aF.offset+1,#aT do local aY=aT[aX]
@@ -296,22 +297,22 @@ aF.curRow,aF.curCol=F.insertBlock(aT,aF.curRow,aF.curCol,a_)aF.modified=true;aU(
 a.lastOut={"Pasted "..#a_.." line(s)",c.dim}else a.lastOut={"Clipboard empty",c.dim}end;aW=1 end;if aa[aH]then
 if r()then if not aF.selAnchor then
 aF.selAnchor={row=aF.curRow,col=aF.curCol}end else aF.selAnchor=nil end end
-local function aZ(a_)local ba=J.cellOf(
+local function aZ(a_)local ba=L.cellOf(
 aT[aF.curRow]or"",aF.curCol)aF.curRow=math.max(1,math.min(
 #aT,a_))
-aF.curCol=J.colOf(aT[aF.curRow]or"",ba)aU()end
+aF.curCol=L.colOf(aT[aF.curRow]or"",ba)aU()end
 if aW then aG=aW elseif aH==200 then aZ(aF.curRow-1)aG=1 elseif aH==208 then
 aZ(aF.curRow+1)aG=1 elseif aH==203 then if aF.curCol>1 then
-aF.curCol=J.prevCol(aT[aF.curRow],aF.curCol)elseif aF.curRow>1 then aF.curRow=aF.curRow-1
+aF.curCol=L.prevCol(aT[aF.curRow],aF.curCol)elseif aF.curRow>1 then aF.curRow=aF.curRow-1
 aF.curCol=#aT[aF.curRow]+1 end;aU()
 aG=1 elseif aH==205 then
 if aF.curCol<=#aT[aF.curRow]then
-aF.curCol=J.nextCol(aT[aF.curRow],aF.curCol)elseif aF.curRow<#aT then aF.curRow=aF.curRow+1;aF.curCol=1 end;aU()aG=1 elseif aH==199 then aF.curCol=1;aG=1 elseif aH==207 then
+aF.curCol=L.nextCol(aT[aF.curRow],aF.curCol)elseif aF.curRow<#aT then aF.curRow=aF.curRow+1;aF.curCol=1 end;aU()aG=1 elseif aH==199 then aF.curCol=1;aG=1 elseif aH==207 then
 aF.curCol=#aT[aF.curRow]+1;aG=1 elseif aH==201 then aZ(aF.curRow-aX)aG=1 elseif aH==209 then
 aZ(aF.curRow+aX)aG=1 elseif(aH==14 or aH==211)and aF.selAnchor then aV()
 local bb,a_,ba=F.removeBlock(aT,aF.selAnchor,{row=aF.curRow,col=aF.curCol})aF.curRow,aF.curCol=a_,ba;aF.selAnchor=nil;aF.modified=true;aU()aG=1 elseif aH==14 then
 if
-aF.curCol>1 then local a_=aT[aF.curRow]local ba=J.prevCol(a_,aF.curCol)aT[aF.curRow]=a_:sub(1,
+aF.curCol>1 then local a_=aT[aF.curRow]local ba=L.prevCol(a_,aF.curCol)aT[aF.curRow]=a_:sub(1,
 ba-1)..a_:sub(aF.curCol)
 aF.curCol=ba;aF.modified=true;aG=1 elseif aF.curRow>1 then aV()
 aF.curCol=#aT[aF.curRow-1]+1
@@ -319,7 +320,7 @@ aT[aF.curRow-1]=aT[aF.curRow-1]..aT[aF.curRow]table.remove(aT,aF.curRow)aF.curRo
 aF.modified=true;aU()aG=1 end elseif aH==211 then local a_=aT[aF.curRow]
 if aF.curCol<=#a_ then
 aT[aF.curRow]=
-a_:sub(1,aF.curCol-1)..a_:sub(J.nextCol(a_,aF.curCol))aF.modified=true;aG=1 elseif aF.curRow<#aT then aV()
+a_:sub(1,aF.curCol-1)..a_:sub(L.nextCol(a_,aF.curCol))aF.modified=true;aG=1 elseif aF.curRow<#aT then aV()
 aT[aF.curRow]=a_..aT[aF.curRow+1]table.remove(aT,aF.curRow+1)aF.modified=true;aG=1 end elseif aH==28 then aV()local bc=aT[aF.curRow]
 local bb=bc:sub(1,aF.curCol-1)local bd=bc:sub(aF.curCol)aT[aF.curRow]=bb
 local ba=bb:match("^(%s*)")or""local a_=bb:match("^%s*(.-)%s*$")or""
@@ -333,12 +334,17 @@ aT[aF.curRow]=a_:sub(1,
 aF.curCol-1).."  "..a_:sub(aF.curCol)aF.curCol=aF.curCol+2;aF.modified=true;aG=1 elseif n(aI,aH,true)then
 if aF.modified then
 f.fill(1,o,l,1," ",c.fg,c.bg)
-f.set(1,o," Save? [y]es [n]o [c]ancel",c.warning,c.bg)local ba,bb,a_=P()
-if ba==K then
+f.set(1,o," Save? [y]es [n]o [c]ancel",c.warning,c.bg)local ba,a_=nil,nil;repeat local aJ,bb,aI=Q()
+if aJ==J and aI and aI~=0 then ba,a_=aJ,aI end until ba
+if ba==J then
 if a_==121 or a_==89 then
-if aF.path then local bc=
-(d.normalize and d.normalize(aF.path))or aF.path;if af(bc)then
-d.writeFile(bc,table.concat(aT,"\n"))u()end end;j()aG=3 elseif a_==110 or a_==78 then j()aG=3 else aG=1 end end else j()aG=3 end elseif aI==15 and aF.suggest then
+local bb=not aF.path
+if aF.path then
+local bc=(d.normalize and d.normalize(aF.path))or aF.path
+if af(bc)then local be,bd=H.save(d,bc,H.textOf(aF))
+if be then bb=true;u()else
+a.lastOut={
+"Save failed: "..tostring(bd).." -- not closed, your text is still here",c.error}aF.flash="NOT SAVED, not closed: "..tostring(bd)end end end;if bb then j()aG=3 else aG=1 end elseif a_==110 or a_==78 then j()aG=3 else aG=1 end end else j()aG=3 end elseif aI==15 and aF.suggest then
 if aF.modified then aF.flash="Save first (^S): "..
 aF.suggest.cmd.." reads the file from disk."aG=1 elseif
 aF.path then local a_,ba=aF.path,aF.suggest.cmd;j()
@@ -347,9 +353,10 @@ if bb then h(ba.." "..bc.quote(a_))end;aG=3 end elseif aI==19 then
 if aF.path then local a_=(d.normalize and d.normalize(aF.path))or
 aF.path
 if af(a_)then
-if
-d.writeFile(a_,table.concat(aT,"\n"))then aF.path=a_;aF.modified=false
-a.lastOut={"Saved: "..aF.label,c.highlight}u()else a.lastOut={"Save failed!",c.error}end end elseif not aF.path then a.lastOut={"No path set",c.error}end;aG=1 elseif aI==6 then local a_=al(aF.searchTerm)
+local bb,ba=H.save(d,a_,H.textOf(aF))
+if bb then aF.path=a_;aF.modified=false
+a.lastOut={"Saved: "..aF.label,c.highlight}u()else
+a.lastOut={"Save failed: "..tostring(ba),c.error}aF.flash="NOT SAVED: "..tostring(ba)end end elseif not aF.path then a.lastOut={"No path set",c.error}end;aG=1 elseif aI==6 then local a_=al(aF.searchTerm)
 if a_ and#a_>0 then aF.searchTerm=a_
 local ba=false
 for bb=aF.curRow,#aT do
@@ -384,7 +391,7 @@ a.lastOut={"Nothing to undo",c.dim}end;aG=1 elseif aI and aI>=32 and aI<127 then
 if aF.selAnchor then aV()
 local bc,ba,bb=F.removeBlock(aT,aF.selAnchor,{row=aF.curRow,col=aF.curCol})aF.curRow,aF.curCol=ba,bb;aF.selAnchor=nil end;local a_=aT[aF.curRow]
 aT[aF.curRow]=a_:sub(1,aF.curCol-1)..
-string.char(aI)..a_:sub(aF.curCol)aF.curCol=aF.curCol+1;aF.modified=true;aG=1 end else H.ensureBuiltins()local aT=H.get(aF.type)
+string.char(aI)..a_:sub(aF.curCol)aF.curCol=aF.curCol+1;aF.modified=true;aG=1 end else I.ensureBuiltins()local aT=I.get(aF.type)
 if aT and aT.onKey then
 local aV,aU=aT.onKey(a,aF,{ch=aI,co=aH,exec=h})if aU then return aU end;aG=aV or 0 end end end end elseif
 aJ=="touch"or aJ=="drag"or aJ=="drop"or aJ==X then local aT,aS=Y.handle(a,aC,aJ,aO,aI,aH,aP)if aS then return aS end
@@ -415,7 +422,7 @@ aR and a.outLines and a.browser and(a.browser.sel~=aM or
 a.browser.scroll~=aN)then a.outLines=nil;if aG<2 then aG=2 end end;if aR and not a.outLines and aG<2 then aG=2 end
 am(aG)do local aS=C.uptime()
 if
-aS- (a._lastSwapSweep or 0)>=1 then a._lastSwapSweep=aS;pcall(Q.sweepCold,a)end end
+aS- (a._lastSwapSweep or 0)>=1 then a._lastSwapSweep=aS;pcall(R.sweepCold,a)end end
 do local aS=C.uptime()
 if
 
@@ -426,7 +433,7 @@ if aU and type(aT)==
 if a._noticeSeen==nil then a._noticeSeen=aT.highWater()end;aT.sweep()local aW=aT.pending(a._noticeSeen)
 local aV=aT.nextToShow(aW,a._noticeShownAt)
 if aV then a._noticeSeen=aV.seq
-local aX,aY=pcall(R.dialog,a,{style=aV.style,title=aV.title,message=aV.message.."\n\nFrom: "..aV.from,buttons=aV.buttons,closeIf=function()return
+local aX,aY=pcall(S.dialog,a,{style=aV.style,title=aV.title,message=aV.message.."\n\nFrom: "..aV.from,buttons=aV.buttons,closeIf=function()return
 aT.result(aV.id)~=nil end})if not(aX and aY==nil)then
 aT.settle(aV.id,aX and aY or 1)end;a._noticeShownAt=C.uptime()
 a._lastInputAt=a._noticeShownAt;a._blanked=nil;i()end end end end;local aL=_()
@@ -443,7 +450,7 @@ aK and(aK.type==nil or aK.type=="shell")and not a.menuOpen and not a.ctxOpen the
 if
 aS- (a._lastStatusT or 0)>= ((aL and
 aL.idleSeconds())or 1)then a._lastStatusT=aS;x()
-if H.chipsChanged and H.chipsChanged(a)then p()end;if E.isTiles(a,aK)then E.drawHeader(a,aK)end end elseif aK and aK.type=="desktop"and not a.menuOpen and
+if I.chipsChanged and I.chipsChanged(a)then p()end;if E.isTiles(a,aK)then E.drawHeader(a,aK)end end elseif aK and aK.type=="desktop"and not a.menuOpen and
 not a.ctxOpen then local aS=C.uptime()
 if aS-
 (a._lastStatusT or 0)>=
@@ -452,8 +459,8 @@ aT.drawHeader(a,aK)end end elseif
 aK and aK.type=="view"and aK.live and not a.menuOpen and not a.ctxOpen then local aS=C.uptime()
 if
 aS- (aK.lastRefresh or
-0)>= (aK.interval or 1)then aK.lastRefresh=aS;S.refreshLiveTab(a,aK)B.viewTab(a,aK)end elseif aK and not a.menuOpen and not a.ctxOpen then
-local aS=H.get(aK.type)
+0)>= (aK.interval or 1)then aK.lastRefresh=aS;H.refreshLiveTab(a,aK)B.viewTab(a,aK)end elseif aK and not a.menuOpen and not a.ctxOpen then
+local aS=I.get(aK.type)
 if aS and aS.tick then local aT=C.uptime()
 if aT- (aK.lastRefresh or 0)>= (
 aK.interval or 2)then aK.lastRefresh=aT

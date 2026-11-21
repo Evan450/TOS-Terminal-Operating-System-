@@ -1,9 +1,10 @@
 Remote shell (rshd) is DISABLED by default (security).
 
 The remote shell daemon accepts command execution from TRUSTED network peers.
-Even with its sandbox, trust gate, and CPU/memory budget, remote code execution
-should be a deliberate opt-in, not a default-on service — so TOS ships this
-`.disabled` marker beside 20-rshd.lua.
+It runs their code in a sandbox behind the trust gate, but OpenComputers gives
+it no CPU or memory limit, so a runaway command stops the whole machine. Remote
+code execution should be a deliberate opt-in, not a default-on service, so TOS
+ships this `.disabled` marker beside 20-rshd.lua.
 
 Effect: the service is REGISTERED (so `service` can see it) but not started at
 boot. To enable it:
@@ -13,8 +14,9 @@ boot. To enable it:
 
 To disable it again:
 
-    service stop 20-rshd
-    # then recreate this marker (touch /etc/rc.d/20-rshd.disabled) so it
-    # stays off across reboots.
+    service disable 20-rshd    # stops it AND writes this marker back,
+                               # so it stays off across reboots
+
+(`service stop 20-rshd` alone holds only until the next boot.)
 
 Review the trust list (`net trust`) before exposing a machine.

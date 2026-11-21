@@ -15,13 +15,45 @@ SemVer: MAJOR.MINOR.PATCH. Codenames are tracked in `Codenames.txt`.
 - **Packages:** a package is now its name and the key that signs it. Dependencies are found across disks and repositories, version constraints are enforced before anything is written, and `pkg fetch` brings what a package requires.
 - **Installing:** the installer asks which drive TOS goes on, checks that it fits first, can reconfigure a TOS on any drive, and stops at the first write that fails. It asks whether to trust the Optional Utilities key and who manages accounts, puts the old system in `/openos`, and cleans up its download.
 - **Add-ons:** a text-mode `web` browser, the `pic` picture viewer, the `warhead` nuke designer, a Lotus-style `calc` 2.0, `rbmk-control` bound to the real console, and a cluster `cluster-storage` node.
-- **Everyday use:** `open` picks the right program for a file, `keys set quit` is honoured everywhere, and `cron`, `trash restore`, pipes and the kiosk all do what the manual says. Commands print as they work, killing your own shell brings the login back instead of freezing the screen, `find` takes wildcards, lists show names whole, and `&&`/`||` are refused rather than half-run.
+- **Everyday use:** `open` picks the right program for a file, `keys set quit` is honoured everywhere, and `cron`, `trash restore`, pipes and the kiosk all do what the manual says. Commands print as they work, killing your own shell brings the login back instead of freezing the screen, `find` takes wildcards, lists show names whole, and `&&` and `||` chain commands as in other shells.
 - **Size and speed:** the release and add-ons ship minified with local variables renamed, and the render path does less work per frame.
 
 The details follow, newest first.
 
-Everything since v1.5.0, in 137 rounds of work:
+Everything since v1.5.0, in 169 rounds of work:
 
+- [A network install says what it did](#a-network-install-says-what-it-did)
+- [userdel says an account does not exist before asking](#userdel-says-an-account-does-not-exist-before-asking)
+- [The cluster worker setup survives Ctrl+C and a full disk](#the-cluster-worker-setup-survives-ctrlc-and-a-full-disk)
+- [lua runs its code, and rsh keeps its quotes](#lua-runs-its-code-and-rsh-keeps-its-quotes)
+- [A count or an interval is a whole number](#a-count-or-an-interval-is-a-whole-number)
+- [The network bootstrap removes itself](#the-network-bootstrap-removes-itself)
+- [The add-ons that run outside TOS say they need Lua 5.3](#the-add-ons-that-run-outside-tos-say-they-need-lua-53)
+- [A Lua 5.2 CPU is named before anything changes](#a-lua-52-cpu-is-named-before-anything-changes)
+- [A download that runs out of room says so](#a-download-that-runs-out-of-room-says-so)
+- [Ctrl+C at an installer question cancels](#ctrlc-at-an-installer-question-cancels)
+- [passwd <user> resets that account](#passwd-user-resets-that-account)
+- [pkg disable stops the package's service](#pkg-disable-stops-the-packages-service)
+- [service disable keeps a service off](#service-disable-keeps-a-service-off)
+- [service stop holds](#service-stop-holds)
+- [A machine with no internet card can borrow a peer's](#a-machine-with-no-internet-card-can-borrow-a-peers)
+- [A cluster can keep its scratch on several Storage Nodes](#a-cluster-can-keep-its-scratch-on-several-storage-nodes)
+- [Installing through oppm checks the signature](#installing-through-oppm-checks-the-signature)
+- [TOS can strip itself](#tos-can-strip-itself)
+- [Below 1 MB, TOS says to add memory](#below-1-mb-tos-says-to-add-memory)
+- [log denied lists every refusal](#log-denied-lists-every-refusal)
+- [inventory with no side lists every inventory beside it](#inventory-with-no-side-lists-every-inventory-beside-it)
+- [redstone says what it did](#redstone-says-what-it-did)
+- [redstone, robot and inventory work at the shell](#redstone-robot-and-inventory-work-at-the-shell)
+- [&& and || chain commands](#and--chain-commands)
+- [Saving in the editor keeps the file's last lines](#saving-in-the-editor-keeps-the-files-last-lines)
+- [The editor's "Save?" on the way out can be answered](#the-editors-save-on-the-way-out-can-be-answered)
+- [A failed save in the editor keeps the file and the text](#a-failed-save-in-the-editor-keeps-the-file-and-the-text)
+- [vault in place never destroys the file on a full disk](#vault-in-place-never-destroys-the-file-on-a-full-disk)
+- [The editor never opens a file it could not read as an empty one](#the-editor-never-opens-a-file-it-could-not-read-as-an-empty-one)
+- [backup restores every file, or says which it did not](#backup-restores-every-file-or-says-which-it-did-not)
+- [A question of several lines shows whole at the command line](#a-question-of-several-lines-shows-whole-at-the-command-line)
+- [The best copy of a dependency wins, not the first one found](#the-best-copy-of-a-dependency-wins-not-the-first-one-found)
 - [verify is quicker](#verify-is-quicker)
 - [&& and || are refused, not half-run](#and--are-refused-not-half-run)
 - [inventory shows item names whole](#inventory-shows-item-names-whole)
@@ -159,6 +191,136 @@ Everything since v1.5.0, in 137 rounds of work:
 - [A crash you can read from across the room](#a-crash-you-can-read-from-across-the-room)
 - [A failed write changes nothing](#a-failed-write-changes-nothing)
 - [Findable](#findable)
+
+### A network install says what it did
+
+A network install said "Removed the staging copy" a second time for a folder the installer had already removed, and said the TOS BIOS was "found on the install disk" when there was no disk. Both now say what happened. The README's first-ten-minutes step for themes says that `theme list` opens a viewer, closed with Ctrl+Q, so what you type next does not go into it.
+
+### userdel says an account does not exist before asking
+
+`userdel nobody` showed the red "Delete the account?" box for an account that does not exist, and only after Delete said there was no such user. It now says "No such user" straight away, without the box.
+
+### The cluster worker setup survives Ctrl+C and a full disk
+
+The cluster's OpenOS worker setup crashed with a raw Lua error when Ctrl+C was pressed at a question, and on a full disk it replaced the worker's configuration with an empty file, the one thing its careful write was meant to prevent. Ctrl+C now cancels, a write that does not fit leaves the old configuration in place and says the disk may be full, and `cluster-worker-setup --help` prints how to use it instead of doing nothing.
+
+### lua runs its code, and rsh keeps its quotes
+
+The manual's one-liners, such as `lua 2^16`, opened an empty Lua prompt and ran nothing: `lua` never read the code after it. And `rsh` lost every quote in the code it sent, because the command line had already taken them as its own, so `rsh two print("hi")` reached the other machine as `print(hi)`. Both now take the code as you typed it: `lua <code>` runs it and prints the result, and `rsh` sends it quotes and all. Code that uses `|`, `<` or `>`, which the command line reads first, goes in single quotes as a whole. The manual no longer says the Lua prompt has unrestricted access (it runs in your session's sandbox), or that remote commands run with a step budget, which OpenComputers does not allow.
+
+### A count or an interval is a whole number
+
+`cron add` accepted an interval like 1.5 seconds, saved the job and only then failed with a raw Lua error, so the command reported a failure for a job that existed and ran, and trying again made two. `log 2.5` crashed with "attempt to index a nil value", `log ring 2.5` said the ring was empty when it was not, and `log filter net 9` quietly set the source to INFO while saying it logged at "9+". A count or an interval is now a whole number, checked before anything is stored, and a wrong one is answered with what is wanted. `cron`'s usage and the manual say intervals are whole seconds and that jobs are checked every 10 seconds, and `log filter` takes only debug, info, warn or error.
+
+### The network bootstrap removes itself
+
+The network bootstrap looked for its own path in `arg`, which OpenOS does not define, so `/bootstrap.lua` stayed on the disk after every network install and its "Removed /bootstrap.lua" line could never print. It now asks OpenOS where it was run from, as the installer already does, and still removes itself only from the root of the drive, never the copy oppm keeps in `/usr/bin`.
+
+### The add-ons that run outside TOS say they need Lua 5.3
+
+The cluster's OpenOS worker and the rc-pilot robot chip both use Lua 5.3's bitwise operators, so on a CPU set to Lua 5.2 neither loads, and nothing said so: the worker's setup wizard finished and the worker then died at start with a raw parse error, and a robot with the chip simply never answered. The setup wizard now refuses a 5.2 CPU before asking anything, with the fix, and the cluster and robot READMEs say both need Lua 5.3 or 5.4.
+
+### A Lua 5.2 CPU is named before anything changes
+
+On a CPU set to Lua 5.2, the network bootstrap ended in a raw "unexpected symbol near '>'" and a nine-line traceback, and the installer said nothing about the CPU, installed TOS, moved OpenOS out of the way and left a machine that stopped at the next boot. Both now check the CPU first and stop with the fix before anything is downloaded or changed, and the installer's hardware list names the CPU's Lua. The screen TOS shows on a 5.2 CPU said to sneak-click the CPU in its slot, which only moves it out of the case, and ran off a Tier 1 screen mid-word; it now says to hold the CPU and sneak + right-click, in lines that fit. The README and manual say the same, and that OpenComputers offers Lua 5.4 only where the server has turned it on.
+
+### A download that runs out of room says so
+
+On OpenComputers a write that does not fit fails whole, and the network bootstrap never checked its writes, so a file that ran out of room was left empty and counted as downloaded. On a drive about 15 KB short the installer then said "Cannot load install manifest" and that a retry would work, with 6 KB free and no word about space. Each staged file is now checked to have arrived whole, a short one is removed, and a file that does not fit stops the download with the out-of-space explanation. The installer refuses an empty file from the install disk as a second line of defence. The bootstrap's estimate of the room it needs had fallen behind the release, so it is now about 1.5 MB and a test measures the built release against it. Below it, the bootstrap asks "Download anyway?", defaulting to no, instead of warning and starting a download it had just predicted would fail.
+
+### Ctrl+C at an installer question cancels
+
+OpenOS reports Ctrl+C at a prompt as an answer of its own, and the installer and the network bootstrap took it for an empty line, which means the default, and the default of every yes/no question was yes. So the key everyone presses to get out accepted the question instead: at "Continue?" it went on to replace `/init.lua` and copy TOS, and it would equally have accepted "Remove OpenOS leftovers?", "Boot from the TOS drive from now on?", "Reboot now?" or the bootstrap's "Download TOS?". Ctrl+C or Ctrl+D at any question now stops the installer there with "Cancelled.", and only an empty line takes the default. Pressing Enter through the installer no longer removes OpenOS's files or turns on verbose boot: both questions default to no.
+
+### passwd <user> resets that account
+
+The manual documents `passwd [user]` for an admin resetting another account, but `passwd` never read its argument: it asked for "Current password:" with no account named and changed the caller's own password. An admin resetting a locked-out user by the book set their own password to the one meant for the user, and `passwd nobody` answered "Password changed." `passwd <user>` now resets that account: it asks only for the new password, twice, names the account in every prompt and in the result, refuses an account that does not exist before asking anything, and passes on the kernel's refusal for an account that outranks you and its note that a reset cannot re-key the user's keychain. Bare `passwd` still changes your own, and names you in its prompts.
+
+### pkg disable stops the package's service
+
+`pkg disable` switched off a package's commands and nothing else: the package's state is something the service loader never reads, so after `pkg disable mail` the mail service kept receiving and started again at the next boot, while `man pkg` and the manual said its service stops. Disabling a package now stops each service it ships and keeps it off at boot. Enabling brings the commands back and leaves the service off, saying `service start <svc>` runs it, and `pkg list` marks a disabled package. This affects every service package: mail, intercom, the cluster packages and rbmk-control.
+
+### service disable keeps a service off
+
+`service start 20-rshd` turns the remote shell on for every boot after, by removing the `.disabled` marker it ships with, and nothing could turn it back off: `service` had no such command, and the marker's own advice, to `touch` it again, is refused because `/etc` is protected. So a remote shell tried once listened on every boot after. `service disable <name>` stops a service and keeps it off at boot, and `service enable <name>` lets it start at boot again without starting it now. `service stop` says when a stop will last only until the next boot, and the marker, README and manual name `service disable`.
+
+### service stop holds
+
+`service stop` on a service that is restarted when it crashes, which is every shipped one (`discoveryd`, `chatrelay`, `fileshare`, `netfsd`, `rshd` and the cluster's storage node), lasted until the supervisor's next look, at most 30 seconds later, and it was started again with only a log line to say so. On two machines in Ocelot, `service stop 20-rshd` printed "Stopped" and a trusted peer was running code on that machine again 21 seconds later. A stop now holds until `service start` or the next boot, and a crash is still restarted. The supervisor's liveness check, which no service could use because its hook was never kept, works as its comment says.
+
+### A machine with no internet card can borrow a peer's
+
+The new `webproxy` add-on fetches pages for machines that have no internet card, from a list of sites its operator allows, and keeps what it fetched. On the other machine, `web proxy list` shows the trusted peers that offer it and `web proxy set` picks one; after that `web` reads pages through it, says which machine they came from, and says how old a kept page is, marking it stale past a day. Only a trusted peer can fetch, at most six pages a minute each, 256 KB a page, and only the proxy's own fetches are ever kept. Who may read the kept pages is the operator's choice, and opening them to anyone in range asks for the word `public` to be typed. The exchange runs inside TOS rather than in a program, so no program can see another user's pages. These are the answers drafted in the browser spec and approved on 2026-11-07. `web` is 1.1.0 and `webproxy` 1.0.0, and they reach the published pack with the next signing.
+
+### A cluster can keep its scratch on several Storage Nodes
+
+`storage_pool` in `/etc/cluster-master.cfg` lists several Storage Nodes, and the Master spreads the Public tier across them. Where a key goes depends only on the key and that list, so no node is ever asked whether it holds something and a node that is rebooting cannot send a write elsewhere. A task list goes to two nodes and a Manager reads the second when the first refuses or does not answer; if both cannot take it, the list goes inline as before. `shared/` keys go to every node and stand once most have them: each write is numbered, a node refuses an older one, and the Master brings any node that missed one up to date every two minutes. Each node's lease is released on that node, and a listing names any node that did not answer. A Manager running a node on its own box reports its free space. These are the answers drafted in the storage spec and approved on 2026-11-07. `cluster-master` is 1.2.0, `cluster-manager` 1.4.0 and `cluster-storage` 1.1.0, and they reach the published pack with the next signing.
+
+### Installing through oppm checks the signature
+
+`oppm install tos` now installs the current release's own bootstrap, which checks the publisher's signature before it installs anything. It used to install an older copy kept for oppm, from before releases were signed, which skipped that check. The package note gives today's requirements: about 1.9 MB of drive, and OpenComputers 1.8.0 for a Lua 5.4 CPU. Seen on OpenOS with oppm and a live Internet Card, from `oppm register` to the installer. A request to list TOS in `oppm list` is open with OpenPrograms.
+
+### TOS can strip itself
+
+`strip` takes a feature group off a machine that does not use it, and puts it back: `network` (115 KB: the network stack, its services, chat), `internet`, `jbod`, `i18n` and `cluster`. `strip list` shows them with their size. Stripping asks you to type `strip`, and unless SRM holds a copy of every file, `--no-copy` must say you know it comes back only from a TOS disk or the network. `strip restore <group> --from <mount>` copies it back from the install disk, and `--online` from the published release, each file checked against the manifest first. The floor that Safe Mode and the emergency terminal need is in no group. `verify` counts stripped files apart from missing ones, and `srm scan`, the online repair and `deploy` leave them alone. A machine with a modem whose network was stripped boots with one line saying so.
+
+### Below 1 MB, TOS says to add memory
+
+On a machine with less than 1 MB of memory the command line now says at once that TOS needs at least 1 MB and that most commands will not load, and a command that cannot load for memory says to add memory. Each command used to advise closing tabs or rebooting, which on such a machine can never free enough.
+
+### log denied lists every refusal
+
+`log denied` shows only the refusals in the log, with their times: a program the sandbox refused a module, a capability or a component, and a path the file-access checks refused. They were there before, among everything else.
+
+### inventory with no side lists every inventory beside it
+
+`inventory` with no side lists each side that has an inventory, with its size, then what is in it. With no side it said "Cannot read inventory" on every machine, because the module it asks has no default side. A side that cannot be read now says why.
+
+### redstone says what it did
+
+`redstone set` takes a level from 0 to 15 and refuses anything else with nothing changed. `redstone set north abc` set the side to 15 and said "= abc", and `set west 99` set 15 and said "= 99". `redstone pulse` takes 0 to 30 seconds, says how long it pulsed, and no longer says "Pulsed" when the pulse was refused. A status that cannot be read gives the real reason instead of "No redstone component".
+
+### redstone, robot and inventory work at the shell
+
+`redstone`, `robot` and `inventory` typed at a shell reach their hardware. They never had: the shell is started from the login, which holds no capabilities, and a process can never hold more than the one that started it, so the shell held none of the ones it is meant to have. With a real redstone card in the machine, `redstone` said "No redstone component" and `redstone set` "peripheral.redstone cap required", as root. Packages were never affected: each package command runs with what its own manifest declares.
+
+### && and || chain commands
+
+`a && b` runs `b` only if `a` succeeded and `a || b` only if it failed, left to right as in other shells, at the command line and in the full interface: `mkdir /tmp/x && cd /tmp/x || echo no`. A command failed if it printed an error or was refused, which is what `why` explains. A full-screen program in a chain runs to its end before the next command, and the output of the whole chain is shown when it ends. Quoted, `&&` and `||` are text; a line with nothing on one side of one is refused. Since the day before, a line with either had been refused rather than half-run.
+
+### Saving in the editor keeps the file's last lines
+
+Opening a file in the editor and saving it without a change writes back the same bytes. Every save dropped the final newline, and a blank line at the end went with it: a 19-byte file saved unchanged came back as 17.
+
+### The editor's "Save?" on the way out can be answered
+
+Leaving the editor with unsaved changes asks "Save? [y]es [n]o [c]ancel" and waits for the answer. It read the next signal of any kind, which is the release of the quit key, so the question vanished before it could be answered and the y went into the text. A failed save now says so on the editor's own status line ("NOT SAVED: not enough room: 13 bytes short"), where it can be seen; the message went to a line the editor covers.
+
+### A failed save in the editor keeps the file and the text
+
+Saving in the editor never leaves a cut-off file. A save that ran out of room truncated the file first; now it is atomic when there is room for a second copy, in place when the old file's own space is enough, and otherwise refused with how many bytes short it is, leaving the file alone. Answering yes to "Save?" on the way out closes the editor only once the save has landed; it closed whatever happened, so a failed save lost the text as well. A refusal says why instead of "Save failed!".
+
+### vault in place never destroys the file on a full disk
+
+`vault encrypt-in-place` on a full disk refuses and changes nothing. It truncated the file, ran out of room writing the slightly larger encrypted copy, and left a 0-byte file, with the plaintext gone: seen on a full floppy. With room for a second copy the write is now atomic, with room only once the old file is gone it is in place as before, and otherwise it says "Not enough room to write it back: N bytes short. Nothing was changed."
+
+### The editor never opens a file it could not read as an empty one
+
+The editor refuses to open a file it cannot read, and says why. It opened it as an empty buffer instead, and saving wrote that over the real file. On a machine with 1.5 MB, `edit` on a 400 KB file ran out of memory reading it, showed an empty buffer with no warning, and one Ctrl+S left the file at 0 bytes. It now says "Cannot open ...: not enough memory ... (not opened, so nothing can be saved over it)", tagged E-202 so `why` explains it, and the file is untouched.
+
+### backup restores every file, or says which it did not
+
+`backup restore` puts empty files back. It skipped every one, said "Restore OK", and counted directories as files, so five files restored as "4/7". A file the snapshot cannot read is now left out and named instead of being stored as an empty file that a restore would write over the real one, and a restore names each file it could not write or whose contents fail their hash. Either way the command says INCOMPLETE. A file as the destination is refused, and the refusal of a non-empty destination names `--force`.
+
+### A question of several lines shows whole at the command line
+
+At the command line, a yes/no question whose text runs to several lines is printed above the prompt, with only its last line left as the prompt. The prompt is one row, and the whole message used to be painted into it, cut to its last 80 characters: `pkg install`'s "which copy?" and the media scan's "Install X? From: ..." ended at `[y/`, so what was being asked could not be read.
+
+### The best copy of a dependency wins, not the first one found
+
+When more than one disk or repository has a package's dependency, `pkg install` now takes the copy that satisfies every package needing it, then the one signed by a trusted key, then the newer, then the smaller. It used to take the first disk that had one, so the order the disks were mounted in decided what installed. A dependency shipped beside the package on its own disk still wins, so a self-contained disk installs what it was built with.
+
+Two copies equal on all of that but with different contents are a tie, and a tie is yours: `pkg install` asks which copy to use, showing both paths, `--yes` keeps the earliest, `--dry-run` shows the tie without asking, and the install says which copy went in.
 
 ### verify is quicker
 

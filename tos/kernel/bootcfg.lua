@@ -38,7 +38,11 @@ a.advanced[b]if type(d)==q then return d end;local e=(o[a.profile]or
 o.normal).features;if
 type(e[b])==q then return e[b]end;return c~=false end;function m.ramOK(a,b)
 if a and type(a.ramGate)==q then return a.ramGate end;return b~=false end
-m.PANELS_MIN_KB=1536
+m.PANELS_MIN_KB=1536;m.FLOOR_KB=1024
+function m.belowFloor()local c,a=pcall(require,"computer")
+local d=
+c and a and a.totalMemory and a.totalMemory()or 0;local b=math.floor(d/1024)
+if b>0 and b<m.FLOOR_KB then return b end;return nil end
 function m.ui(a,b)local c=a and a.ui
 if c=="cli"or c=="split"or c=="home"then return c end;if a and a.ramGate==true then return"home","auto"end;if type(b)==
 "number"and b>0 and b<m.PANELS_MIN_KB then

@@ -201,7 +201,7 @@ Configuration screen** ([§2.2](#22-the-system-configuration-screen-post)) for w
 |---|---|
 | **Memory** | At least 1 MB (one Tier 3.5 stick), or 1.25 MB with a network card or linked card, whose network stack and services take about 170 KB more. On a machine that size TOS starts at the command line; installing add-ons needs 1.25 MB, because the package manager does not load in 1 MB; the full panels interface needs 1.5 MB (two Tier 3 sticks). Below 1 MB it does not reach a usable shell. |
 | **Drive** | About 1.9 MB free. A Tier 2 drive (2 MB) holds TOS on its own, with about 150 KB left after first boot: enough to run, not to grow, so add-ons and `srm baseline --full` (about 220 KB) want a Tier 3 drive (4 MB). Installing from OpenOS onto the same drive needs a Tier 3 drive (4 MB), because OpenOS stays there until the install finishes. TOS does not fit on a floppy. |
-| **CPU** | Any tier, on the Lua 5.3 or 5.4 architecture (sneak-click the CPU to switch it). OpenComputers added Lua 5.4 in 1.8.0, so on an older version use 5.3. |
+| **CPU** | Any tier, on the Lua 5.3 or 5.4 architecture. A new CPU is 5.3; to switch one, hold it and sneak + right-click until it names the architecture you want. Lua 5.4 is offered only on OpenComputers 1.8.0 or later, and only where the server has turned it on (`enableLua54` is off by default), so 5.3 is the one to expect. On a 5.2 CPU the installer, the BIOS and TOS all stop and say so. |
 | **To install from** | OpenOS, plus an Internet Card or a TOS install disk. |
 
 ### 1.2 Installing TOS
@@ -225,7 +225,7 @@ wget -f https://raw.githubusercontent.com/Evan450/TOS-Terminal-Operating-System-
 > `bootstrap.lua` answers "command not found".
 
 `bootstrap.lua` downloads the release into a scratch folder, wherever there is
-most room (`/tmp`, `/home` or `/`; it needs about 1.4 MB), checks every file
+most room (`/tmp`, `/home` or `/`; it needs about 1.5 MB), checks every file
 against the digests the release lists, and then starts the installer as if the
 folder were an install disk. It refuses an incomplete or mismatched download
 rather than install part of TOS. `bootstrap.lua <owner>/<repo> [branch]`
@@ -255,17 +255,19 @@ left out.
 | **Existing install** | If the drive already has TOS accounts, you must type `FORCE-WIPE` to go on. Users, configuration and the system files are replaced; `/home` and `/tmp` are kept. The old `/init.lua` is kept as `/init.lua.pre-tos`. |
 | **Space** | It adds up what TOS needs on the chosen drive and compares it with what is free, before anything is written. If no drive has room, nothing is copied and the install ends. |
 | **Copy** | Every file is copied and then checked. If any fails, the BIOS is not flashed later, so nothing is left half-bootable; run the installer again. |
-| **Clean install** | Offered when OpenOS's `/bin`, `/boot` and `/lib` are still on the drive. Saying yes removes them at the very end, so OpenOS will no longer boot from this drive. Your files and configuration stay. Say no and you can still do it later with `reclaim` ([§7.6](#76-reclaiming-space-after-installing-over-openos)). |
+| **Clean install** | Offered when OpenOS's `/bin`, `/boot` and `/lib` are still on the drive. Saying yes removes them at the very end, so OpenOS will no longer boot from this drive. Your files and configuration stay. Enter means no, and you can still do it later with `reclaim` ([§7.6](#76-reclaiming-space-after-installing-over-openos)). |
 | **Device type** | Computer, Tablet or Server (below). |
 | **Hostname** | The machine's name on the network. The default is `tos-` and four random hex digits. |
 | **Security level** | Standard, Relaxed or Open (below). |
 | **Network** | Only with a network card: whether to encrypt traffic (default yes) and which port to listen on (default 42). |
 | **Battery** | Only for a tablet: the low and critical battery warnings (15% and 5%). |
-| **Verbose boot** | Whether boot shows its debug messages. |
+| **Verbose boot** | Whether boot shows its debug messages (default no). |
 | **Summary** | Everything you chose. Yes saves it to `/etc/tos.cfg`. |
 | **BIOS** | It shows the TOS BIOS's size and SHA-256. Type `flash` to write it to the EEPROM; anything else skips it. |
 | **Boot drive** | Only when TOS went onto a drive other than the one this machine boots from, which would otherwise start OpenOS again. Yes sets the boot drive to the TOS drive (the EEPROM's boot address, which the stock BIOS and the TOS BIOS both honour; no flash is needed). No leaves it as it is and prints the one line that switches it later. |
 | **Reboot** | TOS starts. The first boot asks you to set root's password, then offers a short tour. |
+
+Ctrl+C or Ctrl+D at any of these questions stops the installer there with "Cancelled.": nothing after that point is done.
 
 **Device type.**
 
@@ -457,8 +459,9 @@ elevation password gets the same backoff, per account. Login never reveals
 whether a username exists or is locked — wrong credentials always get the same
 generic error.
 
-Commands: `passwd` (change your own); (admin) `users`; and (root) `useradd`,
-`userdel`, `usermod <user> lock|unlock|admin|user|root`.
+Commands: `passwd` (change your own; an admin can reset another account's with
+`passwd <user>`); (admin) `users`; and (root) `useradd`, `userdel`,
+`usermod <user> lock|unlock|admin|user|root`.
 
 **Who manages accounts is the operator's choice.** It is root only unless the
 installer was told otherwise, or root runs `users manage admins`. Then an admin
@@ -759,8 +762,12 @@ than two names.
 Supports pipes (`cmd1 | cmd2`), redirect (`> file`), append (`>> file`), input
 (`cat < file`, `grep word < file`), command
 history (up/down), and per-process environment variables (`env`, `export KEY=VAL`).
-It runs one command per line: there is no `&&`, `||` or `;`, and a line with
-`&&` or `||` outside quotes is refused rather than half-run.
+`a && b` runs `b` only if `a` succeeded, and `a || b` only if it failed,
+left to right as in other shells: `mkdir /tmp/x && cd /tmp/x || echo no`. A
+command *failed* if it printed an error or was refused (what `why` explains).
+In a chain, a full-screen program runs to its end before the next command, and
+all the output is shown when the chain ends. There is no `;` and no `$?`;
+quoted, `&&` and `||` are just text.
 Unqualified program names resolve only against system bin dirs (`/bin`,
 `/usr/bin`, `/tos/shell`) and *safe* `PATH` entries — a disk under `/mnt` can't
 shadow a system binary.
@@ -1042,8 +1049,10 @@ from a disk or over the network.
   removable media only (system paths are refused).
 - `pkg uninstall <name>`.
 - `pkg enable <name>` / `pkg disable <name>` — switch an installed package
-  on or off without removing it; a disabled package's commands and service
-  stay dormant and its files stay where they are.
+  on or off without removing it. Disabling stops its commands and its
+  service, and keeps the service off at boot; its files stay where they are.
+  Enabling brings the commands back but leaves the service off: `service
+  start <svc>` runs it. `pkg list` marks a disabled package.
 
 Installing/uninstalling/enabling requires an **admin** session. Package writes are
 confined to `/usr` and `/var/pkg`; a `kind="service"` package may additionally
@@ -1056,7 +1065,7 @@ The bundled add-ons ship on the **Optional Utilities** disk, a pick-and-choose
 set modeled on the MS-DOS Supplemental Utilities Disk: games (`tetris`, `snake`,
 `ttt`), `calc`, `write`, `pic`, `tape` and `tape-authenticator`, `rc-pilot`, `stock`,
 the `mouse` and `printer` drivers, `blockfs`, `mail`, `intercom`, the `web`
-browser, `warhead`, `rbmk-control`, the cluster packages, and `selftest`.
+browser and its `webproxy`, `warhead`, `rbmk-control`, the cluster packages, and `selftest`.
 Building it is one command,
 `TOS-Extras/build/build-disk.cmd` (Windows) or `build-disk.sh` (POSIX), which
 auto-discovers every add-on with a `package.lua`. Add
@@ -1149,6 +1158,16 @@ stopped to ask would just hang.
 in, dependencies first, and every contradiction the install would be refused
 for — a dependency at the wrong version, or one pinned to a different
 publisher. With `--force` as well, it says the install would go past them.
+
+When a dependency is on more than one disk or repository, the install takes
+one copy that every package needing it can use, then the copy signed by a
+trusted key, then the newer, then the smaller. A dependency on the same disk
+as the package you asked for always wins, so a self-contained disk installs
+what it was built with. Two copies equal on all of that but with different
+contents are a *tie*: `pkg install` asks which one to use, showing both
+paths, and keeps the earliest if you say no. `--yes` keeps the earliest
+without asking, `--dry-run` shows the tie without asking, and the install
+prints which copy went in (`tie: lib from /mnt/a/lib (your choice)`).
 
 An option `pkg install`, `pkg upgrade` or `pkg fetch` does not know is refused
 and nothing is done, with the list of options it does know. A misspelt
@@ -1914,9 +1933,11 @@ intercom log 20              What this box has heard
 
 ### 8.6 Tools
 `chat` (TUI chat with trusted peers), `rsh <peer> <lua>` (remote Lua — sandboxed,
-step-budgeted, TRUSTED + challenge-verified only), `scp <addr>:<path> <local>`
+TRUSTED + challenge-verified only, and with no CPU or memory limit, which
+OpenComputers does not offer), `scp <addr>:<path> <local>`
 (file transfer, `/public` only by default). Remote exec is **off** until the
-`rshd` service starts.
+`rshd` service starts. `service start 20-rshd` turns it on for every boot
+after; `service disable 20-rshd` turns it off again for good.
 
 `net` itself carries more ground than the tools above: `net scan`/`discover`
 (broadcast ping), `net peers`/`net servers` (discovered hosts), `net trust
@@ -2286,9 +2307,14 @@ line is kept as ordinary text — a document does not fail to open over a typo.
 
 ## 12. Services & Scheduling
 
-- **rc.d:** `/etc/rc.d/` startup scripts with `start`/`stop`. `service [start|
-  stop|list] <name>`. The default set: discovery, chat relay, file share,
-  network filesystem, remote shell daemon (the last off until started).
+- **rc.d:** `/etc/rc.d/` startup scripts with `start`/`stop`. `service [list |
+  start | stop | enable | disable] <name>`. `start` runs a service now and at
+  every boot after. `stop` holds until the next boot: the supervisor restarts a
+  service that crashed, never one you stopped. `disable` stops it and keeps it
+  off at boot (it writes `/etc/rc.d/<name>.disabled`); `enable` removes that
+  marker so it starts at the next boot, without starting it now. The default
+  set: discovery, chat relay, file share, network filesystem, remote shell
+  daemon (the last off until started).
   Kernel-tier (`_kernel_`) services come from a hardcoded allowlist; everything
   else runs sandboxed. A service that is useless without a network declares
   `needs = "net"` in its table: on a machine with no network card or linked
@@ -2310,9 +2336,11 @@ permanent.
 ### 13.1 One-liners with `lua`
 
 `lua <expression-or-statement>` — **ROOT only** — evaluates a snippet immediately
-and prints the result, like a calculator with a whole language behind it. The
-REPL has full `_ENV` access (it's a debugging tool, not a sandboxed program
-surface), so it's gated to ROOT and every session is logged:
+and prints the result, like a calculator with a whole language behind it. It is
+gated to ROOT, and every line it runs is logged. The code is the rest of the
+line as you typed it, quotes included; the shell still reads `|`, `<` and `>`
+first, so code that needs one goes in single quotes as a whole, as in
+`lua 'print(6 | 1)'`. With no code, `lua` opens the interactive REPL:
 
 ```
 lua 2^16
@@ -2453,7 +2481,10 @@ argument, shows the current on/off state and volume. Setting persists to
 Snapshot a directory tree into a self-contained backup file, inspect one without
 restoring, or restore it (optionally to a different destination; `--force`
 overwrites). Companion to `trash` (single-file undelete) — `backup` is for
-whole-tree snapshots. *See also:* `trash`, `deploy`.
+whole-tree snapshots. Empty files are kept like any other. A file the snapshot
+cannot read is left out rather than stored empty, and a file the restore cannot
+write or whose contents fail their hash is not restored; either way the command
+says **INCOMPLETE** and names each file and why. *See also:* `trash`, `deploy`.
 
 **battery** — `battery`
 Show stored/maximum energy and the current charge level. Used by the power
@@ -2556,7 +2587,8 @@ message names where (`crash /mnt/<disk>/var/crash/<name>` reads it). *See also:*
 
 **cron** — `cron [list | add <name> <seconds> <script> | rm <id>]` **(admin)**
 Manage persistent scheduled tasks ([Chapter 12](#12-services--scheduling)). The script is Lua source or the
-full path of a `.lua` file; a shell line is refused when you add it. *Example:*
+full path of a `.lua` file; a shell line is refused when you add it. The interval
+is whole seconds, and jobs are checked every 10 seconds. *Example:*
 `cron add backup 300 /home/me/backup.lua`.
 
 ### D
@@ -2768,8 +2800,10 @@ Show or set the UI language. Catalogs are data files in `/usr/lang`;
 machine default via `lang system` (admin). *See also:* [§10.2](#102-language-packs-i18n),
 `profile`.
 
-**log** — `log [N | clear]` **(admin)**
-Show the last N log lines (kernel + services), or clear the log. *See also:*
+**log** — `log [N | denied [N] | clear]` **(admin)**
+Show the last N log lines (kernel + services), or clear the log. `log denied`
+shows only the refusals: a program the sandbox refused a module, a capability
+or a component, and a path securefs refused, each with its time. *See also:*
 `doctor`.
 
 **logout** — `logout`
@@ -2790,8 +2824,9 @@ that need one typed into a config file. *See also:* `component`.
 
 **lua** — `lua <code>` **(root)**
 Evaluate a Lua snippet in the session sandbox ([§13.1](#131-one-liners-with-lua)). *Example:*
-`lua print(math.pi)`. With no code it opens an interactive REPL; `exit`,
-`quit` or `os.exit()` leaves it. *See also:* `run`.
+`lua print(math.pi)`. Code with `|`, `<` or `>` in it goes in single quotes as a
+whole. With no code it opens an interactive REPL; `exit`, `quit` or `os.exit()`
+leaves it. *See also:* `run`.
 
 ### M
 
@@ -2960,8 +2995,11 @@ them, `merge` writes them to the real root and `drop` forgets them.
 ### P
 
 **passwd** — `passwd [user]` **(other users: admin)**
-Change your password (or another user's, as admin). First-boot password change is
-enforced by the kernel. *See also:* `users`.
+Change your password (or another user's, as admin). Every prompt names the
+account. Resetting another account asks only for its new password, and only for
+an account that does not outrank you; that account's keychain still opens with
+its old password, and `passwd` says so. First-boot password change is enforced
+by the kernel. *See also:* `users`.
 
 **ping** — `ping [peer]` **(tier: modem)**
 Probe a peer for reachability and report the reply time (3-second timeout). The
@@ -3039,11 +3077,14 @@ Drive an attached robot (move, turn, interact). *See also:* `inventory`,
 `redstone`.
 
 **rsh** — `rsh <peer> <lua>` **(admin; tier: modem; TRUSTED peer)**
-Run a chunk of Lua on a TRUSTED remote machine, in a step-budgeted sandbox whose
-`print` comes back to you: `rsh two print(1+2)` answers `3` ([Chapter 8](#8-networking-zero-trust)). It is Lua,
+Run a chunk of Lua on a TRUSTED remote machine, in a sandbox whose `print` comes
+back to you: `rsh two print(1+2)` answers `3`, and `rsh two print("hi")` keeps its
+quotes ([Chapter 8](#8-networking-zero-trust)). OpenComputers gives the sandbox no
+CPU or memory limit, so a runaway command stops the other machine. It is Lua,
 not a shell line: `rsh two ls` is a syntax error there. `<peer>` is an alias from
 `net alias`, a full address, or a prefix that matches one aliased address, as
-everywhere in `net`. *See also:* `scp`, `ssh`, `net`.
+everywhere in `net`. Code with `|`, `<` or `>` in it goes in single quotes as a
+whole: `rsh two 'print(6 | 1)'`. *See also:* `scp`, `ssh`, `net`.
 
 **run** — `run <file> [args...]` **(admin)**
 Execute a Lua script file in the session sandbox with `...` set to the arguments
@@ -3069,8 +3110,10 @@ Capture exactly what's on this seat's screen to a text file (default
 report. Reads the display buffer when active, else the GPU directly. *See also:*
 `crash`, `log`.
 
-**service** — `service [start|stop|list] <name>` **(user to list; admin to change)**
-Manage `/etc/rc.d/` services ([Chapter 12](#12-services--scheduling)). *See also:* `cron`.
+**service** — `service [list|start|stop|enable|disable] <name>` **(user to list; admin to change)**
+Manage `/etc/rc.d/` services ([Chapter 12](#12-services--scheduling)). `stop`
+lasts until the next boot; `disable` also keeps it off at boot, and `enable`
+undoes that. *See also:* `cron`.
 
 **settings** — `settings`
 Open (or focus) the **Settings app** tab (full interface only; the CLI says so): Appearance (theme, live preview),
@@ -3094,6 +3137,21 @@ including a fault the BIOS parked in the EEPROM. *See also:* `man srm`,
 **ssh** — `ssh <peer> <lua>` **(admin; tier: modem; TRUSTED peer)**
 Another name for `rsh`: it runs Lua on the peer, not a shell line, and there is
 no interactive remote shell. *See also:* `rsh`, `scp`.
+
+**strip** — `strip [list | <group> [--no-copy] | restore <group> [--from <mount>] [--online [--unanchored]]]` **(root)**
+Take a feature group off this machine's base image, or put it back. The groups
+are `network` (the network stack, its services, chat and their man pages),
+`internet` (the internet card, remote packages and the online repair), `jbod`,
+`i18n` (the language catalogs) and `cluster` (the setup wizard). The floor that
+Safe Mode and the emergency terminal need is never in a group. Stripping is
+destructive: it asks you to type `strip`, and unless SRM holds a copy of every
+file (a baseline stores only the critical ones) you must say with `--no-copy`
+that you know it comes back only from a TOS disk or the network. `verify`, `srm
+scan`, the online repair and `deploy` treat a stripped file as removed on
+purpose, not missing. `strip restore` puts a group back: `--from <mount>` from
+a TOS disk (the install disk, a `deploy`ed drive), `--online` from the
+published release, every file checked against the manifest's digest first.
+*See also:* `srm`, `verify`, `man strip`.
 
 **sudo** — `sudo <command>` | `sudo -s` | `sudo -k` | `sudo setup [admin|root]` |
 `sudo off` **(USER+; guests cannot elevate)**
@@ -3572,6 +3630,7 @@ hit — and the E-number's last digit is that same beep count.
 | E-611 | `ERR_PKG_WRONG_PUBLISHER` | the package is not signed by the publisher it has to be | |
 | E-612 | `ERR_PKG_PROTECTED_TARGET` | the package would write a path no package may own | |
 | E-613 | `ERR_PKG_CONFLICT` | the package conflicts with something already installed | |
+| E-701 | `ERR_NO_DEVICE` | the device that needs is not attached to this machine | |
 | E-801 | `ERR_UNKNOWN_CMD` | no command by that name | |
 | E-802 | `ERR_CMD_UNLOADABLE` | the command exists but would not fit in memory | |
 

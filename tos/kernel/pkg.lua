@@ -317,7 +317,12 @@ function ap.noteServiceStarted(a,b)local d=aL(b)if not d then return nil end;if 
 a:match("^[%w_%-%.]+$")then return nil end;local c=ap.ownerOfFile(
 "/etc/rc.d/"..a..".lua")if not c or
 ap.isEnabled(c)then return nil end
-if ap.setEnabled(c,true,b)then return c end;return nil end;local aR={}
+if ap.setEnabled(c,true,b)then return c end;return nil end
+function ap.serviceStems(a)local c,b=at[a],{}
+for e,d in
+ipairs(
+type(c)=="table"and type(c.files)=="table"and c.files or{})do
+local f=type(d)==aq and d:match("^/etc/rc%.d/([^/]+)%.lua$")if f then b[#b+1]=f end end;table.sort(b)return b end;local aR={}
 function ap.audit(a,b,c)local e,f=bq(c)if not e then return false,f end;local d=at[a]
 if not d then return false,
 "not installed: "..tostring(a)end;if d.kind==aX or d.kind=="driver"then

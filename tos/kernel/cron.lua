@@ -16,38 +16,40 @@ if s then u=s.interval(10,function()
 r.tick()end,"kernel:cron")end;if p then local c=0;for d in pairs(q)do c=c+1 end
 p.info("cron","Scheduler initialized ("..c.." jobs)")end;return true end
 local function w()y.saveFile(t,z,{jobs=q,nextID=v})end
-function r.add(d,b,a,c)if type(b)~="number"or b<=0 then
-return nil,"Invalid interval (must be a positive number)"end
-if
-type(a)~="string"or a==""then return nil,"Script must be a non-empty string"end
-if#a>16384 then return nil,"cron: script too large (max 16 KB)"end;c=c or{}local e,g=nil,0
-do local j,i=pcall(require,x)
-if j and i and i.currentSession then
-local k=i.currentSession()if k then e=k.user;g=k.tier or 0 end end;if
-not e and c.kernelMode and _G._TOS and _G._TOS.bootSession then e=_G._TOS.bootSession.user
+function r.add(d,b,a,c)
+local h=type(b)=="number"and math.tointeger and math.tointeger(b)
+if not h or h<1 then return nil,
+"Invalid interval: a whole, positive number of seconds ".."(jobs are checked every 10 seconds)"end;b=h;if type(a)~="string"or a==""then
+return nil,"Script must be a non-empty string"end;if#a>16384 then
+return nil,"cron: script too large (max 16 KB)"end;c=c or{}local e,g=nil,0
+do
+local k,j=pcall(require,x)if k and j and j.currentSession then local l=j.currentSession()if l then e=l.user
+g=l.tier or 0 end end;if
+not e and
+c.kernelMode and _G._TOS and _G._TOS.bootSession then e=_G._TOS.bootSession.user
 g=_G._TOS.bootSession.tier or 3 end end
 if not e then return nil,"cron: no identity available; refusing to schedule"end;local f=c.user or e
 if f~=e and g<2 then return nil,
 "cron: tier "..tostring(g).." cannot schedule jobs as '"..
 tostring(f).."'"end
-if f~=e then local l,i=pcall(require,x)
-local j=l and i and i.getUser and i.getUser(f)local k=type(j)=="table"and j.tier or nil
+if f~=e then local m,j=pcall(require,x)
+local k=m and j and j.getUser and j.getUser(f)local l=type(k)=="table"and k.tier or nil
 if
-type(k)=="number"and k>g then
+type(l)=="number"and l>g then
 return nil,"cron: tier "..
 tostring(g).." cannot schedule jobs as '"..tostring(f)..
 "' (that account outranks you)"end end
-if a:sub(1,1)~="/"then local i,j=load(a,"=cron","t",{})
-if not i then return nil,
+if a:sub(1,1)~="/"then local j,k=load(a,"=cron","t",{})
+if not j then return nil,
 
-"cron: a job is Lua source or a path to a .lua file, not a ".."shell line ("..tostring(j)..")"end end
-if a:sub(1,1)=="/"then local j,i=pcall(require,x)
-if j and i and i.canAccessAs then local k;if
-i.currentSession then k=i.currentSession()end;if k then
-local l=i.canAccessAs(k,a,"r")
-if not l then return nil,"cron: caller cannot read '"..a.."'"end end end end;local h=v;v=v+1
-q[h]={name=d,interval=b,script=a,lastRun=0,enabled=true,user=f}w()if p then
-p.info("cron",string.format("Added job: %s (every %ds, as %s)",d,b,tostring(f or"?")))end;return h end
+"cron: a job is Lua source or a path to a .lua file, not a ".."shell line ("..tostring(k)..")"end end
+if a:sub(1,1)=="/"then local k,j=pcall(require,x)
+if k and j and j.canAccessAs then local l;if
+j.currentSession then l=j.currentSession()end;if l then
+local m=j.canAccessAs(l,a,"r")
+if not m then return nil,"cron: caller cannot read '"..a.."'"end end end end;local i=v;v=v+1
+q[i]={name=d,interval=b,script=a,lastRun=0,enabled=true,user=f}w()if p then
+p.info("cron",string.format("Added job: %s (every %ds, as %s)",d,b,tostring(f or"?")))end;return i end
 function r.remove(a)if not q[a]then return false,"No such job"end;local b=q[a].name
 q[a]=nil;w()
 if p then p.info("cron","Removed job: "..b)end;return true end

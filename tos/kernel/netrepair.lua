@@ -13,8 +13,10 @@ if
 not a.anchor then
 a.anchor=function()local c=b.kernel;if c and c.verifyManifestHash then
 return c.verifyManifestHash()end
-return false,"kernel anchor check unavailable"end end;if a.build==nil then a.build=b.build end;a.log=a.log or b.log or
-package.loaded["kernel.log"]return a end
+return false,"kernel anchor check unavailable"end end;if a.build==nil then a.build=b.build end;a.log=a.log or(
+type(b.log)=="table"and b.log)or
+package.loaded["kernel.log"]
+return a end
 function h.sourceRef(a,b)if type(b)==j and b~=""then
 return b,"the ref you asked for ("..b..")"end;if
 type(a)==j and a:match("^%x+$")then
@@ -25,22 +27,27 @@ tostring(a)..") has no tag of its own, so only files that still match it can be 
 function h.urlFor(a,b)return
 string.format("https://raw.githubusercontent.com/%s/%s/%s%s",h.OWNER,h.REPO,a,b)end;function h.isOperatorState(a)return a:sub(1,5)=="/etc/"end
 function h.damaged(a)
-a=h.deps(a)local d,e=a.fs,a.crypto;local c,b={},{}
+a=h.deps(a)local c,e=a.fs,a.crypto;local d,b={},{}
 for g,f in ipairs(
 type(a.manifest)=="table"and a.manifest or{})do l()local o=
 type(f)=="table"and f.path or nil
 if type(o)==j then local q=type(f.hash)==j and
 f.hash:lower()or nil;local p
-if not
-d.exists(o)then p="missing"elseif q then local s,r=pcall(d.readFile,o)
-if not s or type(r)~=j then
-p="unreadable"elseif e.hash(r):lower()~=q then p="changed"end end
+if
+
+not
+c.exists(o)and a.stripAware~=false and c.exists("/etc/stripped.cfg")and
+select(2,pcall(function()
+return require("kernel.strip").isStripped(o)end))==true then
+b[#b+1]={path=o,why="stripped on purpose (`strip restore` brings it back)"}elseif not c.exists(o)then p="missing"elseif q then local s,r=pcall(c.readFile,o)
+if not s or
+type(r)~=j then p="unreadable"elseif e.hash(r):lower()~=q then p="changed"end end
 if p then
 if h.isOperatorState(o)then
 b[#b+1]={path=o,why=p..
 "; under /etc, so it is ".."operator state -- put it back with `srm restore` or by hand"}elseif not q then
 b[#b+1]={path=o,why=p..
-"; the manifest has no ".."digest for it, so a fetched copy could not be checked"}else c[#c+1]={path=o,hash=q,reason=p,critical=f.critical}end end end end;return c,b end
+"; the manifest has no ".."digest for it, so a fetched copy could not be checked"}else d[#d+1]={path=o,hash=q,reason=p,critical=f.critical}end end end end;return d,b end
 function h.trustManifest(a,b)b=b or{}
 if
 type(a.manifest)~="table"or#a.manifest==0 then

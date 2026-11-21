@@ -1,18 +1,19 @@
-local u,v,r,w,x="Error: ","kernel.pkg","kernel.process","kernel.screen","output"
-local n=require("shell.panels.helpers")local p=nil
-local function y()if p==nil then local a,b=pcall(require,"shell.panels.editor")p=a and b or
-false end;return p or nil end;local q=function()end
-do local b,a=pcall(require,r)if b and a and a.yieldCooperative then
-q=a.yieldCooperative end end;local o={}
-local s={ps=true,df=true,mem=true,uptime=true,log=true,net=true,battery=true,lsdev=true}o.LIVE_SHORT=s
-local function z(a,b)if not a:find("$",1,true)then return a end
+
+local w,x,y,t,z,p="Error: ","compat.term","kernel.pkg","kernel.process","kernel.screen","output"local o=require("shell.panels.helpers")local r=nil;local function A()if r==nil then
+local a,b=pcall(require,"shell.panels.editor")r=a and b or false end
+return r or nil end
+local s=function()end
+do local b,a=pcall(require,t)if b and a and a.yieldCooperative then
+s=a.yieldCooperative end end;local q={}
+local u={ps=true,df=true,mem=true,uptime=true,log=true,net=true,battery=true,lsdev=true}q.LIVE_SHORT=u
+local function B(a,b)if not a:find("$",1,true)then return a end
 local d,c,f,e={},1,#a,false
 while c<=f do local h=a:sub(c,c)if h=="'"then e=not e end;local g,i
 if h=="$"and not e then
 g=a:match("^%$([%a_][%w_]*)",c)if g then i=c+#g else g=a:match("^%${([%a_][%w_]*)}",c)
 if g then i=c+#g+2 end end end;local j=g and b(g)
 if j~=nil then d[#d+1]=tostring(j)c=i+1 else d[#d+1]=h;c=c+1 end end;return table.concat(d)end
-local function t(a)local f,c={},nil;local b,d=1,#a;local function e(h,i)
+local function v(a)local f,c={},nil;local b,d=1,#a;local function e(h,i)
 if i>=h then c=c or{}c[#c+1]=a:sub(h,i)end end;local function g()
 if c then f[#f+1]=table.concat(c)c=nil end end
 while b<=d do local h=a:sub(b,b)
@@ -24,174 +25,196 @@ if a:sub(b,b)=='\\'and b<d then e(i,b-1)e(b+1,b+1)b=b+2;i=b else b=b+1 end end;e
 b=b+1 end elseif h=='\\'and b<d then c=c or{}e(b+1,b+1)b=b+2 else c=c or{}local i=b
 b=b+1
 while b<=d do local j=a:sub(b,b)if
-j==" "or j=="\t"or j=="'"or j=='"'or j=="\\"then break end;b=b+1 end;e(i,b-1)end end;g()return f end;o._tokenize=t
-function o.build(a,b)local d=a.F;local c=a.T;local f=b.rp;local i=b.makeProgramEnv;local j=b.C
-local function k(C,D,E,B,F)
-local P,G=pcall(require,r)
-if not P or type(G)~="table"or not G.spawn then return false end;local I=a.displayIdx;if not I then return false end
-local N=G.current and G.current()local L=N and N.pid;if not L then return false end;local Q,H=pcall(require,w)H=
-Q and H or nil;local M=false
-if B and H and H.fitDisplay then
-local T=B.mode=="min"and(a.W or 0)>=
-B.width and(a.H or 0)>=B.height;if not T then
-local U=H.fitDisplay(I,{mode="size",w=B.width,h=B.height})M=U~=nil end end;local K={}
-local function R(T,U)K[#K+1]={tostring(T),U or c.fg}end;local J
-J=G.spawn("prog:"..C.."@"..I,function()local V,W=pcall(D,E,R)if not V then
-K[#K+1]={u..tostring(W),c.error}end
-if M and H and H.restore then pcall(H.restore,I)end
-if a._program and a._program.pid==J then a._program=nil end;local X,T=pcall(require,"shell.panels.tabs")if X and T then
-for Z,Y in
-ipairs(a.tabs or{})do if Y.type=="program"and Y.pid==J then Y.pid=nil;pcall(T.close,a,Z)
-break end end end;if a.D and
-a.D.invalidate then pcall(a.D.invalidate)end;if#K>0 then
-a.outLines=n.expandBuf(a,K)end;local U=G.get and G.get(L)if U and
-U.state~=G.STATE.DEAD then
-G.setForeground(L,I,{kernel=true});(G.signalKernel or
-G.signal)(L,"tos_focus")end end,{priority=3,source="user",principal=
-n.sessionOf and n.sessionOf(a)or nil,token=a.st,display=I,background=F})if not J then if M and H and H.restore then pcall(H.restore,I)end;return
+j==" "or j=="\t"or j=="'"or j=='"'or j=="\\"then break end;b=b+1 end;e(i,b-1)end end;g()return f end;q._tokenize=v
+function q.build(a,b)local d=a.F;local c=a.T;local f=b.rp;local k=b.makeProgramEnv;local l=b.C
+local function m(F,G,H,E,I)
+local S,J=pcall(require,t)
+if not S or type(J)~="table"or not J.spawn then return false end;local L=a.displayIdx;if not L then return false end
+local Q=J.current and J.current()local O=Q and Q.pid;if not O then return false end;local T,K=pcall(require,z)K=
+T and K or nil;local P=false
+if E and K and K.fitDisplay then
+local W=E.mode=="min"and(a.W or 0)>=
+E.width and(a.H or 0)>=E.height;if not W then
+local X=K.fitDisplay(L,{mode="size",w=E.width,h=E.height})P=X~=nil end end;local N={}
+local function U(W,X)N[#N+1]={tostring(W),X or c.fg}end;local M
+M=J.spawn("prog:"..F.."@"..L,function()local Y,Z=pcall(G,H,U)if not Y then
+N[#N+1]={w..tostring(Z),c.error}end
+if P and K and K.restore then pcall(K.restore,L)end
+if a._program and a._program.pid==M then a._program=nil end;local _,W=pcall(require,"shell.panels.tabs")if _ and W then
+for ab,aa in
+ipairs(a.tabs or{})do if aa.type=="program"and aa.pid==M then aa.pid=nil
+pcall(W.close,a,ab)break end end end;if a.D and
+a.D.invalidate then pcall(a.D.invalidate)end;if#N>0 then
+a.outLines=o.expandBuf(a,N)end;local X=J.get and J.get(O)if X and
+X.state~=J.STATE.DEAD then
+J.setForeground(O,L,{kernel=true});(J.signalKernel or
+J.signal)(O,"tos_focus")end end,{priority=3,source="user",principal=
+o.sessionOf and o.sessionOf(a)or nil,token=a.st,display=L,background=I})if not M then if P and K and K.restore then pcall(K.restore,L)end;return
 false end
-a._program={pid=J,name=C,seat=I}local S,O=pcall(require,"shell.panels.tabs")if S and O then
-pcall(O.create,a,"program",C,{pid=J,seat=I,prog=C,live=true})end;a.suspendIdleDraw=true;if
+a._program={pid=M,name=F,seat=L}local V,R=pcall(require,"shell.panels.tabs")if V and R then
+pcall(R.create,a,"program",F,{pid=M,seat=L,prog=F,live=true})end;a.suspendIdleDraw=true;if
 a.D and a.D.invalidate then pcall(a.D.invalidate)end
-G.setForeground(J,I,{kernel=true})return true end
-local function e(C,B,D)
-do local S,Q=pcall(require,"kernel.env")local T,R=pcall(require,r)
-if S and
-type(Q)=="table"and Q.read then
-local P=T and type(R)=="table"and
-R.current and R.current()or nil;C=z(C,function(U)return Q.read(P,U)end)end end;local H=t(C)if#H==0 then return""end;H=n.expandAlias(a,H)
-if#H==0 then return""end;local E=H[1]:lower()
-if D and E~="watch"then
-for P=2,#H do if H[P]=="--live"or
-(H[P]=="-f"and s[E])then table.remove(H,P)
-table.insert(H,1,"watch")E="watch"break end end end;a.curCmd=E;if E~="why"then n.clearFailure(a)end;local G={}for P=2,#H do
-G[#G+1]=H[P]end;a._plainPath=D;local J={}local function F(P,Q)
-J[#J+1]={tostring(P),Q or c.fg}
-if Q==c.error and E~="why"then n.noteFailure(a,E,P)end;q()end
-if B and#B>0 then
+J.setForeground(M,L,{kernel=true})return true end
+local function g()local E=package.loaded["kernel.bootcfg"]
+local F=type(E)=="table"and
+E.belowFloor and E.belowFloor()
+if F then return
+string.format("This machine has %d KB and TOS needs %d KB: add memory.",F,E.FLOOR_KB)end;return"Free some memory (close tabs, or reboot) and try again."end
+local function e(F,E,G)
+do local W,U=pcall(require,"kernel.env")local X,V=pcall(require,t)
+if W and
+type(U)=="table"and U.read then
+local Y=X and type(V)=="table"and
+V.current and V.current()or nil;F=B(F,function(Z)return U.read(Y,Z)end)end end;local K=v(F)if#K==0 then return""end;K=o.expandAlias(a,K)
+if#K==0 then return""end;local H=K[1]:lower()local P,T=F:match("^%s*(%S+)%s*(.-)%s*$")
+a.curRest=(
+P and P:lower()==H)and T or nil
+if G and H~="watch"then
+for U=2,#K do if
+K[U]=="--live"or(K[U]=="-f"and u[H])then table.remove(K,U)table.insert(K,1,"watch")H="watch"a.curRest=
+nil;break end end end;a.curCmd=H;if H~="why"then o.clearFailure(a)end;local J={}for U=2,#K do
+J[#J+1]=K[U]end;a._plainPath=G;local M={}local function I(U,V)
+M[#M+1]={tostring(U),V or c.fg}
+if V==c.error and H~="why"then o.noteFailure(a,H,U)end;s()end
+if E and#E>0 then
 if
-E=="cat"and#G==0 then
-for P in(B.."\n"):gmatch("(.-)\n")do F(P,c.fg)end;return J elseif E=="grep"and#G>=1 and
-(not G[2]or(G[1]=="-i"and not G[3]))then local P=G[1]=="-i"
-local Q=P and G[2]:lower()or G[1]
-for R in B:gmatch("([^\n]*)\n?")do if
-(P and R:lower()or R):find(Q,1,true)then F(R,c.fg)end end;return J elseif E=="wc"and#G==0 then local P,Q,R=0,0,#B;for S in B:gmatch("\n")do P=P+1 end;if
-B:sub(-1)~="\n"then P=P+1 end;for S in B:gmatch("%S+")do Q=Q+1 end
-F(string.format(" %d lines  %d words  %d bytes",P,Q,R),c.fg)return J elseif E=="head"or E=="tail"then local P,Q=10,false;for S,R in ipairs(G)do
-if R=="-n"then P=
-tonumber(G[S+1])or P elseif R:match("^%-%d+$")then P=tonumber(R:sub(2))elseif
-G[S-1]~="-n"then Q=true end end
+H=="cat"and#J==0 then
+for U in(E.."\n"):gmatch("(.-)\n")do I(U,c.fg)end;return M elseif H=="grep"and#J>=1 and
+(not J[2]or(J[1]=="-i"and not J[3]))then local U=J[1]=="-i"
+local V=U and J[2]:lower()or J[1]
+for W in E:gmatch("([^\n]*)\n?")do if
+(U and W:lower()or W):find(V,1,true)then I(W,c.fg)end end;return M elseif H=="wc"and#J==0 then local U,V,W=0,0,#E;for X in E:gmatch("\n")do U=U+1 end;if
+E:sub(-1)~="\n"then U=U+1 end;for X in E:gmatch("%S+")do V=V+1 end
+I(string.format(" %d lines  %d words  %d bytes",U,V,W),c.fg)return M elseif H=="head"or H=="tail"then local U,V=10,false;for X,W in ipairs(J)do
+if W=="-n"then U=
+tonumber(J[X+1])or U elseif W:match("^%-%d+$")then U=tonumber(W:sub(2))elseif
+J[X-1]~="-n"then V=true end end
 if not
-Q then local R={}
-for T in(B.."\n"):gmatch("(.-)\n")do R[#R+1]=T end
-local S=E=="head"and 1 or math.max(1,#R-P+1)for T=S,math.min(#R,S+P-1)do F(R[T],c.fg)end;return J end end end;local I=j[E]
-if I then local S,Q=pcall(require,"shell.panels.commands")local R=
-S and
-type(Q)=="table"and Q.entry and Q.entry(E)or nil;local P=R and
-tonumber(R.tier)or 0
-if P>0 then local T=
-n.liveTier and n.liveTier(a)or 0
-if T<P then
-local U="Permission denied: '"..
-E.."' needs "..
+V then local W={}
+for Y in(E.."\n"):gmatch("(.-)\n")do W[#W+1]=Y end
+local X=H=="head"and 1 or math.max(1,#W-U+1)for Y=X,math.min(#W,X+U-1)do I(W[Y],c.fg)end;return M end end end;local L=l[H]
+if L then local X,V=pcall(require,"shell.panels.commands")local W=
+X and
+type(V)=="table"and V.entry and V.entry(H)or nil;local U=W and
+tonumber(W.tier)or 0
+if U>0 then local Y=
+o.liveTier and o.liveTier(a)or 0
+if Y<U then
+local Z="Permission denied: '"..
+H.."' needs "..
 (
-n.tierName and n.tierName(P)or("tier "..P)).."  [E-403 ERR_TIER_REQUIRED]"if n.fail then n.fail(a,U,F)else F(U,c.error)end
-a.lastDenial={cmd=E,need=P,have=T}return J end end end;local K=nil;local L=false;local M,N=false,"drowsy"
-if not I then local Q,P=false,nil;if n.mayHavePackages()then
-Q,P=pcall(require,v)end
-if Q and P and P.getCommand then I=P.getCommand(E)
-L=I~=nil
-if I and P.getCommandScreen then K=P.getCommandScreen(E)end
-if I and P.getCommandFullscreen then M=P.getCommandFullscreen(E)if
-P.getCommandBackground then N=P.getCommandBackground(E)end end end end;if I and M and D then if k(E,I,G,K,N)then return{}end end
-local function O()if a.D and
+o.tierName and o.tierName(U)or("tier "..U)).."  [E-403 ERR_TIER_REQUIRED]"if o.fail then o.fail(a,Z,I)else I(Z,c.error)end
+a.lastDenial={cmd=H,need=U,have=Y}return M end end end;local N=nil;local O=false;local Q,R=false,"drowsy"
+if not L then local V,U=false,nil;if o.mayHavePackages()then
+V,U=pcall(require,y)end
+if V and U and U.getCommand then L=U.getCommand(H)
+O=L~=nil
+if L and U.getCommandScreen then N=U.getCommandScreen(H)end
+if L and U.getCommandFullscreen then Q=U.getCommandFullscreen(H)if
+U.getCommandBackground then R=U.getCommandBackground(H)end end end end;if L and Q and G then if m(H,L,J,N,R)then return{}end end
+local function S()if a.D and
 a.D.invalidate then pcall(a.D.invalidate)end end
-if I then local Q=false
-if K then
-local U=K.mode=="min"and(a.W or 0)>=K.width and
-(a.H or 0)>=K.height
-if not U then local W,V=pcall(require,w)
-if W and V and V.fitDisplay then
-local Y,Z,X=V.fitDisplay(a.displayIdx,{mode="size",w=K.width,h=K.height})if Y then Q=true end;if X then F(X,c.warning)end end end end;local R,P=F,nil
-if a._plainPath and a.programIO then local U,V=a.programIO(F)R=U;if L then
-local X,W=pcall(require,r)P=
-X and type(W)=="table"and W.current and W.current()or nil
-if P then P.beforeRead=V end end end;local S,T=pcall(I,G,R)if P then P.beforeRead=nil end;if not S then
-F(u..tostring(T),c.error)end;if L then O()end
-if Q then local W,U=pcall(require,w)if
-W and U and U.restore then pcall(U.restore,a.displayIdx)end
-local X,V=pcall(require,"shell.panels.state")
-if X and V and V.recomputeLayout then pcall(V.recomputeLayout,a)end end else local P=n.resolveProgram(d,E)
-if P then
-local Q=n.safeModeRefusal and n.safeModeRefusal(P)
-if Q then if n.fail then n.fail(a,Q,F)else F(Q,c.error)end;return J end;local R=d.readFile(P)
-if R then local T,U=nil,nil;local V,S=false,nil;if n.mayHavePackages()then
-V,S=pcall(require,v)end;if
-V and type(S)=="table"and S.capsForFile then T,U=S.capsForFile(P)end
-local Y,Z=a.programIO(F)
-local W=i{name=P,pkgName=U,caps=T,stdout=Y,beforeRead=Z}local X,_=load(R,"="..P,"t",W)if X then
-local aa,ab=pcall(X,table.unpack(G))n.reportProgramEnd(a,F,aa,ab,u,W)O()else
-F("Compile error: "..tostring(_),c.error)end end else local T,R=pcall(require,"shell.panels.commands")local S=T and R.entry and
-R.entry(E)or nil;local Q=nil;if not S and
-n.mayHavePackages()then local V,U=pcall(require,v)
-if V and type(U)=="table"and
-U.commandFailure then Q=U.commandFailure(E)end end
-if Q then
-F("'"..E..
-"' is installed but could not be loaded.  [E-802 ERR_CMD_UNLOADABLE]",c.error)F(tostring(Q),c.error)
-F("Free some memory (close tabs, or reboot) and try again.",c.dim)elseif S then
-F("'"..E.."' could not be loaded.  [E-802 ERR_CMD_UNLOADABLE]",c.error)
-if a.lastOut and a.lastOut[1]then F(a.lastOut[1],c.error)
+if L then local V=false
+if N then
+local Z=N.mode=="min"and(a.W or 0)>=N.width and
+(a.H or 0)>=N.height
+if not Z then local aa,_=pcall(require,z)
+if aa and _ and _.fitDisplay then
+local ac,ad,ab=_.fitDisplay(a.displayIdx,{mode="size",w=N.width,h=N.height})if ac then V=true end;if ab then I(ab,c.warning)end end end end;local W,U=I,nil
+if a._plainPath and a.programIO then local Z,_=a.programIO(I)W=Z
+if O then
+local ab,aa=pcall(require,t)U=
+ab and type(aa)=="table"and aa.current and aa.current()or nil;if U then
+U.beforeRead=_ end end end;local X,Y=pcall(L,J,W)if U then U.beforeRead=nil end;if not X then
+I(w..tostring(Y),c.error)end;if O then S()end
+if V then local aa,Z=pcall(require,z)if
+aa and Z and Z.restore then pcall(Z.restore,a.displayIdx)end
+local ab,_=pcall(require,"shell.panels.state")
+if ab and _ and _.recomputeLayout then pcall(_.recomputeLayout,a)end end else local U=o.resolveProgram(d,H)
+if U then
+local V=o.safeModeRefusal and o.safeModeRefusal(U)
+if V then if o.fail then o.fail(a,V,I)else I(V,c.error)end;return M end;local W=d.readFile(U)
+if W then local Y,Z=nil,nil;local _,X=false,nil;if o.mayHavePackages()then
+_,X=pcall(require,y)end;if
+_ and type(X)=="table"and X.capsForFile then Y,Z=X.capsForFile(U)end
+local ac,ad=a.programIO(I)
+local aa=k{name=U,pkgName=Z,caps=Y,stdout=ac,beforeRead=ad}local ab,ae=load(W,"="..U,"t",aa)if ab then
+local af,ag=pcall(ab,table.unpack(J))o.reportProgramEnd(a,I,af,ag,w,aa)S()else
+I("Compile error: "..tostring(ae),c.error)end end else local Y,W=pcall(require,"shell.panels.commands")local X=Y and W.entry and
+W.entry(H)or nil;local V=nil;if not X and
+o.mayHavePackages()then local _,Z=pcall(require,y)
+if _ and type(Z)=="table"and
+Z.commandFailure then V=Z.commandFailure(H)end end
+if V then
+I("'"..H..
+"' is installed but could not be loaded.  [E-802 ERR_CMD_UNLOADABLE]",c.error)I(tostring(V),c.error)I(g(),c.dim)elseif X then
+I("'"..H..
+"' could not be loaded.  [E-802 ERR_CMD_UNLOADABLE]",c.error)
+if a.lastOut and a.lastOut[1]then I(a.lastOut[1],c.error)
 a.lastOut=nil else
-F("Its command group failed to load — check `log` for the reason.",c.dim)end
-F("Free some memory (close tabs, or reboot) and try again.",c.dim)else
-F("Unknown command: "..E.."  [E-801 ERR_UNKNOWN_CMD]",c.error)F("Type 'help' for available commands.",c.dim)end
-if _G._TOS.audio then _G._TOS.audio.warning()end end end;return J end;local l=8
-local g=b.showOutput or
-function(B,C)a.lastOut=nil;a.outLines=nil;local D=n.routeOutput(#B,l)
+I("Its command group failed to load — check `log` for the reason.",c.dim)end;I(g(),c.dim)else
+I("Unknown command: "..H.."  [E-801 ERR_UNKNOWN_CMD]",c.error)I("Type 'help' for available commands.",c.dim)end
+if _G._TOS.audio then _G._TOS.audio.warning()end end end;return M end;local n=8
+local h=b.showOutput or
+function(E,F)a.lastOut=nil;a.outLines=nil;local G=o.routeOutput(#E,n)
 if
-D=="status"then a.lastOut=B[1]elseif D=="inline"then a.outLines=B elseif D=="tab"then local E=y()if E then
-E.openViewTab(a,B,C or x,true)else a.outLines=B end end end;local function h(B)local C=a.lastOut
-if type(C)=="table"and C[1]then B[#B+1]=C;a.lastOut=nil end;return B end
-function a.programIO(B)
-local C=a._plainPath;local D=C and b.liveLine or nil
-local E=C and b.echoLine or nil;local J,F=pcall(require,"computer")local K=
-J and type(F)=="table"and F.uptime or os.clock;local G=-1;local function H(L,M,N)
-if D then D(L,M)q()else B(L,
-M or a.T.fg)if E then local O=K()
-if N or O-G>=0.25 then G=O;E(L)end end end end;local I=nil
-if C and
-b.inputRow then
-I=function(L)if L~=""then H(L,nil,true)end
-local N,M=pcall(require,"compat.term")
-if N and type(M)=="table"then M.setCursor(1,b.inputRow())end end end;return H,I end
-local function m(B)local C=nil
-for D=1,#B-1 do local E=B:sub(D,D)
-if C then if E==C then C=nil end elseif E=='"'or E=="'"then C=E else
-local F=B:sub(D,D+1)if F=="&&"or F=="||"then return F end end end;return nil end
-local function A(B)a.lastOut=nil;local D=m(B)if D then
-a.lastOut={"TOS runs one command per line, and has no "..
-D..". Type the commands one at a time.",c.error}return end
-local E=B:find("|",1,true)local F=B:find("[>]")or B:find("<")
-if E or F then
-local I,J=pcall(require,"kernel.pipe")
-if I then local L=J.parse(B)local K=nil;local M={}
-for O,N in ipairs(L)do
+G=="status"then a.lastOut=E[1]elseif G=="inline"then a.outLines=E elseif G=="tab"then local H=A()if H then
+H.openViewTab(a,E,F or p,true)else a.outLines=E end end end;local function i(E)local F=a.lastOut
+if type(F)=="table"and F[1]then E[#E+1]=F;a.lastOut=nil end;return E end
+function a.programIO(E)
+local F=a._plainPath;local G=F and b.liveLine or nil
+local H=F and b.echoLine or nil;local M,I=pcall(require,"computer")local N=
+M and type(I)=="table"and I.uptime or os.clock;local J=-1
+local function K(O,P,Q)
+if G then
 if
-N.stdin and N.stdin.type=="file"then local R=f(N.stdin.path)if not n.canRead(a,R)then
-a.lastOut={"Cannot read: "..N.stdin.path,c.error}return end;K=
-d.exists(R)and d.readFile(R)or nil;if not K then
-a.lastOut={"No such file: "..N.stdin.path,c.error}return end;K=K:gsub("\n$","")end;local Q=e(N.cmd,K)local P={}
-for S,R in ipairs(Q)do P[#P+1]=type(R)=="table"and R[1]or
-tostring(R)end;K=table.concat(P,"\n")
+P==a.T.error and a.curCmd~="why"then o.noteFailure(a,a.curCmd,O)end;G(O,P)s()else E(O,P or a.T.fg)if H then local R=N()
+if Q or R-J>=0.25 then J=R;H(O)end end end end;local L=nil
+if F and b.inputRow then
+L=function(O)if O~=""then K(O,nil,true)end
+local Q,P=pcall(require,x)
+if Q and type(P)=="table"then P.setCursor(1,b.inputRow())end end end;return K,L end
+local function C(E)local G,J,I,F,H={},1,nil,1,nil
+while F<=#E do local L=E:sub(F,F)
+if I then if L==I then I=nil end;F=F+1 elseif L=='"'or
+L=="'"then I=L;F=F+1 else local M=E:sub(F,F+1)
+if M=="&&"or M=="||"then
+local N=E:sub(J,F-1):match("^%s*(.-)%s*$")if N==""then return nil,"nothing before "..M end
+G[#G+1]={op=H,cmd=N}H,J,F=M,F+2,F+2 else F=F+1 end end end;local K=E:sub(J):match("^%s*(.-)%s*$")if H and K==""then return nil,"nothing after "..
+H end
+G[#G+1]={op=H,cmd=K}return G end
+local function j(E,F)local G=E:find("|",1,true)
+local H=E:find("[>]")or E:find("<")
+if G or H then local K,L=pcall(require,"kernel.pipe")
+if K then local N=L.parse(E)
+local M=nil;local O={}
+for Q,P in ipairs(N)do
+if P.stdin and P.stdin.type=="file"then
+local T=f(P.stdin.path)if not o.canRead(a,T)then
+a.lastOut={"Cannot read: "..P.stdin.path,c.error}return{},p end;M=
+d.exists(T)and d.readFile(T)or nil;if not M then
+a.lastOut={"No such file: "..P.stdin.path,c.error}return{},p end;M=M:gsub("\n$","")end;local S=e(P.cmd,M)local R={}
+for U,T in ipairs(S)do R[#R+1]=type(T)=="table"and T[1]or
+tostring(T)end;M=table.concat(R,"\n")
 if
-N.stdout and N.stdout.type=="file"then local R=f(N.stdout.path)
-if n.canWrite(a,R)then local S,T
-if N.stdout.append then
-S,T=d.appendFile(R,K.."\n")else S,T=d.writeFile(R,K.."\n")end;n.refreshBrowser(a)if S then
-a.lastOut={"Output written to "..N.stdout.path,c.highlight}else
-a.lastOut={"Not written: "..tostring(T or N.stdout.path),c.error}end end;return end;if O==#L then M=Q end end;g(n.expandBuf(a,h(M)),x)return end end;local G=a._program;local H=e(B,nil,true)
-if a._program and a._program~=G then return end;local C=package.loaded["compat.term"]
-if
-b.repaint and C and C._screenTaken and C._screenTaken()then b.repaint()end
-g(n.expandBuf(a,h(H)),B:match("^(%S+)")or x)end;a.execOne=e;return A end;return o
+P.stdout and P.stdout.type=="file"then local T=f(P.stdout.path)
+if o.canWrite(a,T)then local U,V
+if P.stdout.append then
+U,V=d.appendFile(T,M.."\n")else U,V=d.writeFile(T,M.."\n")end;o.refreshBrowser(a)if U then
+a.lastOut={"Output written to "..P.stdout.path,c.highlight}else
+a.lastOut={"Not written: "..tostring(V or P.stdout.path),c.error}end end;return{},p end;if Q==#N then O=S end end;return O,p end end;local I=a._program;local J=e(E,nil,F)
+if a._program and a._program~=I then return nil end;return J,E:match("^(%S+)")or p end
+local function D(E)a.lastOut=nil;local F,K=C(E)if not F then
+a.lastOut={"Cannot run that line: "..K..".",c.error}return end
+if#F==1 then local M,N=j(E,true)
+if not M then return end;local L=package.loaded[x]
+if b.repaint and L and L._screenTaken and
+L._screenTaken()then b.repaint()end;h(o.expandBuf(a,i(M)),N)return end;local G,H,I={},true,nil
+for M,L in ipairs(F)do
+if M==1 or(L.op=="&&"and H)or(L.op=="||"and
+not H)then a.lastOut=nil
+local N,P=j(L.cmd,false)N=N or{}I=I or P;local O=a.lastOut
+H=a.lastFailure==nil and not(type(O)=="table"and
+O[2]==c.error)i(N)for R,Q in ipairs(N)do G[#G+1]=Q end end end;local J=package.loaded[x]
+if b.repaint and J and J._screenTaken and
+J._screenTaken()then b.repaint()end;h(o.expandBuf(a,G),I or p)end;a.execOne=e;return D end;return q

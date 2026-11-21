@@ -41,7 +41,7 @@ Use the issue forms. A bug report asks for the output of `about` (the exact vers
 
 ## Getting set up
 
-You need a `lua` interpreter (5.3 or 5.4) and Python 3 for the test runner. The Python build tests (`build/test_*.py`) need **pytest** — `pip install pytest`. Without it those fail; everything else runs.
+You need a `lua` interpreter (5.3 or 5.4) and Python 3 for the test runner. The Python build tests (`build/test_*.py`) need **pytest** — `pip install pytest`. Without it those fail; everything else runs. `python tos.py build` needs nothing more on Linux or macOS; on Windows it needs LuaFileSystem (`luarocks install luafilesystem`). Two tests that build scratch trees use LuaFileSystem too, and report as skipped without it.
 
 `run_tests.py` is the runner to use. `run_tests.sh` beside it is a serial fallback for a machine with no Python: it runs the same Lua tests and skips the Python ones.
 
@@ -73,7 +73,7 @@ python run_tests.py
 
 The suite is about 400 files, nearly all pure Lua, plus some Python build tests. It touches no GPU and needs no Minecraft — everything runs off-box against fakes. It should be green before you start and green when you finish.
 
-One clone gives you everything: the OS in `tos/`, and the add-on source in `TOS-Extras/`. CI runs this same command on Linux (Lua 5.3, Ubuntu) for every push to `dev` and every pull request, so a green run locally and a green check on your PR should agree; if they do not, that is worth reporting. A pull request aimed at `main` fails a separate check that tells you to change its base to `dev`. Two tests that need the maintainer's vendored `Reference/` tree report as skipped, not failed.
+One clone gives you everything: the OS in `tos/`, and the add-on source in `TOS-Extras/`. CI runs this same command on Linux (Lua 5.3, Ubuntu) for every push to `dev` and every pull request, so a green run locally and a green check on your PR should agree; if they do not, that is worth reporting. A pull request aimed at `main` fails a separate check that tells you to change its base to `dev`. The one test that needs the maintainer's vendored `Reference/` tree (`test_component_api.lua`) reports as skipped, not failed.
 
 **`FAIL=0` is the contract, not any particular pass count** — the runner prints its own totals, and a number written down here only tells you how long ago someone edited this file. If it is red before you have changed anything, that is a bug in the tree and worth reporting on its own.
 
