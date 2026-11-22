@@ -155,8 +155,18 @@ function netmod.sendCancel(managerAddr, assignment_id)
   })
 end
 
+--- Not an empty payload: a kernel before 2026-11-22 drops a sealed payload
+--- shorter than 10 bytes, and `{}` is 2, so a Manager on such a kernel
+--- never heard a drain. `{drain=true}` is 12.
 function netmod.sendDrain(managerAddr)
-  return _sendToManager(managerAddr, TYPE.CLUSTER_DRAIN, {})
+  return _sendToManager(managerAddr, TYPE.CLUSTER_DRAIN, { drain = true })
+end
+
+--- Undrain rides the same type with `undrain = true`: a new wire type would
+--- need a kernel that knows it. A Manager older than cluster-manager 1.4.1
+--- ignores the field and stays draining, which is what it did before.
+function netmod.sendUndrain(managerAddr)
+  return _sendToManager(managerAddr, TYPE.CLUSTER_DRAIN, { undrain = true })
 end
 
 function netmod.sendRegisterAck(managerAddr, domain_id, accepted, reason, extra)

@@ -336,6 +336,20 @@ deliver("T_CLUSTER_ASSIGN", { assignment_id = 7, job_id = 9, tasks_inline = {} }
 test("draining rejects assignments", false, sentOf("T_CLUSTER_ASSIGN_ACK")[1].pkt.payload.accepted)
 test("...saying so", "draining", sentOf("T_CLUSTER_ASSIGN_ACK")[1].pkt.payload.reason)
 mgr.undrain()
+
+-- The Master's drain and undrain. Its undrain is CLUSTER_DRAIN with
+-- undrain = true; before 1.4.1 the Manager drained on it as on any drain,
+-- so a drain from the Master could only be ended here, by hand, while the
+-- Master's next heartbeat read put the Manager back to draining.
+deliver("T_CLUSTER_DRAIN", {})
+test("the Master's drain drains", "draining", mgr.status().state)
+deliver("T_CLUSTER_DRAIN", { undrain = true }, "someone-else-0000000000000")
+test("an undrain from anyone but the Master is ignored", "draining", mgr.status().state)
+deliver("T_CLUSTER_DRAIN", { undrain = true })
+test("the Master's undrain ends it", "active", mgr.status().state)
+deliver("T_CLUSTER_DRAIN", { undrain = true })
+test("an undrain when not draining changes nothing", "active", mgr.status().state)
+
 test("stop succeeds", true, mgr.stop())
 test("stopped status", false, mgr.status().running)
 local left = 0; for _ in pairs(timers) do left = left + 1 end

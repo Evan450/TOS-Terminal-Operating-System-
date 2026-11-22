@@ -171,7 +171,9 @@ function cli.status(_args)
   print(string.format("Jobs:      %d pending  %d running    %d done       %d failed   %d cancelled",
     s.jobs.pending or 0, s.jobs.running or 0,
     s.jobs.done or 0, s.jobs.failed or 0, s.jobs.cancelled or 0))
-  if s.storage then
+  if s.storage and s.storage.kind == "pool" then
+    print(string.format("Storage:   a pool of %d member(s)", #(s.storage.members or {})))
+  elseif s.storage then
     local used = s.storage.used_bytes or 0
     local cap  = s.storage.capacity_bytes or 0
     print(string.format("Storage:   configured, %d / %d bytes used", used, cap))
@@ -255,6 +257,21 @@ function cli.storage(_args)
   local s = api.storageStatus()
   if not s then
     print("Public storage: not configured")
+    return
+  end
+  if s.kind == "pool" then
+    print(string.format("Public storage: a pool of %d member(s)", #(s.members or {})))
+    -- Free space is known only for a member with a Manager on its own box,
+    -- which reports it in its heartbeat; "?" for the rest, not 0.
+    local rows = {}
+    for _, m in ipairs(s.members or {}) do
+      rows[#rows + 1] = { address = m.address,
+                          free = m.free_bytes and tostring(m.free_bytes) or "?" }
+    end
+    printTable(rows, {
+      {"address", "MEMBER", 36, "left"},
+      {"free",    "FREE",   10, "right"},
+    })
     return
   end
   printKV(s, {"address", "used_bytes", "capacity_bytes", "last_seen"})
@@ -433,7 +450,13 @@ function cli.watch(args)
       tostring(s.host_thread_budget or "?")))
 
     -- Storage line, if configured.
-    if s.storage then
+    if s.storage and s.storage.kind == "pool" then
+      local names = {}
+      for _, m in ipairs(s.storage.members or {}) do
+        names[#names + 1] = tostring(m.address):sub(1, 8)
+      end
+      print("Storage | pool: " .. table.concat(names, " "))
+    elseif s.storage then
       print(string.format("Storage | %s used=%s/%s last_seen=%s",
         s.storage.address and s.storage.address:sub(1, 8) .. "..." or "?",
         tostring(s.storage.used_bytes or "?"),

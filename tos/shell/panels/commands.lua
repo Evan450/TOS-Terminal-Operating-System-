@@ -7,12 +7,12 @@
 -- ║  v1.3 split it into three category modules under         ║
 -- ║  /tos/shell/panels/commands/:                            ║
 -- ║                                                          ║
--- ║    core.lua    32 frequently-used commands               ║
+-- ║    core.lua    the frequently-used commands              ║
 -- ║                (help, ls, cat, mem, ps, env, ...)        ║
--- ║    admin.lua   21 privileged sysadmin commands           ║
--- ║                (flash, theme, useradd, mount, lua, ...)  ║
--- ║    extras.lua  13 rarely-used / heavy commands           ║
--- ║                (mod, disk, deploy, redstone, chat, ...)  ║
+-- ║    admin.lua   the privileged sysadmin commands          ║
+-- ║                (flash, theme, useradd, mount, ...)       ║
+-- ║    extras.lua  the rarely-used / heavy commands          ║
+-- ║                (lua, disk, deploy, redstone, chat, ...)  ║
 -- ║                                                          ║
 -- ║  Lazy-load: a category is `require`d the first time one  ║
 -- ║  of its commands is accessed. On a typical session that  ║

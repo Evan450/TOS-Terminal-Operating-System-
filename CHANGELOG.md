@@ -20,8 +20,16 @@ SemVer: MAJOR.MINOR.PATCH. Codenames are tracked in `Codenames.txt`.
 
 The details follow, newest first.
 
-Everything since v1.5.0, in 169 rounds of work:
+Everything since v1.5.0, in 177 rounds of work:
 
+- [A Tier 1 data card is not a cipher](#a-tier-1-data-card-is-not-a-cipher)
+- [The operator agent runs on a local model](#the-operator-agent-runs-on-a-local-model)
+- [Installing a package leaves room for what comes next](#installing-a-package-leaves-room-for-what-comes-next)
+- [An operator agent for the cluster](#an-operator-agent-for-the-cluster)
+- [A cluster drain can be undone](#a-cluster-drain-can-be-undone)
+- [A sealed packet with a short payload is delivered](#a-sealed-packet-with-a-short-payload-is-delivered)
+- [A big cluster job no longer stalls the Master](#a-big-cluster-job-no-longer-stalls-the-master)
+- [`cluster status` sees a storage pool](#cluster-status-sees-a-storage-pool)
 - [A network install says what it did](#a-network-install-says-what-it-did)
 - [userdel says an account does not exist before asking](#userdel-says-an-account-does-not-exist-before-asking)
 - [The cluster worker setup survives Ctrl+C and a full disk](#the-cluster-worker-setup-survives-ctrlc-and-a-full-disk)
@@ -191,6 +199,38 @@ Everything since v1.5.0, in 169 rounds of work:
 - [A crash you can read from across the room](#a-crash-you-can-read-from-across-the-room)
 - [A failed write changes nothing](#a-failed-write-changes-nothing)
 - [Findable](#findable)
+
+### A Tier 1 data card is not a cipher
+
+TOS counted any data card as hardware cryptography, but OpenComputers' Tier 1 card only hashes and compresses: it has no `encrypt`, `decrypt` or `random`. On a machine with one, three things went wrong. Encryption fell back to XOR while the network layer, believing the machine had AES, refused every XOR packet as a downgrade, so two Tier 1 machines that trusted each other dropped each other's sealed traffic ("refusing XOR packet on AES-capable receiver"). The keychain, which refuses to protect secrets with XOR, let them through and stored them under XOR. And session tokens came from the software random number generator without the warning a machine with no card gets. TOS now asks the data-card probe that the POST screen and `compress` already share what the card can do: only a Tier 2 or 3 card counts as a cipher or a random source, every tier still hashes, and with several cards the most capable one is used. A Tier 1 machine now behaves like one with no card, so it talks to other Tier 1 and card-less machines; a Tier 2 or 3 machine still refuses XOR from them, as before. The keychain also refuses when the card's cipher fails mid-write, rather than quietly taking the XOR fallback.
+
+### The operator agent runs on a local model
+
+The cluster's operator agent now runs on a model on your own computer, with no account and no key: the model proxy's `local` backend, for LM Studio or any server that speaks the same API, is the recommended one, and Claude is an option for someone who brings their own key. The first try timed out: the model thought for 546 tokens before answering, at about 6 tokens a second. The proxy now switches thinking off (`--reasoning none`; a one-word answer took 8 seconds instead of 57), caps the answer's length, asks for a one-sentence reply, and takes `--timeout`. Run through the whole agent on three headless machines with Qwen3.6: a status question, a drain, an undrain, a submitted job confirmed and run to done, and a request to run Lua that the model refused itself. Each turn took 57 to 116 seconds on that PC, so `turn_timeout` on the uplink and the Master, and the proxy's `--timeout`, may need raising for a slow model; the proxy's README says how. On one turn the model's own words repeated the turn before while its proposal was right, so `ai-exec`'s line is the one that says what happened.
+
+### Installing a package leaves room for what comes next
+
+On a 2 MB machine, the most OpenComputers allows, installs failed now and then with "cannot read source file ...: not enough memory for buffer allocation": `cluster-setup` on a fresh Master one time in five, and a second install in the same boot, such as `pkg install cluster-storage` after setting up a Manager, two times in four. Two things combined. The package manager's install code and its signature checking stayed loaded for the rest of the boot after the first install, about 280 KB. And building a string, as reading a file does, cannot wait for the garbage collector the way other memory requests can, while OpenComputers collects only every tenth time it resumes the machine, so garbage alone could fail it. Now the install code and the signing modules are released when `pkg` or `cluster-setup` finishes, and load again when next needed; an install forces a collection before copying files when memory is low, and again to retry a read that ran out. On three 2 MB machines, twice over, `cluster-setup` installed every time (9 of 9) and so did the second install (6 of 6 seen), and a Master had 340 to 369 KB free after setup, where it had 239.
+
+### An operator agent for the cluster
+
+A language model can now help run a cluster, through two new add-ons and a small program for a real computer. On the Master, `ai say <text>` sends what you say, with a digest of the cluster, through **ai-uplink** (a separate box with an internet card) to the model proxy, and the model answers and may propose one action. **ai-exec** decides whether it runs: looking (`status`, `jobs`, `log` and so on) runs; changes (`drain`, `undrain`, `cancel`, `retry`) run at most six a minute; `forget` and `submit` wait for `ai confirm <token>` from a person at the Master; anything else is refused. `submit` fills in a job template you wrote, never code from the model. The model sees ids, numbers and short codes, never a hostname or anything a player typed, and nothing it proposes is acted on unless you are still waiting for the answer. Every proposal is in `cluster log` as the agent's, and an approved one names who approved it. The proxy runs with no model (plain commands, for testing), with Claude, or with a local model in LM Studio. TOS learns the `AI_REQ`/`AI_RES` packet pair the two machines speak, so both add-ons need this release. On three headless machines and the proxy on the host: `ai status` saw the uplink and the proxy, a drain and an undrain ran, a submit waited for its confirmation and then ran to done, and a proposal to run Lua was refused. Both add-ons are 1.0.0 and reach the published pack with the next signing. The design is `TOS-Extras/cluster/ai-operator-spec-draft.md`, whose §14 records where the build departs from it; the spec's reactor supervisor is not built.
+
+### A cluster drain can be undone
+
+`cluster drain` was one-way on an idle Manager. Within five seconds the Master called a drained Manager with no work running `offline`, so `cluster undrain` refused it as "not draining", and a Manager called offline never came back while it kept heartbeating, because nothing told it to register again. Undrain never told the Manager either, so where it was accepted, the Manager's next heartbeat set it back to draining. Now a drained Manager stays `draining` until it is undrained or forgotten (`cluster forget` takes one with nothing running), undrain tells the Manager, a heartbeat sent before the undrain arrived makes the Master say it again rather than drain again, and an offline Manager that heartbeats again is active, with `manager_returned` in `cluster log`. The drain itself now reaches a Manager whose TOS is older than this one (see the short-payload entry above). Seen on three headless machines: drained through several sweeps, then undrained, and both the Master and the Manager reported `active`. `cluster-master` 1.2.1 and `cluster-manager` 1.4.1 reach the published pack with the next signing.
+
+### A sealed packet with a short payload is delivered
+
+Between machines that trust each other, a packet whose payload was very short never arrived. After decryption the payload was checked against the minimum length of a whole packet, 10 bytes, and an empty payload is 2, so the packet was dropped with "decrypted payload failed to deserialize" in the receiver's log. Every `cluster drain` the Master sent was one of these: on three headless machines the Master showed a drained Manager while the Manager itself never heard the drain. A decrypted payload now has only its own floor; the size budget and the depth limit still apply, and a whole packet keeps its 10.
+
+### A big cluster job no longer stalls the Master
+
+A job of about 32 KB, the size the storage pool exists for, stalled a freshly booted Master on three headless machines. `cluster submit` never returned, the Master's handler for results gave up with "lock wait timed out", and its saves of the cluster state ran out of memory. Submitting held the state lock while every oversized slice was written to the pool and acknowledged, about 1.7 seconds a slice, so anything else that needed the lock waited and then failed. And every assignment saved the whole state, which carried the job's entire task list, kept for a retry. Now the slices are written before the lock is taken, a submit saves twice whatever its size, and the task list is written once to its own file under `/var/cluster/specs/` (kept for a failed job, which can be retried even after a restart, and removed when a job ends done or cancelled). On the same machines the job ran to `done` in all 7 of its assignments, its 6 stored slices were released, and the Master had 442 KB free afterwards. `cluster-master` is 1.2.1.
+
+### `cluster status` sees a storage pool
+
+With a working storage pool, `cluster status` said "Storage: not configured" and `cluster storage` said "Public storage: not configured", while the pool was taking every task list too big to send. Both read only the single Storage Node setting; a pool is kept elsewhere. Both now report the pool: `cluster status` gives the member count, `cluster storage` lists each member with its free space, which is known for a member that has a Manager on its own box and shown as `?` for the rest, and `cluster watch` names the members. Seen on three headless machines (a Master, a Manager running a node, and a second node). `cluster-master` is 1.2.1, and reaches the published pack with the next signing.
 
 ### A network install says what it did
 
@@ -4760,7 +4800,7 @@ Tier names come from the stock OpenComputers stick sizes (192K through
 rather than a guessed tier, and nothing is ever labelled above T3.5,
 because standard OpenComputers has no Tier 4 memory.
 
-## Unreleased — programs you can walk away from
+## v1.5.0 "Aletheia", continued — programs you can walk away from
 
 ### Ctrl+B sends a full-screen program to the background
 `calc` and the games used to own the terminal until they exited, because a
@@ -4807,7 +4847,7 @@ piece the operator didn't aim at is worse than ignoring the click. Both
 run through the same state the arrow keys already drove, and on a machine
 with no touch-capable screen the events simply never arrive.
 
-## Unreleased — programs stay on their own seat
+## v1.5.0 "Aletheia", continued — programs stay on their own seat
 
 ### A program renders where you launched it
 On a two-seat machine, running `ttt 2p` at one seat drew the board on the
@@ -4891,7 +4931,7 @@ every cell the shadow believed was unchanged. `executor.lua` already drops
 the shadow after a sandboxed *package* command; `pkg install` is a
 built-in and never went through that path.
 
-## Unreleased — emulator round 6 fixes
+## v1.5.0 "Aletheia", continued — emulator round 6 fixes
 
 ### Mail service is alive again (regression)
 The last release blocked add-on library names (`mail`, `rbmk`) from
@@ -4940,7 +4980,7 @@ headroom went 142 → 234. (`test_strip_minify`.)
   before drawing, so an aside no longer slices the motto in half.
   (`test_takeover_dialogue` drives the real cinematic.)
 
-## Unreleased — packages by category, a smarter installer, egg dialogue
+## v1.5.0 "Aletheia", continued — packages by category, a smarter installer, egg dialogue
 
 ### Add-ons are one-program packages, grouped by category
 Following the principle that an operator should be able to install any
@@ -4978,7 +5018,7 @@ once that bottoms out it stonewalls and demands a choice, then takes the
 peaceful reading itself if you keep stalling. Esc remains a quiet refusal
 it respects, so you're never trapped. All of it is pure and unit-tested.
 
-## Unreleased — four new add-ons + a real installer
+## v1.5.0 "Aletheia", continued — four new add-ons + a real installer
 
 ### The Optional Utilities installer is a menu now
 The pick-and-choose installer was a sequential list of numbered toggles
@@ -5074,7 +5114,7 @@ shutdown. Ships disabled.
 
 ---
 
-## Unreleased — TODO burn-down (fixes + polish)
+## v1.5.0 "Aletheia", continued — TODO burn-down (fixes + polish)
 
 ### The mesh is now part of the network; Mail is an add-on
 Stage 5 of the app/network split, and a change of shape rather than a move:

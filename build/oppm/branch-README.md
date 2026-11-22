@@ -18,7 +18,7 @@ oppm install tos
 bootstrap
 ```
 
-That installs the release's **network bootstrap** to `/usr/bin`, straight from the `main` branch. Run, it downloads the rest of the release, checks the publisher's signature, and installs it. You need an Internet Card, OpenComputers 1.7.5 or newer (1.8.0 for a Lua 5.4 CPU), a CPU on the Lua 5.3 or 5.4 architecture, 1 MB of memory (1.5 MB for the full interface), and about 1.9 MB of drive: a Tier 2 drive of its own, or a Tier 3 drive shared with OpenOS.
+That installs the release's **network bootstrap** to `/usr/bin`, straight from the `main` branch. Run, it downloads the rest of the release, checks the publisher's signature, and installs it. You need an Internet Card, OpenComputers 1.7.5 or newer (1.8.0 for a Lua 5.4 CPU), a CPU on the Lua 5.3 or 5.4 architecture, 1 MB of memory (1.5 MB for the full interface), and about 1.5 MB of drive: a Tier 2 drive of its own, or a Tier 3 drive shared with OpenOS.
 
 No OPPM? One line does the same thing:
 

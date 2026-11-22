@@ -202,13 +202,43 @@ def cmd_test(args) -> int:
     return run([sys.executable, "run_tests.py", *extra, *args.rest], cwd=DEV)
 
 
-def cmd_build(args) -> int:
+def _build_release() -> int:
     if WINDOWS and (DEV / "build" / "build-release.cmd").is_file():
         need("lua", "install with:  winget install DEVCOM.Lua")
         return run(["cmd", "/c", str(DEV / "build" / "build-release.cmd")], cwd=ROOT)
     need("bash", "use Git Bash, or run build/build-release.cmd directly")
     need("lua", "install with:  winget install DEVCOM.Lua")
     return run(["bash", "build/build-release.sh"], cwd=DEV)
+
+
+def cmd_build(args) -> int:
+    # A build wipes TOS-Release, signature included (release_sig.lua). That
+    # is right when the release changed and wrong when it did not: `tos.py
+    # selftest` rebuilds before it boots, and publish.ps1 runs it for main
+    # AFTER checking the signature, so a signed release was rebuilt unsigned
+    # on its way out. The 2026-11-21 publish hit it (`-Dev -Push` wiped the
+    # signature, and the main push that followed stopped); a main-only push
+    # would have gone through the gate and published main unsigned, which
+    # bootstrap.lua refuses. The build is deterministic, so put the old
+    # signature back and keep it only if it still verifies against the new
+    # manifest: it never outlives the manifest it covers.
+    sig = RELEASE / "tos" / "system_manifest.sig"
+    kept = sig.read_bytes() if sig.is_file() else None
+    rc = _build_release()
+    if rc != 0 or kept is None or not sig.parent.is_dir():
+        return rc
+    tmp = sig.with_suffix(".sig.tmp")
+    tmp.write_bytes(kept)
+    os.replace(tmp, sig)
+    verified = subprocess.run(["lua", "build/release_sig.lua", "verify"], cwd=str(DEV),
+                              capture_output=True, text=True, errors="replace")
+    if verified.returncode == 0:
+        print("  kept the release signature: it still covers this build")
+    else:
+        sig.unlink()
+        print("  the release changed, so its old signature was dropped; "
+              "`python tos.py sign-release` signs this build")
+    return rc
 
 
 def cmd_pack(args) -> int:
@@ -245,7 +275,19 @@ def cmd_key(args) -> int:
 
 
 def cmd_sign_release(args) -> int:
+    # Build first, so what is signed is THIS tree. It signed whatever was in
+    # TOS-Release, and the build stamp carries the git HEAD: on 2026-11-21 the
+    # operator signed a build made before the last commit, publish rebuilt
+    # for its boot battery, the stamp in init.lua differed, and the
+    # signature (correctly) no longer covered the release. Commit nothing
+    # between this and `publish.ps1 -Push`.
     need("lua", "install with:  winget install DEVCOM.Lua")
+    say("build")
+    rc = cmd_build(args)
+    if rc != 0:
+        return rc
+    print()
+    say("sign")
     return run(["lua", "build/release_sig.lua", "sign"], cwd=DEV, env=passphrase_env())
 
 
@@ -405,7 +447,7 @@ def main() -> int:
     y = sub.add_parser("key", help="print the public key you sign as")
     y.set_defaults(fn=cmd_key)
 
-    g = sub.add_parser("sign-release", help="sign TOS-Release, so main can be published")
+    g = sub.add_parser("sign-release", help="build TOS-Release and sign it, so main can be published")
     g.set_defaults(fn=cmd_sign_release)
 
     v = sub.add_parser("verify-release", help="is TOS-Release signed, and valid?")

@@ -318,21 +318,11 @@ function clusterd._onHeartbeatSweep()
       state.setManagerState(addr, "active")
     end
 
-    -- Draining manager that has finished all work → offline per §6.1.
-    if prev == "draining" then
-      local any = false
-      for _, j in pairs(state._data.jobs) do
-        for _, a in pairs(j.assignments) do
-          if a.state == "running" and a.assigned_to == addr then
-            any = true; break
-          end
-        end
-        if any then break end
-      end
-      if not any then
-        state.setManagerState(addr, "offline")
-      end
-    end
+    -- A drained Manager that has finished its work stays "draining". It used
+    -- to be called offline here, within one sweep: then `undrain` refused it
+    -- ("not draining"), its heartbeats set it back to draining, the next
+    -- sweep to offline again, and a drain could never be undone (3-machine
+    -- headless run, 2026-11-22). `forget` takes an idle drained Manager.
   end
 end
 
@@ -507,12 +497,26 @@ function clusterd._onHeartbeat(packet, from)
                       ": " .. tostring(err))
     return
   end
-  -- If the snapshot says they're draining, reflect that.
-  if snap.state == "draining" then
-    state.setManagerState(from, "draining")
+  local m = state.getManager(from)
+  if snap.state == "draining" and m and m.state ~= "draining" then
+    -- A Manager drained by its own operator says so here. But one this
+    -- Master has just undrained says it too until the undrain lands, and
+    -- reflecting that undid every undrain: say it again instead.
+    if state.recentlyUndrained(from, 3 * (tonumber(cfg and cfg.heartbeat_interval) or 5)) then
+      pcall(netmod.sendUndrain, from)
+    else
+      state.setManagerState(from, "draining")
+    end
+  elseif m and m.state == "offline" then
+    -- Called offline after missing heartbeats, and heartbeating again: it is
+    -- reachable, so it is back. Nothing else would bring it back: the
+    -- Manager does not know it was called offline, so it never re-registers.
+    state.setManagerState(from, "active")
+    state.pushEvent("manager_returned", { domain_id = m.domain_id })
+    log.info(LOG_TAG, "domain " .. tostring(m.domain_id) .. " is heartbeating again; active")
   end
   -- Fresh heartbeat → consider un-degrading.
-  local m = state.getManager(from)
+  m = state.getManager(from)
   if m and m.state == "degraded" then
     state.setManagerState(from, "active")
   end

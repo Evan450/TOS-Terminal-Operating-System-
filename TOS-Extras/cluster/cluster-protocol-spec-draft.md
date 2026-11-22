@@ -727,15 +727,17 @@ The Storage Node never evicts a key whose lease is current, *unless* the RAID is
                                                    │<─[heartbeat resumes]───────────────┘
                                                    │
                                                    ├─[CLUSTER_DRAIN sent]────────> draining
-                                                   │                                    │
-                                                   │                                    └─[all assignments done]─> offline
+                                                   │<─[undrain: CLUSTER_DRAIN,─────────┘
+                                                   │   undrain = true]
                                                    │
-                                                   └─[missed heartbeats for 30s]──> offline
+                                                   └─[missed heartbeats for 30s]──> offline ─[heartbeat resumes]─> active
 ```
+
+**Changed 2026-11-22.** A drained Manager used to go to `offline` once its last assignment finished, which made a drain one-way: `undrain` refused an offline Manager, the Manager (never told) kept heartbeating `draining`, and the sweep called it offline again. A drained Manager now stays `draining` until it is undrained or forgotten (`forget` takes one that is idle). The Master's undrain is `CLUSTER_DRAIN` with `undrain = true`, not a new type; for three heartbeat intervals after sending it, a `draining` heartbeat makes the Master repeat it rather than go back to draining. An `offline` Manager that heartbeats again is `active`: it does not know it was called offline, so nothing else would bring it back.
 
 - **active:** normal operation, accepting assignments.
 - **degraded:** Master keeps the Manager in the scheduler but deprioritizes it; in-flight assignments continue.
-- **draining:** no new assignments, in-flight ones finish or time out.
+- **draining:** no new assignments, in-flight ones finish or time out. Stays draining when idle; `undrain` returns it to active, `forget` removes it once idle.
 - **offline:** removed from scheduler. In-flight assignments are marked lost. Workers are considered unreachable.
 
 ### 6.2 Worker lifecycle (Manager's view)

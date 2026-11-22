@@ -49,12 +49,11 @@ Signing writes `package.sig` beside each `package.lua`. `programs.cfg` advertise
 The network install is signed too, with the same key. `bootstrap.lua` pins your public key and refuses a `main` that your key did not sign, so a compromised repository cannot ship code to a machine that installs from it.
 
 ```
-python tos.py build            build the release
-python tos.py sign-release     sign exactly that build
+python tos.py sign-release     build the release from this tree, and sign it
 pwsh -File publish.ps1 -Push   publish it (from Working_Dir/tos-repo-push)
 ```
 
-`publish.ps1` stops if the build is unsigned, because publishing it would break every network install. A new build wipes the signature, so it can never outlive the manifest it covers. `sign-release` refuses a passphrase that does not give the pinned key, rather than signing something no bootstrap will accept. `dev` needs none of this.
+`publish.ps1` stops if the build is unsigned, because publishing it would break every network install, and checks again after its boot battery rebuilds the release. A rebuild keeps the signature only if it still covers the new manifest. The build is deterministic, so that holds as long as nothing changes in between, and the build stamp carries the git commit: commit nothing between `sign-release` and the publish, or sign again. `sign-release` refuses a passphrase that does not give the pinned key, rather than signing something no bootstrap will accept. `dev` needs none of this.
 
 ## Signing on a TOS machine
 

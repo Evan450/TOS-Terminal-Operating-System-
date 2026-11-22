@@ -59,11 +59,14 @@ python tos.py check               fast drift checks, without the full suite
 python tos.py selftest            build, then run the boot battery on a real machine
 python tos.py floorcheck          build, then check the README's memory figures on real machines
 python tos.py roadmap             regenerate the queue and ROADMAP.md
+python tos.py sign-release        build the release and sign it
+python tos.py verify-release      is TOS-Release signed, and valid?
+python tos.py publish             hand off to the publisher
 ```
 
 Every path resolves from the script, not from your shell, so it works from any directory. `check` is the one worth knowing: it runs only the checks that catch a *generated* file drifting from its source — release digests, manifest completeness, release excludes, the add-on repo index, the open queue and roadmap, the MANUAL's contents list and the API reference — which is the mistake this project makes most often. Its last step reports whether the Irradiated Circuits loot disk is stale, and never fails.
 
-`roadmap` is maintainer-only and says so; the notes it reads are not published.
+`roadmap` and `publish` are maintainer-only and say so: the notes `roadmap` reads are not published, and the publisher lives outside the repository. `sign-release` needs the release key's passphrase (see [docs/SIGNING.md](https://github.com/Evan450/TOS-Terminal-Operating-System-/blob/dev/docs/SIGNING.md)).
 
 ```bash
 git clone --branch dev https://github.com/Evan450/TOS-Terminal-Operating-System-.git
@@ -71,7 +74,7 @@ cd TOS-Terminal-Operating-System-
 python run_tests.py
 ```
 
-The suite is about 400 files, nearly all pure Lua, plus some Python build tests. It touches no GPU and needs no Minecraft — everything runs off-box against fakes. It should be green before you start and green when you finish.
+The suite is several hundred files, nearly all pure Lua, plus some Python build tests. It touches no GPU and needs no Minecraft — everything runs off-box against fakes. It should be green before you start and green when you finish.
 
 One clone gives you everything: the OS in `tos/`, and the add-on source in `TOS-Extras/`. CI runs this same command on Linux (Lua 5.3, Ubuntu) for every push to `dev` and every pull request, so a green run locally and a green check on your PR should agree; if they do not, that is worth reporting. A pull request aimed at `main` fails a separate check that tells you to change its base to `dev`. The one test that needs the maintainer's vendored `Reference/` tree (`test_component_api.lua`) reports as skipped, not failed.
 
@@ -107,7 +110,7 @@ bootstrap.lua <your-fork> dev
 | `tos/compat/` | The OpenOS library shims |
 | `tos/peripheral/` | Redstone, robots, inventories |
 | `tos/system_manifest.lua` | Every file a release installs: the list `deploy`, `verify` and the installer read |
-| `etc/rc.d/`, `usr/bin/`, `usr/man/`, `usr/lang/` | Startup services, user programs, man pages, language catalogues |
+| `etc/rc.d/`, `usr/man/`, `usr/lang/` | Startup services, man pages, language catalogues. There is no `usr/bin/` in the source: every built-in command is under `tos/shell/panels/commands/`, and `/usr/bin` on a machine holds add-on and operator programs |
 | `usr/lib/tests/` | The test suite (not shipped) |
 | `build/` | Release tooling, generators and the headless machine (not shipped) |
 | `TOS-Extras/` | The add-ons, and the tools that build their disks |
@@ -167,7 +170,7 @@ The comment markers are load-bearing — `strip.lua` and the release minifier re
 | `--!` | Security note, cross-file invariant | Only in the rc.d scripts. Elsewhere it stays on `dev`, since local renaming writes no comments |
 | `--` | Ordinary explanation, rationale, dev notes | No |
 
-Use `--!` for anything a future reader must not lose: why a check exists, what attack it stops, what invariant another file depends on. Use plain `--` for everything else. Block comments follow the same rule (`--[[!` keeps, `--[[` drops). Whether `#SEC` notes and invariants should ship is an open decision; see `TODO.txt`. A credit that has to reach the release has to be a notice, and `test_release_credits.lua` checks the built tree for it.
+Use `--!` for anything a future reader must not lose: why a check exists, what attack it stops, what invariant another file depends on. Use plain `--` for everything else. Block comments follow the same rule (`--[[!` keeps, `--[[` drops). `#SEC` notes and invariants do not ship: decided 2026-11-01, because the published source holds them and the ~217 KB they would cost is disk a player can use (`TODO.txt`). A credit that has to reach the release has to be a notice, and `test_release_credits.lua` checks the built tree for it.
 
 Mark security-relevant code with a `#SEC` tag and the finding ID where one exists, matching the existing style.
 

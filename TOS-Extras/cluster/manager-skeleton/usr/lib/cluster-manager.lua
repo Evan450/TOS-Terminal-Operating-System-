@@ -840,6 +840,17 @@ end
 
 local function onDrain(packet, from)
   if from ~= _state.master_addr then return end
+  local p = type(packet) == "table" and packet.payload or nil
+  -- The Master's undrain is the same type with `undrain = true` (a new
+  -- wire type would need a new kernel). Without this a drain from the
+  -- Master could only be ended here, by hand.
+  if type(p) == "table" and p.undrain == true then
+    if _state.state == "draining" then
+      log.info(LOG_TAG, "undrain requested")
+      _state.state = "active"
+    end
+    return
+  end
   log.info(LOG_TAG, "drain requested")
   _state.state = "draining"
 end

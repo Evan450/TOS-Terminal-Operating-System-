@@ -1264,6 +1264,21 @@ function pkg.install(srcDir, opts)
     cryptoMod = c
   end
 
+  --! #MEM — a file read builds its string in a Lua buffer, and a buffer
+  --! allocation fails on a full heap without the collection an ordinary
+  --! allocation gets first (hal.reclaim says why). Loading this module and
+  --! checking the package leaves plenty of garbage, and on a 2 MB machine a
+  --! 12 KB read then failed one install in five. So: collect before copying
+  --! when the heap reads low (a reading counts garbage as used, so a high
+  --! one costs nothing), and collect once more and retry a read that runs
+  --! out of memory. A failure that survives the retry is a real one.
+  local okH, halMod = pcall(require, "kernel.hal")
+  local function reclaim()
+    return okH and type(halMod) == "table" and halMod.reclaim and halMod.reclaim() or false
+  end
+  local okCm, compMod = pcall(require, "computer")
+  if okCm and compMod and compMod.freeMemory and compMod.freeMemory() < 256 * 1024 then reclaim() end
+
   local copied = {}
   for _, target in ipairs(m.files) do
     -- Cooperative slice between files (#REV multi-seat freeze): each
@@ -1306,6 +1321,13 @@ function pkg.install(srcDir, opts)
       src = fs.normalize(srcDir .. target)
     end
     local data, readErr = fs.readFile(src)
+    if not data and tostring(readErr):find("not enough memory", 1, true) and reclaim() then
+      data, readErr = fs.readFile(src)
+      if log then
+        log.info("pkg", "reading " .. tostring(target) .. " ran out of memory; collected and "
+          .. (data and "read it" or "it failed again"))
+      end
+    end
     if not data then
       -- Roll back: remove what we already wrote.
       for _, p in ipairs(copied) do pcall(fs.remove, p) end

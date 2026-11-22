@@ -380,6 +380,31 @@ local VALID_MANAGER_STATES = {
   active = true, degraded = true, draining = true, offline = true,
 }
 
+--- An undrain the Master has sent, kept in memory only: until the Manager
+--- has heard it, its heartbeats still say "draining", and those must not
+--- undo the operator's undrain.
+function state.noteUndrain(address)
+  local rt = state._data._runtime
+  rt.undrained = rt.undrained or {}
+  rt.undrained[address] = computer.uptime()
+end
+
+function state.recentlyUndrained(address, window)
+  local t = state._data._runtime.undrained and state._data._runtime.undrained[address]
+  return t ~= nil and (computer.uptime() - t) <= window
+end
+
+--- Assignments still running on a Manager.
+function state.runningOn(address)
+  local n = 0
+  for _, j in pairs(state._data.jobs) do
+    for _, a in pairs(j.assignments) do
+      if a.state == "running" and a.assigned_to == address then n = n + 1 end
+    end
+  end
+  return n
+end
+
 function state.setManagerState(address, newState)
   if not VALID_MANAGER_STATES[newState] then
     return false, "invalid_state: " .. tostring(newState)
@@ -443,9 +468,108 @@ end
 -- Job operations
 -- ============================================================
 
-function state.createJob(spec)
+-- ============================================================
+-- Job specs, kept out of the state record
+-- ============================================================
+--! A job's spec is kept so a failed job can be retried (api.retryJob splits
+--! it again). It used to live in the job record, so every save -- and there
+--! is one per assignment and one per result -- serialized every task of
+--! every job still on record. A 32 KB job on a 2 MB Master ran those saves
+--! out of memory (3-machine headless run, 2026-11-22). The record now keeps
+--! the small fields; the task list and inputs go to a file of their own,
+--! written once at submit, read only by a retry, and removed when the job
+--! ends in a state a retry cannot start from.
+local SPEC_HEAVY = { tasks = true, inputs = true }
+
+local function specPath(job_id)
+  local dir = _statePath and _statePath:match("(.+)/[^/]+$")
+  return dir and (dir .. "/specs/" .. tostring(math.floor(job_id)) .. ".dat") or nil
+end
+
+local function specCache()
+  local rt = state._data._runtime
+  rt.specs = rt.specs or {}
+  return rt.specs
+end
+
+-- Write the whole spec to its file. Only if that fails is it held in memory,
+-- which keeps a retry working until the Master restarts.
+local function keepSpec(job_id, spec)
+  local p = specPath(job_id)
+  local ok, tried = false, false
+  if p and fs.writeFile then
+    tried = true
+    local okE, blob = pcall(function()
+      return serialize.compact and ("return " .. serialize.compact(spec)) or serialize.encode(spec)
+    end)
+    if okE and type(blob) == "string" then
+      local dir = p:match("(.+)/[^/]+$")
+      if fs.exists and fs.makeDirectory and not fs.exists(dir) then pcall(fs.makeDirectory, dir) end
+      -- fs.writeFile refuses by returning false, why; it does not throw.
+      local okW, done, why = pcall(fs.writeFile, p, blob)
+      ok = okW and done and true or false
+      if not ok then tried = tostring(okW and why or done) end
+    else
+      tried = "could not serialize: " .. tostring(blob)
+    end
+  end
+  if not ok then
+    specCache()[job_id] = spec
+    if tried then
+      log.warn(LOG_TAG, "job " .. tostring(job_id) .. ": spec kept in memory only ("
+        .. tostring(tried) .. "); a retry after a restart will not have it")
+    end
+  end
+end
+
+--- The full spec a job was submitted with, for a retry; nil, err if it is
+--- gone. Reads the spec file, so it costs a read and a decode.
+function state.jobSpec(job_id)
+  local j = state._data.jobs[job_id]
+  if not j then return nil, "no_such_job" end
+  local held = specCache()[job_id]
+  if held then return held end
+  -- A record saved before specs moved out still carries its tasks.
+  if j.spec and j.spec.tasks then return j.spec end
+  local p = specPath(job_id)
+  if p and fs.exists and fs.readFile and fs.exists(p) then
+    local okR, data = pcall(fs.readFile, p)
+    local spec = okR and data and serialize.decode(data)
+    if type(spec) == "table" then return spec end
+    return nil, "decode_failed: spec of job " .. tostring(job_id)
+  end
+  return nil, "spec_unavailable: job " .. tostring(job_id) .. " has no spec on record"
+end
+
+--- Forget a job's spec: it ended done or cancelled, and only a failed job
+--- can be retried.
+function state.dropJobSpec(job_id)
+  specCache()[job_id] = nil
+  local j = state._data.jobs[job_id]
+  if j and j.spec then j.spec.tasks, j.spec.inputs = nil, nil end
+  local p = specPath(job_id)
+  if p and fs.exists and fs.remove and fs.exists(p) then pcall(fs.remove, p) end
+end
+
+--- Take the next job id without creating the job. api.submit plans the
+--- job's assignments -- which may wait on the Public tier -- between this
+--- and createJob, so it holds the lock for neither wait. An id reserved and
+--- never used is a gap in the numbering, nothing more.
+function state.reserveJobId()
   local job_id = state._data.job_id_counter
-  state._data.job_id_counter = state._data.job_id_counter + 1
+  state._data.job_id_counter = job_id + 1
+  return job_id
+end
+
+function state.createJob(spec, reserved_id)
+  local job_id = tonumber(reserved_id)
+  if not job_id then job_id = state.reserveJobId() end
+
+  local light = {}
+  for k, v in pairs(spec) do
+    if not SPEC_HEAVY[k] then light[k] = v end
+  end
+  keepSpec(job_id, spec)
 
   state._data.jobs[job_id] = {
     job_id          = job_id,
@@ -457,11 +581,31 @@ function state.createJob(spec)
     storage_preference = spec.storage_preference,
     result_sink     = spec.result_sink or "inline",
     assignments     = {},
-    spec            = spec,        -- kept for retry
+    spec            = light,       -- the small fields; state.jobSpec has the rest
   }
   persist()
   state.pushEvent("job_submitted", { job_id = job_id, by = spec.submitted_by })
   return job_id
+end
+
+--- Record several assignments for one job, with one save for the lot.
+--- @return the new assignment ids, or nil, err
+function state.addAssignments(job_id, list)
+  local j = state._data.jobs[job_id]
+  if not j then return nil, "no_such_job: " .. tostring(job_id) end
+  local ids = {}
+  for _, assignment in ipairs(list or {}) do
+    local aid = state._data.assignment_id_counter
+    state._data.assignment_id_counter = aid + 1
+    assignment.assignment_id = aid
+    assignment.job_id = job_id
+    assignment.state = assignment.state or "pending"
+    assignment.attempts = assignment.attempts or 0
+    j.assignments[aid] = assignment
+    ids[#ids + 1] = aid
+  end
+  persist()
+  return ids
 end
 
 function state.addAssignment(job_id, assignment)

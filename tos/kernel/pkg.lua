@@ -27,7 +27,10 @@ local pkg = {}
 -- stayed loaded. Now the operations load the first time anything asks
 -- pkg for one of them (OPS_NAMES, at the end of this file). Callers see one
 -- module either way. (test_pkg_split.lua)
-local attachOps, opsAttached, OPS_NAMES, opsOwn
+local attachOps, opsAttached, OPS_NAMES, opsOwn, opsPreloaded
+-- Loaded by the operations and used by nothing else: pkg.release drops them.
+local OPS_ONLY_MODULES = { "kernel.pkgops", "kernel.pkgsign", "kernel.ed25519",
+  "kernel.sha512", "kernel.pkgremote" }
 
 local PKG_ROOT        = "/var/pkg/installed"
 local CRITICAL_BACKUP = "/etc/critical.bak"
@@ -1733,6 +1736,11 @@ local SELF_DIR = (debug and debug.getinfo and (debug.getinfo(1, "S").source or "
 -- `installed` is the same table for the module's life (scan clears it in
 -- place).
 function attachOps()
+  -- What was loaded before the operations were is not theirs to release:
+  -- an off-box test's own stand-in, or the kernel's copy if it has one.
+  opsPreloaded = {}
+  for _, m in ipairs(OPS_ONLY_MODULES) do opsPreloaded[m] = package.loaded[m] ~= nil end
+  opsPreloaded.field = package.loaded["kernel.curve25519field"] ~= nil
   local okR, factory = pcall(require, "kernel.pkgops")
   -- Only when there is no kernel.* path at all: an out-of-memory load is
   -- not retried by compiling the same file again.
@@ -1758,6 +1766,33 @@ function attachOps()
     if kept[k] ~= nil then rawset(pkg, k, kept[k]) else opsOwn[k] = rawget(pkg, k) end
   end
   opsAttached = true
+end
+
+--- #MEM — give the operations half back once a command is done with it.
+--- Loaded, it stayed for the rest of the boot with the signing modules it
+--- pulled in: on the headless machine one `pkg install` took free memory
+--- from 760 KB to 480 KB and none of it came back, so the next install in
+--- the same boot, or a cluster daemon started after `cluster-setup`, ran
+--- with 280 KB less (2026-11-22). The `pkg` command and cluster-setup call
+--- this when they finish; the next operation loads the half again through
+--- the __index below, which pkg.init already relies on. Only modules no
+--- one else uses go: curve25519field stays while x25519 (the network's key
+--- agreement) holds it, or a second copy would load. Returns true when
+--- something was released.
+function pkg.release()
+  if not opsAttached then return false end
+  -- As pkg.init detaches: only what the operations set, so a value a caller
+  -- put on `pkg` (an off-box stub) stays.
+  for k, v in pairs(opsOwn or {}) do if rawget(pkg, k) == v then rawset(pkg, k, nil) end end
+  opsOwn, opsAttached = nil, false
+  for _, m in ipairs(OPS_ONLY_MODULES) do
+    if not (opsPreloaded and opsPreloaded[m]) then package.loaded[m] = nil end
+  end
+  if package.loaded["kernel.x25519"] == nil and not (opsPreloaded and opsPreloaded.field) then
+    package.loaded["kernel.curve25519field"] = nil
+  end
+  opsPreloaded = nil
+  return true
 end
 
 -- A name the operations define loads them. If they cannot load -- out of

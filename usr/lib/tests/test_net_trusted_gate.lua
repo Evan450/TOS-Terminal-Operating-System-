@@ -108,6 +108,11 @@ do
     #dead == 0)
   test("nfs_req is allowed from a TRUSTED peer", trust.isAllowed(A_ADDR, P.TYPE.NETFS_REQ))
   test("nfs_res is allowed from a TRUSTED peer", trust.isAllowed(A_ADDR, P.TYPE.NETFS_RES))
+  -- ai-operator: the Master's ai-exec and the uplink box, TRUSTED only.
+  test("ai_req is allowed from a TRUSTED peer", trust.isAllowed(A_ADDR, P.TYPE.AI_REQ))
+  test("ai_res is allowed from a TRUSTED peer", trust.isAllowed(A_ADDR, P.TYPE.AI_RES))
+  test("ai_req is refused from an UNKNOWN peer", not trust.isAllowed("unseen-peer", P.TYPE.AI_REQ))
+  test("ai_res is refused from an UNKNOWN peer", not trust.isAllowed("unseen-peer", P.TYPE.AI_RES))
   -- A Manager trusts its Master before pairing, so the Master's confirm
   -- comes from a TRUSTED peer. It was allowed only at UNKNOWN, refused at
   -- the gate, and every wizard pairing reported failure (headless, 2026-10-10).
@@ -140,6 +145,21 @@ do
   netA.send(B_ADDR, P.makePacket(P.TYPE.MSG, { text = "hello" }, { to = B_ADDR }))
   relayAtoB()
   test("a sealed chat message is delivered", #msgs == 1 and msgs[1].payload.text == "hello")
+
+  -- A payload that serializes shorter than a packet may be: `{}` is 2 bytes,
+  -- and the packet floor (10) was applied to it after decryption, so every
+  -- sealed CLUSTER_DRAIN and CLUSTER_STATUS_REQ was dropped as "failed to
+  -- deserialize" -- a Manager never heard a drain (headless, 2026-11-22).
+  local drains = heard(netB, P.TYPE.CLUSTER_DRAIN)
+  netA.send(B_ADDR, P.makePacket(P.TYPE.CLUSTER_DRAIN, {}, { to = B_ADDR }))
+  relayAtoB()
+  test("a sealed empty payload (CLUSTER_DRAIN) is delivered", #drains == 1
+    and type(drains[1].payload) == "table" and next(drains[1].payload) == nil)
+  local stq = heard(netB, P.TYPE.CLUSTER_STATUS_REQ)
+  netA.send(B_ADDR, P.makePacket(P.TYPE.CLUSTER_STATUS_REQ, { n = 1 }, { to = B_ADDR }))
+  relayAtoB()
+  test("...and a short one", #stq == 1 and stq[1].payload.n == 1)
+  test("a whole packet still has its floor", P.deserialize("{}") == nil)
 
   print()
   print("-- the same packets, unsealed --")

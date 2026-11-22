@@ -111,6 +111,8 @@ Reuse these. A new code is fine when the condition is genuinely new; a second sp
 | `read_failed` / `write_failed` / `rename_failed` / `decode_failed` / `bad_state_shape` | Persistence failures, each `: <detail>` |
 | `empty_reverse_path` | Relay reply has no next hop |
 | `invalid_spec` / `invalid_tasks` / `invalid_priority` / `invalid_key` / `invalid_value` | Rejected `submit`/`config set` input |
+| `submit_failed: <detail>` | Planning a job's assignments raised (out of memory, most likely); nothing was recorded |
+| `spec_unavailable: <detail>` | A retry found no spec on record for the job: its file is gone, or it ended done or cancelled |
 
 Two success payloads share this namespace because they answer "which kind of success": `state.load` returns `true, "cold_start"` when no state file existed and `true, "loaded"` when one was restored. A Master that came up with an empty registry because the file was absent is a different situation from one that restored an empty registry, and the caller could not previously tell them apart.
 

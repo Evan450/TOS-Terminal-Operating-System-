@@ -193,7 +193,11 @@ return function(C, S, deps)
     ctx.install = function(name)
       local p = pkgMod()
       if not (p and p.installByName) then return false, "package manager unavailable" end
-      return p.installByName(name, { session = helpers.sessionOf(S) })
+      local okI, res = p.installByName(name, { session = helpers.sessionOf(S) })
+      -- #MEM — the daemon this wizard starts next needs the room the
+      -- install used (kernel.pkg's release); a Master was left 239 KB.
+      if p.release then pcall(p.release) end
+      return okI, res
     end
 
     -- Atomic: /etc/*.cfg is read at boot by a daemon, and a truncating write

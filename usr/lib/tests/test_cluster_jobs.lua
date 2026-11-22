@@ -211,7 +211,10 @@ do
   test("slice is not the caller's table", false, mine.tasks_inline == spec.tasks)
   test("...but has the same contents",    3,     #mine.tasks_inline)
   mine.tasks_inline = nil                       -- stand in for the tasks_ref swap
-  test("...so the retry spec survives",   3,     #st.getJob(jid).spec.tasks)
+  test("...so the retry spec survives",   3,     #st.jobSpec(jid).tasks)
+  -- The record itself no longer carries the tasks: every save serialized
+  -- them, once per assignment and once per result.
+  test("...kept out of the job record",   nil,   st.getJob(jid).spec.tasks)
 end
 
 -- ── 3. Assignment shape (§4.3) ────────────────────────────────────

@@ -1,5 +1,7 @@
 -- CLUSTER-3 — installable manifest for the cluster Manager daemon.
 --
+-- 1.4.1 — the Master's undrain (CLUSTER_DRAIN with undrain = true) ends a
+--   drain; before, only `cluster-manager undrain` on this box could.
 -- 1.4.0 — a task list in a storage pool is read from its second member
 --   when the first refuses or is silent; a Storage Node on this box reports
 --   its free space in the heartbeat (storage spec §10, answer 3).
@@ -19,7 +21,7 @@
 -- surface (printable terminals, easy file I/O).
 return {
   name        = "cluster-manager",
-  version     = "1.4.0",
+  version     = "1.4.1",
   kind        = "service",
   category    = "network",
   description = "Cluster Manager: registers with Master, accepts assignments, dispatches to workers.",

@@ -901,7 +901,7 @@ function net.handleIncoming(remoteAddr, port, distance, rawData)
         if not decrypted then
           dropWhy = "decryption failed (tampered or wrong key)"
         else
-          local parsed = protocol.deserialize(decrypted)
+          local parsed = protocol.deserialize(decrypted, true)   -- a payload, not a packet
           if not parsed then
             dropWhy = "decrypted payload failed to deserialize"
           else

@@ -16,21 +16,51 @@ local crypto = {}
 -- ============================================================
 -- Hardware detection
 -- ============================================================
-local dataCard = nil
-local hwCrypto = false
+local dataCard = nil   -- any data card: every tier hashes (sha256)
+local hwCrypto = false -- the card has AES (encrypt + decrypt): Tier 2 and 3
+local hwRandom = false -- the card has a hardware RNG (random): Tier 2 and 3
 
+--! #SEC — "has a data card" is not "has a cipher". A Tier 1 card hashes,
+--! crc32s and deflates, and has no encrypt, decrypt or random (Ocelot's
+--! DataCard$Tier1). hasHardware() used to be true for ANY card, so a Tier 1
+--! box sent XOR while its net layer refused XOR as a downgrade (two Tier 1
+--! machines dropped each other's sealed traffic), vault's requireStrong let
+--! keychain secrets through to be written under XOR, and the RNG went soft
+--! without the degraded warning. The capabilities come from kernel.datacard,
+--! the one probe compress, sysinfo and the POST screen already share; with
+--! several cards, the most capable one wins. (test_crypto_tier1_card.lua)
 function crypto.init()
-  -- Check for data card (Tier 1 has md5, Tier 2+ has sha256, encrypt)
-  local ok, _ = pcall(function()
+  dataCard, hwCrypto, hwRandom = nil, false, false
+  -- Nothing else holds kernel.datacard at boot, so a copy loaded only for
+  -- this probe is let go again: it is RAM a 1 MB machine cannot spare.
+  local loadedTable = package and package.loaded
+  local wasLoaded = loadedTable and loadedTable["kernel.datacard"] ~= nil
+  local okD, dc = pcall(require, "kernel.datacard")
+  local function capsOf(p, addr)
+    if okD and dc and dc.capsOf then return dc.capsOf(p, addr) end
+    -- Presence, not type(): a real component method is a callable table.
+    return { aes = p.encrypt ~= nil and p.decrypt ~= nil, random = p.random ~= nil }
+  end
+  pcall(function()
+    local bestScore = -1
     for addr in component.list("data") do
-      dataCard = component.proxy(addr)
-      hwCrypto = true
-      return
+      local okP, p = pcall(component.proxy, addr)
+      if okP and type(p) == "table" then
+        local caps = capsOf(p, addr)
+        local score = (caps.aes and 2 or 0) + (caps.random and 1 or 0)
+        if score > bestScore then
+          bestScore = score
+          dataCard, hwCrypto, hwRandom = p, caps.aes == true, caps.random == true
+        end
+      end
     end
   end)
+  if loadedTable and not wasLoaded then loadedTable["kernel.datacard"] = nil end
   return hwCrypto
 end
 
+--- True when this box has a hardware cipher (a Tier 2 or 3 data card), so
+--- AES is available and an XOR packet is a downgrade.
 function crypto.hasHardware()
   return hwCrypto
 end
@@ -397,13 +427,13 @@ end
 -- material). Emitted lazily so headless/test loads don't depend on log.
 local _rngDegradedWarned = false
 local function warnDegradedRng()
-  if _rngDegradedWarned or dataCard then return end
+  if _rngDegradedWarned or hwRandom then return end
   _rngDegradedWarned = true
   pcall(function()
     local logMod = require("kernel.log")
     if logMod and logMod.warn then
       logMod.warn("crypto",
-        "No data card — session tokens/salts use the software RNG (degraded; not a CSPRNG)")
+        "No Tier 2+ data card — session tokens/salts use the software RNG (degraded; not a CSPRNG)")
     end
   end)
 end
@@ -452,7 +482,7 @@ function crypto.salt(length)
   end
   -- If data card is available, use its hardware random bytes (with
   -- rejection sampling).
-  if dataCard then
+  if hwRandom then
     local result = {}
     local idx = 1
     while idx <= length do
@@ -531,7 +561,7 @@ local _xorWarned = false
 -- as all-printable on the wire. With a data card we use its hardware RNG;
 -- otherwise we pack two 64-bit xorshift64* outputs into raw bytes.
 local function makeIv16()
-  if dataCard then
+  if hwRandom then
     local ok, raw = pcall(dataCard.random, 16)
     if ok and type(raw) == "string" and #raw == 16 then
       return raw
@@ -566,8 +596,8 @@ end
 
 --- Encrypt data with a shared key
 function crypto.encrypt(data, key)
-  if dataCard then
-    -- Try hardware encryption (Tier 2 data card)
+  if hwCrypto then
+    -- Try hardware encryption (Tier 2 or 3 data card)
     local ok, result = pcall(function()
       -- Data card encrypt uses AES; IV is 16 raw random bytes (#SEC C13).
       local iv = makeIv16()
@@ -588,7 +618,7 @@ function crypto.encrypt(data, key)
     pcall(function()
       local log = require("kernel.log")
       if log then
-        log.warn("crypto", "No data card — encryption falling back to XOR (not secure)")
+        log.warn("crypto", "No working AES data card (Tier 2+) — encryption falling back to XOR (not secure)")
       end
     end)
   end
@@ -608,7 +638,7 @@ function crypto.decrypt(data, key, method)
     return nil
   end
   if method == "aes" then
-    if not dataCard then return nil end
+    if not hwCrypto then return nil end
     if #data < 17 then return nil end  -- needs at least IV + 1 byte
     local ok, result = pcall(function()
       local iv = data:sub(1, 16)

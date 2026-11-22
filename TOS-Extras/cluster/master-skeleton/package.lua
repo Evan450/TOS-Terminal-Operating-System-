@@ -1,5 +1,13 @@
 -- CLUSTER-2 — installable manifest for the cluster Master daemon.
 --
+-- 1.2.1 — `cluster status` and `cluster storage` report a storage pool
+--   (both said "not configured" for one). A big job no longer holds the
+--   state lock across its Public-tier writes, a submit saves twice instead
+--   of once per assignment, and a job's task list lives in
+--   /var/cluster/specs/<id>.dat instead of in every save of the state.
+--   A drain can be undone: undrain tells the Manager, an idle drained
+--   Manager stays draining, and an offline Manager that heartbeats again
+--   is active.
 -- 1.2.0 — storage_pool: several Storage Nodes as one Public tier (storage
 --   spec §5). job- keys go to two members or stay inline, shared/ stands
 --   at a majority with versions and a repair sweep, each member's lease is
@@ -18,7 +26,7 @@
 --     advertising itself.
 return {
   name        = "cluster-master",
-  version     = "1.2.0",
+  version     = "1.2.1",
   kind        = "service",
   category    = "network",
   description = "Cluster control-plane Master: registers Managers, schedules jobs, owns persistent state.",

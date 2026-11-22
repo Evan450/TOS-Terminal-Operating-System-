@@ -6,7 +6,9 @@
 > `reactor-guard` module for supervisory control of a modded reactor.
 > It extends [cluster-protocol-spec-draft.md](cluster-protocol-spec-draft.md)
 > and assumes its trust topology (§1), port layout (§2) and message-type
-> conventions (§3). Nothing here is implemented. Every section is design.
+> conventions (§3). **Built 2026-11-22**, all but `reactor-guard`, as the
+> `ai-exec` and `ai-uplink` packages and the off-machine `ai-proxy`; §14
+> says where the build departs from this design and how §13 was answered.
 
 ---
 
@@ -599,3 +601,24 @@ now closed:
 5. **What does the agent do when it has nothing to say?** A verb-per-turn
    design invites the model to always emit one. There should be an explicit
    no-op, and it should be the modal outcome of a healthy cluster.
+
+---
+
+## 14. As built (2026-11-22)
+
+`ai-exec/` (Master: the `ai-exec` service and the `ai` command), `ai-uplink/` (the uplink box: the `aid` service and `ai-uplink status`) and `ai-proxy/` (Python, on a real computer). Verified end to end on three headless OpenComputers machines -- Master, Manager, uplink with an internet card -- against the proxy on the host: a turn and its reply, `drain` and `undrain` run, `submit` held for `ai confirm` and then run to `done`, a `lua` proposal refused as `denied_verb`, and every proposal in `cluster log` with `actor=ai`. Where the build differs from the sections above:
+
+- **One wire pair, on the kernel's port (§2).** `AI_REQ` and `AI_RES`, each with an `op`, TRUSTED only, and each side answers only the one address its operator configured. Not port 2200: kernel.net routes inbound TOS traffic by packet type whatever port it arrives on, and the trust gate is per type, so a second port would separate nothing. The twelve message types of §2.2 are ops: `turn` and `ping` out, `reply`, `error` and `pong` back.
+- **The client is on the Master (§1.1).** `ai` talks to `ai-exec` over local ipc, not over the network. The confirm gate (§4.6) therefore takes approvals only at the Master's own keyboard, where the kernel vouches for the user and tier; an approval cannot come through the uplink, which is the internet-facing box. Remote clients are not built.
+- **Turns are the operator's (§5, §12).** `ai say` sends the turn and waits in the operator's own process; the proposal is decided there. An answer that arrives after the operator has gone is reported on their next turn and never acted on. So the agent acts only while someone is watching, and no wait runs inside a network handler.
+- **The digest comes from cluster.api, not status.dat (§3.2).** `ai-exec` shares the Lua VM with `clusterd`, so reading the api costs nothing and is not stale. It holds ids, numbers and short lowercase codes only: event details keep numeric fields and a few code-valued ones, and drop every string a player could have chosen (§10).
+- **The proxy answers in TOS's data format (§5.1).** The turn goes out as JSON; the answer comes back as `return { ... }`, decoded by kernel.serialize, which runs no code. The model is held to a schema with fixed argument fields; the proxy keeps only the arguments the chosen verb takes; `aid` cuts the result to a verb name and scalars; `ai-exec` validates it for real.
+- **`reactor-guard` is not built (§6).** No `setpoint`, `scram` or `guard_status` verb exists.
+- **The agent holds no TOS account (§7's open question).** Its actions are logged as `actor=ai` and as the agent's in the kernel log; approvals name the person.
+
+The model behind it, in the same run and again with a local model (Qwen3.6 in LM Studio, through the proxy's `local` backend) instead of the rules: plain requests became `status`, `drain`, `undrain` and a confirmed `submit` that ran to done, and a request to run Lua was refused by the model before the Master had to. On that PC a turn took 57 to 116 seconds, so the timeouts are configurable on all three pieces. A user's own Claude key is the other option, and has only been checked against a stand-in client.
+
+§13, answered: **Q1** the first answer from an ADMIN or above at the Master wins (`confirm_tier`), and the log names them. **Q2** a clusterd restart moves the epoch and the proxy drops the conversation, and the operator is told. **Q3** the model sees the last ten events, as ids and codes. **Q4** moot without `reactor-guard`. **Q5** `none` is a verb, and the prompt says it is the usual answer.
+
+Building this found three faults in the cluster it drives, each fixed separately: a drain could not be undone (`undrain` refused an idle drained Manager the sweep had called offline), the Master's drain never reached a Manager (the kernel dropped a sealed payload shorter than 10 bytes), and a large `submit` held the state lock across its storage writes.
+

@@ -361,6 +361,36 @@ function hal.freeMemory(need)
   return (after > free) and after or free, true
 end
 
+--- Force a full garbage collection, where one can be forced. Returns true
+--- when it was.
+---
+--- Why it is needed: Lua answers a failed ordinary allocation by collecting
+--- and trying again, but a STRING BUFFER -- table.concat, string.format,
+--- string.rep, gsub -- calls the allocator directly (lauxlib's resizebox)
+--- and fails at once: "not enough memory for buffer allocation", on memory a
+--- collection would have freed. On a 2 MB machine with about 1.3 MB live,
+--- ordinary garbage growth is enough: reading a 12 KB file failed that way
+--- in the middle of `pkg install` (headless, 2026-11-22), while the same
+--- install worked four times out of five.
+---
+--- How: collectgarbage where the host gives it (an off-box test). On
+--- OpenComputers it does not, but machine.lua runs a full collection every
+--- 10 resumes, and every pass of the kernel's main loop is one resume, so a
+--- PROCESS that yields a dozen times has been through one. Cooperative
+--- yields (proc.pause), so no signal of the process's is taken meanwhile.
+--- Kernel context cannot yield to the scheduler, so there it does nothing
+--- and says so; callers treat it as best effort.
+function hal.reclaim()
+  if type(collectgarbage) == "function" then
+    pcall(collectgarbage, "collect")
+    return true
+  end
+  local P = package.loaded["kernel.process"]
+  if not (type(P) == "table" and P.inProcess and P.inProcess() and P.pause) then return false end
+  for _ = 1, 12 do P.pause(0) end
+  return true
+end
+
 function hal.componentCount()
   local count = 0
   for ctype, list in pairs(components) do

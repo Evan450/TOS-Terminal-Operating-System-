@@ -131,8 +131,8 @@ function vault.encrypt(plaintext, passphrase, opts)
   -- file that merely LOOKS encrypted. General callers (e.g. `tape vault`
   -- on arbitrary archives) omit requireStrong and keep the software path.
   if opts.requireStrong and not (crypto.hasHardware and crypto.hasHardware()) then
-    return nil, "vault.encrypt: strong encryption required but no data card present "
-      .. "(refusing to protect secrets with the XOR fallback)"
+    return nil, "vault.encrypt: strong encryption required but no data card with AES "
+      .. "(Tier 2 or 3) is present (refusing to protect secrets with the XOR fallback)"
   end
 
   -- Fresh salt + IV per encryption. crypto.salt now uses rejection
@@ -147,6 +147,14 @@ function vault.encrypt(plaintext, passphrase, opts)
   local encKey, macKey = splitKeys(baseKey)
   local ct, algo = crypto.encrypt(plaintext, encKey)
   if not ct then return nil, "encryption failed" end
+  --! #SEC CR-7 — the gate above asks whether this box HAS a cipher; this asks
+  --! whether it was USED. crypto.encrypt falls back to XOR whenever the card's
+  --! encrypt call fails (out of energy, say), and a secret store must not take
+  --! that fallback either. (test_crypto_tier1_card.lua)
+  if opts.requireStrong and algo ~= "aes" then
+    return nil, "vault.encrypt: strong encryption required but the data card's cipher "
+      .. "failed (refusing to protect secrets with the XOR fallback)"
+  end
   -- crypto.encrypt prepends its own IV in the AES case. Strip it
   -- so we control the IV explicitly (we already wrote it to the
   -- header). For XOR there's no per-call IV in crypto.encrypt; we

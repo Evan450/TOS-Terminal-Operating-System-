@@ -155,6 +155,14 @@ protocol.TYPE = {
   WEB_REQ               = "web_req",
   WEB_RES               = "web_res",
 
+  -- The ai-operator add-on (TOS-Extras/cluster/ai-operator-spec-draft.md):
+  -- the Master's ai-exec asks the uplink box for one turn of a language
+  -- model, and the uplink answers with a reply and at most one proposed
+  -- verb. One pair with an `op` field, for netfs's reason. TRUSTED only,
+  -- and each side also answers only the one address its operator named.
+  AI_REQ                = "ai_req",
+  AI_RES                = "ai_res",
+
   -- Administrative
   DENY          = "deny",        -- Generic denial (wrong trust level)
   ERROR         = "error",       -- Error response
@@ -200,8 +208,15 @@ end
 --- Deserialize a string back to a packet table
 protocol.MAX_DECODE_COST = 48 * 1024  -- heap one decoded packet may build
 protocol.MAX_DECODE_KEYS = 256        -- distinct string keys in one packet
-function protocol.deserialize(str)
-  if not str or #str < 10 then return nil, "Too short" end
+--- `asPayload`: str is a decrypted payload, not a whole packet. The 10-byte
+--- floor is a packet's (no packet is shorter than its type field), and it
+--- was applied to payloads too, so a sealed payload that serializes short
+--- -- `{}` is 2 bytes -- was dropped as "failed to deserialize". That was
+--- every CLUSTER_DRAIN and CLUSTER_STATUS_REQ the Master ever sealed: the
+--- Manager never heard a drain (3-machine headless run, 2026-11-22). Every
+--- other check, the budget and the depth limit, applies to both.
+function protocol.deserialize(str, asPayload)
+  if not str or (#str < (asPayload and 2 or 10)) then return nil, "Too short" end
   if #str > protocol.MAX_SIZE then return nil, "Too large" end
 
   -- #SEC M14 — cap parser table-entries for network packets specifically.

@@ -89,6 +89,40 @@ function api.now()
   return computer.uptime()
 end
 
+--- The Public tier as the operator set it up: a pool (storage_pool), one
+--- node (storage_node_address), or nil for none. A pool lives in
+--- store_client, not in state's storage_node, so reading only the latter
+--- told an operator whose pool was taking every task list that storage
+--- was "not configured" (3-machine headless run, 2026-11-22).
+local function _storageSummary()
+  local okS, sc = pcall(require, "cluster.store_client")
+  if okS and type(sc) == "table" and sc.isPool and sc.isPool() then
+    -- A Manager running a node on its own box reports what is left of it
+    -- (storage-spec §10, answer 3); that is the only free-space figure a
+    -- pool member has, so a member with no Manager beside it shows none.
+    local freeBy = {}
+    for addr, m in pairs(_state._data.managers or {}) do
+      local cap = m.storage and tonumber(m.storage.external_capacity)
+      if cap then freeBy[addr] = cap end
+    end
+    local members = {}
+    for _, addr in ipairs(sc.members()) do
+      members[#members + 1] = { address = addr, free_bytes = freeBy[addr] }
+    end
+    return { kind = "pool", configured = true, members = members }
+  end
+  local sn = _state._data.storage_node
+  if not sn then return nil end
+  return {
+    kind           = "node",
+    configured     = true,
+    address        = sn.address,
+    used_bytes     = sn.used,
+    capacity_bytes = sn.capacity,
+    last_seen      = sn.last_seen,
+  }
+end
+
 function api.status()
   _requireBound()
   local s = {
@@ -108,16 +142,7 @@ function api.status()
     local st = j.state or "pending"
     s.jobs[st] = (s.jobs[st] or 0) + 1
   end
-  if _state._data.storage_node then
-    local sn = _state._data.storage_node
-    s.storage = {
-      configured     = true,
-      address        = sn.address,
-      used_bytes     = sn.used,
-      capacity_bytes = sn.capacity,
-      last_seen      = sn.last_seen,
-    }
-  end
+  s.storage = _storageSummary()
   return s
 end
 
@@ -156,16 +181,13 @@ function api.getJob(job_id)
   return out
 end
 
+--- The Public tier: { kind = "pool", members = { {address, free_bytes} } },
+--- { kind = "node", address, used_bytes, capacity_bytes, last_seen }, or
+--- bare nil when none is configured (absence, not failure: §2 of
+--- error-conventions.md).
 function api.storageStatus()
   _requireBound()
-  local sn = _state._data.storage_node
-  if not sn then return nil end
-  return {
-    address        = sn.address,
-    used_bytes     = sn.used,
-    capacity_bytes = sn.capacity,
-    last_seen      = sn.last_seen,
-  }
+  return _storageSummary()
 end
 
 function api.recentEvents(n)
@@ -176,6 +198,25 @@ end
 -- ============================================================
 -- Job management (mutating; require lock)
 -- ============================================================
+
+--- Create a job and its assignments. The lock is held twice, briefly, and
+--- never across the plan: planning puts oversized slices on the Public tier
+--- and waits for each member to answer, and holding the lock through that
+--- starved the daemon's own handlers (they wait ~10 s, then throw). The id
+--- is reserved first because a stored slice's key names its job.
+local function _submitPlanned(jobSpec)
+  local job_id = _state.withLock(_state.reserveJobId)
+  local okP, planned = pcall(_jobs.planAssignments, job_id, jobSpec)
+  if not okP then
+    -- A slice already written expires with its lease's TTL.
+    return nil, "submit_failed: " .. tostring(planned)
+  end
+  _state.withLock(function()
+    _state.createJob(jobSpec, job_id)
+    _jobs.addPlanned(job_id, planned, _state)
+  end)
+  return job_id
+end
 
 function api.submit(jobSpec)
   _requireBound()
@@ -200,12 +241,7 @@ function api.submit(jobSpec)
     if sess and sess.user then jobSpec.submitted_by = sess.user end
   end
 
-  local job_id
-  _state.withLock(function()
-    job_id = _state.createJob(jobSpec)
-    _jobs.splitIntoAssignments(job_id, jobSpec, _state)
-  end)
-  return job_id
+  return _submitPlanned(jobSpec)
 end
 
 function api.cancelJob(job_id)
@@ -230,6 +266,7 @@ function api.cancelJob(job_id)
       end
     end
     _state.setJobState(job_id, "cancelled")
+    _state.dropJobSpec(job_id)
   end)
   return true
 end
@@ -243,16 +280,14 @@ function api.retryJob(job_id)
   if job.state ~= "failed" then
     return nil, "wrong_state: only failed jobs can be retried (state=" .. tostring(job.state) .. ")"
   end
-  -- Deep-copy the spec, reset submitted_at implicitly via createJob.
-  local new_id
-  _state.withLock(function()
-    local fresh = {}
-    for k, v in pairs(job.spec or {}) do fresh[k] = v end
-    fresh.submitted_by = fresh.submitted_by or job.submitted_by
-    new_id = _state.createJob(fresh)
-    _jobs.splitIntoAssignments(new_id, fresh, _state)
-  end)
-  return new_id
+  -- The spec lives in its own file now (state.jobSpec); a copy, so the new
+  -- job never shares a table with the old one's.
+  local spec, serr = _state.jobSpec(job_id)
+  if not spec then return nil, serr end
+  local fresh = {}
+  for k, v in pairs(spec) do fresh[k] = v end
+  fresh.submitted_by = fresh.submitted_by or job.submitted_by
+  return _submitPlanned(fresh)
 end
 
 -- ============================================================
@@ -282,6 +317,12 @@ function api.undrainManager(domain_id)
   if m.state ~= "draining" then
     return false, "wrong_state: manager is not draining (state=" .. tostring(m.state) .. ")"
   end
+  -- The Manager drained itself when told to, so it has to be told to stop:
+  -- setting "active" here alone was undone by its next heartbeat, which
+  -- still said "draining".
+  local net = _netmod()
+  pcall(net.sendUndrain, m.address)
+  _state.noteUndrain(m.address)
   _state.setManagerState(m.address, "active")
   return true
 end
@@ -292,9 +333,13 @@ function api.forgetManager(domain_id)
   if not domain_id then return false, "missing_argument: domain_id" end
   local m = _state.getManagerByDomainId(domain_id)
   if not m then return false, "no_such_domain" end
-  if m.state ~= "offline" then
+  -- Offline, or drained with nothing left running: a drained Manager stays
+  -- "draining" (it is still there, and undrain brings it back), so this is
+  -- the decommission path that used to go through offline.
+  local idleDrained = m.state == "draining" and _state.runningOn(m.address) == 0
+  if m.state ~= "offline" and not idleDrained then
     return false, "wrong_state: refusing to forget online manager (state=" .. tostring(m.state) ..
-                  "); drain first"
+                  "); drain first, and wait for its work to finish"
   end
   _state.withLock(function()
     _jobs.onManagerOffline(domain_id, _state)

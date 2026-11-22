@@ -132,7 +132,12 @@ local PERMISSIONS = {
                        nfs_req       = true,
                        nfs_res       = true,
                        web_req       = true,
-                       web_res       = true },
+                       web_res       = true,
+                       -- ai-operator: Master's ai-exec <-> the uplink box.
+                       -- TRUSTED and nowhere lower: a turn carries the
+                       -- cluster digest out and a proposed action back.
+                       ai_req        = true,
+                       ai_res        = true },
 }
 
 -- Peer database: address -> { level, hostname, lastSeen, firstSeen, sharedSecret, dhPub, notes }

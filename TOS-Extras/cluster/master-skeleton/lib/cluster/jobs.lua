@@ -106,8 +106,15 @@ function jobs.oversizedTask(jobSpec)
   end
 end
 
-function jobs.splitIntoAssignments(job_id, jobSpec, stateRef)
-  stateRef = stateRef or require("cluster.state")
+--- Cut a job into assignments and put any slice too big to send inline on
+--- the Public tier. Touches NO cluster state, so it runs outside the state
+--- lock: a slice that spills waits on a STORE_PUT round trip to every
+--- member that must hold it, and api.submit used to make those waits
+--- holding the lock. On three headless machines a 32 KB job held it long
+--- enough that the daemon's own result handler gave up ("lock wait timed
+--- out") and `cluster submit` never returned.
+--- @return a list of assignment tables, not yet recorded (jobs.addPlanned)
+function jobs.planAssignments(job_id, jobSpec)
   local tasks = jobSpec.tasks or {}
   local n_tasks = #tasks
   local compute_profile = jobSpec.compute_profile or "mixed"
@@ -178,7 +185,7 @@ function jobs.splitIntoAssignments(job_id, jobSpec, stateRef)
     }
   end
 
-  local created = {}
+  local planned = {}
 
   if n_tasks == 0 then
     -- Jobs with zero tasks are still legal — treat as a single empty
@@ -186,8 +193,7 @@ function jobs.splitIntoAssignments(job_id, jobSpec, stateRef)
     -- for jobs that compute inputs on the Manager side). This case does
     -- need its own branch: the loop below never runs and the tail sees an
     -- empty slice, so it would create no assignment at all.
-    local aid = stateRef.addAssignment(job_id, mkAssignment({}, 1))
-    if aid then created[#created + 1] = aid end
+    planned[1] = mkAssignment({}, 1)
   else
     -- Chunk into MAX_TASKS_PER_ASSIGNMENT-sized pieces. A job at or under
     -- one chunk falls out of the tail as a single assignment, which is
@@ -198,8 +204,7 @@ function jobs.splitIntoAssignments(job_id, jobSpec, stateRef)
     local slice, bytes = {}, 0
     local idx = 1
     local function flush()
-      local aid = stateRef.addAssignment(job_id, mkAssignment(slice, idx))
-      if aid then created[#created + 1] = aid end
+      planned[#planned + 1] = mkAssignment(slice, idx)
       slice, bytes = {}, 0
       idx = idx + 1
     end
@@ -212,9 +217,25 @@ function jobs.splitIntoAssignments(job_id, jobSpec, stateRef)
     end
     if #slice > 0 then flush() end
   end
+  return planned
+end
 
+--- Record planned assignments for a job that already exists. State only,
+--- no network: this is the half that belongs under the lock. One save for
+--- the lot (state.addAssignments) -- a save per assignment serialized the
+--- whole state once per slice, which on a 2 MB Master ran out of memory.
+--- @return the new assignment ids
+function jobs.addPlanned(job_id, planned, stateRef)
+  stateRef = stateRef or require("cluster.state")
+  local created = stateRef.addAssignments(job_id, planned) or {}
   log.info(LOG_TAG, string.format("job %d split into %d assignment(s)", job_id, #created))
   return created
+end
+
+--- Both halves at once, for a caller that holds no lock or has no network
+--- to wait on (tests, and anything with no Public tier configured).
+function jobs.splitIntoAssignments(job_id, jobSpec, stateRef)
+  return jobs.addPlanned(job_id, jobs.planAssignments(job_id, jobSpec), stateRef)
 end
 
 -- ============================================================
@@ -617,6 +638,8 @@ function jobs.finalizeJob(job_id, stateRef)
   end
 
   stateRef.setJobState(job_id, newState)
+  -- Only a failed job can be retried, so only a failed job keeps its spec.
+  if newState ~= "failed" and stateRef.dropJobSpec then stateRef.dropJobSpec(job_id) end
   stateRef.pushEvent("job_finalized", {
     job_id = job_id, state = newState,
     completed = completed, failed = failed, lost = lost, cancelled = cancelled,

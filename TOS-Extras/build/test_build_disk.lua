@@ -65,7 +65,8 @@ local EXPECTED = { "tetris", "tape", "rc-pilot", "mouse",
                    "tape-authenticator", "cluster-manager", "cluster-master",
                    "blockfs", "mail", "calc", "snake", "ttt",
                    "stock", "printer", "write", "intercom", "selftest", "warhead",
-                   "web", "rbmk-control", "cluster-storage", "pic", "webproxy" }
+                   "web", "rbmk-control", "cluster-storage", "pic", "webproxy",
+                   "ai-exec", "ai-uplink" }
 
 -- The other half of the same guarantee. build-disk.lua's SKIP table holds
 -- packages below 1.0.0 back off the public pack, and an exclusion is only
@@ -497,17 +498,11 @@ do
     --! files no longer differ fails too, so the signing that empties the
     --! reason also empties the list.
     local PENDING_RESIGN = {
-      -- The operator re-signed the pack on 2026-11-06 and published it at
-      -- 03:44 UTC: calc 2.0.2, cluster-manager 1.3.0, cluster-master 1.1.0,
-      -- cluster-storage 1.0.1, rc-pilot 1.3.0, stock 1.0.3, tape 2.3.2,
-      -- warhead 1.0.3 and write 1.1.2 are what programs.cfg serves. Name a
-      -- package here when a fix to it lands ahead of the next signing.
-      ["tape"] = "2.3.3: a file `tape store` cannot read is named, not stored empty",
-      ["cluster-master"] = "1.2.0: storage_pool, the distributed Public tier",
-      ["cluster-manager"] = "1.4.0: reads a pool's second replica; reports local free space",
-      ["cluster-storage"] = "1.1.0: versioned shared/ writes for a pool",
-      ["web"] = "1.1.0: pages through a TRUSTED peer's webproxyd",
-      ["webproxy"] = "1.0.0: new, the fetch proxy and its cache",
+      -- The operator re-signed the pack on 2026-11-21 and published it as
+      -- optional-utilities 270a808: tape 2.3.3, cluster-master 1.2.0,
+      -- cluster-manager 1.4.0, cluster-storage 1.1.0, web 1.1.0 and webproxy
+      -- 1.0.0 are now what programs.cfg serves. Name a package here when a
+      -- fix to it lands ahead of the next signing.
     }
 
     if nShipped == 0 then

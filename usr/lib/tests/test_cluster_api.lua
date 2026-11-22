@@ -419,6 +419,53 @@ do
   test("closePairing/unsupported -> coded", true, isCoded(errOf(api.closePairing())))
 end
 
+-- ── 9. A storage pool is reported as one ──────────────────────────
+-- storage_pool lives in store_client, not in state's storage_node. On three
+-- headless machines with a working pool, `cluster status` and `cluster
+-- storage` both said "not configured", because both read storage_node only.
+-- The REAL store_client and placement, initialised with a pool, as clusterd
+-- does it.
+print()
+print("-- storage pool status --")
+do
+  local placement = loadRel("master-skeleton/lib/cluster/placement.lua")
+  package.loaded["cluster.placement"] = placement
+  local storecli = loadRel("master-skeleton/lib/cluster/store_client.lua")
+  local st = withCapacity(bindFresh(), "node-b")
+  storecli.init({ state = st, net = {}, protocol = {}, placement = placement,
+                  pool = { "node-b", "node-a" } })
+  package.loaded["cluster.store_client"] = storecli
+  -- The Manager on node-b runs a node on its own box and reports its free
+  -- space in a heartbeat (storage-spec §10, answer 3).
+  st.updateManagerHeartbeat("node-b", { state = "active", workers_active = 4,
+    workers_busy = 0, queue_depth = 0, external_capacity = 51200 })
+
+  local s = api.status()
+  test("status: a pool is configured storage", "table", type(s.storage))
+  test("...as a pool",                         "pool", s.storage and s.storage.kind)
+  test("...of both members",                   2, s.storage and #s.storage.members)
+
+  local sn = api.storageStatus()
+  test("storageStatus: a pool",                "pool", sn and sn.kind)
+  local byAddr = {}
+  for _, m in ipairs(sn and sn.members or {}) do byAddr[m.address] = m end
+  test("...names node-a",                      true, byAddr["node-a"] ~= nil)
+  test("...node-b's free space, from its Manager", 51200,
+    byAddr["node-b"] and byAddr["node-b"].free_bytes)
+  test("...node-a's unknown, not zero",        nil,
+    byAddr["node-a"] and byAddr["node-a"].free_bytes)
+
+  -- One node still reads as one node, with its usage.
+  storecli.init({ state = st, net = {}, protocol = {}, placement = placement })
+  st.setStorageNode({ address = "node-solo", capacity = 1000, used = 10 })
+  local one = api.storageStatus()
+  test("one node: kind node",                  "node", one and one.kind)
+  test("...its address",                       "node-solo", one and one.address)
+  test("...its usage",                         10, one and one.used_bytes)
+  package.loaded["cluster.store_client"] = nil
+  package.loaded["cluster.placement"] = nil
+end
+
 api.unbind()
 
 print()

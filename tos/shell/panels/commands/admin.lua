@@ -1437,6 +1437,22 @@ return function(C, S, deps)
     end
   end
 
+  -- #MEM — whatever the subcommand did, the operations half and its signing
+  -- modules go back when it is done (kernel.pkg's release says why: one
+  -- install held 280 KB for the rest of the boot). The next operation loads
+  -- them again. Wrapped here rather than at each return above, so no path
+  -- out of the command can keep them.
+  do
+    local pkgCommand = C.pkg
+    C.pkg = function(args, o)
+      local r = table.pack(pcall(pkgCommand, args, o))
+      local P = package.loaded["kernel.pkg"]
+      if type(P) == "table" and type(P.release) == "function" then pcall(P.release) end
+      if not r[1] then error(r[2], 0) end
+      return table.unpack(r, 2, r.n)
+    end
+  end
+
   -- Top-level shortcuts that imply the package manager, so a new operator
   -- can type `install <name>` without knowing the manager is called `pkg`.
   -- They just prepend the subcommand and route through C.pkg (which does

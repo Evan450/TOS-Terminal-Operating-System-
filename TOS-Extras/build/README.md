@@ -94,7 +94,7 @@ Exceptions and gates:
 One file is built rather than copied: rc-pilot's robot EEPROM image,
 `/usr/share/rc-pilot/eeprom-rc-pilot.lua`, minified from
 `robot/eeprom-rc-pilot.lua` (`MINIFIED` in the builder). The build fails if
-the image is over the chip's 4096 bytes; it is 3,576.
+the image is over the chip's 4096 bytes; it is 3,745.
 Defaults: `extras-root` = the parent of `build/`, `out-dir` =
 `<extras-root>/dist/optional-utilities`. The output directory is a build
 artifact (wiped and regenerated every run — never hand-edit it) — copy its

@@ -119,9 +119,13 @@ test("legacy bare-hex flagged for rehash", true, rehashB)
 
 -- ── Data-card mode: the KDF must make ZERO card calls ───────────────
 local shaCalls, randCalls = 0, 0
+-- A Tier 2 card's method set: hasHardware() means "has AES" since a Tier 1
+-- card (sha256, no cipher) stopped counting (test_crypto_tier1_card.lua).
 local fakeCard = {
   sha256 = function(_) shaCalls = shaCalls + 1; return string.rep("\0", 32) end,
   random = function(n) randCalls = randCalls + 1; return string.rep("\1", n or 1) end,
+  encrypt = function(d) return d end,
+  decrypt = function(d) return d end,
 }
 local hw = freshCrypto({
   list  = function()
