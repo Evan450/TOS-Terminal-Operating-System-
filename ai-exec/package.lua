@@ -1,0 +1,26 @@
+return {
+hashes = {
+["/etc/ai-exec.cfg"] = "6801445d90792378a01743569be54f84b27970decb877567cc1dc69e0d6a6f18",
+["/etc/rc.d/ai-exec.lua"] = "2ae292d1f9f05f00c66662f1929090414387a9e0de1a57e62ddfa3f531f1f07c",
+["/usr/bin/ai.lua"] = "87b48e786dabd4b02fe39e6ea02c37e79ed0fa048d1470c5bb45732ade53cd72",
+["/usr/lib/ai/exec.lua"] = "dcc0ae88ab593cc1413955a7c733d542d0ddb572519aaf9cc6939550007162ee",
+["/usr/share/ai-templates/sum-squares.lua"] = "c824639038486a3caaab987ce065a71cb2bb779f4ba6684277b8605c6ec736c5",
+},
+name = "ai-exec",
+version = "1.0.0",
+kind = "service",
+category = "network",
+description = "Operator agent for the cluster Master: runs a language model's proposals through a fixed verb list, rate limits and a human confirm gate.",
+author = "Strata Systems",
+files = {
+"/usr/lib/ai/exec.lua",
+"/usr/bin/ai.lua",
+"/usr/share/ai-templates/sum-squares.lua",
+"/etc/rc.d/ai-exec.lua",
+"/etc/ai-exec.cfg",
+},
+capabilities = { "ipc:ai-exec" },
+service = { defaultState = "disabled" },
+requires = { "cluster-master" },
+conflicts = { "ai-uplink" },
+}

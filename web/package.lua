@@ -7,7 +7,7 @@ name = "web",
 version = "1.1.0",
 kind = "command",
 category = "network",
-description = "Text-mode browser: headings, paragraphs, lists, links and <pre>, read with this machine's own internet card.",
+description = "Text-mode browser: headings, paragraphs, lists, links and <pre>, read with this machine's internet card or a trusted peer's webproxy.",
 author = "Strata Systems",
 files = {
 "/usr/modules/web/init.lua",

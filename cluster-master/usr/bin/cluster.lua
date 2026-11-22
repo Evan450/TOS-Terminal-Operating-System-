@@ -2,12 +2,12 @@ local A,C;do local a,b=pcall(require,"term")A=a and b or nil
 local c,d=pcall(require,"event")C=c and d or nil end
 local y={}local function x(a)
 io.stderr:write("cluster: "..tostring(a).."\n")os.exit(1)end
-local E="clusterd is not running. Start it with: service start clusterd"
-local I=E.." (if it is running, update TOS: this one is too old)"
+local F="clusterd is not running. Start it with: service start clusterd"
+local I=F.." (if it is running, update TOS: this one is too old)"
 local function P(a,...)if type(ipc)~="table"then x(I)end
 local b=table.pack(ipc.call("cluster",a,...))
 if b[1]==nil then local c=tostring(b[2])if c=="not running"or
-c:find("not started",1,true)then x(E)end;x(c)end;if b[1]==false then x(b[2])end;return table.unpack(b,2,b.n)end
+c:find("not started",1,true)then x(F)end;x(c)end;if b[1]==false then x(b[2])end;return table.unpack(b,2,b.n)end
 local z=setmetatable({},{__index=function(b,a)local c=function(...)return P(a,...)end;b[a]=c;return c end})local D;local function Q()D=D or z.now()return D end
 local function J(a)if not a then return"-"end
 local c=Q()local b=math.floor(c-a)if b<0 then return"-"end
@@ -25,7 +25,7 @@ a.last_snapshot and tostring(
 a.last_snapshot.queue_depth or 0)or"-"elseif b.key=="storage"then
 local c=a.storage or{}local d=c.external_type or"-"
 return tostring(d):sub(1,6)elseif b.key=="submitted_at"then return J(a.submitted_at)end;return a[b.key]end
-local function F(a,b)if not a or#a==0 then print("(no entries)")return end
+local function E(a,b)if not a or#a==0 then print("(no entries)")return end
 local c={}for f,e in ipairs(b)do
 local g=(e.align=="right")and L or K
 c[#c+1]=g(e[2]or e.header,e[3]or e.width or 10)end
@@ -51,7 +51,9 @@ print(string.format("Managers:  %d active   %d degraded   %d draining   %d offli
 b.managers.degraded or 0,b.managers.draining or 0,b.managers.offline or 0))
 print(string.format("Jobs:      %d pending  %d running    %d done       %d failed   %d cancelled",b.jobs.pending or 0,
 b.jobs.running or 0,b.jobs.done or 0,b.jobs.failed or 0,b.jobs.cancelled or 0))
-if b.storage then local c=b.storage.used_bytes or 0
+if b.storage and b.storage.kind=="pool"then
+print(string.format("Storage:   a pool of %d member(s)",
+# (b.storage.members or{})))elseif b.storage then local c=b.storage.used_bytes or 0
 local d=b.storage.capacity_bytes or 0
 print(string.format("Storage:   configured, %d / %d bytes used",c,d))else print("Storage:   not configured")end
 print(string.format("Budget:    host_thread_budget=%s, in_flight=%d",tostring(b.host_thread_budget),
@@ -63,20 +65,26 @@ if not b then x("no such domain: "..c)end
 B(b,{"hostname","domain_id","state","profile","worker_count","master_path","last_heartbeat","cluster_protocol","software_version"})if b.storage then print("storage:")B(b.storage)end
 if
 b.last_snapshot then print("last snapshot:")B(b.last_snapshot)end else local b=z.listManagers()
-F(b,{{"domain_id","DOM",5,"right"},{"hostname","HOSTNAME",16,"left"},{"state","STATE",10,"left"},{"profile","PROFILE",8,"left"},{"workers","WORKERS",10,"left"},{"queue","QUEUE",6,"right"},{"storage","STOR",6,"left"}})end end
+E(b,{{"domain_id","DOM",5,"right"},{"hostname","HOSTNAME",16,"left"},{"state","STATE",10,"left"},{"profile","PROFILE",8,"left"},{"workers","WORKERS",10,"left"},{"queue","QUEUE",6,"right"},{"storage","STOR",6,"left"}})end end
 function y.jobs(a)
 if a[1]then
 local c=tonumber(a[1])or x("invalid job_id: "..a[1])local b=z.getJob(c)
 if not b then x("no such job: "..c)end
 B(b,{"job_id","state","submitted_by","compute_profile","retry_policy","result_sink","storage_preference"})print("")print("Assignments:")
-F(b.assignments_list or{},{{"assignment_id","AID",5,"right"},{"state","STATE",12,"left"},{"attempts","ATT",4,"right"},{"assigned_to","MGR",18,"left"},{"dispatched_at","START",12,"left"}})else local b=z.listJobs()
-F(b,{{"job_id","JOB",5,"right"},{"state","STATE",11,"left"},{"submitted_by","USER",10,"left"},{"submitted_at","AT",12,"left"},{"assignments","A",7,"left"}})end end
+E(b.assignments_list or{},{{"assignment_id","AID",5,"right"},{"state","STATE",12,"left"},{"attempts","ATT",4,"right"},{"assigned_to","MGR",18,"left"},{"dispatched_at","START",12,"left"}})else local b=z.listJobs()
+E(b,{{"job_id","JOB",5,"right"},{"state","STATE",11,"left"},{"submitted_by","USER",10,"left"},{"submitted_at","AT",12,"left"},{"assignments","A",7,"left"}})end end
 function y.storage(a)local b=z.storageStatus()if not b then
 print("Public storage: not configured")return end
+if b.kind=="pool"then
+print(string.format("Public storage: a pool of %d member(s)",
+# (b.members or{})))local c={}for e,d in ipairs(b.members or{})do
+c[#c+1]={address=d.address,free=
+d.free_bytes and tostring(d.free_bytes)or"?"}end
+E(c,{{"address","MEMBER",36,"left"},{"free","FREE",10,"right"}})return end
 B(b,{"address","used_bytes","capacity_bytes","last_seen"})end
 function y.submit(a)
 local b=a[1]or x("usage: cluster submit <job-file>")if type(ipc)~="table"then x(I)end
-local e,h=ipc.call("cluster","may","submit")if e==nil then x(E)end;if not e then x(h)end;local c,i=io.open(b,"r")if not c then
+local e,h=ipc.call("cluster","may","submit")if e==nil then x(F)end;if not e then x(h)end;local c,i=io.open(b,"r")if not c then
 x(
 "cannot read "..b..": "..tostring(i))end;local j=c:read("*a")c:close()
 local f,k=load(j,"="..b,"t")if not f then
@@ -131,7 +139,10 @@ local h=f.jobs or{}
 print(string.format("Cluster | mgrs: active=%d degr=%d drain=%d off=%d | jobs: pend=%d run=%d done=%d fail=%d | cb_in_flight=%d budget=%s",
 g.active or 0,g.degraded or 0,g.draining or 0,g.offline or 0,h.pending or 0,h.running or 0,
 h.done or 0,h.failed or 0,f.compute_bound_in_flight or 0,tostring(f.host_thread_budget or"?")))
-if f.storage then
+if f.storage and f.storage.kind=="pool"then local k={}
+for m,l in
+ipairs(f.storage.members or{})do k[#k+1]=tostring(l.address):sub(1,8)end
+print("Storage | pool: "..table.concat(k," "))elseif f.storage then
 print(string.format("Storage | %s used=%s/%s last_seen=%s",f.storage.address and
 f.storage.address:sub(1,8).."..."or"?",tostring(
 f.storage.used_bytes or"?"),tostring(f.storage.capacity_bytes or"?"),tostring(
