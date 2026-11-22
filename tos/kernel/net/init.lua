@@ -176,9 +176,9 @@ m.set[o]=nil end end end
 if not k then
 if type(e.payload)~=aa then k="enc flag set but payload is not ciphertext"else
 local m=T.decrypt(e.payload,l,e.enc)
-if not m then k="decryption failed (tampered or wrong key)"else local n=S.deserialize(m)
-if not
-n then k="decrypted payload failed to deserialize"else e.payload=n;e.enc=false;g=true end end end end
+if not m then k="decryption failed (tampered or wrong key)"else
+local n=S.deserialize(m,true)
+if not n then k="decrypted payload failed to deserialize"else e.payload=n;e.enc=false;g=true end end end end
 if k then if R then
 R.warn("net",string.format("Dropped enc packet from %s (%s): %s",a:sub(1,8),e.type or"?",k))end;return end end
 if

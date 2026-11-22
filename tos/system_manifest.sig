@@ -2,6 +2,6 @@ return {
   ["key"] = "dcdafa5342333048be0ad519911a6bd1ecffefcffde73879a4e246fc20d7fd8b",
   ["covers"] = "tos/system_manifest.lua",
   ["signer"] = "discover",
-  ["sig"] = "c6d6e678a0a66e956bc6d16891a23f03c707d50da722db543c68bf1804b012e0e43b2c5ad9d581095b3207f77349159e730c258a9d0823c9eebf4ab70e21f30e",
+  ["sig"] = "1fec84d42b02e899ca61749c8f72cb49d0f63dd1704d6e95fdd3d3cd05ddd9ac4b3996df8a3c1f1cff3ec53f0baaad47a9e1f8b544cf2bf5ab25be48ce768f08",
   ["v"] = 1,
 }

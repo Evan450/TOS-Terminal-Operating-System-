@@ -342,11 +342,11 @@ return false,
 tostring(ao and ao.name).."' ("..
 at..
 "). Re-run with --allow-unverified to override.".."  [E-607 ERR_PKG_UNVERIFIED]",false end
-function a.install(ap,ao)ao=ao or{}local aB,aC=f(ao)if not aB then return false,aC end
+function a.install(ap,ao)ao=ao or{}local aE,aF=f(ao)if not aE then return false,aF end
 if type(ap)~=u or ap==
-""then return false,"invalid source directory"end;ap=c.normalize(ap)local aq,aw,aD,aE=j(ap)if not aq then return false,J..
-ap..": "..tostring(aw)end
-if aw=="oppm"then
+""then return false,"invalid source directory"end;ap=c.normalize(ap)local aq,ay,aG,aH=j(ap)if not aq then return false,J..
+ap..": "..tostring(ay)end
+if ay=="oppm"then
 aq.origin="openos"
 if
 type(aq.capabilities)~="table"or#aq.capabilities==0 then aq.capabilities=a.foreignDefaultCaps()aq.capsFromCompat=true
@@ -355,23 +355,23 @@ d.warn("pkg",
 "Foreign (OpenOS/OPPM) package '"..
 tostring(aq.name).."' declared no capabilities — granting the compat surface: "..
 table.concat(aq.capabilities,", "))end end;if d then
-d.info("pkg","Loaded OPPM-compat manifest for "..tostring(aq.name))end end;local aF,aG=a.verifyLicenseKey(aq,ao.licenseKey)
-if not aF then return false,
-"license check failed: "..tostring(aG)end;local aH,aI=P(aq)
-if not aH then return false,"invalid manifest: "..aI end;local aJ,aK=V(aq,ao)if not aJ then return false,aK end
+d.info("pkg","Loaded OPPM-compat manifest for "..tostring(aq.name))end end;local aI,aJ=a.verifyLicenseKey(aq,ao.licenseKey)
+if not aI then return false,
+"license check failed: "..tostring(aJ)end;local aK,aL=P(aq)
+if not aK then return false,"invalid manifest: "..aL end;local aM,aN=V(aq,ao)if not aM then return false,aN end
 do
-local aN=a.runtimeRefusal(aq)if aN and not ao.force then return false,aN end;if aN and d then
+local aS=a.runtimeRefusal(aq)if aS and not ao.force then return false,aS end;if aS and d then
 d.warn("pkg",
-"Installing past a runtime requirement (force): "..aN)end end
-if e[aq.name]and not ao.upgrading then local aN=e[aq.name].version
-local aO=a.compareVersion(
-aq.version or"0.0.0",aN or"0.0.0")
-if aO>0 then return false,
-string.format("%s %s is already installed and %s is newer — use `pkg upgrade %s`",aq.name,tostring(aN),tostring(aq.version),aq.name)end
+"Installing past a runtime requirement (force): "..aS)end end
+if e[aq.name]and not ao.upgrading then local aS=e[aq.name].version
+local aT=a.compareVersion(
+aq.version or"0.0.0",aS or"0.0.0")
+if aT>0 then return false,
+string.format("%s %s is already installed and %s is newer — use `pkg upgrade %s`",aq.name,tostring(aS),tostring(aq.version),aq.name)end
 return false,"already installed (uninstall first): "..aq.name end
-do local aN=S(aq,ao._priorFiles)if aN then
+do local aS=S(aq,ao._priorFiles)if aS then
 return false,y..
-tostring(aq.name).."': "..aN..
+tostring(aq.name).."': "..aS..
 "  [E-612 ERR_PKG_PROTECTED_TARGET]"end end
 local at=a.findConflicts(aq,ao.upgrading and aq.name or nil)if#at>0 and not ao.force then
 return false,"conflicts: "..
@@ -380,85 +380,95 @@ d.warn("pkg",
 "Installing "..tostring(aq.name)..
 " over conflicts (--force): "..a.describeConflicts(at))end
 do
-local aN,aO,aP=a._verificationGate(aq,ao.allowUnverified)if not aN then return false,aO end
+local aS,aT,aU=a._verificationGate(aq,ao.allowUnverified)if not aS then return false,aT end
 if
-not aP and ao.allowUnverified and d then
+not aU and ao.allowUnverified and d then
 d.warn("pkg","Installing UNVERIFIED package '"..
 tostring(aq.name).."' (no/partial hashes) — operator override")end end;local as
-do local aN,aO=Z(aD,ao,aE)if aO then return false,aO end
+do local aS,aT=Z(aG,ao,aH)if aT then return false,aT end
 if
-type(ao.expectKey)==u and o(aN)~=ao.expectKey:lower()then
+type(ao.expectKey)==u and o(aS)~=ao.expectKey:lower()then
 return false,
 
 string.format(
 "refusing to install '%s': it must be signed by %s, ".."and this copy has %s",tostring(aq.name),h(ao.expectKey),
-o(aN)and h(o(aN))or"no valid signature").."  [E-611 ERR_PKG_WRONG_PUBLISHER]"end;as=aN
+o(aS)and h(o(aS))or"no valid signature").."  [E-611 ERR_PKG_WRONG_PUBLISHER]"end;as=aS
 if d then
-if aN.state==N then
+if aS.state==N then
 d.info("pkg","'"..
 tostring(aq.name).."' signed by trusted publisher '"..
-tostring(aN.label)..
-"' ("..tostring(aN.fingerprint)..")")elseif aN.state==A then
+tostring(aS.label)..
+"' ("..tostring(aS.fingerprint)..")")elseif aS.state==A then
 d.warn("pkg","'"..
 tostring(aq.name).."' is signed by an UNTRUSTED key "..
 
-tostring(aN.fingerprint).." — 'pkg trust add <name> "..tostring(aN.key).."'")else
+tostring(aS.fingerprint).." — 'pkg trust add <name> "..tostring(aS.key).."'")else
 d.warn("pkg","'"..
 tostring(aq.name).."' is UNSIGNED — installed on admin privilege alone")end end end;local au=nil
-if type(aq.hashes)=="table"then local aO,aN=pcall(require,H)
+if type(aq.hashes)=="table"then local aT,aS=pcall(require,H)
 if
-not aO or not aN or not aN.hash or not aN.ctEquals then return false,
-"crypto unavailable; cannot verify install hashes"end;au=aN end;local ar={}
-for aO,aN in ipairs(aq.files)do do local aW,aV=pcall(require,"kernel.process")
-if aW and
-aV and aV.yieldCooperative then aV.yieldCooperative()end end;local aQ=aq.fileMap and
-aq.fileMap[aN]local aP
-if aQ then aP=c.normalize((aq._srcBase or ap)..
-"/"..aQ)
+not aT or not aS or not aS.hash or not aS.ctEquals then return false,
+"crypto unavailable; cannot verify install hashes"end;au=aS end;local aO,aw=pcall(require,"kernel.hal")
+local function az()return
+
+aO and type(aw)=="table"and aw.reclaim and aw.reclaim()or false end;local aP,ax=pcall(require,"computer")
+if aP and ax and ax.freeMemory and
+ax.freeMemory()<256*1024 then az()end;local ar={}
+for aT,aS in ipairs(aq.files)do do local ba,a_=pcall(require,"kernel.process")
+if ba and
+a_ and a_.yieldCooperative then a_.yieldCooperative()end end;local aW=aq.fileMap and
+aq.fileMap[aS]local aU
+if aW then aU=c.normalize((aq._srcBase or ap)..
+"/"..aW)
 if aq._srcBase and not
-c.exists(aP)then local aV=aQ:match("^[^/]+/(.+)$")if aV then local aW=c.normalize(
-aq._srcBase.."/"..aV)
-if c.exists(aW)then aP=aW end end end else aP=c.normalize(ap..aN)end;local aR,aS=c.readFile(aP)
-if not aR then
-for aO,aV in ipairs(ar)do pcall(c.remove,aV)end;if c.exists(aP)then
-return false,"cannot read source file "..
-aP..": "..tostring(aS or"read failed")..
-"  [E-605 ERR_PKG_FILE_UNREADABLE]"end
-return false,
-"missing source file: "..aP.."  [E-604 ERR_PKG_FILE_MISSING]"end
-if au then local aV=aq.hashes[aN]
-if aV then
-if not au.ctEquals(au.hash(aR),aV)then for aO,aW in
-ipairs(ar)do pcall(c.remove,aW)end
-return false,"hash mismatch on "..aN..
-"  [E-608 ERR_PKG_HASH_MISMATCH]"end end end;local aT,aU=c.writeFile(aN,aR)if not aT then
-for aO,aV in ipairs(ar)do pcall(c.remove,aV)end
-return false,"write failed for "..aN..": "..tostring(aU)end
-ar[#ar+1]=aN end;local av=c.join(U,aq.name)if not c.exists(av)then
+c.exists(aU)then local a_=aW:match("^[^/]+/(.+)$")if a_ then local ba=c.normalize(
+aq._srcBase.."/"..a_)
+if c.exists(ba)then aU=ba end end end else aU=c.normalize(ap..aS)end;local aV,aX=c.readFile(aU)
+if not aV and
+tostring(aX):find("not enough memory",1,true)and az()then
+aV,aX=c.readFile(aU)if d then
+d.info("pkg","reading "..
+tostring(aS).." ran out of memory; collected and "..
+(aV and"read it"or"it failed again"))end end
+if not aV then for aT,a_ in ipairs(ar)do pcall(c.remove,a_)end
+if c.exists(aU)then return
+false,
+"cannot read source file "..aU..": "..
+tostring(aX or"read failed").."  [E-605 ERR_PKG_FILE_UNREADABLE]"end;return false,
+"missing source file: "..aU.."  [E-604 ERR_PKG_FILE_MISSING]"end
+if au then local a_=aq.hashes[aS]
+if a_ then
+if not au.ctEquals(au.hash(aV),a_)then for aT,ba in
+ipairs(ar)do pcall(c.remove,ba)end
+return false,"hash mismatch on "..aS..
+"  [E-608 ERR_PKG_HASH_MISMATCH]"end end end;local aY,aZ=c.writeFile(aS,aV)if not aY then
+for aT,a_ in ipairs(ar)do pcall(c.remove,a_)end
+return false,"write failed for "..aS..": "..tostring(aZ)end
+ar[#ar+1]=aS end;local av=c.join(U,aq.name)if not c.exists(av)then
 c.makeDirectory(av)end;aq._unverified=(type(aq.hashes)~="table")and
 true or nil
 do
-local aN=aq.files or{}if type(aq.hashes)=="table"then
-for aP,aO in ipairs(aN)do if
-type(aq.hashes[aO])~=u then aq._unverified=true;break end end end end;aq._installedFrom=tostring(ap)
+local aS=aq.files or{}if type(aq.hashes)=="table"then
+for aU,aT in ipairs(aS)do if
+type(aq.hashes[aT])~=u then aq._unverified=true;break end end end end;aq._installedFrom=tostring(ap)
 aq._sigState=as and as.state or B;aq._sigKey=as and as.key or nil
-aq._sigLabel=as and as.label or nil;local aL,aM=k.saveFile(c,c.join(av,L),aq)if not aL then for aO,aN in ipairs(ar)do
-pcall(c.remove,aN)end
-return false,"manifest write failed: "..tostring(aM)end;local ax="e"
+aq._sigLabel=as and as.label or nil;local aQ,aR=k.saveFile(c,c.join(av,L),aq)if not aQ then for aT,aS in ipairs(ar)do
+pcall(c.remove,aS)end
+return false,"manifest write failed: "..tostring(aR)end;local aA="e"
 if
 
-type(aq.service)=="table"and aq.service.defaultState=="disabled"then ax="d"
-for aO,aN in ipairs(aq.files)do
-local aP=tostring(aN):match("^/etc/rc%.d/(.+)%.lua$")if aP then pcall(c.writeFile,D..aP..C,"1")end end end;c.writeFile(c.join(av,"state"),ax)
-e[aq.name]=aq;local ay=a.repoHints(aq)if#ay>0 then local aN=g()if aN and aN.learn then
-pcall(aN.learn,ay,aq.name)end end
+type(aq.service)=="table"and aq.service.defaultState=="disabled"then aA="d"
+for aT,aS in ipairs(aq.files)do
+local aU=tostring(aS):match("^/etc/rc%.d/(.+)%.lua$")if aU then pcall(c.writeFile,D..aU..C,"1")end end end;c.writeFile(c.join(av,"state"),aA)
+e[aq.name]=aq;local aB=a.repoHints(aq)if#aB>0 then local aS=g()if aS and aS.learn then
+pcall(aS.learn,aB,aq.name)end end
 a.syncCriticalBackup()if d then
 d.info("pkg",string.format("Installed %s v%s (%d files)",aq.name,aq.version,#ar))end
-local az,aA=a.checkRequires(aq.name)if not az and d then
-d.warn("pkg",string.format("%s installed with unmet requires: %s",aq.name,table.concat(aA,", ")))end
-if not az then return true,
+local aC,aD=a.checkRequires(aq.name)if not aC and d then
+d.warn("pkg",string.format("%s installed with unmet requires: %s",aq.name,table.concat(aD,", ")))end
+if not aC then return true,
 #ar..
-" files (unmet requires: "..table.concat(aA,", ")..")"end;return true,#ar.." files"end
+" files (unmet requires: "..table.concat(aD,", ")..")"end;return true,#ar.." files"end
 function a.runtimeRefusal(ao)if type(ao)~="table"then return nil end
 local ap=tostring(ao.name or"this package")
 if type(ao.lua)==u then local aq=ao.lua:match("^(%d+%.%d+)$")

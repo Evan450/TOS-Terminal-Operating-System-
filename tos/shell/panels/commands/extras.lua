@@ -65,8 +65,8 @@ aq=tostring(aq):gsub("^%s+",""):gsub("%s+$","")if aq==""then return ao end;retur
 ag.installed=function(ao)local ap=aj()return
 (ap and ap.info and ap.info(ao))~=nil end
 ag.install=function(ao)local ap=aj()if not(ap and ap.installByName)then return false,
-"package manager unavailable"end;return
-ap.installByName(ao,{session=w.sessionOf(a)})end
+"package manager unavailable"end
+local aq,ar=ap.installByName(ao,{session=w.sessionOf(a)})if ap.release then pcall(ap.release)end;return aq,ar end
 ag.writeFile=function(ao,ap)if not ah then return false,"filesystem unavailable"end;if
 ah.writeFileAtomic then return ah.writeFileAtomic(ao,ap)end;return
 ah.writeFile(ao,ap)end

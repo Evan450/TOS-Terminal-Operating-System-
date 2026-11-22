@@ -12,18 +12,22 @@ if#a>=4 then return a:sub(1,4)end;return a..string.rep("\0",4-#a)end
 local function y(a,b)local d=o.hashPassword(a,b)
 local e,e,c=d:find("^v%d+%$%d+%$(%x+)$")c=c or d;return c:sub(1,32)end;local function z(a)local b=o.hmac(a,"tos.vault.enc.v2")
 local c=o.hmac(a,"tos.vault.mac.v2")return b,c end
-function p.encrypt(c,a,b)b=b or{}if
-type(c)~=r or type(a)~=r then
-return nil,"vault.encrypt: plaintext and passphrase must be strings"end;if#a<1 then
+function p.encrypt(c,b,a)a=a or{}if
+type(c)~=r or type(b)~=r then
+return nil,"vault.encrypt: plaintext and passphrase must be strings"end;if#b<1 then
 return nil,"passphrase must be non-empty"end
-if b.requireStrong and not
-(o.hasHardware and o.hasHardware())then return nil,
+if a.requireStrong and not
+(o.hasHardware and o.hasHardware())then
+return nil,
 
-"vault.encrypt: strong encryption required but no data card present ".."(refusing to protect secrets with the XOR fallback)"end;local f=o.salt(16)
-local g=o._makeIv16 and o._makeIv16()or string.rep("\0",16)local j=y(a,f)local k,l=z(j)local d,e=o.encrypt(c,k)if not d then
+"vault.encrypt: strong encryption required but no data card with AES ".."(Tier 2 or 3) is present (refusing to protect secrets with the XOR fallback)"end;local f=o.salt(16)
+local g=o._makeIv16 and o._makeIv16()or string.rep("\0",16)local j=y(b,f)local k,l=z(j)local d,e=o.encrypt(c,k)if not d then
 return nil,"encryption failed"end
-if e=="aes"then g=d:sub(1,16)d=d:sub(17)elseif e=="xor"then else return nil,
-"unknown algo: "..tostring(e)end;local h=0;local m=v(e)..t(h)..f..g..u(#d)..d
+if a.requireStrong and e~="aes"then return nil,
+
+"vault.encrypt: strong encryption required but the data card's cipher ".."failed (refusing to protect secrets with the XOR fallback)"end;if e=="aes"then g=d:sub(1,16)d=d:sub(17)elseif e=="xor"then else return nil,
+"unknown algo: "..tostring(e)end
+local h=0;local m=v(e)..t(h)..f..g..u(#d)..d
 local n=o.hmac(l,m)
 local i=w..v(e)..t(h)..f..g..u(#d)..n..d;return i,{algo=e,ctLen=#d,blobLen=#i}end
 function p.decrypt(a,b)if type(a)~=r or type(b)~=r then

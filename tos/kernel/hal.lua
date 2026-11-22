@@ -71,7 +71,13 @@ function l.freeMemory(a)local function c()return
 (n.freeMemory and n.freeMemory())or 0 end;local b=c()if a and b>=a then
 return b,false end;if type(collectgarbage)=="function"then
 pcall(collectgarbage,"collect")end;local d=c()
-return(d>b)and d or b,true end;function l.componentCount()local a=0
+return(d>b)and d or b,true end
+function l.reclaim()if type(collectgarbage)=="function"then
+pcall(collectgarbage,"collect")return true end
+local a=package.loaded["kernel.process"]if
+not(
+type(a)=="table"and a.inProcess and a.inProcess()and a.pause)then return false end
+for b=1,12 do a.pause(0)end;return true end;function l.componentCount()local a=0
 for c,b in pairs(m)do if type(b)=="table"then a=a+#b end end;return a end
 function l.checkWireless()
 local a=l.primary("modem")if a and a.proxy then

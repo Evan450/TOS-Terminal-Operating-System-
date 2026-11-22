@@ -1,22 +1,22 @@
 
-local ah,ai,aj,S,T,Y,Z,W,ak,U,_,al,am,an,aa,V,ao,ab,ap,ac,aq,ar,ad,as,ae,at,X,af,ag,au,av,aw,ax,P,Q,ay="  %-20s %s -> %s"," from ","(--dry-run: nothing was changed)","--allow-unsigned","--allow-unverified","--dry-run","--dryrun","--force","A count is a whole number, 1 or more, not '","Aborted.","Cancel","Cannot read: ","From repos nobody configured: ","Mount failed","No user system","Refused: ","admins","compact","computer","danger","disabled","enable","filesystem","floppy","install","kernel.pkg","kernel.pkgsign","number","remove","repair","service","setTier unavailable","shell.panels.tabs","status","string","version"local R=require(ap)local O=require("component")
+local ai,aj,ak,S,T,Y,Z,W,al,U,_,am,an,ao,aa,V,ap,ab,aq,ac,ar,as,ad,at,ae,af,X,ag,ah,au,av,aw,ax,P,Q,ay="  %-20s %s -> %s"," from ","(--dry-run: nothing was changed)","--allow-unsigned","--allow-unverified","--dry-run","--dryrun","--force","A count is a whole number, 1 or more, not '","Aborted.","Cancel","Cannot read: ","From repos nobody configured: ","Mount failed","No user system","Refused: ","admins","compact","computer","danger","disabled","enable","filesystem","floppy","install","kernel.pkg","kernel.pkgsign","number","remove","repair","service","setTier unavailable","shell.panels.tabs","status","string","version"local R=require(aq)local O=require("component")
 local N=require("shell.panels.helpers")
 return
-function(b,a,c)local i,K,m,e,L,g=a.K,a.E,a.P,a.F,a.D,a.U;local M,k,l=a.SC,a.NM,a.st;local d=a.T;local az=a.tier
+function(b,a,c)local i,K,j,e,L,g=a.K,a.E,a.P,a.F,a.D,a.U;local M,l,m=a.SC,a.NM,a.st;local d=a.T;local az=a.tier
 local aA,C=a.W,a.H;local r=c.rp;local s=c.openViewTab;local F=c.openEditTab;local G=c.refreshBrowser
 local aB=c.canRead;local aC=c.canWrite;local aD=c.canAccess;local p=c.rootOnly;local f=c.adminOnly
 local t=c.makeProgramEnv;local q=N.fmtSz
-local aE=function(D)return N.expandBuf(a,D)end;local h=c.promptInput;local j=c.confirm;local o=c.confirmTyped
+local aE=function(D)return N.expandBuf(a,D)end;local h=c.promptInput;local k=c.confirm;local o=c.confirmTyped
 b.kill=function(E,D)
 if not f(D)then return end
 if not E[1]then D("Usage: kill <pid>",d.dim)return end;local aF=tonumber(E[1])
-if aF then local aG,aH=m.kill(aF)
+if aF then local aG,aH=j.kill(aF)
 if aG then
 D("Killed PID "..aF,d.highlight)else D(tostring(aH),d.error)end else D("Invalid PID",d.error)end end
 b.fg=function(E,D)if not f(D)then return end
-if not E[1]then D("Usage: fg <pid>",d.dim)return end;local aF=tonumber(E[1])if not aF or not m.get(aF)then
+if not E[1]then D("Usage: fg <pid>",d.dim)return end;local aF=tonumber(E[1])if not aF or not j.get(aF)then
 D("No such process",d.error)return end
-local aG,aH=m.setForeground(aF,a.displayIdx)if not aG then
+local aG,aH=j.setForeground(aF,a.displayIdx)if not aG then
 D(tostring(aH or"Cannot foreground that process"),d.error)return end
 D("Foreground: PID "..aF,d.highlight)end
 b.verify=function(E,D)if not f(D)then return end
@@ -57,7 +57,7 @@ D(string.format("%s needs %d KB of RAM; this machine has %d KB.",aF,x,aH),d.dim)
 D("Something else is holding the memory it needs: close other tabs or ".."programs, or reboot, and try again.",d.dim)end end;local H={list=true,search=true,available=true,info=true}
 b.pkg=function(E,D)if E[1]and
 not H[E[1]]and not f(D)then return end
-local aK,aF=N.requireRoomy(a,at,"admin")if not aK or not aF then local aM=N.loadFailure("pkg",aF)D(aM,d.error)
+local aK,aF=N.requireRoomy(a,af,"admin")if not aK or not aF then local aM=N.loadFailure("pkg",aF)D(aM,d.error)
 u(aM,D,"The package manager")return end;local aG=E[1]
 local function aI(aM)
 for aO,aN in
@@ -67,7 +67,7 @@ type(aP)=="table"and aP.kind==av then local aQ={}
 for aO,aR in ipairs(aP.files or{})do
 local aS=tostring(aR):match("^/etc/rc%.d/(.+)%.lua$")if aS then aQ[#aQ+1]=aS end end
 if#aQ>0 then
-local aR=type(aP.service)=="table"and aP.service.defaultState==aq
+local aR=type(aP.service)=="table"and aP.service.defaultState==ar
 D(string.format(
 aR and"  %s's service is installed switched off. To start it: service start %s"or"  %s runs as a service from the next boot. To start it now: service start %s",aN,table.concat(aQ,", ")),d.dim)end end end end
 local function aJ()local aM={}
@@ -126,14 +126,14 @@ D("NOT the disk it came on. A key that arrives with the package it",d.dim)D("sig
 D(string.format("Unsigned packages are currently %s.",aF.trustRequired()and"REFUSED"or
 "allowed (admin gate only)"),
 aF.trustRequired()and d.highlight or d.dim)
-D(am..n[aF.discoveredPolicy()].."  (pkg trust discovered)",d.dim)elseif aM=="discovered"then local aN=(E[3]or""):lower()if aN==""then D(am..
+D(an..n[aF.discoveredPolicy()].."  (pkg trust discovered)",d.dim)elseif aM=="discovered"then local aN=(E[3]or""):lower()if aN==""then D(an..
 n[aF.discoveredPolicy()],d.fg)
 D("Usage: pkg trust discovered tofu|trusted|off",d.dim)return end
 if not n[aN]then
 D("Usage: pkg trust discovered tofu|trusted|off",d.dim)D("  tofu     "..n.tofu,d.dim)
 D("  trusted  "..n.trusted,d.dim)D("  off      "..n.off,d.dim)return end
 local aO,aP=aF.trustDiscovered(aN,{session=N.sessionOf(a)})
-if not aO then D(V..tostring(aP),d.error)return end;D(am..n[aN],d.highlight)elseif aM=="add"then
+if not aO then D(V..tostring(aP),d.error)return end;D(an..n[aN],d.highlight)elseif aM=="add"then
 if
 not(E[3]and E[4])then
 D("Usage: pkg trust add <name> <64-hex-public-key>",d.dim)
@@ -142,7 +142,7 @@ D("refer to them locally, and has nothing to do with whatever",d.dim)D("name the
 local aN,aO=aF.trustAdd(E[3],E[4],{session=N.sessionOf(a)})
 if not aN then D(V..tostring(aO),d.error)return end;D("Trusted '"..E[3].."'.",d.highlight)
 D("Packages signed by this key will now install without a fresh",d.dim)
-D("judgement call. That is the point, and the cost.",d.dim)elseif aM==ag or aM=="rm"then if not E[3]then
+D("judgement call. That is the point, and the cost.",d.dim)elseif aM==ah or aM=="rm"then if not E[3]then
 D("Usage: pkg trust remove <name>",d.dim)return end
 local aN,aO=aF.trustRemove(E[3],{session=N.sessionOf(a)})
 if not aN then D(V..tostring(aO),d.error)return end
@@ -233,7 +233,7 @@ local aO,aP=aF.addRepo(E[3],E[4],aN,{session=N.sessionOf(a)})
 if aO then
 D("Repo '"..E[3].."' added.",d.highlight)
 D("It is now an accepted source of executable code for this",d.warning)
-D("machine. 'pkg repo remove "..E[3].."' undoes that.",d.warning)else D(tostring(aP),d.error)end elseif aM==ag or aM=="rm"then if not E[3]then
+D("machine. 'pkg repo remove "..E[3].."' undoes that.",d.warning)else D(tostring(aP),d.error)end elseif aM==ah or aM=="rm"then if not E[3]then
 D("Usage: pkg repo remove <name>",d.dim)return end
 local aN,aO=aF.removeRepo(E[3],{session=N.sessionOf(a)})
 if aN then
@@ -329,16 +329,16 @@ D("       pkg outdated   shows what has a newer version available",d.dim)return 
 if#aM==0 then D("Nothing to upgrade.",d.highlight)return end
 if aT then
 D(string.format("Would upgrade %d package(s):",#aM),d.title)for aX,aW in ipairs(aM)do
-D(string.format(ah,aW.name,tostring(aW.from),tostring(aW.to)),d.fg)end;D(aj,d.dim)return end
+D(string.format(ai,aW.name,tostring(aW.from),tostring(aW.to)),d.fg)end;D(ak,d.dim)return end
 if aQ and not aR then
 D(string.format("--all would upgrade %d package(s):",#aM),d.warning)for aX,aW in ipairs(aM)do
-D(string.format(ah,aW.name,tostring(aW.from),tostring(aW.to)),d.fg)end
+D(string.format(ai,aW.name,tostring(aW.from),tostring(aW.to)),d.fg)end
 D("Add --yes to proceed.",d.dim)return end;local aO,aP=0,0
 for aX,aW in ipairs(aM)do
 local aZ=aW.remote and aF.upgradeRemote or aF.upgrade
 local a_,aY=aZ(aW.name,{session=N.sessionOf(a),force=aS,allowUnverified=aU,allowUnsigned=aV})
 if a_ then aO=aO+1
-D(string.format(ah,aW.name,tostring(aY.from),tostring(aY.to)),d.highlight)if aY.dropped and#aY.dropped>0 then
+D(string.format(ai,aW.name,tostring(aY.from),tostring(aY.to)),d.highlight)if aY.dropped and#aY.dropped>0 then
 D(string.format("      %d file(s) no longer shipped, removed",#
 aY.dropped),d.dim)end
 if
@@ -384,7 +384,7 @@ D(string.format(" category:    %s",aM.category),d.fg)end;if aM.description then
 D(string.format(" description: %s",aM.description),d.fg)end;if aM.author then
 D(string.format(" author:      %s",aM.author),d.fg)end
 D(string.format(" status:      %s",
-aF.isEnabled(aM.name)and"enabled"or aq),
+aF.isEnabled(aM.name)and"enabled"or ar),
 aF.isEnabled(aM.name)and d.highlight or d.dim)
 if type(aM.commands)=="table"then local aN={}for aO in pairs(aM.commands)do
 aN[#aN+1]=aO end
@@ -405,9 +405,9 @@ if aM.origin=="openos"then
 D(" origin:      OpenOS/OPPM package (runs on the compat layer)",d.warning)if aM.capsFromCompat then
 D("              declared no capabilities — granted: "..
 table.concat(aM.capabilities or{},", "),d.warning)end end
-do local l=aM._sigState or"unsigned"
-if l=="trusted"then
-D(string.format(" signature:   signed by trusted publisher '%s'",tostring(aM._sigLabel)),d.highlight)elseif l=="unknown"then
+do local m=aM._sigState or"unsigned"
+if m=="trusted"then
+D(string.format(" signature:   signed by trusted publisher '%s'",tostring(aM._sigLabel)),d.highlight)elseif m=="unknown"then
 D(" signature:   valid, but the key was not trusted at install time",d.warning)else D(" signature:   none (unsigned)",d.dim)end
 if aM._sigKey then local aO,aN=pcall(require,X)
 local aP=
@@ -427,12 +427,12 @@ a_=="--yes"or a_=="-y"then aT=true elseif a_==Y or a_==Z then aR=true elseif a_=
 a_:sub(1,2)~="--"then aS[#aS+1]=a_ end end;local aQ=aS[1]local function aY(aZ)return
 type(aZ)==Q and aZ:find("/",1,true)~=nil end;local aM
 if aW then aM="all"elseif aG==
-"install-dir"then aM="dir"elseif aG=="from-floppy"or aG=="fromfloppy"then aM=as elseif not aQ then
-aM=as elseif aY(aQ)then aM="dir"elseif#aS>1 then aM="many"else aM="name"end
-local function aX(a_,aZ)if aT or not(j or h)then return nil end
+"install-dir"then aM="dir"elseif aG=="from-floppy"or aG=="fromfloppy"then aM=at elseif not aQ then
+aM=at elseif aY(aQ)then aM="dir"elseif#aS>1 then aM="many"else aM="name"end
+local function aX(a_,aZ)if aT or not(k or h)then return nil end
 for ba=2,#aZ do local bb
-if j then
-bb=j("Two copies of '"..
+if k then
+bb=k("Two copies of '"..
 
 tostring(a_)..
 "' tie: the same "..
@@ -448,7 +448,7 @@ local function aU(a_,aZ,ba)local bb={}for bc in pairs(a_ or{})do bb[#bb+1]=bc en
 table.sort(bb)
 for bd,bc in ipairs(bb)do local be=a_[bc]
 D(aZ.."tie: "..
-bc..ai..
+bc..aj..
 tostring(be.chosen).. (be.asked and" (your choice)"or
 " (the earliest)"),d.dim)for bd,bf in ipairs(be.over or{})do
 D(aZ.."     over "..tostring(bf),d.dim)end end;if ba and#bb>0 then
@@ -474,7 +474,7 @@ if aN then
 D("    --force: would install past "..
 #be.contradictions.." contradiction(s)",d.warning)else bb=bb+1
 D("    would be refused (--force overrides)",d.error)end end end end;if bb>0 then
-D(string.format("%d of %d would not install as things stand.",bb,#aZ),d.warning)end;D(aj,d.dim)return end;local ba,a_=0,0
+D(string.format("%d of %d would not install as things stand.",bb,#aZ),d.warning)end;D(ak,d.dim)return end;local ba,a_=0,0
 for bc,bb in ipairs(aZ)do
 local be,bd=aF.installByName(bb,{session=N.sessionOf(a),allowUnverified=aO,allowUnsigned=aP,force=aN,chooseCopy=aX})
 if be then ba=ba+1
@@ -484,12 +484,12 @@ table.concat(bd.skipped,", ")..")")or""),d.highlight)aU(bd.ties,"    ")else a_=a
 D(string.format("  %-20s FAILED: %s",bb,tostring(bd)),d.error)end end
 D(string.format("%d installed, %d failed.",ba,a_),a_>0 and d.warning or d.highlight)end
 if aR and(aM=="name"or aM=="dir")then aV({aQ})return elseif aR and
-aM==as then local aZ={}for ba,a_ in ipairs(aF.listAllAvailable()or{})do
+aM==at then local aZ={}for ba,a_ in ipairs(aF.listAllAvailable()or{})do
 if not(aF.info and
 aF.info(a_.name))then aZ[#aZ+1]=a_.name end end
 table.sort(aZ)
 if#aZ==0 then D("Nothing to install.",d.dim)return end
-D(string.format("Would offer %d package(s) to choose from:",#aZ),d.title)for ba,a_ in ipairs(aZ)do D("  "..a_,d.fg)end;D(aj,d.dim)
+D(string.format("Would offer %d package(s) to choose from:",#aZ),d.title)for ba,a_ in ipairs(aZ)do D("  "..a_,d.fg)end;D(ak,d.dim)
 return end
 if aM=="all"then
 if not(aT or aR)then
@@ -522,14 +522,14 @@ if a.D and a.D.invalidate then pcall(a.D.invalidate)end;if c.drawAll then pcall(
 D("Menu installer unavailable ("..tostring(bc)..
 ") — using prompts.",d.dim)end end;if ba then return end
 local bb,aZ=aF.installFromFloppy({session=N.sessionOf(a),allowUnverified=aO,allowUnsigned=aP,force=aN,confirm=function(bf,be,bd,bc)
-if j then
+if k then
 local bj={title="Install from media",severity=ae,yes="Install",no="Skip",progress=
 (bd and bc and bc>1)and{index=bd,total=bc}or nil}if bd and bc and bd<bc then bj.redraw=false end;return
-j("Install  "..bf.."?".."\n\n".."From:"..
+k("Install  "..bf.."?".."\n\n".."From:"..
 "\n  "..be,bj)end;if not h then return false end
 local bh=be:match("^(/mnt/[^/]+)")or be;local bi=
 (bd and bc and bc>1)and string.format(" (%d/%d)",bd,bc)or""local bg=
-h("Install "..bf..ai..bh..bi..
+h("Install "..bf..aj..bh..bi..
 "? [y/N]: ",4)or""return bg:lower()=="y"or
 bg:lower()=="yes"end})
 if bb then if#aZ.installed>0 then
@@ -541,7 +541,7 @@ D("No packages found on mounted media. Insert a package disk and retry.",d.dim)e
 tostring(aZ),d.error)end end elseif aG=="license-hash"then if not E[2]or not E[3]then
 D("Usage: pkg license-hash <package-name> <license-key>",d.dim)return end
 local aM,aN=aF.computeLicenseHash(E[2],E[3])if aM then D(aM,d.fg)else
-D("Error: "..tostring(aN),d.error)end elseif aG=="uninstall"or aG==ag then if not E[2]then
+D("Error: "..tostring(aN),d.error)end elseif aG=="uninstall"or aG==ah then if not E[2]then
 D("Usage: pkg uninstall <name>",d.dim)return end
 local aM,aN=aF.uninstall(E[2],{session=N.sessionOf(a)})
 if aM then D("Uninstalled: "..E[2],d.highlight)else D("Uninstall failed: "..
@@ -564,9 +564,9 @@ D("make-disk failed: "..tostring(aM),d.error)end elseif aG==ab or aG=="expand"th
 if not E[2]then
 D("Usage: pkg "..
 aG.." <name>".. (
-aG==ab and" | pkg compact --all"or""),d.dim)local m=package.loaded["kernel.pkgfs"]if
-m and#m.list()>0 then
-D("Compact now: "..table.concat(m.list(),", "),d.dim)end;return end;local aM={E[2]}
+aG==ab and" | pkg compact --all"or""),d.dim)local j=package.loaded["kernel.pkgfs"]if
+j and#j.list()>0 then
+D("Compact now: "..table.concat(j.list(),", "),d.dim)end;return end;local aM={E[2]}
 if aG==ab and E[2]=="--all"then aM={}for aP,aO in
 ipairs(aF.list()or{})do aM[#aM+1]=aO.name end end;local aN=0
 for aP,aO in ipairs(aM)do
@@ -577,9 +577,9 @@ local aT=aQ.before-aQ.after;aN=aN+aT
 D(string.format("Compact: %s, %d files, %.1f KB -> %.1f KB%s",aO,aQ.files,aQ.before/1024,aQ.after/1024,
 aQ.packed and"  (needs this data card to read)"or""),d.highlight)else
 D(aO..": "..tostring(aQ),#aM>1 and d.dim or d.error)end end;if#aM>1 then
-D(string.format("Saved %.1f KB.",aN/1024),d.highlight)end elseif aG==ar or aG=="disable"then
+D(string.format("Saved %.1f KB.",aN/1024),d.highlight)end elseif aG==as or aG=="disable"then
 if not E[2]then D(
-"Usage: pkg "..aG.." <name>",d.dim)return end;local aN=(aG==ar)
+"Usage: pkg "..aG.." <name>",d.dim)return end;local aN=(aG==as)
 local aQ,aR=aF.setEnabled(E[2],aN,{session=N.sessionOf(a)})
 if aQ then
 D((aN and"Enabled: "or"Disabled: ")..E[2],d.highlight)else D("Failed: "..tostring(aR),d.error)return end
@@ -607,6 +607,11 @@ D("           | enable <name> | disable <name> | commands | make-disk <mnt>]",d.
 D("  install: a name installs by name; a path installs that dir; no arg",d.dim)
 D("           scans mounted media. Shortcuts: 'install <name>', 'uninstall <name>'.",d.dim)
 D("  signing: trust [list|add|remove|require|key] · verify-sig <dir> · sign <dir>",d.dim)end end
+do local D=b.pkg
+b.pkg=function(E,aF)local aG=table.pack(pcall(D,E,aF))
+local j=package.loaded[af]if type(j)=="table"and type(j.release)=="function"then
+pcall(j.release)end
+if not aG[1]then error(aG[2],0)end;return table.unpack(aG,2,aG.n)end end
 b.install=function(D,E)local aF={ae}for aG=1,# (D or{})do aF[#aF+1]=D[aG]end;return
 b.pkg(aF,E)end
 b.uninstall=function(D,E)local aF={"uninstall"}
@@ -884,7 +889,7 @@ local aJ=i.getConfig and i.getConfig()
 if E==""or E=="show"or E==P then local aR=aG.profile()
 D("=== Power ===",d.title)local aS,aO,aP=pcall(aG.energy)
 if
-aS and type(aO)==af and type(aP)==af and aP>0 then
+aS and type(aO)==ag and type(aP)==ag and aP>0 then
 local aX=math.floor(aO*100/aP+0.5)
 D(string.format("  Stored     %d / %d  (%d%%)",math.floor(aO),math.floor(aP),aX),
 aX<25 and d.warning or d.fg)local aV=a._pwrSample
@@ -947,11 +952,11 @@ D("    extends usable memory onto /var/swap (boot feature)",d.dim)local aO=(aI a
 "?"
 D(string.format("  Display buffer %-14s",aO),d.fg)
 D("    skips GPU writes for unchanged cells (auto = memory-gated)",d.dim)
-if aI and aG.bufferStats then local l=aG.bufferStats()
-if l.total>0 then
-D(string.format("    this session: %d of %d cell-draws skipped (%d%%)",l.skipped,l.total,math.floor(
-l.ratio*100+0.5)),
-l.ratio>0 and d.highlight or d.dim)else D("    (no draws measured yet)",d.dim)end end
+if aI and aG.bufferStats then local m=aG.bufferStats()
+if m.total>0 then
+D(string.format("    this session: %d of %d cell-draws skipped (%d%%)",m.skipped,m.total,math.floor(
+m.ratio*100+0.5)),
+m.ratio>0 and d.highlight or d.dim)else D("    (no draws measured yet)",d.dim)end end
 do local aQ,aP=pcall(require,"kernel.power")
 if
 aQ and type(aP)=="table"and aP.profile then local aR=aP.blankSeconds()
@@ -990,7 +995,7 @@ local aG=
 (D[1]==nil)or(D[1]=="file")or(D[1]=="f")or(D[1]=="all")or(tonumber(D[1])~=nil)
 if aG then local aL="/var/log/kernel.log"
 local aK=tonumber(D[1])and D[1]or D[2]local aI=aK and N.wholeArg(aK)if aK and not aI then
-E(ak..tostring(aK).."'.",d.error)return end;pcall(aF.flush)
+E(al..tostring(aK).."'.",d.error)return end;pcall(aF.flush)
 if
 not e.exists(aL)then
 E("No /var/log/kernel.log yet — showing in-memory ring.",d.dim)local aO=aF.recent(aI or 20)if#aO==0 then
@@ -1017,7 +1022,7 @@ aM:find("%[sandbox%]")and aM:find("denied: ",1,true)or aM:find("%[securefs%]")an
 aM:find(" denied: ",1,true)then aH[#aH+1]={aM,d.warning}end end;if#aH==0 then
 E("Nothing has been refused since the log began.",d.dim)return end
 local aI=D[2]and N.wholeArg(D[2])if D[2]and not aI then
-E(ak..tostring(D[2]).."'.",d.error)return end;local aL=(aI and aI>0)and
+E(al..tostring(D[2]).."'.",d.error)return end;local aL=(aI and aI>0)and
 math.max(1,#aH-aI+1)or 1
 local aJ={{string.format(" refusals in /var/log/kernel.log  (%d)",
 #aH),d.title}}for aM=aL,#aH do aJ[#aJ+1]=aH[aM]end;s(aJ,"log denied")return end
@@ -1040,7 +1045,7 @@ E("Ring marker recorded; old entries still on disk.",d.dim)return end
 if D[1]=="ring"or D[1]=="r"or D[1]=="tail"then local aI=D[2]and
 N.wholeArg(D[2])or 20;if D[2]and
 not N.wholeArg(D[2])then
-E(ak..tostring(D[2]).."'.",d.error)return end;local aH=aF.recent(aI)if#aH==0 then
+E(al..tostring(D[2]).."'.",d.error)return end;local aH=aF.recent(aI)if#aH==0 then
 E("(no log entries in ring)",d.dim)return end
 for aK,aJ in ipairs(aH)do local aL=d.dim
 if aJ.level>=3 then aL=d.error elseif
@@ -1053,7 +1058,7 @@ b.bg=function(D,E)if not f(E)then return end;if not D[1]then
 E("Usage: bg <script.lua> [args...]",d.dim)
 E("  Runs a Lua script in a background tab.",d.dim)return end
 local aM=r(D[1])local aN=N.safeModeRefusal(aM)if aN then E(aN,d.error)return end
-local aG=e.readFile(aM)if not aG then E(al..D[1],d.error)return end
+local aG=e.readFile(aM)if not aG then E(am..D[1],d.error)return end
 local aP,aQ=load(aG,"="..D[1],"t",t{name=D[1]})if not aP then
 E("Compile error: "..tostring(aQ),d.error)return end;local aK={}
 for aU=2,#D do aK[#aK+1]=D[aU]end;local aH=D[1]:match("[^/]+$")or D[1]
@@ -1068,7 +1073,7 @@ for aY=1,aI do aF.content[aY]=aF.content[aY+aX]end;for aY=aI+1,#aF.content do aF
 aF.offset-aX)end;local aV=C-3
 if aF.offset>=#aF.content-aV-2 then aF.offset=math.max(0,
 #aF.content-aV)end end
-local aJ=m.spawn("bg:"..aH,function()local aU=t{name=D[1],stdout=aL}
+local aJ=j.spawn("bg:"..aH,function()local aU=t{name=D[1],stdout=aL}
 local aV=load(aG,"="..D[1],"t",aU)aG=nil;if aV then local aW,aX=pcall(aV,table.unpack(aK))
 N.reportProgramEnd(a,function(aY)
 aL(aY)end,aW,aX,"Error: ",aU)end
@@ -1081,7 +1086,7 @@ E(
 b.run=function(E,D)if not f(D)then return end;if not E[1]then
 D("Usage: run <file.lua>",d.dim)return end;local aG=r(E[1])
 local aH=N.safeModeRefusal(aG)if aH then D(aH,d.error)return end;local aI=e.readFile(aG)if not aI then
-D(al..E[1],d.error)return end;local aJ,aK=function(aQ)D(aQ,d.fg)end,nil;if
+D(am..E[1],d.error)return end;local aJ,aK=function(aQ)D(aQ,d.fg)end,nil;if
 a.programIO then aJ,aK=a.programIO(D)end
 local aL=t{name=E[1],stdout=aJ,beforeRead=aK}local aM,aN=load(aI,"="..E[1],"t",aL)if not aM then
 D("Compile error: "..tostring(aN),d.error)return end;local aF={}
@@ -1159,8 +1164,8 @@ D("Removing /bin also changes what an unknown command does: today",d.dim)
 D("it may run OpenOS's version, afterwards you get 'not a command'.",d.dim)if not aO then D("",d.dim)
 D("Dry run. Nothing was removed.",d.highlight)D("Run it for real with:  reclaim --apply",d.dim)
 return end
-if j then
-local aS=j(string.format(
+if k then
+local aS=k(string.format(
 "Permanently delete %d OpenOS file(s), ~%d KB?\n\n"..
 "%s\n\nTOS keeps working; this drive stops being able to boot ".."OpenOS. Your recovery path becomes an OpenOS floppy.",
 #aG.files,aQ,table.concat(aI,"  ")),{title="Remove OpenOS leftovers",severity=ac,yes="Delete",no=_})if not aS then D("Cancelled. Nothing was removed.",d.highlight)
@@ -1184,10 +1189,10 @@ while not aG and R.uptime()<aW do
 local aX,aY,aZ=c.pullSignal(1)if aX=="component_added"and aZ=="eeprom"then aG=aY elseif aX=="interrupted"then
 D(U,d.dim)return end end
 if not aG then D("Timed out waiting for EEPROM.",d.error)return end;D("EEPROM detected.",d.highlight)end;local aH=O.proxy(aG)local aL=aH.getSize()
-local aM=e.size and e.size(aK)if type(aM)==af and aM>aL then
+local aM=e.size and e.size(aK)if type(aM)==ag and aM>aL then
 D(string.format("File too large: %d bytes (EEPROM max: %d)",aM,aL),d.error)return end
 local aF,aS=e.readFile(aK)
-if not aF then D(al..tostring(aS),d.error)return end;if#aF>aL then
+if not aF then D(am..tostring(aS),d.error)return end;if#aF>aL then
 D(string.format("File too large: %d bytes (EEPROM max: %d)",#aF,aL),d.error)return end
 local aT,aU=load(aF,"=flash-verify","t",{})
 if not aT then
@@ -1214,7 +1219,7 @@ D("Refusing --data: this file looks like a BIOS, and a BIOS keeps its",d.error)
 D("boot address in the data field. --data is for a chip that is going",d.dim)D("into a robot or a drone.",d.dim)return end
 if not h then D("--data needs a screen to ask on.",d.error)return end;local aX=256
 do
-local a_,aZ=pcall(function()return aH.getDataSize()end)if a_ and type(aZ)==af and aZ>0 then aX=aZ end end;local aW=h("Data for the chip (not shown): ",aX,true)if aW==nil or
+local a_,aZ=pcall(function()return aH.getDataSize()end)if a_ and type(aZ)==ag and aZ>0 then aX=aZ end end;local aW=h("Data for the chip (not shown): ",aX,true)if aW==nil or
 aW==""then D(U,d.dim)return end
 local aY=h("The same again, to confirm: ",aX,true)if aY~=aW then
 D("The two did not match. Nothing was written.",d.error)return end;aI=aW end
@@ -1268,11 +1273,11 @@ local aG=a.SC or(_G._TOS and _G._TOS.config)
 if not E[2]then
 D("Accounts are managed by: "..
 (A()and"root, and admins for ordinary accounts"or"root only"),d.fg)
-D("Usage: users manage root|admins   (root only)",d.dim)return end;if not p(D)then return end;if E[2]~="root"and E[2]~=ao then
+D("Usage: users manage root|admins   (root only)",d.dim)return end;if not p(D)then return end;if E[2]~="root"and E[2]~=ap then
 D("Usage: users manage root|admins",d.dim)return end
 if not
-(aG and aG.set and aG.save)then D("No config to change.",d.error)return end;aG.set("accountAdmins",E[2]==ao)aG.save()
-D(E[2]==ao and
+(aG and aG.set and aG.save)then D("No config to change.",d.error)return end;aG.set("accountAdmins",E[2]==ap)aG.save()
+D(E[2]==ap and
 "Admins may now add, remove and change ordinary accounts. Root still does the rest."or"Only root manages accounts now.",d.highlight)return end
 D(string.format(" %-12s %-8s %s","User","Tier","Status"),d.title)D(string.rep("-",34),d.border)
 local aF=g.list and g.list()or
@@ -1280,7 +1285,7 @@ g.listUsers and g.listUsers()or{}
 for aH,aG in ipairs(aF)do local aI=aG.locked and"LOCKED"or"OK"
 D(string.format(" %-12s %-8s %s",
 aG.username or aG.user or"?",tostring(aG.tier or aG.accessLevel or"?"),aI),
-aG.locked and d.error or d.dim)end end;local function w()if not g then return"root"end;local D=g.getSession(l)return
+aG.locked and d.error or d.dim)end end;local function w()if not g then return"root"end;local D=g.getSession(m)return
 (D and D.user)or"root"end
 b.useradd=function(E,D)if
 not v(D)then return end;if not g then D(aa,d.error)return end;local aF=E[1]if not aF then
@@ -1295,8 +1300,8 @@ if not g then D(aa,d.error)return end;local aF=E[1]
 if not aF then D("Usage: userdel <username>",d.dim)return end;if g.exists and not g.exists(aF)then
 D("No such user: "..aF,d.error)return end
 if aI and not B(D,aF)then return end;local aG
-if j then
-aG=j("Delete the account '"..
+if k then
+aG=k("Delete the account '"..
 aF.."'?\n\n"..
 "Their home directory and files are NOT removed, but the account ".."cannot be recovered from here.",{title="Delete user",severity=ac,yes="Delete",no=_})else
 local aL=h("Delete '"..aF.."'? [y/N]: ",1,false)aG=(aL=="y"or aL=="Y")end;if not aG then D(U,d.dim)return end;local aJ,aK=g.delete(w(),aF)
@@ -1316,13 +1321,13 @@ if aF then
 a.lastOut={"'"..aH.."' locked.",d.highlight}else a.lastOut={tostring(aG),d.error}end elseif aI=="unlock"then if g.setLocked then aF,aG=g.setLocked(aJ,aH,false)else
 aF,aG=false,"setLocked unavailable"end
 if aF then
-a.lastOut={"'"..aH.."' unlocked.",d.highlight}else a.lastOut={tostring(aG),d.error}end elseif aI=="admin"then if aH:lower()==ap then
+a.lastOut={"'"..aH.."' unlocked.",d.highlight}else a.lastOut={tostring(aG),d.error}end elseif aI=="admin"then if aH:lower()==aq then
 D("Failure. Did you mean 'usermod computer root'?",d.error)return end;if g.setTier then
 aF,aG=g.setTier(aJ,aH,2)else aF,aG=false,aw end;if aF then a.lastOut={"'"..
 aH.."' promoted to admin.",d.highlight}else
 a.lastOut={tostring(aG),d.error}end elseif aI=="root"then
 if
-aH:lower()==ap and a.D and
+aH:lower()==aq and a.D and
 not(_G._TOS and _G._TOS._takeoverFired)then _G._TOS=_G._TOS or{}
 _G._TOS._takeoverFired=true;local aN,aM=pcall(require,"shell.panels.takeover")
 if
@@ -1381,7 +1386,7 @@ local aJ=aK:sub(1,1)=="/"and aK or("/"..aK)local aL,aM=pcall(O.proxy,aI)if not a
 D("Cannot proxy device",d.error)return end;if not e.exists(aJ)then
 pcall(e.makeDirectory,aJ)end;local aN=N.sessionOf(a)
 local aO,aP=e.mount(aJ,aM,aN)
-if aO==false then D(tostring(aP or an),d.error)return end;a.lastOut={"Mounted at "..aJ,d.highlight}else
+if aO==false then D(tostring(aP or ao),d.error)return end;a.lastOut={"Mounted at "..aJ,d.highlight}else
 local aG=e.mounts()
 D(string.format(" %-18s %-14s %s","Mount","Label","Space"),d.title)D(string.rep("-",46),d.dim)
 for aJ,aI in ipairs(aG)do
@@ -1442,12 +1447,12 @@ D("Cannot open disk: "..E[aR],d.error)return end;aL[#aL+1]=aT
 aK[#aK+1]=aS end;pcall(e.makeDirectory,"/mnt")
 pcall(e.makeDirectory,aI)local aN=aF.makePool(aL)local aO=N.sessionOf(a)
 local aP,aQ=e.mount(aI,aN,aO)
-if not aP then D(tostring(aQ or an),d.error)return end;local aJ=aF.loadConfig(e)or{pools={}}
+if not aP then D(tostring(aQ or ao),d.error)return end;local aJ=aF.loadConfig(e)or{pools={}}
 aJ.pools=aJ.pools or{}for aR=#aJ.pools,1,-1 do if aJ.pools[aR].mount==aI then
 table.remove(aJ.pools,aR)end end;aJ.pools[
 #aJ.pools+1]={mount=aI,members=aK}
 aF.saveConfig(e,aJ)
-a.lastOut={string.format("JBOD pool at %s (%d disks)",aI,#aK),d.highlight}elseif aG=="destroy"or aG==ag then if not f(D)then return end;local aI=E[2]if not aI then
+a.lastOut={string.format("JBOD pool at %s (%d disks)",aI,#aK),d.highlight}elseif aG=="destroy"or aG==ah then if not f(D)then return end;local aI=E[2]if not aI then
 D("Usage: jbod destroy <mountpoint>",d.dim)return end
 if aI:sub(1,1)~="/"then aI="/"..aI end;local aL=N.sessionOf(a)e.unmount(aI,aL)
 local aJ=aF.loadConfig(e)or{pools={}}local aK=false
@@ -1469,7 +1474,7 @@ aK.mountPoint<aL.mountPoint end)return aJ end
 if aG==P or aG=="list"then
 local aJ=aF.isEnabled and aF.isEnabled()
 local aK=aF.getExports and aF.getExports()or{}
-local aM=k and k.getServiceArm and k.getServiceArm("netfsd")
+local aM=l and l.getServiceArm and l.getServiceArm("netfsd")
 D("Serving: "..
 (
 aJ and"yes"or aM and"no (export file rejected; see: netfs exports)"or"no (service netfsd is not running)"),
@@ -1500,11 +1505,11 @@ if not
 D("Usage: netfs mount <host> <share> <mountpoint>",d.dim)
 D("  <host>  = peer hostname or address prefix (see net peers)",d.dim)
 D("  <share> = export name on that machine (ask its operator)",d.dim)return end
-if not k then D("Networking is not available.",d.error)return end;local aJ=aN;local aQ,aO=pcall(require,"shell.ext")
+if not l then D("Networking is not available.",d.error)return end;local aJ=aN;local aQ,aO=pcall(require,"shell.ext")
 if
-aQ and type(aO)=="table"and aO.resolvePeer then aJ=aO.resolvePeer(aN)end;local aP=k.findPeer and k.findPeer(aJ)if aP and aP.addr then
+aQ and type(aO)=="table"and aO.resolvePeer then aJ=aO.resolvePeer(aN)end;local aP=l.findPeer and l.findPeer(aJ)if aP and aP.addr then
 aJ=aP.addr end
-if k.getTrust or k.getProtocol then
+if l.getTrust or l.getProtocol then
 local aW,aV=pcall(require,"kernel.net.trust")
 if aW and aV and aV.getLevel and aV.LEVEL then
 if aV.getLevel(aJ)<
@@ -1519,8 +1524,8 @@ D("Cannot reach share '"..aL.."' on "..
 tostring(aJ):sub(1,8)..".",d.error)
 D("Check the export name, and that netfsd runs there and allows this machine.",d.dim)return end;pcall(e.makeDirectory,"/mnt")
 pcall(e.makeDirectory,aK)local aS=N.sessionOf(a)local aT,aU=e.mount(aK,aM,aS)if not aT then
-D(tostring(aU or an),d.error)return end
-D("Mounted "..aL..ai..tostring(aJ):sub(1,8)..
+D(tostring(aU or ao),d.error)return end
+D("Mounted "..aL..aj..tostring(aJ):sub(1,8)..
 " at "..aK,d.highlight)
 D("This mount is only usable while that machine is online.",d.dim)elseif aG=="umount"then if not f(D)then return end;local aJ=E[2]if not aJ then
 D("Usage: netfs umount <mountpoint>",d.dim)return end;local aK=false;for aP,aO in ipairs(aH())do if
@@ -1608,12 +1613,12 @@ for aJ,aI in ipairs(aH)do
 local aK=
 aI.running and"running"or
 (aI.unavailable and("not loaded: "..aI.unavailable))or
-(aI.enabled==false and aq)or"stopped"
+(aI.enabled==false and ar)or"stopped"
 E(string.format(" %-16s %s",aI.name:sub(1,16),aK),
 aI.running and d.highlight or d.dim)end elseif D[1]=="start"and D[2]then local aH,aI=aF.start(D[2])
 E(
 aH and"Started: "..D[2]or tostring(aI),aH and d.highlight or d.error)
-if aH then local aK,aJ=pcall(require,at)
+if aH then local aK,aJ=pcall(require,af)
 if
 aK and type(aJ)=="table"and aJ.noteServiceStarted then
 local aL=aJ.noteServiceStarted(D[2],{session=N.sessionOf(a)})if aL then
@@ -1639,11 +1644,11 @@ E("Disabled: "..
 D[2].. (aH and" (stopped; "or
 " (").."it will not start at boot)",d.highlight)
 E("`service enable "..D[2].."` lets it start at boot again.",d.dim)else
-E("Disabled at boot, but it is still running: "..tostring(aI),d.warning)end elseif D[1]==ar and D[2]and aF.setBootEnabled then
+E("Disabled at boot, but it is still running: "..tostring(aI),d.warning)end elseif D[1]==as and D[2]and aF.setBootEnabled then
 local aI,aJ=aF.setBootEnabled(D[2],true)if not aI then E(tostring(aJ),d.error)return end
 E(
 "Enabled: "..D[2]..
-" starts at the next boot. `service start "..D[2].."` starts it now.",d.highlight)local aK,aH=pcall(require,at)
+" starts at the next boot. `service start "..D[2].."` starts it now.",d.highlight)local aK,aH=pcall(require,af)
 if
 aK and type(aH)=="table"and aH.noteServiceStarted then
 local aL=aH.noteServiceStarted(D[2],{session=N.sessionOf(a)})if aL then

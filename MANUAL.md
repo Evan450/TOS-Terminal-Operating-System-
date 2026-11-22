@@ -200,7 +200,7 @@ Configuration screen** ([§2.2](#22-the-system-configuration-screen-post)) for w
 | | |
 |---|---|
 | **Memory** | At least 1 MB (one Tier 3.5 stick), or 1.25 MB with a network card or linked card, whose network stack and services take about 170 KB more. On a machine that size TOS starts at the command line; installing add-ons needs 1.25 MB, because the package manager does not load in 1 MB; the full panels interface needs 1.5 MB (two Tier 3 sticks). Below 1 MB it does not reach a usable shell. |
-| **Drive** | About 1.9 MB free. A Tier 2 drive (2 MB) holds TOS on its own, with about 150 KB left after first boot: enough to run, not to grow, so add-ons and `srm baseline --full` (about 220 KB) want a Tier 3 drive (4 MB). Installing from OpenOS onto the same drive needs a Tier 3 drive (4 MB), because OpenOS stays there until the install finishes. TOS does not fit on a floppy. |
+| **Drive** | About 1.5 MB free. A Tier 2 drive (2 MB) holds TOS on its own, with about 550 KB left after first boot: room for add-ons and for `srm baseline --full` (about 145 KB). A smaller drive takes the minimal profile (§1.2). Installing from OpenOS onto the same drive needs a Tier 3 drive (4 MB), because OpenOS stays there until the install finishes. TOS does not fit on a floppy. |
 | **CPU** | Any tier, on the Lua 5.3 or 5.4 architecture. A new CPU is 5.3; to switch one, hold it and sneak + right-click until it names the architecture you want. Lua 5.4 is offered only on OpenComputers 1.8.0 or later, and only where the server has turned it on (`enableLua54` is off by default), so 5.3 is the one to expect. On a 5.2 CPU the installer, the BIOS and TOS all stop and say so. |
 | **To install from** | OpenOS, plus an Internet Card or a TOS install disk. |
 
@@ -1065,7 +1065,7 @@ The bundled add-ons ship on the **Optional Utilities** disk, a pick-and-choose
 set modeled on the MS-DOS Supplemental Utilities Disk: games (`tetris`, `snake`,
 `ttt`), `calc`, `write`, `pic`, `tape` and `tape-authenticator`, `rc-pilot`, `stock`,
 the `mouse` and `printer` drivers, `blockfs`, `mail`, `intercom`, the `web`
-browser and its `webproxy`, `warhead`, `rbmk-control`, the cluster packages, and `selftest`.
+browser and its `webproxy`, `warhead`, `rbmk-control`, the cluster packages and their operator agent (`ai-exec`, `ai-uplink`), and `selftest`.
 Building it is one command,
 `TOS-Extras/build/build-disk.cmd` (Windows) or `build-disk.sh` (POSIX), which
 auto-discovers every add-on with a `package.lua`. Add
@@ -1777,7 +1777,8 @@ Elevation requires a deliberate local admin action: `net trust <addr> [full]`,
 ### 8.2 The wire
 
 Between `TRUSTED` peers (with encryption on), sensitive payloads are encrypted
-(AES with a data card; a MAC-protected XOR fallback otherwise) and carry a
+(AES with a Tier 2 or 3 data card; a MAC-protected XOR fallback otherwise,
+Tier 1 included, since it has no cipher) and carry a
 per-packet nonce + HMAC over `(type ‖ to ‖ algo ‖ epoch ‖ seq ‖ nonce ‖
 ciphertext)`. The receiver verifies the MAC before decrypting, refuses duplicate
 nonces and stale sequence numbers (per-peer monotonic + per-boot epoch), and
@@ -2449,7 +2450,7 @@ an ADMIN session;
 
 ### A
 
-**about** — `about`
+**about** — `about` (also `ver`)
 Show the product banner, version, codename, the build (the commit the release
 was made from, or `source` when running from the source tree), and a one-line
 hardware summary. No flags. The
@@ -2508,7 +2509,7 @@ starts; its other settings are `config` (`/etc/tos.cfg`), and your own are
 
 ### C
 
-**cat** — `cat <file...>`
+**cat** — `cat <file...>` (also `type`)
 Print each file to the screen in turn. *Error:* `no such file` (the other files are still printed).
 
 **cd** — `cd [dir]`
@@ -2721,7 +2722,7 @@ name (the `hostname` key in `/etc/tos.cfg`; 1-32 printable characters) and peers
 hear it at the next handshake, no reboot needed.
 *See also:* `hw`, `net`.
 
-**hw** — `hw`
+**hw** — `hw` (also `hardware`)
 List installed hardware and tiers (a quick form of the System Configuration
 screen). *See also:* `doctor`, `component`.
 
@@ -2810,14 +2811,14 @@ or a component, and a path securefs refused, each with its time. *See also:*
 End the current session and return to the login screen. *See also:* `whoami`,
 `passwd`.
 
-**ls** — `ls [-l|-a] [dir]`
+**ls** — `ls [-l|-a] [dir]` (also `dir`)
 List a directory. Names starting with a dot are hidden, and the count says how
 many; `-a` includes them. `-l` adds when each entry last changed. Flags
 combine (`ls -la`). Names are shown whole: the column widens to the longest,
 and only a name too long for the screen is cut, ending in `~`. *Error:* `no
 such file`. *See also:* `cd`, `tree`.
 
-**lsdev** — `lsdev [--full]`
+**lsdev** — `lsdev [--full]` (also `devices`)
 List every connected component with its type, short address and, where known, a
 detail such as a disk's label. `--full` prints whole addresses, for the setups
 that need one typed into a config file. *See also:* `component`.
@@ -3360,14 +3361,15 @@ Explain the last refusal or error, in plain English, with the fix.
 - **Network:** zero-trust tiers, per-packet MAC + nonce + epoch/sequence replay
   protection, challenge-response binding trust to possession of the shared secret
   (not just a modem address), and no XOR downgrade on AES-capable receivers.
-- **Crypto:** a data card, when present, provides AES (network encryption),
-  hardware RNG (salts/tokens/IVs), and one-shot SHA-256 (checksums, integrity
-  verify). The *iterated* password KDF and per-packet MACs deliberately run in
+- **Crypto:** a Tier 2 or 3 data card provides AES (network encryption, and
+  the keychain, which refuses to store secrets without it) and a hardware RNG
+  (salts/tokens/IVs); any data card, Tier 1 included, provides one-shot
+  SHA-256 (checksums, integrity verify). The *iterated* password KDF and per-packet MACs deliberately run in
   software — in OpenComputers a component call is the costly operation (it can
   sleep the computer a game-tick when the per-tick call budget is spent), so a
   thousands-of-rounds KDF is far faster in pure Lua than calling the card per
-  round. A software-only box gets the same KDF plus a documented crypto
-  fallback (and a one-time "degraded RNG" warning).
+  round. A box without a Tier 2 or 3 card gets the same KDF plus a documented
+  crypto fallback (and a one-time "degraded RNG" warning).
 - **The rules are in one file.** `/tos/kernel/policy.lua` says what a sandboxed
   program may load and touch, what a package may ask for and what a service
   gets, so the whole policy can be read in one sitting. If it will not load, TOS

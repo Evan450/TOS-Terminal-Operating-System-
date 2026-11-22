@@ -11,7 +11,7 @@ What is actually open. Generated from our working notes, which are not published
 | Planned | 18 | Planned or under investigation. Most contributions belong here. |
 | Idea / far future | 18 | Idea, no commitment. Discuss before building. |
 
-**By area:** [Testing in the game](#testing-in-the-game) (5) · [Add-ons](#add-ons) (4) · [Packages](#packages) (7) · [Networking](#networking) (3) · [Security and accounts](#security-and-accounts) (2) · [Boot, memory and the kernel](#boot-memory-and-the-kernel) (4) · [Files and storage](#files-and-storage) (1) · [Shell and interface](#shell-and-interface) (5) · [The project](#the-project) (6)
+**By area:** [Testing in the game](#testing-in-the-game) (5) · [Add-ons](#add-ons) (5) · [Packages](#packages) (6) · [Networking](#networking) (3) · [Security and accounts](#security-and-accounts) (2) · [Boot, memory and the kernel](#boot-memory-and-the-kernel) (4) · [Files and storage](#files-and-storage) (1) · [Shell and interface](#shell-and-interface) (5) · [The project](#the-project) (6)
 
 The *Testing in the game* items need a real OpenComputers machine to check — the off-box suite runs on stock Lua and cannot see that class of bug. Many can now be run without Minecraft on the headless machine (`build/headless-session.py`); the rest are good contributions if you play the mod.
 
@@ -113,6 +113,12 @@ Run a verification round in REAL Minecraft OpenComputers: the Ocelot emulator ha
 
 ## Add-ons
 
+### The operator agent (ai-exec, ai-uplink, ai-proxy; built 2026-11-22) waits on four things
+
+*Planned* · from the round *The cluster on three headless machines (2026-11-22)*
+
+THE OPERATOR AGENT (ai-exec, ai-uplink, ai-proxy; built 2026-11-22) WAITS ON FOUR THINGS. (1) A signing: both add-ons are new, and cluster-master 1.2.1 / cluster-manager 1.4.1 changed, so the pack needs `python tos.py pack --sign`; the local dist/ now holds unsigned builds from this round, which publish.ps1 refuses. Both add-ons also need a signed TOS release, for the AI\_REQ/AI\_RES types. DONE 2026-11-22: the operator re-signed the pack and the release (25/25 package.sig, `tos.py verify-release` OK, build includes ce8ce96). (2) DONE 2026-11-22 for the local backend, which is now the recommended one: Qwen3.6 in LM Studio through `--backend local` ran five turns through the whole harness on three headless machines (status, drain, undrain, a confirmed submit to done, a Lua request refused by the model), 57-116 s a turn on this PC, after reasoning\_effort=none (thinking timed out a turn) and longer timeouts. The Claude backend is left to users with their own key, by the operator's choice (no shared key); it is checked against a stand-in client only. (3) reactor-guard (spec §6) is not built; rbmk-control's safety core is the natural base. (4) The Master had 126 KB free after the whole agent session in one boot (clusterd, ai-exec, then `ai`, `cluster` and `mem` run in turn); it ran fine, but it is close to the install-memory entry above.
+
 ### Optional Utilities candidates from the pack's own components
 
 *Idea / far future* · from the round *What nobody wrote down (2026-10-26)*
@@ -154,12 +160,6 @@ FOUND FIRST, AND FIXED: the master branch's bootstrap was a copy of the 2026-09-
 *Planned* · from the round *An outside audit of dev 1183c69 (2026-11-15), fixed 2026-11-21*
 
 THE BOOT BATTERY'S SIGNING CHECK CAN TRIP OC's 5 s WATCHDOG ON A LOADED HOST. Seen once (publish, 2026-11-21 13:11): 80-pkg-signing crashed with "too long without yielding". The kept run's file times show the first verifyManifest took 3.7 s (0.05 s natively; the whole battery is normally 6.5 s), so the host was running the machine very slowly; the next verify crossed 5 s. Four reruns on the same release passed. Why it can happen at all: the battery runs in kernel context, where proc.yieldCooperative is a no-op (no process to slice), so ed25519's every-16-steps yield never yields there. Real `pkg install` runs in a process and does yield. Options, none tried: retry the battery once on a watchdog crash, or give kernel context a yield that keeps the signal queue intact. Not worth either on one sighting; worth it if it recurs.
-
-### Sign a release (operator)
-
-*Planned* · from the round *Found by round trips on the runner (2026-11-06)*
-
-SIGN A RELEASE (operator). main is the signed build 07bf795; every fix above reaches a bootstrap install only after `tos.py sign-release` and a main publish. Five of them lose data silently.
 
 ### Slice 3: resolution
 

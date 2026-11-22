@@ -46,11 +46,18 @@ these still is:
 - **`securefs` ACLs are not a physical boundary.** Move the disk to another
   machine and they are gone. They are a policy inside a running TOS, not
   encryption.
-- **The software RNG is not a CSPRNG.** Without a data card the pool is mixed
+- **The software RNG is not a CSPRNG.** Without a Tier 2 or 3 data card (a
+  Tier 1 card has no RNG) the pool is mixed
   from weak sources and says so; secret-bearing stores refuse rather than
   fall back to it.
-- **`bootstrap.lua` does not verify what it downloads.** It trusts TLS and the
-  integrity of the GitHub account. This is tracked work, not a decision.
+- **A network install is verified only from the official `main`.**
+  `bootstrap.lua` pins the publisher's Ed25519 key and the digests of the code
+  that checks a signature, so for `main` of this repository a hostile server
+  can stop an install but cannot change one (see `docs/SIGNING.md`). Anything
+  else — `dev`, a fork, or `--allow-unsigned` — installs with a warning that
+  nothing vouches for it. And the pinned key is only as trustworthy as the
+  copy of `bootstrap.lua` you ran: compare its `RELEASE_KEY` with the key in
+  the README of the `optional-utilities` branch.
 
 Out of scope: anything requiring the attacker to already be the operator at
 the physical machine, and anything in the OpenComputers mod itself (report
