@@ -424,17 +424,24 @@ function X.net(a,ctx)
       if (tier or 0) < 2 then ctx.o("net pair requires admin",0xFF0000) return end
     end
     if sub2 == "start" then
-      local code, expiresAt = CP.startWindow()
+      -- With a peer, the window pairs that one address, and only such a
+      -- window pairs over the mesh (kernel/net/chatpair.lua, "Over the mesh").
+      local forPeer = a[3] and resolvePeer(a[3]) or nil
+      local code, expiresAt = CP.startWindow(forPeer)
       if not code then
         ctx.o("could not open pairing window: " .. tostring(expiresAt), 0xFF0000)
         return
       end
       local secs = math.max(0, math.floor(expiresAt - computer.uptime()))
-      ctx.o("Pairing window open for " .. secs .. "s.", 0xFFFF55)
+      ctx.o("Pairing window open for " .. secs .. "s"
+        .. (forPeer and (", for " .. fmtAddr(forPeer) .. " only.") or "."), 0xFFFF55)
       ctx.o("Type this on the OTHER peer:", 0xAAAAAA)
       local me = NM.status and NM.status().fullAddress or "<our-addr-or-alias>"
       ctx.o("  net pair " .. tostring(me) .. " " .. code, 0xFFFF00)
       ctx.o("Pre-condition: both peers must already be TRUSTED on both sides.",0x888888)
+      if not forPeer then
+        ctx.o("Direct only. For a peer reached through the mesh: net pair start <peer>",0x888888)
+      end
     elseif sub2 == "status" then
       local info = CP.windowInfo()
       if info then
@@ -459,7 +466,7 @@ function X.net(a,ctx)
         ctx.o("Pair failed: " .. tostring(err2), 0xFF0000)
       end
     else
-      ctx.o("Usage: net pair start | net pair <peer> <code> | net pair status",0xFFFF00)
+      ctx.o("Usage: net pair start [peer] | net pair <peer> <code> | net pair status",0xFFFF00)
     end
   else ctx.o("Unknown: net "..s,0xFF0000) end
 end

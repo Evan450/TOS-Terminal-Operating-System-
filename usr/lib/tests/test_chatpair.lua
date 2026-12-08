@@ -296,7 +296,7 @@ print("-- over the mesh --")
 local function meshPair(direct, tamper, fromOverride)
   trustA.secrets, trustBmany.secrets = {}, {}
   current = "B"; CB.closeWindow()
-  local c = CB.startWindow()
+  local c = CB.startWindow(ADDR.A)   -- over the mesh, a window for that peer
   deliver = function(to, pkt, from)
     if direct then return prevDeliver(to, pkt, from) end
     return true          -- sent, and nobody heard it
@@ -356,6 +356,70 @@ do
   local src = h and h:read("a") or ""
   if h then h:close() end
   test("kernel.net sends pairing unsealed", src:find('svc = "pair", to = to, allowPlaintext = true,%s+unsealed = true') ~= nil)
+end
+
+-- ── 11. Over the mesh, nobody else who holds the code ──────────────
+-- A mesh envelope names its origin and nothing checks the name, and every
+-- node sees every envelope. A window open to anyone hands its code to every
+-- peer pairing in it, so one of them could init "as" another TRUSTED peer
+-- and re-key it, or answer an init "as" the receiver, with MACs computed
+-- from the code it was given. Over the mesh only a window opened for that
+-- one peer will do: then the code is known to the two machines alone.
+print()
+print("-- over the mesh, against another holder of the code --")
+do
+  local function v1Mac(ws, a, b, ts)
+    local lo, hi = a, b
+    if lo > hi then lo, hi = hi, lo end
+    return crypto.hmac(ws, lo .. "|" .. hi .. "|" .. tostring(ts))
+  end
+  CB.setMeshSend(function() return true end)   -- the confirm goes nowhere
+
+  -- A window open to anyone: C already has an established link with B.
+  trustBmany.secrets = { [ADDR.C] = "established-C" }
+  current = "B"; CB.closeWindow()
+  local shared = CB.startWindow()
+  local ws = crypto.hashPassword(shared, "tos-chat-pair-v1")
+  CB.onMeshPair("init", { mac = v1Mac(ws, ADDR.B, ADDR.C, 7), ts = 7 }, ADDR.C)
+  test("an init over the mesh naming another peer does not re-key it",
+    trustBmany.secrets[ADDR.C] == "established-C", trustBmany.secrets[ADDR.C])
+  CB.onMeshPair("init", { mac = v1Mac(ws, ADDR.B, ADDR.A, 8), ts = 8 }, ADDR.A)
+  test("a window open to anyone pairs nobody over the mesh",
+    trustBmany.secrets[ADDR.A] == nil)
+
+  -- The initiator's half: a code from a window open to anyone never rides
+  -- the mesh, so a confirm "from B" arriving over it is not B's.
+  trustA.secrets = {}
+  local meshUsed = false
+  CA.setMeshSend(function() meshUsed = true; return true end)
+  deliver = function(to, pkt, from)
+    -- B never hears the direct init; another holder of the code answers
+    -- over the mesh in its name.
+    current = "A"
+    CA.onMeshPair("confirm", { mac = v1Mac(ws, ADDR.A, ADDR.B, 9), ts = 9 }, ADDR.B)
+    return true
+  end
+  current = "A"
+  local okF = CA.connect(ADDR.B, shared, 1)
+  deliver = prevDeliver
+  CA.setMeshSend(nil)
+  test("a confirm over the mesh does not complete a shared code's pairing",
+    okF == false and trustA.secrets[ADDR.B] == nil, trustA.secrets[ADDR.B])
+  test("...and a shared code's init does not go over the mesh", meshUsed == false)
+
+  -- A window for one peer: its code is longer, so the other side can tell.
+  current = "B"; CB.closeWindow()
+  local single = CB.startWindow(ADDR.A)
+  test("a window for one peer prints a longer code",
+    type(single) == "string" and #single == #shared + 1, single)
+  local ws1 = crypto.hashPassword(single or "", "tos-chat-pair-v1")
+  CB.onMeshPair("init", { mac = v1Mac(ws1, ADDR.B, ADDR.C, 10), ts = 10 }, ADDR.C)
+  test("a window for one peer refuses an init naming anyone else",
+    trustBmany.secrets[ADDR.C] == "established-C", trustBmany.secrets[ADDR.C])
+  CB.onPairInit({ payload = { mac = v1Mac(ws1, ADDR.B, ADDR.C, 11), ts = 11 } }, ADDR.C)
+  test("...on the direct route too", trustBmany.secrets[ADDR.C] == "established-C")
+  CB.closeWindow()
+  CB.setMeshSend(nil)
 end
 
 print()

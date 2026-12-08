@@ -1829,7 +1829,10 @@ function kernel.loginAndStartShell()
       -- the idle wake-ups halves TOS's standing cost to the host
       -- (relevant on a laggy emulator), and 0.1s matches the shell
       -- event loop's own cadence.
-      local signal = table.pack(event.pull(0.1))
+      -- No wait at all while a process has signals still queued: each
+      -- tick delivers one, and a 0.1 s wait between them turned keys typed
+      -- during a long command into a trickle (proc.hasQueued says more).
+      local signal = table.pack(event.pull((proc.hasQueued and proc.hasQueued()) and 0 or 0.1))
 
       if signal[1] == "tos_shutdown" then
         running = false
@@ -3671,7 +3674,7 @@ function kernel.headlessMain()
 
   -- Headless tick: pump events, run process scheduler, handle signals.
   while running do
-    local signal = table.pack(event.pull(0.5))
+    local signal = table.pack(event.pull((proc.hasQueued and proc.hasQueued()) and 0 or 0.5))
 
     if signal[1] == "tos_shutdown" then
       running = false

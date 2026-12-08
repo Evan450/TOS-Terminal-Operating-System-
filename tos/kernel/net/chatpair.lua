@@ -63,6 +63,7 @@ local LOG_TAG   = "chatpair"
 local PAIRING_WINDOW_SEC = 300   -- 5 minutes
 local CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"  -- skip 0/O/I/L/1
 local CODE_LEN = 24
+local PEER_CODE_LEN = 25  -- a window for one peer: see "Over the mesh"
 local DOMAIN = "tos-chat-pair-v1"
 
 -- Active window (receiver side): { code, secret, expires_at, paired_with }
@@ -114,12 +115,13 @@ end
 --! byte path stays for any source that does hand back raw bytes.
 local SALT62 = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
 
-local function generateCode()
+local function generateCode(len)
+  len = len or CODE_LEN
   local out, n = {}, #CODE_ALPHABET
-  while #out < CODE_LEN do
+  while #out < len do
     local raw = crypto.salt(64)
     for i = 1, #raw do
-      if #out >= CODE_LEN then break end
+      if #out >= len then break end
       local ch = raw:sub(i, i)
       local pos = SALT62:find(ch, 1, true)
       local idx
@@ -229,17 +231,23 @@ end
 
 --- Open a 5-minute pairing window. Returns (code, expires_at_uptime).
 --- Caller displays the code to the operator; the operator types it on
---- the other peer.
-function chatpair.startWindow()
+--- the other peer. With `peer`, the window pairs that one address and no
+--- other, and is the only kind that pairs over the mesh (see "Over the
+--- mesh"); without it, any number of peers pair, point to point only.
+function chatpair.startWindow(peer)
   if not crypto then return nil, "chatpair not initialized" end
+  if peer ~= nil and (type(peer) ~= "string" or peer == "") then
+    return nil, "peer address required"
+  end
   local now = computer.uptime()
-  local code = generateCode()
+  local code = generateCode(peer and PEER_CODE_LEN or CODE_LEN)
   _window = {
     code        = code,
     secret      = deriveSecret(code),
     opens_at    = now,
     expires_at  = now + PAIRING_WINDOW_SEC,
     paired_with = {},
+    peer        = peer,
   }
   if log then log.info(LOG_TAG, "pairing window opened ("..PAIRING_WINDOW_SEC.."s)") end
   return code, _window.expires_at
@@ -264,6 +272,7 @@ function chatpair.windowInfo()
   return {
     expires_in = _window.expires_at - computer.uptime(),
     paired     = #_window.paired_with,
+    peer       = _window.peer,
   }
 end
 
@@ -279,13 +288,27 @@ end
 --! in range of each other could not be keyed at all, so mail between them
 --! was refused. Seen on three machines in a line, 2026-11-05.
 --!
---! Pairing can cross relays because nothing in it trusts who handed a packet
---! over. Both MACs are keyed by the code, bound to both addresses and both
---! nonces, so a relay can neither forge an init or a confirm nor learn the
---! link secret, which never travels. The init goes out on both routes with
---! the same nonce; the receiver takes one per address per window, so if both
---! arrive the second is dropped and both sides still derive the same secret.
---! A confirm answers by the route its init came.
+--! Both MACs are keyed by the code and bound to both addresses and both
+--! nonces, so a relay WITHOUT the code can neither forge an init or a
+--! confirm nor learn the link secret, which never travels. The init goes out
+--! on both routes with the same nonce; the receiver takes one per address per
+--! window, so if both arrive the second is dropped and both sides still
+--! derive the same secret. A confirm answers by the route its init came.
+--!
+--! #SEC (pentest, 2026-11-22) — ONLY A WINDOW FOR ONE PEER PAIRS OVER THE
+--! MESH. The code does not prove who sent a packet: anyone holding it can
+--! compute the MACs for any pair of addresses. Point to point that does not
+--! matter, because the link layer names the real sender and a unicast is
+--! heard by its addressee alone. Over the mesh neither holds: the envelope's
+--! origin is whatever it says, and every node relays every envelope, nonces
+--! included. A window open to anyone gives its code to every peer pairing in
+--! it, so any one of them could init "as" another TRUSTED peer and replace
+--! that peer's secret with one it could compute, or answer someone else's
+--! init "as" this machine. So a mesh init is refused unless the window was
+--! opened for that peer (`net pair start <peer>`), whose code then belongs to
+--! the two machines alone; such a window refuses every other address on
+--! either route; and its code is one character longer, which is how connect()
+--! knows it may use the mesh. A shared code never touches it. (test_chatpair.lua)
 
 --- How to reach a peer over the mesh. kernel.net sets it once the mesh is up.
 function chatpair.setMeshSend(fn) meshSend = fn end
@@ -295,6 +318,13 @@ function chatpair.setMeshSend(fn) meshSend = fn end
 function chatpair.onMeshPair(kind, body, from)
   if type(body) ~= "table" or type(from) ~= "string" then return end
   if kind == "init" then
+    if chatpair.windowOpen() and not _window.peer then
+      if log then
+        log.warn(LOG_TAG, "pair_init over the mesh from " .. from:sub(1, 8)
+          .. " refused: over the mesh, open the window for that peer (net pair start <peer>)")
+      end
+      return
+    end
     chatpair.onPairInit({ payload = body }, from, function(confirm)
       if meshSend then pcall(meshSend, from, "confirm", confirm.payload) end
     end)
@@ -316,6 +346,12 @@ function chatpair.onPairInit(packet, from, reply)
   local p = packet.payload or {}
   if type(p.mac) ~= "string" or type(p.ts) ~= "number" then
     if log then log.warn(LOG_TAG, "malformed pair_init from "..tostring(from):sub(1,8)) end
+    return
+  end
+  -- A window for one peer pairs that peer only, on either route.
+  if _window.peer and from ~= _window.peer then
+    if log then log.warn(LOG_TAG, "pair_init from "..tostring(from):sub(1,8)
+      .." refused: this window is for "..tostring(_window.peer):sub(1,8)) end
     return
   end
   -- #SEC M-21 — we do NOT compare p.ts (the SENDER's uptime) against our
@@ -431,6 +467,9 @@ function chatpair.connect(peer, code, timeout)
   -- generated uppercase, so derive against uppercase here too.
   local norm   = code:upper():gsub("[^%w]", "")
   local secret = deriveSecret(norm)
+  -- Only a code from a window for one peer may use the mesh, either way:
+  -- see "Over the mesh".
+  local single = (#norm == PEER_CODE_LEN)
   local ts     = computer.uptime()
   local ourAddr = net.getAddress and net.getAddress() or nil
   if not ourAddr then return false, "no local address" end
@@ -439,9 +478,9 @@ function chatpair.connect(peer, code, timeout)
   local lid = net.onceFrom(protocol.TYPE.CHAT_PAIR_CONFIRM, peer, function(pkt)
     if not got then confirmPayload = pkt.payload; got = true end
   end)
-  _waiting = { peer = peer, fn = function(body)
+  _waiting = single and { peer = peer, fn = function(body)
     if not got then confirmPayload = body; got = true end
-  end }
+  end } or nil
 
   -- v1 MAC unchanged (an older receiver checks only that); v2 fields ride
   -- beside it. See "Per-link secret" above.
@@ -455,7 +494,7 @@ function chatpair.connect(peer, code, timeout)
   }, { to = peer })
   local sent, sErr = net.send(peer, pkt)
   local viaMesh = false
-  if meshSend then viaMesh = (pcall(meshSend, peer, "init", pkt.payload)) end
+  if meshSend and single then viaMesh = (pcall(meshSend, peer, "init", pkt.payload)) end
   if not sent and not viaMesh then
     net.off(protocol.TYPE.CHAT_PAIR_CONFIRM, lid)
     _waiting = nil

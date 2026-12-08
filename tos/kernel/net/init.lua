@@ -345,8 +345,8 @@ function net.init(modules)
 
     -- Pairing rides the mesh as well, so two machines that cannot hear each
     -- other can still be keyed. It is unsealed because it is what makes the
-    -- secret, and authenticated by the code: kernel/net/chatpair.lua says why
-    -- a relay can neither forge it nor learn the result.
+    -- secret, and authenticated by the code, which over the mesh must come
+    -- from a window for that one peer: kernel/net/chatpair.lua, "Over the mesh".
     if net._chatpair and net._chatpair.setMeshSend then
       net._chatpair.setMeshSend(function(to, kind, body)
         local id, why = net._meshctl:send({ svc = "pair", to = to, allowPlaintext = true,

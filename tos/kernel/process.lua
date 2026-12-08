@@ -917,6 +917,31 @@ local function wakeSkipped(p, signal, isInput)
   return not p.signalInterest[signal[1]]
 end
 
+--- True while some live process still has signals queued for it and not
+--- yet delivered. The kernel loop asks before each pull how long to wait.
+--!
+--! A resume hands a process ONE queued signal (proc.tick, below), and the
+--! loop used to wait up to 0.1 s for the next real signal between ticks
+--! whatever was queued. So keys typed during a long command (the E8 audit
+--! finding: `verify` on a 4 MB install) were kept, but came back at a few
+--! a second after it ended: three seconds after `verify` finished only
+--! "echo typed-a" of the line typed meanwhile had reached the prompt
+--! (headless runner, 2026-12-08), which reads as lost input. With a backlog
+--! the loop does not wait, so it drains at the machine's speed. It cannot
+--! spin for long: every live process is resumed on every tick and each
+--! resume pops one, so the backlog is gone in as many ticks as it is long.
+--! (test_typeahead_drain.lua)
+function proc.hasQueued()
+  for _, p in pairs(processes) do
+    if p.state ~= STATE.DEAD and type(p.signals) == "table" then
+      local head = p.sigHead or 1
+      local tail = p.sigTail or #p.signals
+      if tail >= head then return true end
+    end
+  end
+  return false
+end
+
 function proc.tick(signal)
   -- Pull the cached PID list, rebuilding only if something invalidated
   -- it since last tick (spawn / kill / mid-tick death).

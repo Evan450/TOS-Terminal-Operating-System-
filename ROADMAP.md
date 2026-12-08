@@ -2,16 +2,16 @@
 
 What is actually open. Generated from our working notes, which are not published — the notes interleave open work with a long done-history and occasional machine-local paths, so this is the extracted, scrubbed view of it. Do not hand-edit; raise an item in an issue or pull request instead.
 
-**37 open items.** This is the honest list, including the things deliberately *not* done and the reasons why — those entries are often the most useful ones to read before proposing a change.
+**35 open items.** This is the honest list, including the things deliberately *not* done and the reasons why — those entries are often the most useful ones to read before proposing a change.
 
 | Status | Count | Meaning |
 |---|---:|---|
 | Open bug | 0 | Known broken. Fixing one of these is the most valuable thing you can do. |
 | In progress | 1 | Started, unfinished. Ask before duplicating the work. |
-| Planned | 18 | Planned or under investigation. Most contributions belong here. |
+| Planned | 16 | Planned or under investigation. Most contributions belong here. |
 | Idea / far future | 18 | Idea, no commitment. Discuss before building. |
 
-**By area:** [Testing in the game](#testing-in-the-game) (5) · [Add-ons](#add-ons) (5) · [Packages](#packages) (6) · [Networking](#networking) (3) · [Security and accounts](#security-and-accounts) (2) · [Boot, memory and the kernel](#boot-memory-and-the-kernel) (4) · [Files and storage](#files-and-storage) (1) · [Shell and interface](#shell-and-interface) (5) · [The project](#the-project) (6)
+**By area:** [Testing in the game](#testing-in-the-game) (5) · [Add-ons](#add-ons) (5) · [Packages](#packages) (6) · [Networking](#networking) (2) · [Security and accounts](#security-and-accounts) (2) · [Boot, memory and the kernel](#boot-memory-and-the-kernel) (4) · [Files and storage](#files-and-storage) (1) · [Shell and interface](#shell-and-interface) (5) · [The project](#the-project) (5)
 
 The *Testing in the game* items need a real OpenComputers machine to check — the off-box suite runs on stock Lua and cannot see that class of bug. Many can now be run without Minecraft on the headless machine (`build/headless-session.py`); the rest are good contributions if you play the mod.
 
@@ -201,14 +201,6 @@ Later: teach `pkg install` to refresh the baseline for files it replaces, so an 
 
 ## Networking
 
-### The browser's later steps wait on five operator decisions
-
-*Planned* · from the round *What nobody wrote down (2026-10-26)*
-
-THE BROWSER'S LATER STEPS WAIT ON FIVE OPERATOR DECISIONS. web 1.0.0 (e62839d) is browser-spec-draft.md's first two steps: the renderer and a browser on this machine's own card, no proxy. webproxyd, the shared cache and its cluster back end wait on that spec's section 10: auto-discover a proxy or configure one; whether cache\_read\_trust = "unknown" needs a second confirmation; whether per-call cap raising is enough for kernel.internet; the canonical URL key; and whether the proxy strips anything from a response.
-
-DRAFT ANSWERS 2026-11-05, as asked: section 10 of the spec now holds a recommendation for each, with its cost. Nothing is built until they are approved or changed.
-
 ### The canonical number format is still architecture-dependent
 
 *Planned* · from the round *Extras sweep 2: the packaging seam (2026-09-06)*
@@ -371,25 +363,17 @@ Translate TOS to other languages by the following priority table:
 
 ## The project
 
-### E8 `verify` takes the screen for about half a minute on a 4 MB install and keys typed…
-
-*Planned* · from the round *An outside audit of dev 1183c69 (2026-11-15), fixed 2026-11-21*
-
-E8 `verify` TAKES THE SCREEN FOR ABOUT HALF A MINUTE ON A 4 MB INSTALL and keys typed meanwhile are lost. Not looked into: it is a design question (yield and show progress, or say up front how long), not a bug with one fix.
-
-### The loot disk is whatever TOS-Release was when the mod last built
-
-*Planned* · from the round *What nobody wrote down (2026-10-26)*
-
-THE LOOT DISK IS WHATEVER TOS-Release WAS WHEN THE MOD LAST BUILT. AUDIT 1 found Irradiated Circuits (radbridge 0.4.0) bundling TOS 1.4.0. Its newest jar, radbridge-0.5.0 (built 2026-10-09, unreleased), carries that day's release: its kernel/init.lua differs from today's, and kernel/x25519.lua and curve25519field.lua are absent. The fix is in the mod's repo: rebuild, and bump the mod version, because LootDiskInstaller stamps the extracted disk with it and an unchanged version never reaches an existing world. Nothing on this side notices the drift. Wanted: a `tos.py check` step that, when it can find a radbridge jar, compares its bundled system\_manifest.lua with TOS-Release's.
-
-THE CHECK IS BUILT, 2026-10-26: build/check\_lootdisk.py, a step of `tos.py check`. It finds the newest radbridge-X.Y.Z.jar (or --jar / $TOS\_LOOTDISK\_JAR), compares assets/radbridge/loot/tos/ with TOS-Release file by file, and names what differs. Advisory (exit 0; --strict fails): the mod is its own repo, and a stale disk is no reason to hold a TOS publish. build/test\_check\_lootdisk.py (6). Today it says radbridge-0.5.0.jar's disk is build 1448305: 143 files differ and 6 are missing (x25519, curve25519field, pkgops, diskmount, open + its man page). STILL OPEN, in the mod's repo and so not done here: rebuild radbridge against this release and bump its version.
-
 ### Public storage's other two pointers are still dead
 
 *Planned* · from the round *What nobody wrote down (2026-10-26)*
 
 PUBLIC STORAGE'S OTHER TWO POINTERS ARE STILL DEAD: inputs\_ref and result\_sink = "public" (storage-spec section 9 step 5). Inputs are job-wide rather than per-slice, so they want a different key and a lifetime that outlasts any one assignment; the public result sink needs the MANAGER to write its result and send back a ref, which means a store client on the Manager and the Master granting it job\_assignee for that job (cluster-storaged's writerFor says why it does not today). Both are design work the spec names but does not settle. The same Manager-side store client would let a Manager write its own domain-&lt;id&gt;/ scratch, which the nodes already accept from a declared Manager and cluster.placement already knows where to put.
+
+### Cache reads below trusted cannot reach a TOS browser: browser-spec answers 1 and 2 meet
+
+*Planned* · from the round *What nobody wrote down (2026-10-26)*
+
+CACHE READS BELOW TRUSTED CANNOT REACH A TOS BROWSER: browser-spec answers 1 and 2 meet. OPERATOR'S CALL. webproxyd serves its cache to a peer it holds at KNOWN (the default) or UNKNOWN (`webproxy trust unknown`, typed `public`), and enforces that. But TOS seals traffic between TRUSTED peers and drops anything unsealed from a TRUSTED peer it shares a secret with, and `web proxy set` takes only a proxy this machine TRUSTS (answer 1). So a proxy answering a client it holds below TRUSTED sends an unsealed reply that the client drops: the cache levels below "trusted" serve no TOS browser, only a client that holds the proxy below TRUSTED too, which `web` refuses to be. Reasoned from the code (kernel/net/init.lua's send and receive rules), not seen on a machine. Options: let `web proxy set` take a KNOWN proxy for cache reads only (fetches stay TRUSTED-only); or drop the levels below "trusted" and say the cache is for peers the proxy trusts. Neither loosens the sealing rule, which is a security fix of its own.
 
 ### GitHub, now that CI has run
 

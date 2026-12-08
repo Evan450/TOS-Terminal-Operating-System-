@@ -20,8 +20,10 @@ SemVer: MAJOR.MINOR.PATCH. Codenames are tracked in `Codenames.txt`.
 
 The details follow, newest first.
 
-Everything since v1.5.0, in 177 rounds of work:
+Everything since v1.5.0, in 179 rounds of work:
 
+- [Keys typed during a long command arrive at once](#keys-typed-during-a-long-command-arrive-at-once)
+- [Over the mesh, a pairing window is for one peer](#over-the-mesh-a-pairing-window-is-for-one-peer)
 - [A Tier 1 data card is not a cipher](#a-tier-1-data-card-is-not-a-cipher)
 - [The operator agent runs on a local model](#the-operator-agent-runs-on-a-local-model)
 - [Installing a package leaves room for what comes next](#installing-a-package-leaves-room-for-what-comes-next)
@@ -199,6 +201,14 @@ Everything since v1.5.0, in 177 rounds of work:
 - [A crash you can read from across the room](#a-crash-you-can-read-from-across-the-room)
 - [A failed write changes nothing](#a-failed-write-changes-nothing)
 - [Findable](#findable)
+
+### Keys typed during a long command arrive at once
+
+Keys typed while a long command such as `verify` ran were kept, but came back at a few a second once it finished, so the command line looked as if it was ignoring them: three seconds after `verify` ended, only the first word of a typed-ahead line had appeared. TOS now delivers them as fast as the machine can, and in the same test both typed-ahead commands had run a second after `verify` finished.
+
+### Over the mesh, a pairing window is for one peer
+
+`net pair` proves a peer has the code, not who the peer is. Point to point that was enough, because the network card names the real sender and a direct message reaches its addressee alone. Over the mesh it was not: an envelope's sender is whatever the envelope says, and every node relays every envelope. A `net pair start` window gives its code to every peer that pairs in it, so any one of them could, over the mesh, pair in the name of another trusted peer and replace that peer's shared secret with one it could compute, or answer another machine's pairing in this machine's name. Found by an outside review, then reproduced: with a window open to anyone, a third machine replaced an existing peer's secret, and an initiator accepted a confirm that only claimed to come from the receiver. Now `net pair start <peer>` opens a window for that one peer: it refuses every other address on either route, and its code, one character longer, is known to the two machines alone. Only that kind of window pairs over the mesh, and only that kind of code makes `net pair` use the mesh. A window open to anyone still pairs any number of peers directly, as before.
 
 ### A Tier 1 data card is not a cipher
 
