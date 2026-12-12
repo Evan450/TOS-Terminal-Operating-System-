@@ -49,6 +49,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -580,15 +581,39 @@ class GhCli(Gh):
     def __init__(self, repo):
         self.repo = repo
 
+    # One network hiccup used to fail the whole daily sweep: on 2026-11-21 a
+    # PATCH to a label came back "REFUSED_STREAM" from GitHub's HTTP/2 front
+    # end and the run went red, though nothing was wrong. So a call is tried
+    # again, a few seconds apart, when the error is the network's and not an
+    # answer from the API. A POST (a new comment, a new label) is retried only
+    # when the error shows GitHub never took the request, so a retry can never
+    # post the same comment twice.
+    RETRY_DELAYS = (2, 5)
+    _NOT_SENT = ("REFUSED_STREAM", "connection refused", "no such host",
+                 "TLS handshake timeout")
+    _TRANSIENT = _NOT_SENT + ("connection reset", "unexpected EOF", "i/o timeout",
+                              "HTTP 500", "HTTP 502", "HTTP 503", "HTTP 504")
+
+    @classmethod
+    def _retryable(cls, method, stderr):
+        markers = cls._NOT_SENT if method == "POST" else cls._TRANSIENT
+        return any(m.lower() in stderr.lower() for m in markers)
+
     def _api(self, method, path, payload=None):
         cmd = ["gh", "api", "-X", method, path]
         if payload is not None:
             cmd += ["--input", "-"]
-        r = subprocess.run(cmd, input=json.dumps(payload) if payload is not None else None,
-                           capture_output=True, text=True, encoding="utf-8")
-        if r.returncode != 0:
-            raise RuntimeError("gh api %s %s failed: %s" % (method, path, r.stderr.strip()[:300]))
-        return json.loads(r.stdout) if r.stdout.strip() else None
+        for delay in self.RETRY_DELAYS + (None,):
+            r = subprocess.run(cmd, input=json.dumps(payload) if payload is not None else None,
+                               capture_output=True, text=True, encoding="utf-8")
+            if r.returncode == 0:
+                return json.loads(r.stdout) if r.stdout.strip() else None
+            if delay is None or not self._retryable(method, r.stderr):
+                break
+            print("gh api %s %s: network error, trying again in %ds" % (method, path, delay),
+                  file=sys.stderr)
+            time.sleep(delay)
+        raise RuntimeError("gh api %s %s failed: %s" % (method, path, r.stderr.strip()[:300]))
 
     @staticmethod
     def _issue(d):

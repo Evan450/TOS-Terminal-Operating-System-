@@ -407,3 +407,77 @@ def test_workflow_keeps_untrusted_text_out_of_the_shell():
             run = step.get("run", "")
             assert "${{" not in run, run
             assert "github.event.issue" not in run and "github.event.comment" not in run
+
+
+# ------------------------------------------------------- network hiccups
+
+REFUSED = ('Patch "https://api.github.com/repos/o/r/labels/area%3Aboot": http2: Transport: '
+           'cannot retry err [stream error: stream ID 1; REFUSED_STREAM; received from peer]')
+
+
+class _Result:
+    def __init__(self, code, out="", err=""):
+        self.returncode, self.stdout, self.stderr = code, out, err
+
+
+@pytest.fixture
+def gh_cli(monkeypatch):
+    """A GhCli whose `gh` replies from a script, and whose sleeps are free."""
+    replies, calls = [], []
+
+    def fake_run(cmd, **kw):
+        calls.append(cmd[3])
+        return replies.pop(0)
+
+    monkeypatch.setattr(T.subprocess, "run", fake_run)
+    monkeypatch.setattr(T.time, "sleep", lambda s: None)
+    return T.GhCli("o/r"), replies, calls
+
+
+def test_a_refused_stream_is_tried_again(gh_cli):
+    # The 2026-11-21 sweep failure: one REFUSED_STREAM turned the run red.
+    gh, replies, calls = gh_cli
+    replies += [_Result(1, err="gh: Validation Failed (HTTP 422)"),
+                _Result(1, err=REFUSED), _Result(0, out='{"name": "area:boot"}')]
+    gh.ensure_label("area:boot", "ededed", "boot")
+    assert calls == ["POST", "PATCH", "PATCH"]
+
+
+def test_a_refused_stream_on_a_new_label_is_tried_again(gh_cli):
+    # REFUSED_STREAM means GitHub never took the request, so even a POST is safe.
+    gh, replies, calls = gh_cli
+    replies += [_Result(1, err=REFUSED), _Result(0, out='{"name": "area:boot"}')]
+    gh.ensure_label("area:boot", "ededed", "boot")
+    assert calls == ["POST", "POST"]
+
+
+def test_a_bad_gateway_on_a_read_is_tried_again(gh_cli):
+    gh, replies, calls = gh_cli
+    replies += [_Result(1, err="gh: Bad Gateway (HTTP 502)"), _Result(0, out="[]")]
+    assert gh.comments(7) == []
+    assert calls == ["GET", "GET"]
+
+
+def test_a_bad_gateway_on_a_new_comment_is_not_posted_twice(gh_cli):
+    # A 502 can come back after GitHub stored the comment; a retry could double it.
+    gh, replies, calls = gh_cli
+    replies += [_Result(1, err="gh: Bad Gateway (HTTP 502)")]
+    with pytest.raises(RuntimeError):
+        gh.post_comment(7, "hello")
+    assert calls == ["POST"]
+
+
+def test_an_api_refusal_is_not_retried(gh_cli):
+    gh, replies, calls = gh_cli
+    replies += [_Result(1, err="gh: Not Found (HTTP 404)")]
+    with pytest.raises(RuntimeError):
+        gh.issue(7)
+    assert calls == ["GET"]
+
+
+def test_a_network_error_that_lasts_still_fails_the_run(gh_cli):
+    gh, replies, calls = gh_cli
+    replies += [_Result(1, err="read: connection reset by peer")] * 3
+    with pytest.raises(RuntimeError, match="connection reset"):
+        gh.comments(7)
+    assert calls == ["GET"] * 3
