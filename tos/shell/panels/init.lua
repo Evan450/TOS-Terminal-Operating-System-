@@ -223,6 +223,7 @@ function M.run(ctx)
     local okCB, clip = pcall(require, "kernel.clipboard")
     if okCB and clip and clip.clear then pcall(clip.clear, S.displayIdx) end
   end
+  if S.login then S.login.cwd = S.cwd end        -- `cli` opens in this folder
   if TOSk and TOSk.setMonitorHost then pcall(TOSk.setMonitorHost, false) end
   return result
 end

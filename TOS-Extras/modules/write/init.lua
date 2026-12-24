@@ -149,23 +149,88 @@ local MAX_DOC_BYTES = 64 * 1024
 local function loadFile(path)
   if not haveFs() then return nil, "no filesystem access" end
   if not fs.exists(path) then return nil, nil end     -- a new document
-  local ok, data = pcall(fs.readFile, path)
-  if not ok or not data then return nil, tostring(data or "cannot read") end
+  local ok, data, why = pcall(fs.readFile, path)
+  if not ok or not data then return nil, tostring(data or why or "cannot read") end
   if #data > MAX_DOC_BYTES then
     return nil, string.format("%d bytes; the limit is %d", #data, MAX_DOC_BYTES)
   end
   return data
 end
 
-local function saveFile(path, text)
-  if not haveFs() then return false, "no filesystem access" end
+local function writeAll(path, text)
   --! fs.writeFile refuses by RETURNING false and a reason, not by throwing,
   --! so pcall alone called a refused save a success, and the document was
   --! marked saved when it was not. (build/test_addon_fs_refusals.py)
   local ok, done, why = pcall(fs.writeFile, path, text)
   if not ok then return false, tostring(done or "write failed") end
-  if done == false or done == nil then return false, tostring(why or "the write was refused") end
+  if done == false or done == nil then
+    return false, (tostring(why or "the write was refused"):gsub("^Write failed: ", ""))
+  end
+  --! A drive pool answers a write its disk had no room for as if it had been
+  --! done, so a write counts once the disk says it holds it all.
+  local got = fs.size and fs.exists(path) and tonumber((fs.size(path))) or #text
+  if got < #text then
+    return false, string.format("the disk holds only %d of its %d bytes", got, #text)
+  end
   return true
+end
+
+--- Write over the file at `path`, and put it back as it was if that fails.
+local function overwrite(path, text)
+  local okR, old = pcall(fs.readFile, path)
+  local ok, why = writeAll(path, text)
+  if ok then return true end
+  if okR and type(old) == "string" and fs.readFile(path) ~= old and not writeAll(path, old) then
+    why = why .. "; the old file is damaged"
+  end
+  return false, why
+end
+
+--! A SAVE THAT FAILS NEVER COSTS THE OLD DOCUMENT. Writing a file empties it
+--! first, so a save on a full disk left neither the old text nor the new.
+--! With room for a second copy the new one is written beside it and takes
+--! its name once it is whole; with room only once the old bytes are free,
+--! or in a folder that takes no new file, it is written in place; with no
+--! room nothing is touched. The kernel's own writeFileAtomic is not given
+--! to sandboxed programs, so the steps are here. (test_write_ui.lua)
+local function saveFile(path, text)
+  if not haveFs() then return false, "no filesystem access" end
+  if not fs.exists(path) then
+    local ok, why = writeAll(path, text)
+    if not ok and fs.exists(path) then pcall(fs.remove, path) end   -- a cut-off new file
+    return ok, why
+  end
+  local free = fs.spaceFree and tonumber((fs.spaceFree(path))) or nil
+  --! No size at all is a share whose answer was lost, not a full disk.
+  if fs.spaceTotal and (tonumber((fs.spaceTotal(path))) or 0) <= 0 then free = nil end
+  if free == nil or free >= #text + 1024 then
+    local tmp = path .. ".new"
+    for i = 2, 99 do
+      if not fs.exists(tmp) then break end
+      tmp = path .. ".new" .. i                       -- somebody's own file
+    end
+    local ok, why = writeAll(tmp, text)
+    local there = fs.exists(tmp)
+    if ok and there then
+      pcall(fs.remove, path)
+      if fs.exists(path) then
+        pcall(fs.remove, tmp)
+        return false, "the old file could not be replaced"
+      end
+      local okR, moved, rWhy = pcall(fs.rename, tmp, path)
+      if okR and moved then return true end
+      return false, "it was written as " .. tmp .. " and could not be renamed: "
+        .. tostring(okR and rWhy or moved)
+    end
+    pcall(fs.remove, tmp)
+    if there or ok then return false, why or "the new copy could not be read back" end
+    return overwrite(path, text)                      -- this folder takes no new file
+  end
+  local old = fs.size and tonumber((fs.size(path))) or 0
+  if free + old < #text then
+    return false, string.format("not enough room: %d bytes short", #text - free - old)
+  end
+  return overwrite(path, text)
 end
 
 -- ══════════════════════════════════════════════════════════════════════
@@ -188,7 +253,7 @@ local function run(path, o, composed)
   end
   local isNew = (raw == nil)
 
-  local buf     = D_.toBuffer(raw or "")
+  local buf, finalNewline = D_.toBuffer(raw or "")
   local cy, cx  = 1, 1        -- cursor line, column (1 = before first char)
   local top     = 1           -- first visible buffer line
   local dirty   = composed ~= nil
@@ -255,6 +320,7 @@ local function run(path, o, composed)
     Dv.set(1, 2, pad(rail, W), T.dim, T.bg)
   end
 
+  local textW = W - 5                       -- what the gutter leaves
   local function drawSource()
     Dv.fill(1, bodyTop, W, bodyRows, " ", T.fg, T.bg)
     -- Where each sheet begins, drawn as a rule across the text. This is
@@ -265,32 +331,44 @@ local function run(path, o, composed)
       local first = pages[p][1]
       if first and first.src then breakAt[first.src] = p end
     end
-    for i = 0, bodyRows - 1 do
-      local n = top + i
-      local line = buf[n]
-      if line == nil then break end
-      local y = bodyTop + i
-      if breakAt[n] then
-        -- A rule ABOVE the line that starts the new sheet.
-        Dv.set(1, y, pad(string.rep("─", math.max(0, W - 12))
-          .. string.format(" page %d ", breakAt[n]), W), T.border, T.bg)
-      else
-        local isDirective = line:sub(1, 1) == "." and line:sub(1, 2) ~= ".."
-        local fg = isDirective and T.title or T.fg
-        -- The gutter carries the source line number; a document that
-        -- warns about line 14 is useless if you cannot find line 14.
-        Dv.set(1, y, string.format("%4d ", n), T.dim, T.bg)
-        Dv.set(6, y, pad(line, W - 5), fg, T.bg)
-      end
+    --! The rule takes a row of its OWN above that line. It used to be drawn
+    --! in the line's place, so the first line of every sheet but the first
+    --! was never on the screen, not even to type in. The rows a sheet break
+    --! takes are known only after the layout, so the last of the scrolling
+    --! is done here: down until the cursor's line fits.
+    local rows = 0
+    for n = top, cy do rows = rows + (breakAt[n] and 2 or 1) end
+    while rows > bodyRows and top < cy do
+      rows = rows - (breakAt[top] and 2 or 1)
+      top = top + 1
     end
-    -- Cursor: rendered as an inverted cell rather than a hardware
-    -- cursor, which OC does not have.
-    local cyRow = bodyTop + (cy - top)
-    if cyRow >= bodyTop and cyRow <= bodyBottom then
-      local ch = buf[cy]:sub(cx, cx)
-      if ch == "" then ch = " " end
-      local col = 6 + (cx - 1)
-      if col <= W then Dv.set(col, cyRow, ch, T.bg, T.hi) end
+    local y, n = bodyTop, top
+    while y <= bodyBottom and buf[n] do
+      if breakAt[n] then
+        Dv.set(1, y, string.rep("─", math.max(0, W - 12))
+          .. string.format(" page %d ", breakAt[n]), T.border, T.bg)
+        y = y + 1
+        if y > bodyBottom then break end
+      end
+      local line = buf[n]
+      local isDirective = line:sub(1, 1) == "." and line:sub(1, 2) ~= ".."
+      local fg = isDirective and T.title or T.fg
+      -- A paragraph is one long line: the cursor's line slides left so the
+      -- place being typed in is on the screen.
+      local off = (n == cy and cx > textW) and (cx - textW) or 0
+      -- The gutter carries the source line number; a document that
+      -- warns about line 14 is useless if you cannot find line 14.
+      Dv.set(1, y, string.format("%4d ", n), T.dim, T.bg)
+      Dv.set(6, y, pad(line:sub(off + 1), textW), fg, T.bg)
+      if off > 0 then Dv.set(6, y, "…", T.dim, T.bg) end
+      if n == cy then
+        -- Cursor: rendered as an inverted cell rather than a hardware
+        -- cursor, which OC does not have.
+        local ch = line:sub(cx, cx)
+        if ch == "" then ch = " " end
+        Dv.set(6 + cx - 1 - off, y, ch, T.bg, T.hi)
+      end
+      y, n = y + 1, n + 1
     end
   end
 
@@ -359,21 +437,24 @@ local function run(path, o, composed)
       if code == K.ENTER then return s end
       -- ^Q cancels, not Esc: Esc never arrives (see the key block above).
       if isQuit(ch, code) then return nil end
-      if code == K.BACK then s = s:sub(1, -2)
+      if code == K.BACK then s = s:sub(1, -2); fresh = false
       elseif ch and ch >= 32 and ch < 127 then
-        if fresh then s = "" end
+        --! Only a letter ends `fresh`: letting go of the key that opened
+        --! the prompt is a signal too, and a name used to be added to the
+        --! end of the old one.
+        if fresh then s = ""; fresh = false end
         s = s .. string.char(ch)
       end
-      fresh = false
     end
   end
 
-  local function confirm(question)
+  --- true, false, or nil when the quit key answered neither.
+  local function confirm(question, hint)
     Dv.fill(1, H - 1, W, 1, " ", T.fg, T.bg)
-    Dv.set(1, H - 1, pad(question .. "  (Y/N)", W), T.warn, T.bg)
+    Dv.set(1, H - 1, pad(question .. "  " .. (hint or "(Y/N)"), W), T.warn, T.bg)
     while true do
       local ch, code = pullKey()
-      if isQuit(ch, code) then return false end
+      if isQuit(ch, code) then return nil end
       if ch then
         local c = string.char(ch):lower()
         if c == "y" then return true end
@@ -415,12 +496,38 @@ local function run(path, o, composed)
   end
 
   -- ── Actions ────────────────────────────────────────────────────────
+  --! A file this account may not write, or a full disk, would leave the
+  --! text with nowhere to go, so a save after a failed one asks for a name.
+  local refused = false
+  local ours = composed == nil       -- a composed document has not been here yet
   local function doSave()
-    local ok, err = saveFile(path, D_.serialize(buf))
-    if not ok then
-      status = "NOT SAVED: " .. tostring(err)
+    local target = path
+    if refused then
+      target = prompt("Save as:", path)
+      if not target or target == "" then status = "Not saved."; return false end
+      if target:sub(1, 1) ~= "/" then
+        status = "Not saved: give a full path (e.g. /home/report.txt)."
+        return false
+      end
+    end
+    if haveFs() and fs.isDirectory(target) then
+      refused = true
+      status = "NOT SAVED (F2 for another name): " .. target .. " is a folder"
       return false
     end
+    if (target ~= path or not ours) and haveFs() and fs.exists(target)
+       and not confirm("Replace " .. target .. "?") then
+      status = "Not saved."
+      refused = true
+      return false
+    end
+    local ok, err = saveFile(target, D_.serialize(buf, finalNewline))
+    if not ok then
+      refused = true
+      status = "NOT SAVED (F2 for another name): " .. tostring(err)
+      return false
+    end
+    path, refused, ours = target, false, true
     dirty = false
     status = "Saved " .. path
     return true
@@ -524,12 +631,17 @@ local function run(path, o, composed)
     if code ~= nil or ch ~= nil then status = nil end
 
     if isQuit(ch, code) then
+      --! A save that did not happen does not close the document: it is
+      --! the only copy of what was typed. Nor does the quit key pressed
+      --! twice, which used to answer the question with "no".
+      local leave = true
       if dirty then
-        if confirm("Save " .. path .. " before leaving?") then
-          if not doSave() then draw() end
-        end
+        local answer = confirm("Save " .. path .. " before leaving?",
+          "(Y/N, " .. quitLabel() .. " to go back)")
+        if answer == nil then leave = false
+        elseif answer then leave = doSave() end
       end
-      break
+      if leave then break end
 
     elseif code == K.F1 then
       showHelp()
@@ -668,7 +780,7 @@ end
 -- saved. A caller checks for `api` before using it: an older write has
 -- none.
 local api = {
-  VERSION = "1.1.2",
+  VERSION = "1.1.3",
   --- Open `text` as an unsaved document that F2 would save at `path`.
   open = function(path, text, o)
     o = o or print

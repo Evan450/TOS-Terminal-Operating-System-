@@ -15,8 +15,13 @@
 -- library is pure (it touches only the drive proxy handed to it), so it
 -- carries no capabilities of its own.
 return {
+  -- 1.2.3 — one record per open file. Two programs adding to one log lost each
+  -- other's lines, deleting a file that was still being written could write over
+  -- the next file made, and renaming a file onto a folder deleted the folder.
+  -- (test_blockfs_handles.lua)
+  --
   name        = "blockfs",
-  version     = "1.2.2",
+  version     = "1.2.3",
   kind        = "lib",
   category    = "storage",
   description = "TBFS: a real hierarchical filesystem for unmanaged drives (format/mount/fsck/defrag via the base `drive` command).",

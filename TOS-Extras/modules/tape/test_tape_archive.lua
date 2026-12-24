@@ -339,6 +339,25 @@ reset(); tape({ "store", "/home/locked", "--overwrite" }, o)
 test("a store that read everything warns of nothing", false, said("NOT on the tape"))
 test("and counts both files", true, said("Done: 2 files"))
 
+-- ── Encrypting an archive that only just fits ────────
+--! The encrypted form is longer by its header, and the drive drops what runs
+--! past the end: the only copy was written over with one that could not be
+--! decrypted.
+print()
+print("-- a nearly full tape --")
+env.vault = {
+  encrypt = function(s) return "TVAULT2\0" .. ("h"):rep(106) .. s, { algo = "xor" } end,
+  decrypt = function(s) return s:sub(115) end,
+  isEncrypted = function(s) return s:sub(1, 6) == "TVAULT" end,
+}
+drive = fakeDrive(2000)
+FS.writeFile("/home/full.bin", ("z"):rep(1900))
+tape({ "store", "/home/full.bin" }, o)
+reset(); tape({ "encrypt", "pw" }, o)
+test("an archive with no room for its encryption is not encrypted", true, said("Nothing was changed"))
+reset(); tape({ "restore", "/full" }, o)
+test("...and can still be read", ("z"):rep(1900), FS.readFile("/full/full.bin"))
+
 print()
 print(string.format("Results: %d passed, %d failed", passed, failed))
 if failed > 0 then print("*** TESTS FAILED ***"); os.exit(1)

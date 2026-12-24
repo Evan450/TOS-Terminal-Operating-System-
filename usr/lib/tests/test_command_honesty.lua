@@ -60,6 +60,7 @@ local F = {
     parts[1] = parts[1]:gsub("/$", "")
     return table.concat(parts, "/")
   end,
+  normalize = function(p) return p end,      -- every path here is absolute already
   readFile = function(p) return files[p] end,
   writeFile = function(p, d) files[p] = d; return true end,
   remove = function(p) files[p] = nil; return true end,

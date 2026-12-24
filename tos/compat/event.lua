@@ -70,87 +70,99 @@ local function unpushable(name)
   return rule(name)
 end
 
---- Pull a signal with optional timeout and filter.
--- OpenOS signature: event.pull([timeout: number], [name: string], ...) -> ...
--- If first arg is a number, it's timeout. If first arg is a string, it's filter name.
-function event.pull(...)
-  local args = table.pack(...)
-  local timeout = math.huge
-  local filterName = nil
-  local argStart = 1
+--! A wait that is not in a process has nobody to yield to: it stops the
+--! whole machine, so it may only be short. sandbox.lua's own ceiling.
+local KERNEL_WAIT = 3
 
-  if args.n >= 1 and type(args[1]) == "number" then
-    timeout = args[1]
-    argStart = 2
-  end
-  if args.n >= argStart and type(args[argStart]) == "string" then
-    filterName = args[argStart]
-  end
+--! #SEC C5/M-2 — what a program may be handed: never a sensitive signal, by
+--! name, by a pattern or by asking for anything at all, and not a hint that
+--! one came either. Its own keys are the exception, in a process: the
+--! scheduler delivers a key only to this seat's foreground, so it is the
+--! program's. So is a packet on a port it opened itself.
+local function mayHave(sig, routed, sandbox)
+  if not isSensitive(sig[1]) then return true end
+  if not routed then return false end
+  return ROUTED_INPUT[sig[1]] == true
+    or (sig[1] == "modem_message" and sandbox._hearsPort ~= nil
+        and sandbox._hearsPort(sig[2], sig[4]))
+end
 
-  --! Inside a process, input comes the way computer.pullSignal gives it: the
-  --! scheduler delivers a key only to this seat's foreground, so it is the
-  --! program's own and nothing else's (sandbox.lua's PULL_DROP says so). The
-  --! bans below are about the machine-wide queue and listeners, and they
-  --! answered event.pull("key_down") with nil at once, so an OpenOS program
-  --! waiting for a key never saw one, and a timed wait for one did not wait.
+--! Every wait in a process goes through the scheduler. Only a key and an
+--! unnamed pull did: any other name read the machine's own queue, and
+--! nothing else ran until it came. event.pull(25, "touch") on one seat froze
+--! the other for 25 s and lost the line being typed there.
+--! (test_compat_event_wait.lua)
+local function nextSignal(filter, timeout)
+  timeout = timeout or math.huge
   local proc = package.loaded["kernel.process"]
   local sandbox = package.loaded["kernel.sandbox"]
-  if proc and proc.inProcess and proc.inProcess() and sandbox and sandbox._safePullSignal
-     and (filterName == nil or ROUTED_INPUT[filterName]) then
-    local deadline = (timeout ~= math.huge) and (computer.uptime() + timeout) or nil
-    while true do
-      local left = deadline and (deadline - computer.uptime()) or math.huge
-      if left < 0 then return nil end
-      local sig = table.pack(sandbox._safePullSignal(left))
-      if sig[1] == nil then return nil end
-      if (filterName == nil or sig[1] == filterName)
-         and (ROUTED_INPUT[sig[1]] or not isSensitive(sig[1])) then
-        return table.unpack(sig, 1, sig.n)
-      end
-    end
-  end
-
-  if filterName then
-    -- #SEC C5: a sandboxed program shouldn't be able to drain sensitive
-    -- signals out of the event queue by pulling for them by name either.
-    if isSensitive(filterName) then
-      -- Block until the (non-arriving for this caller) signal would have
-      -- fired or timeout, so callers get the same "no event" behaviour
-      -- they'd get filtering against any other unmatched name. Drop the
-      -- timeout to math.min(timeout, 0) for an immediate return — the
-      -- caller is asking for something they're not entitled to.
-      return nil
-    end
-    return kEvent.pullFiltered(function(sig)
-      return sig == filterName
-    end, timeout)
-  else
-    -- Unfiltered pull. #SEC M-2 — the old code returned the bare signal
-    -- NAME for a sensitive signal (payload stripped). That still leaked
-    -- WHICH sensitive signal fired and WHEN — a timing oracle for
-    -- tos_login_complete / key_down — and returned instantly with no
-    -- yield, so a program looping on pull() could spin the scheduler. We
-    -- now DISCARD sensitive signals entirely and keep waiting within the
-    -- caller's deadline, so the event stream looks (to this caller) as if
-    -- the sensitive signals never happened. kEvent.pull blocks/yields per
-    -- iteration, so there is no busy-loop.
-    local deadline = (timeout == math.huge) and math.huge
-      or (computer.uptime() + timeout)
-    while true do
-      local remaining = (deadline == math.huge) and math.huge
-        or (deadline - computer.uptime())
-      if remaining < 0 then return nil end
-      local sig = table.pack(kEvent.pull(remaining))
-      if not sig[1] then return nil end           -- timed out, nothing pulled
-      if not isSensitive(sig[1]) then
-        return table.unpack(sig, 1, sig.n)         -- normal signal: deliver
-      end
-      -- sensitive: drop it and continue waiting until the deadline.
+  local routed = proc and proc.inProcess and proc.inProcess()
+    and sandbox and sandbox._safePullSignal and true or false
+  if not routed then timeout = math.min(timeout, KERNEL_WAIT) end
+  local deadline = computer.uptime() + timeout
+  while true do
+    local left = deadline - computer.uptime()
+    if left < 0 then return nil end
+    local sig
+    if routed then sig = table.pack(sandbox._safePullSignal(left))
+    else sig = table.pack(kEvent.pull(left)) end
+    if sig[1] == nil then return nil end
+    if mayHave(sig, routed, sandbox)
+       and (not filter or filter(table.unpack(sig, 1, sig.n))) then
+      return table.unpack(sig, 1, sig.n)
     end
   end
 end
 
---- Listen for a signal (persistent handler).
+-- OpenOS's filter: the name is a pattern, and every further argument that is
+-- not nil must equal the signal's.
+local function plainFilter(name, ...)
+  local want = table.pack(...)
+  if name == nil and want.n == 0 then return nil end
+  return function(...)
+    local sig = table.pack(...)
+    if name and not (type(sig[1]) == "string" and sig[1]:match(name)) then return false end
+    for i = 1, want.n do
+      if want[i] ~= nil and want[i] ~= sig[i + 1] then return false end
+    end
+    return true
+  end
+end
+
+--- Pull a signal with optional timeout and filter.
+-- OpenOS signature: event.pull([timeout: number], [name: string], ...) -> ...
+-- If first arg is a number, it's timeout. If first arg is a string, it's filter name.
+function event.pull(...)
+  if type((...)) == "string" then return nextSignal(plainFilter(...)) end
+  return nextSignal(plainFilter(select(2, ...)), (...))
+end
+
+--- Pull the first signal filter(...) says yes to: event.pullFiltered([timeout], filter).
+function event.pullFiltered(...)
+  local first, second = ...
+  if type(first) == "function" then return nextSignal(first) end
+  return nextSignal(second, first)
+end
+
+--- Pull the first signal any of the names match: event.pullMultiple([timeout], name, ...).
+function event.pullMultiple(...)
+  local names, timeout = table.pack(...), nil
+  if type(names[1]) == "number" then
+    timeout = names[1]
+    names = table.pack(select(2, ...))
+  end
+  if names.n == 0 then return nextSignal(nil, timeout) end
+  return nextSignal(function(sig)
+    if type(sig) ~= "string" then return false end
+    for i = 1, names.n do
+      if names[i] ~= nil and sig:match(names[i]) then return true end
+    end
+    return false
+  end, timeout)
+end
+
+--- Listen for a signal until the callback returns false or it is told to stop.
+-- @return number|boolean: the listener's id, for event.cancel; false when refused
 function event.listen(name, callback)
   -- #SEC C5: deny sandboxed code from subscribing to signals that would
   -- otherwise grant cross-process surveillance or boot-flow spoofing.
@@ -160,10 +172,12 @@ function event.listen(name, callback)
   -- same callback on another signal is a new, legitimate registration.
   local entries = callbackMap[callback]
   if entries and entries[name] then return false end
-  local id = kEvent.on(name, callback, "compat:event")
+  local id = kEvent.on(name, function(...)
+    if callback(...) == false then event.ignore(name, callback) end
+  end, "compat:event")
   if not entries then entries = {}; callbackMap[callback] = entries end
   entries[name] = id
-  return true
+  return id
 end
 
 --- Remove a listener registered for (name, callback), matching OpenOS.
@@ -186,31 +200,34 @@ function event.listenOnce(name, callback)
   return true
 end
 
---- Register a timer (one-shot delayed callback).
+--- Call back every `interval` seconds, `times` times (once if not given,
+--- math.huge for ever) or until the callback returns false.
 -- @return number: Timer ID
 function event.timer(interval, callback, times)
-  times = times or 1
-  if times == math.huge then
-    -- Repeating
-    return kEvent.interval(interval, callback, "compat:timer")
-  else
-    -- One-shot (or limited repeats)
-    local count = 0
-    local id
-    id = kEvent.interval(interval, function()
-      count = count + 1
-      callback()
-      if count >= times then
-        kEvent.cancelTimer(id)
-      end
-    end, "compat:timer")
-    return id
-  end
+  local left, id = times or 1, nil
+  id = kEvent.interval(interval, function()
+    --! The last one is taken off before it is called, as OpenOS does: a
+    --! callback that failed, or waited, was called again for ever.
+    left = left - 1
+    if left <= 0 then kEvent.cancelTimer(id) end
+    if callback() == false then kEvent.cancelTimer(id) end
+  end, "compat:timer")
+  return id
 end
 
---- Cancel a timer.
+--- Cancel a timer or a listener by id: the calling program's own.
 function event.cancel(id)
-  return kEvent.cancelTimer(id)
+  if type(id) ~= "number" or not kEvent.cancelOwn(id, "compat:") then return false end
+  for callback, entries in pairs(callbackMap) do
+    for name, held in pairs(entries) do
+      if held == id then
+        entries[name] = nil
+        if next(entries) == nil then callbackMap[callback] = nil end
+        return true
+      end
+    end
+  end
+  return true
 end
 
 --- Push an event into the queue.

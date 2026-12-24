@@ -47,8 +47,8 @@ FILES
 
 NOTES
     A pool whose every member is missing at boot is left unmounted (logged), so
-    a pulled disk can never wedge boot. Cross-member directory renames are
-    refused; cross-member file renames copy-then-delete.
+    a pulled disk can never wedge boot. A move renames what each disk holds
+    where it is, so it needs no free space and no file changes disks.
 
 SEE ALSO
     mount, umount, df, bootsettings, MANUAL.md (Chapter 5)

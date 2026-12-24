@@ -20,8 +20,73 @@ SemVer: MAJOR.MINOR.PATCH. Codenames are tracked in `Codenames.txt`.
 
 The details follow, newest first.
 
-Everything since v1.5.0, in 179 rounds of work:
+Everything since v1.5.0, in 244 rounds of work:
 
+- [The installer checks what it copied](#the-installer-checks-what-it-copied)
+- [The minimal system fits a 1 MB drive again](#the-minimal-system-fits-a-1-mb-drive-again)
+- [A machine is found by the start of its address](#a-machine-is-found-by-the-start-of-its-address)
+- [Mail keeps a full mailbox](#mail-keeps-a-full-mailbox)
+- [Network shares say when something failed](#network-shares-say-when-something-failed)
+- [rsh and scp bring everything back](#rsh-and-scp-bring-everything-back)
+- [Cluster: jobs end, and results arrive](#cluster-jobs-end-and-results-arrive)
+- [Cluster: the same answer everywhere](#cluster-the-same-answer-everywhere)
+- [Cluster: the Master remembers](#cluster-the-master-remembers)
+- [Web pages through the proxy arrive whole](#web-pages-through-the-proxy-arrive-whole)
+- [The operator agent survives a long list](#the-operator-agent-survives-a-long-list)
+- [Repairs to this round's own fixes](#repairs-to-this-rounds-own-fixes)
+- [A program can stop only its own timers](#a-program-can-stop-only-its-own-timers)
+- [Damaged files are kept, not written over](#damaged-files-are-kept-not-written-over)
+- [Copying, moving and deleting tell the truth](#copying-moving-and-deleting-tell-the-truth)
+- [The overlay keeps what it was given](#the-overlay-keeps-what-it-was-given)
+- [An interrupted save is finished](#an-interrupted-save-is-finished)
+- [Scheduled jobs and services keep running](#scheduled-jobs-and-services-keep-running)
+- [OpenOS programs behave as on OpenOS](#openos-programs-behave-as-on-openos)
+- [Installing again keeps your settings](#installing-again-keeps-your-settings)
+- [Backups, screen blanking and raw drives](#backups-screen-blanking-and-raw-drives)
+- [Two seats: `tui` and `cli` keep you as yourself](#two-seats-tui-and-cli-keep-you-as-yourself)
+- [A backup never replaces a file that is not a backup](#a-backup-never-replaces-a-file-that-is-not-a-backup)
+- [whoami tells you your tier](#whoami-tells-you-your-tier)
+- [Switching between tui and cli keeps your folder](#switching-between-tui-and-cli-keeps-your-folder)
+- [deploy says what it could not copy](#deploy-says-what-it-could-not-copy)
+- [rm and F8 look before they say Trashed](#rm-and-f8-look-before-they-say-trashed)
+- [Settings that were not saved say so](#settings-that-were-not-saved-say-so)
+- [export PATH explains itself](#export-path-explains-itself)
+- [The editor answers you](#the-editor-answers-you)
+- [Notices reach you at the command line](#notices-reach-you-at-the-command-line)
+- [Tab, paste and long lines at the command line](#tab-paste-and-long-lines-at-the-command-line)
+- [log clear clears the log](#log-clear-clears-the-log)
+- [service restart](#service-restart)
+- [ls and find](#ls-and-find)
+- [cd goes home, cd - goes back](#cd-goes-home-cd---goes-back)
+- [Your profile is used when you log in](#your-profile-is-used-when-you-log-in)
+- [Short names mean the folder you are in](#short-names-mean-the-folder-you-are-in)
+- [Redirects keep your files clean](#redirects-keep-your-files-clean)
+- [sudo and watch keep your quotes](#sudo-and-watch-keep-your-quotes)
+- [Copying, moving and renaming never lose a file](#copying-moving-and-renaming-never-lose-a-file)
+- [Commands use your own rights](#commands-use-your-own-rights)
+- [Pictures and blueprints save where you expect](#pictures-and-blueprints-save-where-you-expect)
+- [Raw drives: deleting a file that is still being written is safe](#raw-drives-deleting-a-file-that-is-still-being-written-is-safe)
+- [Web: links work, and pages are no longer cut short](#web-links-work-and-pages-are-no-longer-cut-short)
+- [Tape: nothing is written over unless you say so](#tape-nothing-is-written-over-unless-you-say-so)
+- [Printer: it prints](#printer-it-prints)
+- [Packages: your settings survive an upgrade](#packages-your-settings-survive-an-upgrade)
+- [Packages: a failed install or upgrade cleans up after itself](#packages-a-failed-install-or-upgrade-cleans-up-after-itself)
+- [Calc: exported numbers are the real ones](#calc-exported-numbers-are-the-real-ones)
+- [Write and calc: a failed save doesn't lose your work](#write-and-calc-a-failed-save-doesnt-lose-your-work)
+- [RBMK control: a SCRAM that didn't work is tried again](#rbmk-control-a-scram-that-didnt-work-is-tried-again)
+- [`mail` and `intercom` answer at the command line](#mail-and-intercom-answer-at-the-command-line)
+- [`net trust` never lowers a peer](#net-trust-never-lowers-a-peer)
+- [A save that does not fit keeps the old file](#a-save-that-does-not-fit-keeps-the-old-file)
+- [Vault and keychain say what they did](#vault-and-keychain-say-what-they-did)
+- [A long password no longer locks you out](#a-long-password-no-longer-locks-you-out)
+- [The trash keeps what fits](#the-trash-keeps-what-fits)
+- [A wall that scrolls the log](#a-wall-that-scrolls-the-log)
+- [Mail and announcements recover a lost key exchange](#mail-and-announcements-recover-a-lost-key-exchange)
+- [An add-on's command reaches its service as you](#an-add-ons-command-reaches-its-service-as-you)
+- [A kiosk can run an add-on, and log out](#a-kiosk-can-run-an-add-on-and-log-out)
+- [A neighbour can read a proxy's kept pages](#a-neighbour-can-read-a-proxys-kept-pages)
+- [The self-test battery finishes on a busy host](#the-self-test-battery-finishes-on-a-busy-host)
+- [A package cannot pass for one that runs in the sandbox](#a-package-cannot-pass-for-one-that-runs-in-the-sandbox)
 - [Keys typed during a long command arrive at once](#keys-typed-during-a-long-command-arrive-at-once)
 - [Over the mesh, a pairing window is for one peer](#over-the-mesh-a-pairing-window-is-for-one-peer)
 - [A Tier 1 data card is not a cipher](#a-tier-1-data-card-is-not-a-cipher)
@@ -201,6 +266,325 @@ Everything since v1.5.0, in 179 rounds of work:
 - [A crash you can read from across the room](#a-crash-you-can-read-from-across-the-room)
 - [A failed write changes nothing](#a-failed-write-changes-nothing)
 - [Findable](#findable)
+
+### The installer checks what it copied
+
+Installing from a disk could damage a file and still say "All files verified". OpenOS cut a dash in half where it lay across two disk blocks, and the letters after it were lost. The file came out at the right size, and size was all the installer compared. In v1.5.0 the only file this can hit is the Russian language file; a later build came up without `help`, `ls` and `cat`. The installer now copies the bytes as they are, and compares the contents too. Installing over the network was never affected. If you installed from a disk, `verify` tells you whether your files are whole.
+
+### The minimal system fits a 1 MB drive again
+
+`install.lua --profile minimal` had grown past what a 1 MB drive has free beside OpenOS. It needs about 530 KB now, and leaves about 490 KB once TOS runs and OpenOS is gone. The `pkg` command is no longer part of it: the package manager behind it never was. A command that was left out says so, instead of advising you to free memory.
+
+The full system needs about 1.6 MB, which the installer and the manual now say.
+
+### A machine is found by the start of its address
+
+`mail send root@6d237809 hello` said "Queued" and never arrived, although the manual gives the first letters of an address as a way to name a machine. It works now, for `mail`, `net`, `rsh`, `scp` and everything else on the mesh. If two machines you know start the same way, TOS asks for more letters.
+
+### Mail keeps a full mailbox
+
+- Past 256 KB a mailbox read as empty, and the next letter was saved over all of it. It is now read at any size and kept to the newest 200 letters or 200 KB.
+- On a full disk a letter was reported as delivered and the whole box was lost. The box now stays as it was, and the sender keeps trying.
+- A damaged box is set aside as `inbox.dat.damaged` instead of being written over.
+
+### Network shares say when something failed
+
+- Moving a folder with a long listing off a share could delete it from the server without copying anything. Moving a file to a full share did the same. Both now keep the original and say why.
+- A lost reply is asked for again. It used to end the file early, and the short copy was called complete.
+- Files full of unusual bytes can be written.
+- A mistake in `/etc/netfs-exports.cfg` closes the shares it used to list. Before, they stayed open while `netfs exports` said there were none.
+
+### rsh and scp bring everything back
+
+Output of more than about 4 KB from `rsh`, and files over about the same size with `scp`, ended in a timeout. They arrive in parts now, up to the limits the manual gives. `rsh` says when output was cut, and a slow answer is no longer taken for the answer to your next command.
+
+### Cluster: jobs end, and results arrive
+
+- A result that was large, lost on the way, or could not be sent left its job "running" for ever. A Manager now keeps a result until the Master has it, and a result that can never be sent fails the job with the reason.
+- A job whose Manager restarted is run again.
+- A Manager that refuses work is left alone for a minute, not asked every second.
+- `cluster jobs <id>` shows each task's result or error, and why a job is waiting.
+
+### Cluster: the same answer everywhere
+
+A task that ran on an OpenOS worker saw different input and gave a different result than on a Manager: `return 6*7` gave 42 on one and nothing on the other. Both now give a task the same input and the same functions. A task can no longer damage the Manager it runs on by changing `string` or `table`.
+
+OpenOS workers come back by themselves after their Manager restarts. With `task_execution = "bridge"`, no task ever runs on the Manager itself. Update the workers' copy of `cluster-worker.lua` along with the Manager; `cluster-manager workers` marks the ones that are behind.
+
+### Cluster: the Master remembers
+
+Past 256 KB the Master could not read back its own state: it started empty and saved over the old one. A Storage Node did the same past about 400 keys. Both read their files at any size now, and the Master forgets the oldest finished jobs. A Storage Node refuses what it cannot save instead of losing it at the next restart, and times survive a restart.
+
+### Web pages through the proxy arrive whole
+
+A page read through `webproxy` had a third of it missing, without an error. After a restart with some hundreds of pages kept, the proxy forgot them all and left their files on the disk.
+
+### The operator agent survives a long list
+
+One question about a cluster with many jobs or Managers was too large to send, and stopped the agent until its service was restarted. It gets the newest 15 and the total now.
+
+### Repairs to this round's own fixes
+
+A second look at the recent fixes found faults in them, now put right:
+
+- On a black-and-white screen (Tier 1), and with the plasma theme on a Tier 2 card, `>`, `|` and `&&` treated everything a command printed as an error, and wrote nothing.
+- `cp -f` of a folder on a full disk emptied the files it was to replace. Each old file now stays until its new one is whole, and a folder that does not fit is reported with the first file that failed.
+- `cp /docs/ /bak`, with the slash that Tab adds, copies into `bak` as it does without it.
+- `menu add` keeps the command and nothing else.
+- A password pasted into `passwd` no longer gets a space on the end.
+- `profile set` refuses a name or a folder it cannot keep.
+- Settings an uninstall moves aside (`.cfg.old`) are as private as the settings were.
+- Uninstalling a package no longer starts a TOS service with a similar name.
+- `write` and `calc` never save over a folder, and a copy that was cut short is not called saved.
+- `pic`, `prefab`, `printer` and `tape` no longer call a network share full when it has not said how big it is.
+- `pkg install --force` that fails leaves the other package's file alone.
+
+### A program can stop only its own timers
+
+Any user's program could count through the timer numbers and stop the machine's own: scheduled jobs, services, other people's programs. `event.cancel` now reaches only what that program started. A timer set from inside a timer ends with its program, and OpenOS programs get OpenOS's rules: return `false` to stop, and `listen` gives an id that `cancel` takes.
+
+### Damaged files are kept, not written over
+
+If `/etc/users.dat` could not be read at boot, TOS started over and wrote on top of it, and every account was gone. It is now kept as `/etc/users.dat.bad`, and the manual says how to put it back. A typing mistake in `/etc/tos.cfg` or in your own `~/.profile.cfg` no longer costs you the other settings: the next save keeps the old file as `.bad`. A keychain that cannot be read says so instead of opening empty, and two screens of the same user no longer lose each other's secrets.
+
+### Copying, moving and deleting tell the truth
+
+- A copy that does not fit leaves the old file as it was, and leaves no half copy behind.
+- `cp notes.txt NOTES.TXT` on a Windows or Mac host no longer empties the file.
+- `rm` says why when a disk will not let a file go.
+- A move inside a disk pool can no longer lose the file, and moves all of a folder that is spread over several disks.
+
+### The overlay keeps what it was given
+
+Adding to a big file with a full overlay is refused instead of cutting the file short. Removed folders stay removed, also when you make a new one with the same name. After `overlay merge`, nothing you write before the reboot is lost.
+
+### An interrupted save is finished
+
+After a power cut, TOS looked for only a few files that were being saved, and missed your scheduled jobs. It now finishes any save that was cut off, and `srm repair` no longer deletes the only copy.
+
+### Scheduled jobs and services keep running
+
+Jobs run again right after a reboot, and no longer stop when the person who made the first one logs out. A service started by hand also outlives the logout. A service that will not start says why. A job that cannot be saved is refused instead of vanishing at the next boot.
+
+### OpenOS programs behave as on OpenOS
+
+- A program waiting for a click no longer freezes the other screens.
+- Reading, writing, seeking and asking questions work as OpenOS does them, including accented letters and full disks.
+- A program knows the folder it was run in and can run another one with arguments.
+
+### Installing again keeps your settings
+
+`install.lua --configure`, and installing over a TOS, now offer the current settings as the answers and leave alone what they do not ask about. Before, the language, the internet switch and more were lost.
+
+### Backups, screen blanking and raw drives
+
+`backup snapshot` no longer skips folders called `tmp`, and names anything it had to leave out. The blank and idle times you set are still set after a restart. A raw drive that was in use when you shut down is no longer reported as "not cleanly unmounted".
+
+### Two seats: `tui` and `cli` keep you as yourself
+
+On a machine with two screens, typing `tui` or `cli` gave you the session of whoever had logged in last, so an ordinary user could end up working as root, on root's screen. Each seat now keeps its own login.
+
+### A backup never replaces a file that is not a backup
+
+`backup snapshot proj notes.txt` used to write the backup over your notes. Now it refuses, unless the file already there is an older backup. A word too many on the line is refused too, instead of being dropped.
+
+### whoami tells you your tier
+
+It prints `adam (ADMIN)` instead of only the name.
+
+### Switching between tui and cli keeps your folder
+
+Each one opens where the other was. Before, you were quietly back in your login folder, and the next `rm` ran there. `bg` at the command line now says that it needs the full interface, instead of ending in an error.
+
+### deploy says what it could not copy
+
+A system file that was missing or could not be read to the end used to be left out or cut short, and the new disk was still called finished. Now it is named, and a cut-short copy counts as a failure.
+
+### rm and F8 look before they say Trashed
+
+If the file is still there, they say so.
+
+### Settings that were not saved say so
+
+On a full disk, many settings said they were saved when they were not. Your own keys, menu entries and file openers are no longer lost when a save fails. The screen blank and idle times you set with `optimize power` now last through a restart.
+
+### export PATH explains itself
+
+The shell only looks for programs in its own system folders, so that a disk you plug in cannot stand in for a system command. `export PATH` now tells you that. Use `run` for a script that is somewhere else.
+
+### The editor answers you
+
+Ctrl+Z undoes typing, and says when there is nothing left to undo. Ctrl+F says when it finds nothing, goes on to the next match and then round to the first, also when you are only viewing a file. Ctrl+G goes to a line. A pasted block keeps its lines.
+
+### Notices reach you at the command line
+
+A notice now appears above the prompt with who sent it and its buttons by number. What you were typing comes back afterwards.
+
+### Tab, paste and long lines at the command line
+
+Tab completes names in the folder you are in and puts quotes round names with spaces. Paste works. Long lines are no longer cut at 256 characters.
+
+### log clear clears the log
+
+It starts a new log that says who cleared it. The old lines stay in `/var/log/kernel.log.1` until the next clear, or until the log fills up.
+
+### service restart
+
+`service restart <name>` stops a service and starts it again from its file as it is now.
+
+### ls and find
+
+`ls` of a file shows its real size instead of 0B. `find /tos -name *.lua` finds the files.
+
+### cd goes home, cd - goes back
+
+Root's `~` is `/root`.
+
+### Your profile is used when you log in
+
+The folder, prompt, variables and startup commands you set with `profile` now take effect at your next login. Safe Mode leaves the startup commands out.
+
+### Short names mean the folder you are in
+
+`trash restore`, `backup` and `pkg` used to put or look for a short name at the top of the disk.
+
+### Redirects keep your files clean
+
+`echo hi > "my file.txt"` works. Error messages go to the screen and never into the file, and a command that failed leaves the file as it was.
+
+### sudo and watch keep your quotes
+
+`sudo rm "my file"` used to remove `my` and `file`. Now it removes the file you named.
+
+### Copying, moving and renaming never lose a file
+
+- `cp a b docs` and `mv a b docs` put both files into `docs`. Before, `b` was overwritten.
+- A file that is already there is left alone unless you add `-f`.
+- When a file moves to another disk, the original is removed only after the whole copy has arrived.
+- In the file browser, New File no longer empties a file with that name, and Rename no longer deletes a file when only its capitals change.
+
+### Commands use your own rights
+
+`screendump` could write over any file on the machine, whoever typed it. It now writes only where you are allowed to, and so does `crash`. Only an admin can change chat groups, as the manual says.
+
+### Pictures and blueprints save where you expect
+
+`pic convert` and `prefab` no longer take a short file name to mean the top of the disk. On the command line they ask for the full path and show you what it looks like. In prefab's designers the suggested name is now in your own folder, so pressing Enter works. prefab also asks before it writes over another design. If the disk is too full for the new file, both say how many bytes are missing and leave the old one alone.
+
+### Raw drives: deleting a file that is still being written is safe
+
+On an unmanaged drive (the `blockfs` package), deleting a file while a program was still writing it could overwrite the next file you made. Two programs adding to the same log lost each other's lines, and renaming a file onto a folder deleted the folder. All three are fixed. If the power goes while a deleted file is still open, `drive check --repair` gives the space back.
+
+### Web: links work, and pages are no longer cut short
+
+Links inside a site now open the right page, including ones with `&` in them. A page with a script in it no longer stops half-way. If a page can't be loaded, the one you were on stays, with the reason underneath.
+
+### Tape: nothing is written over unless you say so
+
+`tape store` used to write straight over an encrypted tape or a song. It now tells you what is on the tape and leaves it alone unless you add `--overwrite`, and `tape load` does the same before it replaces an archive. If two stored folders hold a file with the same name, restore keeps the older one as `name.older` instead of dropping it. Tape commands want full paths, and they say so when something did not fit.
+
+### Printer: it prints
+
+The printer add-on couldn't use a real printer at all, because its check for what the printer can do always answered no. That check is fixed. It has been tested against a stand-in, not yet a real OpenPrinter.
+
+### Packages: your settings survive an upgrade
+
+`pkg upgrade` used to replace a settings file you had edited with the default one. Now yours stays, and the new default is put beside it as `.cfg.new`. Uninstalling a package keeps your edited settings as `.cfg.old`.
+
+### Packages: a failed install or upgrade cleans up after itself
+
+An upgrade that doesn't fit is refused before the old version is touched, and it tells you how much room it needs. A half-finished install no longer blocks the next try. You can't remove a package that another one needs, such as `printer` while `write` is installed, and uninstalling a service stops it first.
+
+### Calc: exported numbers are the real ones
+
+A CSV used to carry the rounded numbers from the screen, so 1234.56 became 1235. It now has the full value. Calc tells you when an import is too big to fit, asks before it saves over another worksheet, and multiplies very large whole numbers correctly.
+
+### Write and calc: a failed save doesn't lose your work
+
+If a save fails, the program stays open and says why, and the old file on the disk is untouched. In write, F2 saves under another name.
+
+### RBMK control: a SCRAM that didn't work is tried again
+
+If the console could not be reached when the reactor needed shutting down, the controller tried once and then believed it had worked. It now keeps trying until the console accepts it. Until then the panel and `rbmk status` say SCRAM FAILED, with the reason.
+
+### `mail` and `intercom` answer at the command line
+
+Typed on their own at the command line, both printed nothing and gave the prompt back, because they had opened a tab the command line cannot show. Now `mail` lists your inbox and `intercom` shows its status, as they were meant to.
+
+### `net trust` never lowers a peer
+
+`net trust <peer>` without `full` used to take a machine you trusted fully back down to KNOWN, and its messages, shares and `rsh` stopped working. Now it leaves the peer alone and tells you how to lower it if that is what you want. A misspelled `full` changes nothing either.
+
+### A save that does not fit keeps the old file
+
+Saving over a file empties it first. On a full disk the new contents then did not fit, and the old ones were already gone. TOS now checks before it opens the file: if the new contents cannot fit, the save is refused, says how many bytes short it is, and the old file stays as it was. That covers everything that saves a whole file, the add-ons included.
+
+### Vault and keychain say what they did
+
+- Without a Tier 2 data card, `vault` can only scramble a file. `vault encrypt-in-place` said "Encrypted" and nothing else, and `vault encrypt` hid the difference in `algo=xor`. Both now say in words that it will not stop anyone who tries.
+- The first `keychain unlock` makes the keychain, and whatever you typed became its key, unseen and unchecked, so a typo locked away everything you stored next. It asks twice now, and says that it is making one.
+
+### A long password no longer locks you out
+
+`passwd` and `useradd` took up to 64 characters, and the login screen stopped at 30 without saying so. A longer password could be set and never typed: every try was refused, and at the Standard security level the fifth one locked the account.
+
+The login screen and First Boot Setup take 64 now, so an account that was shut out this way can log in again. TOS refuses a longer password when it is set, and one with a character the login screen cannot take, such as an accented letter. Pasting a password there leaves out the line break that came with it.
+
+### The trash keeps what fits
+
+Every `rm` deleted the oldest things in your trash for good, however empty it was, so only the last thing you deleted could be relied on to come back. The trash now removes old entries only when the new one would take it past its limits (4 MB and 256 entries unless `/etc/tos.cfg` says otherwise), oldest first, and only as many as it takes.
+
+A folder also counted as nothing, so one could fill the disk from inside the trash. It counts for everything in it now, and one that is over the limit by itself is refused the way a file is.
+
+### A wall that scrolls the log
+
+A new add-on, `logwall`: one screen that scrolls this machine's log and the lines other machines send it, each marked with who said it. It is for the control room, where one display should say what the whole base is complaining about.
+
+- `service start logwalld` starts the feed, `logwall` puts it on the screen, `logwall status` says what it is doing. It installs switched off.
+- Another machine speaks to the wall by naming it in `forward_to` in its `/etc/logwall.cfg`. The two must trust each other, and what is sent is sealed. Nothing unsealed, and nothing from a machine that is not trusted, is ever shown.
+- What only an admin may read in the log stays off the wall.
+- With `start = "logwall"` in `/etc/kiosk.cfg`, a kiosk opens in it and returns to it.
+
+It ships with the Optional Utilities at their next signing. In TOS itself, a service can now listen to the log as it is written (`log.tap`), instead of reading back a buffer that forgets.
+
+### Mail and announcements recover a lost key exchange
+
+Two machines that trust each other agree a secret by themselves, in one exchange of hellos when the trust is given. If that hello was lost, a chat message or a file asked for it again. Mail and announcements go another way and never asked: they were refused with "no shared secret" for good, until somebody paired the machines by hand. They ask again now, at most every 30 seconds.
+
+`net peers` also shows the name of a machine you have trusted since you scanned. The name only arrives after trust, and the list kept the blank from before.
+
+### An add-on's command reaches its service as you
+
+A program an add-on installs can call its own running service, and the service is told who is asking. For an add-on's *command* it was told nobody, whoever was logged in, so a service that checks would have refused root. The commands that ship so far were not affected; `logwall` is the first that would have been.
+
+### A kiosk can run an add-on, and log out
+
+Four things about the kiosk (`/etc/kiosk.cfg`):
+
+- **An add-on's command can be on its list.** Only built-in commands were looked up, so an installed program on the list answered "Command unavailable."
+- **It can start in a program.** `start = "stock"` runs that command line when the kiosk opens, and again each time nobody has typed for `idleSeconds`: for a machine whose job is one program.
+- **`logout` logs out.** It is on the list a kiosk ships with, and it did nothing and said nothing. Only Ctrl+D worked.
+- **Output longer than the screen can be read.** Everything past the last row was dropped without a word. PgDn and PgUp move through it now, and a line says how much there is.
+
+A command on the list also needs the kiosk account to have the tier that command asks for, as in the other two shells. Listing one used to be the same as granting it.
+
+### A neighbour can read a proxy's kept pages
+
+`webproxy` offers the pages it has kept to any machine it knows, not only to those it trusts, but no TOS machine could take up the offer: the browser accepted only a trusted proxy, and TOS drops what a trusted machine sends unsealed, which is all a proxy can send to one it does not trust. `web proxy set` now also takes a proxy this machine merely knows (`net trust <peer>`, without `full`). It is asked only for pages it already keeps, never to fetch one, and each page is marked "not sealed" because it crossed the air in the clear. `web proxy list` says which proxies are which. Fetching still takes trust both ways. This needs `web` 1.2.0.
+
+`webproxy status` rounds a small cache up, so one short page no longer reads as "0 of 512 KB" (`webproxy` 1.0.1).
+
+### The self-test battery finishes on a busy host
+
+OpenComputers stops a machine that runs for five seconds without pausing. The boot self-test battery (`selftest`, for developers) ran its checks straight through, and code that normally pauses as it works, such as checking a signature, does not do so during boot. On a host too busy to give the machine its share, the signing check ran into the limit and the battery ended in a crash report instead of a result. The battery now pauses every half second, and anything that arrived meanwhile, such as a key press or an inserted disk, is put back in order when it ends.
+
+### A package cannot pass for one that runs in the sandbox
+
+Two gaps in `pkg install`, both left over from the November review of the package manager, both reproduced before they were fixed.
+
+The shell loads a few add-on libraries itself, and that code runs with the shell's authority instead of the package's listed capabilities. TOS already reserved those names for the right package (`mouse`, `blockfs`, `mail` and so on), but it went by the package's kind when deciding who may install one, and `mouse` is a "command" and `blockfs` a "library". So an admin who is not root could install a package with either name, and `pkg fetch` would offer a stranger's as an ordinary sandboxed one. Those packages now need root, as services do, and a stranger's needs its key trusted first. `pkg info` says when a package runs outside the sandbox, and why.
+
+`pkg install <name>` and every dependency look in `/usr/repo` before any disk or repository, and a package could ship files into it. One package could leave a copy of another there and decide what a later install of that name brought in. A package that lists a file under `/usr/repo` is now refused; an admin can still copy a repository there by hand.
 
 ### Keys typed during a long command arrive at once
 

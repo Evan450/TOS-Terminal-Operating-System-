@@ -80,6 +80,27 @@ do
   test("...and says so", tostring(why):find("Not mounted", 1, true) ~= nil)
 end
 
+-- A shutdown never unmounted anything, so a volume still mounted at power-off
+-- (the normal case, and always the one TOS booted from) was "not cleanly
+-- unmounted" however politely the machine was turned off.
+do
+  local told = {}
+  local function volume(name)
+    local v = fakeManaged(); v.address = name
+    v.unmount = function() told[name] = (told[name] or 0) + 1 end
+    return v
+  end
+  fs.init(volume("boot"))
+  fs.mount("/mnt/v", volume("extra"))
+  fs.mount("/mnt/plain", fakeManaged())
+  local bad = volume("gone"); bad.unmount = function() error("drive vanished") end
+  fs.mount("/mnt/bad", bad)
+  local ok, why = pcall(fs.sayGoodbye)
+  test("at power-off every volume is told, one pulled out and all", ok, why)
+  test("...the mounted one", told.extra == 1)
+  test("...and the one TOS runs from, which `umount` cannot reach", told.boot == 1)
+end
+
 print()
 print(string.format("Results: %d passed, %d failed", passed, failed))
 if failed > 0 then print("*** TESTS FAILED ***"); os.exit(1)

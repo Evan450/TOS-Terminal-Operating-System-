@@ -229,6 +229,43 @@ do
   test("a library merely NAMED like it is still ADMIN", pkg.install(dir, { session = ADMIN }) == true)
 end
 
+-- A library the SHELL loads by name runs in the shell's own process with the
+-- kernel's globals, whatever kind its package declares. mouse is a "command"
+-- and blockfs a "lib", so an ADMIN could install a package of either name and
+-- have its code run with an authority no ADMIN holds.
+print()
+print("-- a package that ships a library the shell runs --")
+for _, c in ipairs({ { "mouse", "command" }, { "blockfs", "lib" } }) do
+  local name, kind = c[1], c[2]
+  local lib = "/usr/lib/" .. name .. ".lua"
+  local pkg, fs = newPkg()
+  local dir = putPkg(fs, name, { name = name, version = "1.0.0", kind = kind,
+    files = { lib } }, { [lib] = "return {}" })
+  local ok, err = pkg.install(dir, { session = ADMIN })
+  test("an ADMIN cannot install a " .. kind .. " that ships the " .. name .. " library",
+    not ok and tostring(err):find("root", 1, true) ~= nil
+    and tostring(err):find(name, 1, true) ~= nil)
+  test("...and it was not written", fs._files[lib] == nil)
+  test("ROOT can install it", pkg.install(dir, { session = ROOT }) == true)
+  test("pkg says why it is outside the sandbox",
+    pkg.outsideSandbox and pkg.outsideSandbox(pkg.info(name)) ~= nil)
+end
+do
+  -- Growing INTO one is the same act: 1.0.0 without the library, 2.0.0 with.
+  local pkg, fs = newPkg()
+  local d1 = putPkg(fs, "mouse", { name = "mouse", version = "1.0.0", kind = "command",
+    files = { "/usr/modules/mousetest/init.lua" } }, { ["/usr/modules/mousetest/init.lua"] = "return {}" })
+  test("a mouse package without the library is an ordinary command",
+    pkg.install(d1, { session = ADMIN }) == true)
+  test("...inside the sandbox", pkg.outsideSandbox and pkg.outsideSandbox(pkg.info("mouse")) == nil)
+  putPkg(fs, "mouse", { name = "mouse", version = "2.0.0", kind = "command",
+    files = { "/usr/modules/mousetest/init.lua", "/usr/lib/mouse.lua" } },
+    { ["/usr/modules/mousetest/init.lua"] = "return {}", ["/usr/lib/mouse.lua"] = "return {}" })
+  test("an ADMIN cannot upgrade it into one that ships the library",
+    not pkg.upgrade("mouse", { session = ADMIN, extraRoots = { "/usr/repo" } }))
+  test("ROOT can", pkg.upgrade("mouse", { session = ROOT, extraRoots = { "/usr/repo" } }) == true)
+end
+
 print()
 print("-- the gate directly --")
 do

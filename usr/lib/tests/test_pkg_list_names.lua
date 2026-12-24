@@ -62,7 +62,7 @@ local deps = {
   confirm = function() return false end, confirmTyped = function() return false end,
 }
 local C = {}
-assert(loadfile("tos/shell/panels/commands/admin.lua"))()(C, S, deps)
+assert(loadfile("tos/shell/panels/commands/pkg.lua"))()(C, S, deps)
 local function run(...)
   local out = {}
   C.pkg({ ... }, function(line) out[#out + 1] = tostring(line) end)

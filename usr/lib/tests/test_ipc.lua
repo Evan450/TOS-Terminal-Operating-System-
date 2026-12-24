@@ -151,6 +151,25 @@ do
   test("what it passes cannot change who it is", seen.user == "bob" and seen.tier == 1)
 
   local a, b = env.ipc.call("echo", 1)
+  -- A package COMMAND's environment is built once and shared by everyone who
+  -- runs it, so it is built with no session (kernel/pkg.lua). Its calls went
+  -- out as nobody: tier 0, no name, whoever was logged in. Seen on a booted
+  -- machine, where root's `logwall status` was told to log in first.
+  local live
+  local realProc = package.loaded["kernel.process"]
+  package.loaded["kernel.process"] = { currentSession = function() return live end }
+  local shared = sandbox.build({ caps = { ["ipc:mail"] = true }, pkgName = "p" })
+  live = { user = "ann", tier = 2 }; shared.ipc.call("mail", 1)
+  test("a shared environment calls as whoever is running it now", seen.user == "ann" and seen.tier == 2,
+    tostring(seen.user) .. "/" .. tostring(seen.tier))
+  live = { user = "guest", tier = 0 }; shared.ipc.call("mail", 1)
+  test("...each time, not as the first", seen.user == "guest" and seen.tier == 0)
+  live = nil; shared.ipc.call("mail", 1)
+  test("...and as nobody when nobody is", seen.user == nil and seen.tier == 0)
+  live = { user = "ann", tier = 2 }; env.ipc.call("mail", 1)
+  test("one built for a session still calls as that session", seen.user == "bob", seen.user)
+  package.loaded["kernel.process"] = realProc
+
   test("a name it has no cap for is refused", a == nil and tostring(b):find("may not reach", 1, true), b)
 
   local plainEnv = sandbox.build({ name = "q", session = session, caps = { ["fs.read"] = true } })

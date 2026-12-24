@@ -117,6 +117,11 @@ function M.localSource(cfg)
     if snap.temp ~= nil then lastGood, age = now, 0
     else age = lastGood and (now - lastGood) or (limits.staleAfter + 1) end
     local level, why = core.evaluate(snap, limits, age)
+    local svc = cmd.service()
+    if svc.running and svc.scramFailed then
+      level = "scram"
+      table.insert(why, 1, "SCRAM FAILED, trying again: " .. tostring(svc.scramError))
+    end
     return {
       name = src.name, level = level, why = why, snap = snap,
       cols = scanned or cmd.readColumns(proxy, binding, grid), grid = grid,

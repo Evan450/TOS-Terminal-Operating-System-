@@ -94,8 +94,8 @@ do
     confirm = function() return false end, confirmTyped = function() return false end,
   }
   local C = {}
-  local okR, err = pcall(function() assert(loadfile("tos/shell/panels/commands/admin.lua"))()(C, S, deps) end)
-  test("admin.lua registers", okR, err)
+  local okR, err = pcall(function() assert(loadfile("tos/shell/panels/commands/pkg.lua"))()(C, S, deps) end)
+  test("pkg.lua registers", okR and C.pkg ~= nil, err)
   if okR and C.pkg then
     local out = {}
     C.pkg({ "list" }, function(line) out[#out + 1] = tostring(line) end)
@@ -106,6 +106,31 @@ do
       text:find("needs 1280 KB of RAM; this machine has 1024 KB", 1, true) ~= nil, text)
   end
   package.preload["kernel.pkg"] = nil
+end
+
+-- ── A command whose file the minimal system leaves out ─────────────
+print("-- a command file that is not on the disk --")
+do
+  local gone = "/tos/shell/panels/commands/pkg.lua"
+  local S = {
+    W = 80, H = 25, T = { fg = 1, error = 3 }, cwd = "/", D = {}, U = {},
+    F = { join = function(a, b) return a .. "/" .. b end, exists = function() return false end },
+    lastOut = { "Its command group said something else", 3 },
+  }
+  local shown = {}
+  _G._TOS = _G._TOS or {}
+  package.loaded["shell.panels.executor"] = nil
+  local exec = require("shell.panels.executor").build(S, {
+    rp = function(p) return p end, makeProgramEnv = function() return {} end, C = {},
+    showOutput = function(wrapped) shown = wrapped end,
+  })
+  local okRun, rerr = pcall(exec, "pkg list")
+  local text = {}
+  for _, l in ipairs(shown) do text[#text + 1] = type(l) == "table" and tostring(l[1]) or tostring(l) end
+  text = table.concat(text, "\n")
+  test("the line runs", okRun, rerr)
+  test("it says the file is not on this machine", text:find(gone .. " is not there", 1, true) ~= nil, text)
+  test("...and does not advise freeing memory", okRun and not text:find("Free some memory", 1, true), text)
 end
 
 print(string.format("\nResults: %d passed, %d failed", passed, failed))

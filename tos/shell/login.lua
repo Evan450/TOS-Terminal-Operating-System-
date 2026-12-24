@@ -207,6 +207,10 @@ end
 -- Input handling
 -- ============================================================
 
+-- As long as kernel/users.lua lets a password be (MAX_PASSWORD_LEN there):
+-- a field that stops sooner locks out whoever set a longer one.
+local PASSWORD_MAX = 64
+
 local function readInput(boxX, boxY, boxW, field, maxLen)
   maxLen = maxLen or 20
   local value = ""
@@ -234,7 +238,9 @@ local function readInput(boxX, boxY, boxW, field, maxLen)
       -- Handle paste (OC clipboard signal)
       local pastedText = char  -- Third argument is the pasted string
       if type(pastedText) == "string" then
-        value = value .. pastedText:sub(1, maxLen - #value)
+        -- What the keys can type and nothing else: a copied line brings its
+        -- line break along, and no password has one.
+        value = (value .. pastedText:gsub("[^\32-\126]", "")):sub(1, maxLen)
       end
     end
   end
@@ -309,8 +315,9 @@ local function firstBootSetup(username, oldPassword)
     pass1 = ""
     while true do
       display.fill(inputX, boxY + 5, inputW, 1, " ", theme.input_fg, theme.input_bg)
-      display.set(inputX, boxY + 5, string.rep("*", #pass1), theme.input_fg, theme.input_bg)
-      display.set(inputX + #pass1, boxY + 5, "_", theme.highlight, theme.input_bg)
+      local shown = math.min(#pass1, inputW - 1)
+      display.set(inputX, boxY + 5, string.rep("*", shown), theme.input_fg, theme.input_bg)
+      display.set(inputX + shown, boxY + 5, "_", theme.highlight, theme.input_bg)
 
       local sig, _, char, code = pull(0.5)
       if setElsewhere() then return leave() end
@@ -318,7 +325,7 @@ local function firstBootSetup(username, oldPassword)
         if code == 28 then break
         elseif code == 14 then
           if #pass1 > 0 then pass1 = pass1:sub(1, -2) end
-        elseif char and char >= 32 and char < 127 and #pass1 < 30 then
+        elseif char and char >= 32 and char < 127 and #pass1 < PASSWORD_MAX then
           pass1 = pass1 .. string.char(char)
         end
       end
@@ -328,8 +335,9 @@ local function firstBootSetup(username, oldPassword)
     pass2 = ""
     while true do
       display.fill(inputX, boxY + 7, inputW, 1, " ", theme.input_fg, theme.input_bg)
-      display.set(inputX, boxY + 7, string.rep("*", #pass2), theme.input_fg, theme.input_bg)
-      display.set(inputX + #pass2, boxY + 7, "_", theme.highlight, theme.input_bg)
+      local shown = math.min(#pass2, inputW - 1)
+      display.set(inputX, boxY + 7, string.rep("*", shown), theme.input_fg, theme.input_bg)
+      display.set(inputX + shown, boxY + 7, "_", theme.highlight, theme.input_bg)
 
       local sig, _, char, code = pull(0.5)
       if setElsewhere() then return leave() end
@@ -337,7 +345,7 @@ local function firstBootSetup(username, oldPassword)
         if code == 28 then break
         elseif code == 14 then
           if #pass2 > 0 then pass2 = pass2:sub(1, -2) end
-        elseif char and char >= 32 and char < 127 and #pass2 < 30 then
+        elseif char and char >= 32 and char < 127 and #pass2 < PASSWORD_MAX then
           pass2 = pass2 .. string.char(char)
         end
       end
@@ -642,7 +650,7 @@ function login.run(modules)
       -- mistake types nothing, gets nothing, and is back here in a
       -- second, which is what used to happen anyway.
       drawInput(boxX, boxY, boxW, "username", username, false)
-      local password = readInput(boxX, boxY, boxW, "password", 30)
+      local password = readInput(boxX, boxY, boxW, "password", PASSWORD_MAX)
       local okC, colophon = pcall(require, "shell.colophon")
       if okC and colophon and colophon.isTrigger(username, password) then
         pcall(colophon.run, {
@@ -661,7 +669,7 @@ function login.run(modules)
     elseif username and username ~= "" then
       -- Password input
       drawInput(boxX, boxY, boxW, "username", username, false)
-      local password = readInput(boxX, boxY, boxW, "password", 30)
+      local password = readInput(boxX, boxY, boxW, "password", PASSWORD_MAX)
 
       if password then
         -- Attempt login

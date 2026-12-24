@@ -24,11 +24,10 @@
 
 local repair = {}
 
--- Files whose half-finished atomic writes we sweep (mirrors the boot
--- recoverAtomic set) and whose syntax we sanity-check.
+-- Files whose syntax we sanity-check.
 local CRITICAL_STATE = {
   "/etc/users.dat", "/etc/trust.dat", "/etc/tos.cfg",
-  "/etc/cron.db", "/etc/critical.bak",
+  "/etc/cron.dat", "/etc/critical.bak",
 }
 
 -- Runtime files under /var/run are per-session state; everything except
@@ -53,39 +52,16 @@ function repair.run(deps)
     return rep
   end
 
-  -- ── 1. Finish interrupted atomic writes ─────────────────
-  -- (Boot already swept these once; re-sweeping is idempotent and covers
-  -- a crash BETWEEN that sweep and this pass.)
+  -- ── 1+2. Interrupted atomic writes, and their leftovers ─
+  --! One pass, because which of the two a *.tos-tmp is depends on its file:
+  --! with the file there it is a stale copy, and without it the only one. It
+  --! used to be deleted either way. Everywhere TOS saves like this, /tos and
+  --! /usr included: SRM restores a system file through a temp too.
   pcall(function()
-    if fs.recoverAtomic then
-      local n = fs.recoverAtomic(CRITICAL_STATE)
-      if n and n > 0 then
-        fixed("finished " .. n .. " interrupted critical write(s)")
-      else
-        line("atomic writes: clean")
-      end
-    end
-  end)
-
-  -- ── 2. Orphaned atomic temp files ────────────────────────
-  -- recoverAtomic only knows the critical list; sweep the common state
-  -- dirs for leftover *.tos-tmp from OTHER interrupted writes. The
-  -- original file (if any) is intact — the temp is garbage by contract
-  -- (rename is the commit point), so removing it is always safe.
-  pcall(function()
-    local removed = 0
-    for _, dir in ipairs({ "/etc", "/var", "/var/lib", "/var/pkg", "/home" }) do
-      local ok, names = pcall(fs.list, dir)
-      if ok and type(names) == "table" then
-        for _, name in ipairs(names) do
-          local clean = name:gsub("/$", "")
-          if clean:sub(-8) == ".tos-tmp" then
-            if pcall(fs.remove, dir .. "/" .. clean) then removed = removed + 1 end
-          end
-        end
-      end
-    end
-    if removed > 0 then fixed("removed " .. removed .. " orphaned temp file(s)")
+    local put, gone = fs.sweepAtomic({ "/etc", "/var", "/root", "/home", "/tos", "/usr" }, true)
+    if put > 0 then fixed("finished " .. put .. " interrupted write(s)")
+    else line("atomic writes: clean") end
+    if gone > 0 then fixed("removed " .. gone .. " orphaned temp file(s)")
     else line("temp files: clean") end
   end)
 

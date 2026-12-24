@@ -127,6 +127,7 @@ return {
   { path = "/tos/kernel/net/trust.lua",       critical = false, group = "network" },
   { path = "/tos/kernel/net/transfer.lua",    critical = false, group = "network" },
   { path = "/tos/kernel/net/remote.lua",      critical = false, group = "network" },
+  { path = "/tos/kernel/net/parts.lua",       critical = false, group = "network" },
   { path = "/tos/kernel/net/aliases.lua",     critical = false, group = "network" },
   { path = "/tos/kernel/net/chatpair.lua",    critical = false, group = "network" },
   { path = "/tos/kernel/net/mesh.lua",        critical = false, group = "network" },
@@ -150,6 +151,7 @@ return {
   -- to no keys at all — see the module.
   { path = "/tos/shell/keys.lua",             critical = false },
   { path = "/tos/shell/open.lua",             critical = false, floor = true },
+  { path = "/tos/shell/filemove.lua",         critical = false, floor = true },
   { path = "/tos/shell/ext.lua",              critical = false },
   { path = "/tos/shell/login.lua",            critical = false, floor = true },
   { path = "/tos/shell/colophon.lua",         critical = false },
@@ -196,6 +198,7 @@ return {
   -- Command-table subfiles (v1.3 split — see panels/commands.lua header)
   { path = "/tos/shell/panels/commands/core.lua",   critical = false, floor = true },
   { path = "/tos/shell/panels/commands/admin.lua",  critical = false, floor = true },
+  { path = "/tos/shell/panels/commands/pkg.lua",    critical = false },
   { path = "/tos/shell/panels/commands/extras.lua", critical = false },
 
   -- ── Compat layer (OpenOS-compatible APIs) ────────────────

@@ -142,7 +142,7 @@ test("the installed-file mirror says the same (cannot read vs missing)",
   pkgSrc:find('": cannot read installed file "', 1, true) ~= nil
   and pkgSrc:find('": missing installed file "', 1, true) ~= nil)
 
-local admin = readSrc("tos/shell/panels/commands/admin.lua")
+local admin = readSrc("tos/shell/panels/commands/pkg.lua")
 local _, hints = admin:gsub('memoryHint%((%w+), o, "Installing packages"%)', "")
 test("both `pkg install` failure paths say what the machine needs", hints == 2, hints)
 test("...as the load failure does", admin:find('memoryHint(line, o, "The package manager")', 1, true) ~= nil)

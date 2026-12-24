@@ -1,5 +1,13 @@
 -- CLUSTER-3 — installable manifest for the cluster Manager daemon.
 --
+-- 1.4.2 — a daemon that refuses to start is not listed as running. A result
+--   is kept until the Master has it, goes in parts when it is large, and one
+--   that cannot be sent is a failure that says why; the heartbeat names what
+--   is in hand; a Manager the Master forgot registers again. With
+--   task_execution = "bridge" tasks wait for a worker instead of running
+--   here, and a worker stuck in a task is not handed the next one. A task
+--   gets the same input and gives the same result here and on a worker: copy
+--   the new openos/cluster-worker.lua to the workers too (spec §3.5, §3.6).
 -- 1.4.1 — the Master's undrain (CLUSTER_DRAIN with undrain = true) ends a
 --   drain; before, only `cluster-manager undrain` on this box could.
 -- 1.4.0 — a task list in a storage pool is read from its second member
@@ -17,11 +25,10 @@
 --
 -- The OpenOS worker code is at TOS-Extras/cluster/openos/cluster-worker.lua
 -- — that side is OpenOS-native because OpenOS robots and computers are
--- much more common in OC and worker code wants the wider library
--- surface (printable terminals, easy file I/O).
+-- much more common in OC.
 return {
   name        = "cluster-manager",
-  version     = "1.4.1",
+  version     = "1.4.2",
   kind        = "service",
   category    = "network",
   description = "Cluster Manager: registers with Master, accepts assignments, dispatches to workers.",

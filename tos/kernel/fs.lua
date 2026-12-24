@@ -128,6 +128,16 @@ function fs.unmount(path)
   return true
 end
 
+--- Tell every mounted volume that keeps state of its own that the machine is
+--- going down. The mounts stay; nothing may be written after this.
+function fs.sayGoodbye()
+  for _, proxy in pairs(mounts) do
+    if type(proxy) == "table" and type(proxy.unmount) == "function" then
+      pcall(proxy.unmount)
+    end
+  end
+end
+
 --- Resolve a path to (filesystem_proxy, relative_path)
 local function resolve(path)
   path = fs.normalize(path)
@@ -197,13 +207,19 @@ function fs.isDirectory(path)
   return mountChildren(path) ~= nil
 end
 
+--! A listing that failed is {} AND a reason. The {} alone is what a folder
+--! with nothing in it gives, and a move that cannot tell the two apart copies
+--! nothing and then deletes the source. (test_netfs_honest.lua)
 function fs.list(path)
   local proxy, rel = resolve(path)
-  if not proxy then return {} end
-  local ok, result = pcall(proxy.list, rel)
-  if not ok or type(result) ~= "table" then result = {} end
+  if not proxy then return {}, "No filesystem" end
+  local ok, result, lerr = pcall(proxy.list, rel)
+  if not ok then result, lerr = {}, tostring(result)
+  elseif type(result) ~= "table" then result = {} end
   local extra = mountChildren(path)
   if extra then
+    -- /mnt need not exist on the disk below it to hold mounts: no failure.
+    if lerr and not select(2, pcall(proxy.exists, rel)) then lerr = nil end
     -- A copy, then the mount names the disk below does not already list.
     local merged, seen = {}, {}
     for _, name in ipairs(result) do
@@ -216,9 +232,9 @@ function fs.list(path)
     end
     table.sort(add)
     for _, name in ipairs(add) do merged[#merged + 1] = name end
-    return merged
+    return merged, lerr
   end
-  return result
+  return result, lerr
 end
 
 --! CREATES PARENTS. The layer below does not, on any backend TOS runs on.
@@ -286,9 +302,42 @@ function fs.remove(path)
   end
   local proxy, rel = resolve(path)
   if not proxy then return false, "No filesystem" end
-  local ok, result = pcall(proxy.remove, rel)
+  local ok, result, why = pcall(proxy.remove, rel)
   if not ok then return false, tostring(result) end
-  return result
+  return result, why
+end
+
+--! On a Windows or macOS host notes.txt and NOTES.TXT are one file, and a
+--! program that asks only whether the two PATHS differ will copy a file onto
+--! itself (which empties it) or delete the "old one" before a rename (which
+--! deletes the only one). Asked of the disk rather than of the letters: two
+--! names that are both there, and not both in the listing, are one. Any
+--! other spelling a host folds is found the same way.
+--- Are these two paths the same file or directory?
+function fs.sameFile(a, b)
+  local pa, ra = resolve(a)
+  local pb, rb = resolve(b)
+  if not pa or pa ~= pb then return false end
+  if ra == rb then return true end
+  local at, theirs = "", rb:gmatch("[^/]+")
+  for mine in ra:gmatch("[^/]+") do
+    local other = theirs()
+    if not other then return false end
+    if mine ~= other then
+      for _, name in ipairs({ mine, other }) do
+        local ok, there = pcall(pa.exists, at .. "/" .. name)
+        if not (ok and there) then return false end
+      end
+      local ok, names = pcall(pa.list, at == "" and "/" or at)
+      local found = {}
+      for _, name in ipairs(ok and type(names) == "table" and names or {}) do
+        found[(name:gsub("/$", ""))] = true
+      end
+      if found[mine] and found[other] then return false end
+    end
+    at = at .. "/" .. mine
+  end
+  return theirs() == nil
 end
 
 function fs.rename(from, to)
@@ -305,9 +354,9 @@ function fs.rename(from, to)
   if proxyFrom ~= proxyTo then
     return false, "Cannot rename across filesystems"
   end
-  local ok, result = pcall(proxyFrom.rename, relFrom, relTo)
+  local ok, result, why = pcall(proxyFrom.rename, relFrom, relTo)
   if not ok then return false, tostring(result) end
-  return result
+  return result, why
 end
 
 function fs.size(path)
@@ -411,6 +460,42 @@ local function writeAll(proxy, h, content)
   return true
 end
 
+--! Opening a file for writing empties it, so a disk with no room for the new
+--! contents is one to find out about before that and not after: every program
+--! that saves with plain writeFile lost the blueprint, list or settings from
+--! before when a save on a full disk failed. The bytes the old file gives back
+--! count, so whatever fits is still written. nil when it fits, or when the
+--! disk does not say; otherwise the reason it does not. (test_fs_write_full.lua)
+local function noRoom(proxy, rel, size)
+  local okT, total = pcall(proxy.spaceTotal)
+  local okU, used = pcall(proxy.spaceUsed)
+  if not (okT and okU and type(total) == "number" and type(used) == "number") or total <= 0 then
+    return nil
+  end
+  local okS, old = pcall(proxy.size, rel)
+  local short = size - (total - used + (okS and type(old) == "number" and old or 0))
+  if short <= 0 then return nil end
+  return string.format("not enough space (%d bytes short); the old file was kept", math.ceil(short))
+end
+
+local function there(proxy, rel)
+  local ok, yes = pcall(proxy.exists, rel)
+  return ok and yes == true
+end
+
+--! writeAll's two shapes, for closing a file that was written to: a share holds
+--! the last block back until then, so close() is where a full disk on the
+--! other machine is first heard of. Ignored, `cp` said "Copied" over an empty
+--! file and `mv` deleted the original. (test_netfs_honest.lua)
+local function closeWritten(proxy, h)
+  local ok, res, cerr = pcall(proxy.close, h)
+  if not ok then return false, tostring(res) end
+  if res == false or (res == nil and cerr ~= nil) then
+    return false, tostring(cerr or "could not finish the file")
+  end
+  return true
+end
+
 --- Write string to file (overwrite)
 function fs.writeFile(path, content)
   local proxy, rel = resolve(path)
@@ -421,11 +506,17 @@ function fs.writeFile(path, content)
     local ok0, isDir = pcall(proxy.isDirectory, dir)
     if not ok0 or not isDir then pcall(proxy.makeDirectory, dir) end
   end
+  local had = there(proxy, rel)
+  local full = had and type(content) == "string" and noRoom(proxy, rel, #content)
+  if full then return false, "Write failed: " .. full end
   local h, err = proxy.open(rel, "w")
   if not h then return false, err end
   local ok, werr = writeAll(proxy, h, content)
-  proxy.close(h)
-  if not ok then return false, "Write failed: " .. tostring(werr) end
+  local cok, cerr = closeWritten(proxy, h)
+  if not (ok and cok) then
+    if not had then pcall(proxy.remove, rel) end   -- nothing, not a part of it
+    return false, "Write failed: " .. tostring(werr or cerr)
+  end
   return true
 end
 
@@ -436,8 +527,8 @@ function fs.appendFile(path, content)
   local h, err = proxy.open(rel, "a")
   if not h then return false, err end
   local ok, werr = writeAll(proxy, h, content)
-  proxy.close(h)
-  if not ok then return false, "Write failed: " .. tostring(werr) end
+  local cok, cerr = closeWritten(proxy, h)
+  if not (ok and cok) then return false, "Write failed: " .. tostring(werr or cerr) end
   return true
 end
 
@@ -485,7 +576,7 @@ end
 -- Repair interrupted atomic writes for the given base paths. A temp with
 -- no base file = crash mid-replace ⇒ promote the (complete) temp. Both
 -- present = stale temp from an aborted write ⇒ discard. Returns
--- (recovered, cleaned). Called once at boot before the critical loaders run.
+-- (recovered, cleaned). fs.sweepAtomic finds the paths; boot calls that.
 function fs.recoverAtomic(paths)
   local recovered, cleaned = 0, 0
   for _, base in ipairs(paths or {}) do
@@ -505,6 +596,52 @@ function fs.recoverAtomic(paths)
   return recovered, cleaned
 end
 
+--! What cannot be read is not always damaged (a machine short of memory
+--! answers the same for a good file), and what is damaged can often be put
+--! right by hand. Neither can be done once it has been written over.
+--- Keep a file that would not read as <path>.bad (.bad2, ... when there is one
+--- already). Returns its new name, or nil and why.
+function fs.setAside(path)
+  local n = 1
+  while n < 100 do
+    local to = path .. ".bad" .. (n > 1 and n or "")
+    if not fs.exists(to) then
+      local ok, why = fs.rename(path, to)
+      if ok then return to end
+      return nil, why or "the disk refused"
+    end
+    n = n + 1
+  end
+  return nil, "there are too many already"
+end
+
+--! By what is on the disk, not by a list. Boot had a list of five names, one of
+--! them wrong (/etc/cron.db: cron writes cron.dat), and repair deleted every
+--! temp that was not on it, so an interrupted cron save lost every job with
+--! the whole file sitting there under its temp name. A list on this side
+--! cannot follow what the rest of the system, and every add-on, saves with
+--! writeFileAtomic; the suffix can.
+local SWEEP_DIRS = 300   -- each directory is a tick on a real disk
+--- Finish or clear every interrupted atomic write in `dirs`, and in what is
+--- under them when `deep`. Returns (recovered, cleaned), as recoverAtomic.
+function fs.sweepAtomic(dirs, deep)
+  local recovered, cleaned, looked = 0, 0, 0
+  local function look(dir)
+    looked = looked + 1
+    if looked > SWEEP_DIRS then return end
+    for _, name in ipairs(fs.list(dir)) do
+      if name:sub(-1) == "/" then
+        if deep then look(fs.join(dir, name)) end
+      elseif #name > #ATOMIC_SUFFIX and name:sub(-#ATOMIC_SUFFIX) == ATOMIC_SUFFIX then
+        local r, c = fs.recoverAtomic({ fs.join(dir, name:sub(1, -#ATOMIC_SUFFIX - 1)) })
+        recovered, cleaned = recovered + r, cleaned + c
+      end
+    end
+  end
+  for _, dir in ipairs(dirs) do look(dir) end
+  return recovered, cleaned
+end
+
 --! #MEM (pentest, Sep 2026) — copy a FILE a block at a time. fs.copy read
 --! the whole source into one string (holding every chunk AND the joined
 --! copy while readFile concatenated) and wrote it back out, so copying a
@@ -512,7 +649,11 @@ end
 --! copied on a 256 KB machine at all, and `cp` of a big log could take the
 --! kernel down with it. This holds one 4 KB block. Copying a path onto
 --! itself is a no-op, because opening the destination "w" would truncate
---! the source before the first read. (test_fs_copy_stream.lua)
+--! the source before the first read (test_fs_copy_stream.lua). The same file
+--! under another spelling is refused: there is no copy to report, and a
+--! caller that goes on to delete the source would delete the only one. What
+--! does not fit is refused before the destination is opened, and a new file
+--! that could not be finished is removed. (test_fs_copy_safe.lua)
 local COPY_BLOCK = 4096
 function fs.copyFile(src, dst)
   src = fs.normalize(src)
@@ -524,6 +665,13 @@ function fs.copyFile(src, dst)
   if not sProxy or not dProxy then return false, "No filesystem" end
   local okE, exists = pcall(sProxy.exists, sRel)
   if not okE or not exists then return false, "File not found: " .. src end
+  if fs.sameFile(src, dst) then return false, src .. " and " .. dst .. " are the same file" end
+  local had = there(dProxy, dRel)
+  if had then
+    local okS, size = pcall(sProxy.size, sRel)
+    local full = okS and type(size) == "number" and noRoom(dProxy, dRel, size)
+    if full then return false, full end
+  end
   local dir = dRel:match("^(.+)/[^/]+$")
   if dir and dir ~= "" then
     local ok0, isDir = pcall(dProxy.isDirectory, dir)
@@ -547,9 +695,22 @@ function fs.copyFile(src, dst)
     end
   end)
   pcall(sProxy.close, hin)
-  pcall(dProxy.close, hout)
-  if not ok then return false, tostring(err) end
+  local cok, cerr = closeWritten(dProxy, hout)
+  if not (ok and cok) then
+    if not had then pcall(dProxy.remove, dRel) end
+    return false, ok and "Write failed: " .. cerr or tostring(err)
+  end
   return true
+end
+
+--- Is `path` the directory `dir`, or somewhere under it, however spelt?
+function fs.isWithin(path, dir)
+  path, dir = fs.normalize(path), fs.normalize(dir)
+  if not path or not dir then return false end
+  if dir == "/" or path == dir or path:sub(1, #dir + 1) == dir .. "/" then return true end
+  local _, depth = dir:gsub("/", "")
+  local head = path:match("^" .. ("/[^/]+"):rep(depth))
+  return head ~= nil and fs.sameFile(head, dir)
 end
 
 --- Copy a file from src to dst (handles cross-filesystem copies)
@@ -585,7 +746,7 @@ function fs.copyRecursive(src, dst)
   -- Prevent copying a directory into itself. "/" contains every
   -- destination; the prefix test below cannot see that (the boundary it
   -- looks for would be "//"), and `cp / /x` recursed until the disk filled.
-  if src == "/" or dst == src or dst:sub(1, #src + 1) == src .. "/" then
+  if fs.isWithin(dst, src) then
     return false, "Cannot copy a directory into itself"
   end
 
@@ -596,8 +757,8 @@ function fs.copyRecursive(src, dst)
   end
 
   -- Iterate contents
-  local items = fs.list(src)
-  if not items then return false, "Cannot list source directory" end
+  local items, lerr = fs.list(src)
+  if not items or lerr then return false, "Cannot list " .. src .. ": " .. tostring(lerr) end
 
   local copied, failed = 0, 0
   for _, name in ipairs(items) do

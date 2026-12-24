@@ -44,6 +44,8 @@ data region      file and directory blocks
 
 A block is one sector. A file finds its blocks through 8 direct pointers, one single-indirect and one double-indirect, so a single file reaches into the megabytes. A directory is a file whose data is a list of names and inode numbers. Allocation tries to keep each file contiguous; fragmentation creeps in only as a full disk is churned.
 
+A file that is deleted or replaced while a program has it open keeps its blocks until that program closes it, so the program reads and writes what it opened and nothing else. If the power goes first, `drive check` says so and `--repair` gives the room back.
+
 ## Files
 
 | Installed at | What it is |
@@ -57,6 +59,7 @@ The library is pure: the only thing it touches is the drive handed to it, so it 
 From `TOS-Extras/`, against a table-backed fake drive:
 
 - `lua modules/blockfs/test_blockfs.lua`: the whole filesystem, from format through files large enough to need double-indirect blocks, rename and remove, surviving a remount, defragmentation, and check with repair
+- `lua modules/blockfs/test_blockfs_handles.lua`: one file open in several programs, deleted, replaced, emptied or appended to
 - `lua modules/blockfs/test_blockfs_enospc.lua`: a write that fails because the drive is full gives back the blocks it had already taken, instead of quietly losing capacity that only a check would recover
 - `lua modules/blockfs/test_blockfs_plan.lua`: the two numbers `deploy drive` relies on before it erases a drive, the layout `format` will lay down and what one file really costs, each checked against the real thing
 - `lua modules/blockfs/test_blockfs_perf.lua`: every sector call crosses the component bridge, so the number of calls is the filesystem's speed; this pins the budget for each kind of operation

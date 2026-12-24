@@ -348,9 +348,10 @@ return function(C, S, deps)
     -- mirroring how bare `mail` opens the inbox tab. `intercom status`
     -- always prints the text summary, which is what a script wants.
     if sub == "" then
-      local okA, app = pcall(require, "intercomapp")
+      -- The command line has no tabs to show it in (test_cli_tab_apps.lua).
+      local okA, app = pcall(S.isCLI and error or require, "intercomapp")
       if okA and app and app.open then app.open(S); return end
-      sub = "status"   -- app unavailable (CLI shell): fall through to text
+      sub = "status"   -- no app, or nowhere to show it: the text
     end
 
     if sub == "status" then
@@ -508,8 +509,10 @@ return function(C, S, deps)
     -- persistent tab. The send/list/read/delete subcommands stay for
     -- scripting and the minimal CLI shell. `mail ui`/`mail tui` also open
     -- the tab (kept as spellings operators learned).
+    if sub and (sub == "ui" or sub == "tui") and helpers.needsTabs(S, o, "mail") then return end
     if not sub or sub == "ui" or sub == "tui" then
-      local okM, mailApp = pcall(require, "mailapp")
+      -- The command line has no tabs to show it in (test_cli_tab_apps.lua).
+      local okM, mailApp = pcall(S.isCLI and error or require, "mailapp")
       if okM and mailApp and mailApp.open then
         mailApp.open(S)
         return
@@ -831,9 +834,10 @@ return function(C, S, deps)
       local okC, cfg = pcall(require, "kernel.config")
       if not okC then o("config unavailable", T.error); return end
       cfg.set("internet", sub == "on")
-      if cfg.save then pcall(cfg.save) end
+      local saved, why = helpers.saveConfig(cfg)
       o("Internet access " .. (sub == "on" and "enabled" or "disabled")
         .. " on this machine.", T.highlight)
+      if not saved then o(why, T.warning) end
 
     elseif sub == "get" then
       if not args[2] then o("Usage: internet get <url>", T.dim); return end
@@ -1399,6 +1403,14 @@ return function(C, S, deps)
   end
 
   -- ── Deploy command ─────────────────────────────────────
+  --- The new disk carries what this machine carries: say what it lacks.
+  local function sayAbsent(o, absent)
+    if #absent == 0 then return end
+    o(string.format("%d of TOS's files %s not on this machine, so %s not on the new disk: %s%s",
+      #absent, #absent == 1 and "is" or "are", #absent == 1 and "it is" or "they are",
+      absent[1], #absent > 1 and " and others ('verify' lists them)." or "."), T.warning)
+  end
+
   C.deploy = function(args, o)
     if not rootOnly(o) then return end
 
@@ -1560,7 +1572,7 @@ return function(C, S, deps)
 
       -- Copy the OS: every manifest file (loaded before the pre-flight),
       -- creating parent dirs as we go.
-      local copied, failed = 0, 0
+      local copied, failed, absent = 0, 0, {}
       --! #MEM (pentest, Sep 2026) — streamed in 4 KB pieces, not read whole:
       --! the largest OS files are 67-120 KB, more than a 192 KB machine has
       --! free with the shell running. blockfs writes each piece at the
@@ -1580,22 +1592,26 @@ return function(C, S, deps)
             end
           end
           local h = proxy.open(path, "w")
-          local ok = h ~= nil
+          local ok, got = h ~= nil, 0
           while ok do
             local chunk = src:read(4096)
             if not chunk then break end
+            got = got + #chunk
             ok = proxy.write(h, chunk) and true or false
           end
+          -- A read that fails ends the loop as the end of the file does.
+          ok = ok and got == F.size(path)
           pcall(src.close, src)
           if h then proxy.close(h) end
           if ok then copied = copied + 1
           else failed = failed + 1; o("  FAIL " .. path, T.error) end
-        end
+        else absent[#absent + 1] = path end
       end
       -- Write the stage-2 boot blob into the reserved boot region.
       local wok, werr = blockfs.writeBoot(drive, blob)
       proxy.unmount()
       o("", T.fg)
+      sayAbsent(o, absent)
       if wok and failed == 0 then
         o(string.format("TBFS install written: %d files + boot blob (%s).", copied, fmtSz(#blob)), T.highlight)
         o("The TOS BIOS boots TBFS drives directly. If this box runs an older", T.dim)
@@ -1745,13 +1761,13 @@ return function(C, S, deps)
     --! F.copy streams 4 KB blocks (fs.copyFile). The largest files this
     --! carries are 67-120 KB (extras, init, pkg, core, admin), and with the
     --! panels shell running a 192 KB machine has less than that free.
-    local copied, failed, skipped = 0, 0, 0
+    local copied, failed, absent = 0, 0, {}
     for _, path in ipairs(files) do
       if F.exists(path) then
         local ok2, werr = F.copy(path, target .. path)
         if ok2 then copied = copied + 1
         else o("  FAIL " .. path .. ": " .. tostring(werr), T.error); failed = failed + 1 end
-      else skipped = skipped + 1 end
+      else absent[#absent + 1] = path end
     end
 
     -- Copy bios.lua
@@ -1780,6 +1796,7 @@ return function(C, S, deps)
     end
 
     o("", T.fg)
+    sayAbsent(o, absent)
     if failed == 0 then
       o("Install disk created: " .. copied .. " files", T.highlight)
       o("", T.fg)
@@ -2308,7 +2325,8 @@ return function(C, S, deps)
       if vl ~= "auto" and vl ~= "max" and not vl:match("^%d+%s*[x×]%s*%d+$") then
         o("Usage: screen res <auto|max|WxH>", T.error); return
       end
-      if cfg and cfg.set then cfg.set("screenRes", vl); if cfg.save then cfg.save() end end
+      local saved, why = true, nil
+      if cfg and cfg.set then cfg.set("screenRes", vl); saved, why = helpers.saveConfig(cfg) end
       -- Apply live to THIS seat: refresh the policy from config, fit the
       -- display, re-fit the panels layout to the new size, and redraw.
       screenMod.setPolicy(screenMod.specFromConfig(cfg))
@@ -2318,7 +2336,8 @@ return function(C, S, deps)
       if deps.drawAll then pcall(deps.drawAll) end
       o(string.format("Resolution -> %dx%d (policy '%s')", w or curW or 0, h or curH or 0, vl), T.highlight)
       if note then o(note, T.warning) end
-      o("Applied now and saved for next boot.", T.dim)
+      if saved then o("Applied now and saved for next boot.", T.dim)
+      else o("Applied now. " .. tostring(why), T.warning) end
       return
     end
     if args[1] == "list" or not args[1] then

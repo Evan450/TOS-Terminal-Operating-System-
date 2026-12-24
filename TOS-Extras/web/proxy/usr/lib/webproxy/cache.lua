@@ -41,9 +41,15 @@ function cache.init(opts)
   end
   _index, _used, _seq = {}, 0, 0
   if fs.makeDirectory then pcall(fs.makeDirectory, _root) end
-  local blob = fs.exists(_root .. "/" .. INDEX) and fs.readFile(_root .. "/" .. INDEX)
+  local path = _root .. "/" .. INDEX
+  -- A cut in the middle of save() can leave only the new copy.
+  if not fs.exists(path) and fs.exists(path .. ".tmp") then pcall(fs.rename, path .. ".tmp", path) end
+  local blob = fs.exists(path) and fs.readFile(path)
   if blob and blob ~= "" then
-    local ok, t = pcall(serialize.decode, blob, { maxBytes = 65536 })
+    --! No size limit: this machine wrote the file, and it writes it at any
+    --! size. Read up to 64 KB only, about 400 small pages were the end of
+    --! the cache: it came back empty at the next start.
+    local ok, t = pcall(serialize.decode, blob, { maxBytes = #blob })
     if ok and type(t) == "table" and type(t.index) == "table" then
       _index, _seq = t.index, tonumber(t.seq) or 0
       for key, rec in pairs(_index) do
@@ -51,7 +57,16 @@ function cache.init(opts)
         else _index[key] = nil end                 -- the file is gone: so is the entry
       end
     else
-      log.warn("webproxy", "cache index unreadable; starting empty (the files stay on disk)")
+      log.warn("webproxy", "cache index unreadable; starting empty")
+    end
+  end
+  -- A page no entry points at can never be served again. Left alone it takes
+  -- disk that is not counted, under a name the next page will want.
+  if fs.list then
+    local known = {}
+    for _, rec in pairs(_index) do known[rec.id] = true end
+    for _, name in ipairs(fs.list(_root) or {}) do
+      if name:match("^p%d+$") and not known[name] then pcall(fs.remove, _root .. "/" .. name) end
     end
   end
   return true
@@ -60,7 +75,7 @@ end
 local function save()
   local path = _root .. "/" .. INDEX
   local ok = fs.writeFile(path .. ".tmp", serialize.encode({ index = _index, seq = _seq }))
-  if not ok then return false end
+  if not ok then pcall(fs.remove, path .. ".tmp"); return false end
   if fs.exists(path) then pcall(fs.remove, path) end
   return fs.rename(path .. ".tmp", path)
 end
@@ -123,21 +138,41 @@ end
 function cache.lookup(key)
   local rec = _index[key]
   if not rec then return nil end
-  if not fs.exists(_root .. "/" .. rec.id) then cache.drop(key); return nil end
+  local path = _root .. "/" .. rec.id
+  -- A file that is gone, or not the length it was kept at, is not the page:
+  -- without an entry the next request fetches it again.
+  if not fs.exists(path) or (fs.size and fs.size(path) ~= rec.size) then
+    cache.drop(key)
+    return nil
+  end
   return rec, cache.age(rec.stamp)
 end
 
---- Bytes [offset+1, offset+n] of a cached page, or nil.
+--- Bytes [offset+1, offset+n] of a cached page (fewer only at its end), or
+--- nil and why.
+--! A disk hands over at most 2048 bytes per read, whatever it is asked for,
+--! and a piece is 3072: read once, every piece came out 1 KB short and the
+--! page arrived with holes in it, and nothing said so.
 function cache.read(key, offset, n)
   local rec = _index[key]
-  if not rec then return nil end
-  local h = fs.open(_root .. "/" .. rec.id, "r")
-  if not h then return nil end
-  local okS = true
-  if offset > 0 then okS = pcall(h.seek, h, "set", offset) end
-  local data = okS and h:read(n) or nil
+  if not rec then return nil, "not_cached" end
+  local h, oerr = fs.open(_root .. "/" .. rec.id, "r")
+  if not h then return nil, tostring(oerr) end
+  local want = math.max(0, math.min(n, (rec.size or 0) - offset))
+  local parts, have = {}, 0
+  local ok, err = true, nil
+  if offset > 0 then ok, err = pcall(h.seek, h, "set", offset) end
+  while ok and have < want do
+    local okR, data, why = pcall(h.read, h, want - have)
+    if not okR or not data or data == "" then
+      ok, err = false, okR and (why or "the file ends early") or data
+    else
+      parts[#parts + 1], have = data, have + #data
+    end
+  end
   pcall(h.close, h)
-  return data or ""
+  if not ok then return nil, tostring(err) end
+  return table.concat(parts)
 end
 
 function cache.drop(key)

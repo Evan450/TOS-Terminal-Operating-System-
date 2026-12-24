@@ -114,6 +114,19 @@ do
   test("and the file decrypts to the plaintext", vault.decrypt(files["/d/plans.txt"], PASS) == PLAIN)
 end
 
+print("=== a machine with no data card says what xor is worth ===")
+do
+  -- Nothing here has a data card, so this is the software fallback.
+  disk(200000)
+  local said = run({ "encrypt-in-place", "/d/plans.txt", PASS })
+  test("in place: it names the cipher", said:find("algo=xor", 1, true) ~= nil, said)
+  test("...and warns that it is weak", said:find("data card", 1, true) ~= nil, said)
+  said = run({ "decrypt-in-place", "/d/plans.txt", PASS })
+  test("decrypting does not warn", said:find("data card", 1, true) == nil, said)
+  said = run({ "encrypt", "/d/plans.txt", "/d/copy.vault", PASS })
+  test("to a second file: the same warning", said:find("data card", 1, true) ~= nil, said)
+end
+
 print("=== room only once the old bytes are freed: in place ===")
 do
   disk(352)   -- the headless runner's floppy, filled: 352 B free

@@ -61,7 +61,7 @@ end
 
 print("=== readLine uses it, before it paints ===")
 do
-  local rl = src:find("local function readLine(prompt, mask, maxLen)", 1, true)
+  local rl = src:find("local function readLine(prompt, mask, maxLen", 1, true)
   local paint = rl and src:find("local function paint()", rl, true)
   local split = rl and src:find("splitPrompt(prompt)", rl, true)
   test("readLine calls splitPrompt", split ~= nil)

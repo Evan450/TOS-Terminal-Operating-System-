@@ -37,6 +37,23 @@ end
 
 local LEVEL = { BLOCKED = -1, UNKNOWN = 0, KNOWN = 1, TRUSTED = 2 }
 local CLIENT, PROXY, SILENT, KNOWNP = "client-0001", "proxy-0001", "silent-0001", "known-0001"
+local STRANGER = "stranger-0001"
+-- KNOWNP is the same daemon reached by a client neither side TRUSTS: it sees
+-- requests from CLIENT_K, which it holds at KNOWN, and answers as KNOWNP.
+local CLIENT_K = "client-known"
+local asked = {}                 -- every op the client sent, by proxy
+
+-- ── The gate: the REAL permission table (kernel/net/trust.lua) ──────
+-- kernel.net refuses a packet type its sender's level may not send BEFORE any
+-- listener sees it. A loopback without that rule passed while two machines
+-- that only KNEW each other heard nothing at all (headless, 2026-12-22).
+local gateTrust = require("kernel.net.trust")
+local GATE = { [1] = "11111111-0000-0000-0000-000000000001",
+               [2] = "22222222-0000-0000-0000-000000000002" }
+for lv, addr in pairs(GATE) do assert(gateTrust.setLevel("root", addr, lv, 3)) end
+local function gated(level, wireType)
+  return gateTrust.isAllowed(GATE[level] or "unseen-peer", wireType)
+end
 
 -- ── The air: two machines, one loopback ─────────────────────────────
 local function wire(pkt) return serialize.decode(serialize.encode(pkt)) end
@@ -59,7 +76,9 @@ local clientNet = {
   off = function(_, id) clientListeners[id] = nil end,
   waitFor = function() end,                       -- delivery is synchronous here
   send = function(to, pkt)
-    if to == PROXY and proxyHandler then proxyHandler(wire(pkt), CLIENT) end
+    asked[to] = (asked[to] or "") .. tostring(pkt.payload and pkt.payload.op) .. " "
+    if to == PROXY and proxyHandler and gated(2, pkt.type) then proxyHandler(wire(pkt), CLIENT) end
+    if to == KNOWNP and proxyHandler and gated(1, pkt.type) then proxyHandler(wire(pkt), CLIENT_K) end
     return true                                   -- SILENT: sent, never answered
   end,
 }
@@ -74,9 +93,10 @@ local proxyNet = {
     local p = pkt.payload
     if p and p.idx and dropOnce[p.idx] then dropOnce[p.idx] = nil; return true end
     local w = wire(pkt)
+    if not gated(to == CLIENT_K and 1 or 2, w.type) then return true end   -- sent, refused there
     local snap = {}
     for _, l in pairs(clientListeners) do snap[#snap + 1] = l end
-    for _, l in ipairs(snap) do if l.t == w.type then l.fn(w, PROXY) end end
+    for _, l in ipairs(snap) do if l.t == w.type then l.fn(w, to == CLIENT_K and KNOWNP or PROXY) end end
     return true
   end,
 }
@@ -117,7 +137,7 @@ end
 local proxy = pload("web/proxy/usr/lib/webproxyd.lua")
 assert(proxy.start({
   fs = pfs, serialize = serialize, net = proxyNet, protocol = protocol,
-  trust = { LEVEL = LEVEL, getLevel = function(a) return a == CLIENT and 2 or 0 end },
+  trust = { LEVEL = LEVEL, getLevel = function(a) return ({ [CLIENT] = 2, [CLIENT_K] = 1 })[a] or 0 end },
   internet = { available = function() return card end,
     download = function(u, dest)
       if not card then return false, "no internet card installed" end
@@ -146,9 +166,9 @@ end
 print()
 print("=== what can go wrong, said plainly (§7) ===")
 do
-  local _, err = internet.viaProxy(KNOWNP, "http://example.com/doc")
-  test("a proxy this machine does not TRUST is refused before anything is sent",
-    has(err, "not TRUSTED"), err)
+  local _, err = internet.viaProxy(STRANGER, "http://example.com/doc")
+  test("a proxy this machine does not even KNOW is refused before anything is sent",
+    has(err, "not known here") and asked[STRANGER] == nil, err)
   local _, e2 = internet.viaProxy(PROXY, "http://elsewhere.org/")
   test("a host off the proxy's allowlist is refused", has(e2, "host_not_allowed: elsewhere.org"), e2)
   test("...naming whose allowlist", has(e2, PROXY:sub(1, 8)), e2)
@@ -174,11 +194,33 @@ do
 end
 
 print()
+print("=== a KNOWN proxy: its cache, and nothing else ===")
+do
+  -- The daemon serves its cache to KNOWN peers by default, and no TOS client
+  -- could read it: this side refused any proxy it did not TRUST, and a client
+  -- that does TRUST the proxy drops the unsealed replies a proxy sends to
+  -- peers it holds below TRUSTED.
+  local before = fetched
+  local body, err, meta = internet.viaProxy(KNOWNP, "http://example.com/doc", { maxBytes = 262144 })
+  test("a page it already keeps can be read", body == PAGE, err)
+  test("...said to be its copy, cache only", meta and meta.cached == true and meta.cache_only == true)
+  test("...and it was never asked to fetch", fetched == before
+    and not has(asked[KNOWNP], "fetch"), asked[KNOWNP])
+  local _, e2 = internet.viaProxy(KNOWNP, "http://example.com/never-read", { maxBytes = 262144 })
+  test("a page it does not keep is refused, saying why and what would change it",
+    has(e2, "keeps no copy") and has(e2, "TRUSTED"), e2)
+  local _, _, m3 = internet.viaProxy(PROXY, "http://example.com/doc", { maxBytes = 262144 })
+  test("a TRUSTED proxy is not marked cache only", m3 and not m3.cache_only)
+end
+
+print()
 print("=== finding one: listed, never chosen (answer 1) ===")
 do
   local list = internet.proxies(1)
-  test("proxies() lists the TRUSTED peer that answers", list and #list == 1 and list[1].address == PROXY,
+  test("proxies() lists the TRUSTED peer that answers first", list and #list == 2 and list[1].address == PROXY,
     list and #list)
+  test("...then a KNOWN one, as cache only", list and list[2] and list[2].address == KNOWNP
+    and list[2].cache_only == true and not list[1].cache_only)
   test("...with what it reports", list and list[1].has_card == true and list[1].allow_count == 1)
   local st = internet.proxyStatus(PROXY)
   test("proxyStatus says this machine trusts it", st and st.trusted == true)

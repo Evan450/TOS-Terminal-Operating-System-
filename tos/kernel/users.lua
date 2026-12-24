@@ -69,9 +69,20 @@ local SESSION_TIMEOUT = 3600  -- Idle timeout: 1 hour (seconds)
 -- shell UI that wraps them — passwd, useradd, firstBootSetup — inherits
 -- the same rule via the kernel, which is authoritative).
 local MIN_PASSWORD_LEN = 6
+--! What every password field in TOS takes (shell/login.lua, the shell's
+--! prompts, the low-memory first boot). A password longer than the login
+--! screen's field, or with a character it skips, locks its owner out: that
+--! field stopped at 30 while passwd took 64. (test_password_length.lua)
+local MAX_PASSWORD_LEN = 64
 local function validatePassword(pw)
   if type(pw) ~= "string" or #pw < MIN_PASSWORD_LEN then
     return false, "Password must be at least " .. MIN_PASSWORD_LEN .. " characters"
+  end
+  if #pw > MAX_PASSWORD_LEN then
+    return false, "Password must be at most " .. MAX_PASSWORD_LEN .. " characters"
+  end
+  if pw:find("[^\32-\126]") then
+    return false, "Password can only use plain letters, digits, spaces and symbols"
   end
   return true
 end
@@ -456,7 +467,16 @@ function users.init(modules)
   -- Load existing user database
   local ok, err = loadDB()
   if not ok then
-    if log then log.warn("users", "Could not load user DB: " .. tostring(err)) end
+    if log then log.error("users", "Could not load user DB: " .. tostring(err)) end
+    --! Out of the way of the new one, which is written a few lines down: it
+    --! used to be written over the accounts. (test_damaged_state.lua)
+    local kept, why = nil, "no way to on this disk"
+    if fs and fs.setAside then kept, why = fs.setAside(DB_PATH) end
+    if log then
+      log.error("users", kept and ("The accounts file is kept as " .. kept
+        .. ". If it is good, put it back as " .. DB_PATH .. " and restart")
+        or ("The accounts file could not be kept: " .. tostring(why)))
+    end
     userDB = {}
   end
 
@@ -1447,8 +1467,10 @@ local ADMIN_READ_PATHS = {
 local ADMIN_READ_TREES = { "/var/log", "/var/crash", "/var/swap", "/var/pkg/secrets", "/var/lib/mesh" }
 --! fs.writeFileAtomic stages every save as <path>.tos-tmp. The staged copy
 --! holds the same bytes, so it takes the same rule: it sits there for the
---! whole write, and after a crash until the next boot repairs it.
+--! whole write, and after a crash until the next boot repairs it. So does
+--! the <path>.bad that fs.setAside leaves.
 local ATOMIC_TMP_SUFFIX = "%.tos%-tmp$"
+local SET_ASIDE_SUFFIX  = "%.bad%d*$"
 
 --! #SEC (pentest, Sep 2026) — the rules below match exact strings, and the
 --! disk under them does not always. OpenComputers' default (buffered)
@@ -1487,6 +1509,11 @@ end
 -- shadow or rewrite OS binaries via paths the ACL doesn't cover.
 local SYSTEM_PATHS = { "/tos", "/etc", "/var", "/usr" }
 
+--! pkg moves edited settings to <name>.cfg.old when their package goes, and
+--! puts a new default beside them as <name>.cfg.new (.old2, .new2 ... when
+--! those are taken). What was secret in the settings is in the copy too.
+local PKG_COPY_SUFFIXES = { "%.old%d*$", "%.new%d*$" }
+
 -- The rules, on a normalised path. `user` is the name a home directory or
 -- mailbox must carry to be the caller's own.
 local function decide(session, path, mode, user)
@@ -1496,7 +1523,7 @@ local function decide(session, path, mode, user)
   end
 
   -- The rules below also cover an atomic save's staged copy.
-  local basePath = (path:gsub(ATOMIC_TMP_SUFFIX, ""))
+  local basePath = (path:gsub(ATOMIC_TMP_SUFFIX, ""):gsub(SET_ASIDE_SUFFIX, ""))
 
   -- #SEC H7: shadow files require ADMIN tier for read, ROOT for write.
   -- Checked BEFORE the generic /etc system-path branch (which would
@@ -1515,7 +1542,13 @@ local function decide(session, path, mode, user)
   -- Checked before the /var/mail and generic system-path branches, both
   -- of which would say "read OK".
   if mode == "r" then
-    if ADMIN_READ_PATHS[basePath] then
+    local secret = ADMIN_READ_PATHS[basePath]
+    if not secret and pathUnder(basePath, "/etc") then
+      for _, suffix in ipairs(PKG_COPY_SUFFIXES) do
+        secret = secret or ADMIN_READ_PATHS[(basePath:gsub(suffix, ""))]
+      end
+    end
+    if secret then
       return session.tier >= TIER.ADMIN, "Secret-bearing file (admin required)"
     end
     for _, tree in ipairs(ADMIN_READ_TREES) do

@@ -27,6 +27,19 @@ local function _storagePreferenceMatches(assignment, manager)
   return storage.external_type == assignment.storage_preference
 end
 
+-- A Manager that refused this assignment is left alone for a minute. Its
+-- reason (draining, a task policy, no worker) seldom passes in a second, and
+-- it was asked again every tick while a Manager that would have taken the
+-- work stood idle.
+local REFUSED_FOR = 60
+
+local function _refusedLately(assignment, addr, ctx)
+  local at = type(assignment.refused) == "table" and assignment.refused[addr]
+  if not at then return false end
+  local now = ctx.uptime or 0
+  return now >= at and now - at < REFUSED_FOR
+end
+
 local function _dataLocalityBonus(_assignment, _manager)
   -- v2 — see §9 last row. Reserved for when we track which domain a
   -- job's inputs already live on. No data, no bonus.
@@ -115,6 +128,8 @@ function scheduler.pickDomain(assignment, managers, ctx)
       -- No telemetry yet → we have no idea of capacity. Skip until a
       -- heartbeat lands.
       viable = false; reject = "no_snapshot"
+    elseif _refusedLately(assignment, addr, ctx) then
+      viable = false; reject = "refused_lately"
     elseif _freeCapacity(m) <= 0 then
       viable = false; reject = "no_free_workers"
     elseif (snap.storage_used or 0) >= 0.95 then

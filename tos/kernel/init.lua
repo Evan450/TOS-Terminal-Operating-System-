@@ -213,16 +213,17 @@ function kernel.boot(opts)
     end
     _G._TOS.bootCount = boots + 1
 
-    -- Repair any half-finished atomic writes of critical state BEFORE the
-    -- config/users/trust loaders read those files.
-    if fs.recoverAtomic then
-      local rec = fs.recoverAtomic({
-        "/etc/users.dat", "/etc/trust.dat", "/etc/tos.cfg",
-        "/etc/cron.db", "/etc/critical.bak",
-      })
+    -- Repair any half-finished atomic writes BEFORE the config/users/trust
+    -- loaders read those files. /etc at every boot, because a save that fails
+    -- at the rename leaves one too; the rest only after the power was cut.
+    do
+      local rec = fs.sweepAtomic({ "/etc" })
+      if _G._TOS.unsafeShutdown then
+        rec = rec + fs.sweepAtomic({ "/var/lib", "/var/pkg", "/root", "/home" }, true)
+      end
       if rec > 0 then
         log.warn("kernel", "Recovered " .. rec ..
-          " interrupted critical write(s) from a prior crash")
+          " interrupted write(s) from a prior crash")
       end
     end
 
@@ -384,6 +385,10 @@ function kernel.boot(opts)
       sysconfig = mod
       sysconfig.init(fs)
       _G._TOS.config = sysconfig
+      if sysconfig.damaged then
+        log.error("kernel", "/etc/tos.cfg cannot be read (" .. sysconfig.damaged
+          .. "). TOS is running on default settings until it is put right.")
+      end
       log.info("kernel", "Device profile: " .. sysconfig.deviceType())
       if sysconfig.get("verbose") then
         log.setLevel("DEBUG")
@@ -608,8 +613,16 @@ function kernel.boot(opts)
         -- (idle repaint cadence, screen-blank timeout). Applied here rather
         -- than in the shell so every seat on a multi-seat box agrees, and
         -- so a headless server honours it with no shell at all.
-        pcall(powerMod.applyProfile,
-          (sysconfig and sysconfig.get("powerProfile")) or "balanced")
+        local okP, profile = pcall(powerMod.applyProfile,
+          (sysconfig and sysconfig.get("powerProfile")) or "balanced",
+          sysconfig and { idle  = sysconfig.get("powerIdleSec"),
+                          blank = sysconfig.get("screenBlankSec") })
+        -- `save` forces the display buffer on as well; the others leave it
+        -- to the memory gate it starts with.
+        local p = okP and powerMod.PROFILES[profile or ""]
+        if p and p.buffer ~= "auto" then
+          pcall(function() require("kernel.screen").setBuffer(p.buffer) end)
+        end
         if sysconfig and sysconfig.isTablet() then
           event.interval(10, function() powerMod.check() end, "kernel:power")
           powerMod.onLow(function(level)
@@ -1269,12 +1282,12 @@ local function minimalFirstBoot(d, usersmod, pull, W, T)   --[[TEST-EXTRACT-FB]]
     d.set(2, y, label, T.dim, T.bg)
     local x0, buf = 2 + #label, ""
     while true do
-      d.set(x0, y, string.rep("*", #buf) .. "_ ", T.fg, T.bg)
+      d.set(x0, y, string.rep("*", math.min(#buf, W - x0 - 2)) .. "_ ", T.fg, T.bg)
       local sig, _, ch, co = pull(0.5)
       if sig == "key_down" then
         if co == 28 then return buf
         elseif co == 14 then if #buf > 0 then buf = buf:sub(1, -2) end
-        elseif ch and ch >= 32 and ch < 127 and #buf < 30 then buf = buf .. string.char(ch)
+        elseif ch and ch >= 32 and ch < 127 and #buf < 64 then buf = buf .. string.char(ch)
         end
       end
     end
@@ -1646,20 +1659,16 @@ function kernel.loginAndStartShell()
     -- time. Previously this was wired to a `tos_login_complete` signal
     -- that nothing pushed, so the FEAT-3 profile integration never
     -- actually ran. Theme first (visible immediately on first draw),
-    -- then profile (which may layer additional env vars).
+    -- then profile. The rest of the profile (folder, variables, prompt,
+    -- startup commands) belongs to the shell's own process, and the
+    -- launcher takes it from there (shell/init.lua).
     if _G._TOS.theme and _G._TOS.theme.applyForUser then
       pcall(_G._TOS.theme.applyForUser, shellSession)
     end
     if _G._TOS.profile and _G._TOS.profile.load and _G._TOS.profile.apply then
       pcall(function()
         local p = _G._TOS.profile.load(shellSession)
-        -- profile.apply also returns the startup-command list, but
-        -- the shell-side dispatcher is responsible for running them
-        -- (the kernel doesn't know how to invoke shell commands).
-        -- The profile module stashes the result on the session so the
-        -- shell can pick it up.
-        local startup = _G._TOS.profile.apply(p, { session = shellSession })
-        shellSession.startupCommands = startup
+        _G._TOS.profile.apply(p, { session = shellSession })
       end)
     end
 
@@ -3628,6 +3637,10 @@ function kernel.shutdown(reboot)
         tostring((os.time and os.time()) or 0))
     end
   end)
+  --! After that write, or it would leave a TBFS boot volume dirty again. No
+  --! one else tells it: a volume in use at power-off was "not cleanly
+  --! unmounted" after every shutdown. (test_fs_unmount_hook.lua)
+  pcall(function() _G._TOS.fs.sayGoodbye() end)
 
   computer.pullSignal(0.5)
   computer.shutdown(reboot or false)

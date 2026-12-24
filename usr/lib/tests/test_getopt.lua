@@ -67,7 +67,10 @@ do
     K = {}, E = { push = function() end }, P = {}, D = {}, U = {},
     T = { fg = 1, dim = 2, error = 3, warning = 4, highlight = 5, title = 6 },
     F = {
-      exists = function() return true end, isDirectory = function() return false end,
+      -- "b" is not there until it is copied: cp leaves alone what exists.
+      exists = function(p) return p ~= "b" or #copied > 0 end,
+      isDirectory = function(p) return p == "/" end,
+      normalize = function(p) return p end,
       makeDirectory = function(p) made[#made + 1] = p; return true end,
       remove = function(p) removed[#removed + 1] = p; return true end,
       copy = function(a, b) copied[#copied + 1] = a .. ">" .. b; return true end,

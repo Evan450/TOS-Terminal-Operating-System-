@@ -125,26 +125,42 @@ function cowfs.new(lower, upper, opts)
     return out
   end
 
+  --! Something new is at `path` on upper, so its whiteout has done its job,
+  --! unless what it hides is a directory. That one stays, beside the new
+  --! directory: hidden() finds it above every old file, and a directory made
+  --! where one was removed is empty instead of getting the old files back.
+  local function unhide(path)
+    if upper.exists(whiteoutPath(path)) and not lower.isDirectory(path) then
+      upper.remove(whiteoutPath(path))
+    end
+  end
+
   --- Make the parents of `path` on upper, however many lower has and upper
   --- does not. A write under a lower-only directory has to land somewhere.
   local function parents(path)
     local dir = split(path)
     if dir == "" or dir == "/" or upper.exists(dir) then return end
     parents(dir)
-    upper.makeDirectory(dir)
-    if upper.exists(whiteoutPath(dir)) then upper.remove(whiteoutPath(dir)) end
+    if upper.makeDirectory(dir) then unhide(dir) end
   end
 
-  local function unhide(path)
-    if upper.exists(whiteoutPath(path)) then upper.remove(whiteoutPath(path)) end
+  --- Hide what lower has at `path`. False and why when the layer has no room
+  --- for even that.
+  local function whiteout(path)
+    parents(path)
+    local h, err = upper.open(whiteoutPath(path), "w")
+    if not h then return false, err or "the overlay's disk is full" end
+    upper.close(h)
+    return true
   end
 
   function px.makeDirectory(path)
     if reserved(path) then return false, "reserved name" end
     if px.exists(path) then return false end
     parents(path)
+    if not upper.makeDirectory(path) then return false end
     unhide(path)
-    return upper.makeDirectory(path)
+    return true
   end
 
   --- Bring a lower file up, so that it can be changed. Whole, through the
@@ -159,13 +175,21 @@ function cowfs.new(lower, upper, opts)
       lower.close(src)
       return nil, derr
     end
-    while true do
+    --! A disk says it is full by answering nil, not by raising. Unlooked-at,
+    --! that left the part that fitted in front of the whole file: one line
+    --! appended to an 8000-line log and 3147 lines were left.
+    local ok, werr = true, nil
+    while ok do
       local chunk = lower.read(src, 4096)
       if not chunk then break end
-      upper.write(dst, chunk)
+      ok, werr = upper.write(dst, chunk)
     end
     lower.close(src)
     upper.close(dst)
+    if not ok then
+      upper.remove(path)
+      return nil, werr or "the overlay's disk is full"
+    end
     return true
   end
 
@@ -191,7 +215,7 @@ function cowfs.new(lower, upper, opts)
     if not h then return nil, err end
     local id = nextId
     nextId = nextId + 1
-    handles[id] = { fs = fs, h = h }
+    handles[id] = { fs = fs, h = h, path = path }
     return id
   end
 
@@ -216,73 +240,98 @@ function cowfs.new(lower, upper, opts)
     handles[id] = nil
     return st.fs.close(st.h)
   end
-  function px.openHandles()
+  function px.openHandles(path)
     local n = 0
-    for _ in pairs(handles) do n = n + 1 end
+    for _, st in pairs(handles) do
+      if not path or st.path == path then n = n + 1 end
+    end
     return n
   end
 
+  --- A directory goes with everything in it, as it does on a disk: one
+  --- whiteout hides all that lower has there.
   function px.remove(path)
     if path == "/" or path == "" then return false end
     if reserved(path) then return false, "reserved name" end
-    local there = onLower(path)
-    local isDir = px.isDirectory(path)
-    if isDir then
-      local list = px.list(path)
-      if list and #list > 0 then return false, "directory not empty" end
-    end
-    local gone = false
-    if upper.exists(path) then gone = upper.remove(path) == true end
-    if there then
-      parents(path)
+    local there, mine = onLower(path), upper.exists(path)
+    if there and mine and not upper.isDirectory(path) then
+      --! The layer's own copy becomes the whiteout, so this works on a full
+      --! disk. Removed first, a whiteout that did not fit brought lower's old
+      --! version back.
+      if not upper.rename(path, whiteoutPath(path)) then return false end
       local h = upper.open(whiteoutPath(path), "w")
-      if not h then return false end
-      upper.close(h)
-      gone = true
+      if h then upper.close(h) end
+      return true
     end
-    return gone
+    if there then
+      local ok, err = whiteout(path)
+      if not ok then return false, err end
+    end
+    if not mine then return there end
+    if upper.isDirectory(path) then cowfs.wipe(upper, path) end
+    return upper.remove(path) == true
   end
 
   function px.rename(from, to)
     if reserved(from) or reserved(to) then return false, "reserved name" end
-    if not px.exists(from) or px.exists(to) then return false end
+    if not px.exists(from) then return false end
+    if from == to then return true end
+    if px.exists(to) then return false end
     if px.isDirectory(from) then
       -- A lower directory has no cheap rename: every file would come up.
       if onLower(from) then return false, "cannot rename a directory on the lower layer" end
+      parents(to)
       return upper.rename(from, to)
     end
     local ok, err = copyUp(from)
     if not ok then return false, err end
     parents(to)
-    if not upper.rename(from, to) then return false end
-    unhide(to)
-    if lower.exists(from) and not hidden(from) then
-      local h = upper.open(whiteoutPath(from), "w")
-      if h then upper.close(h) end
+    --! The old name is hidden before the file leaves it: a whiteout that did
+    --! not fit afterwards left the file under both names.
+    local there = onLower(from)
+    if there then
+      ok, err = whiteout(from)
+      if not ok then return false, err end
     end
+    if not upper.rename(from, to) then
+      if there then upper.remove(whiteoutPath(from)) end
+      return false
+    end
+    unhide(to)
     return true
   end
 
-  --- The files this overlay has changed, and the ones it hides: what a merge
-  --- or a reset has to look at. Whiteouts come back as { path, removed = true }.
+  --- What this overlay has changed, and what it hides: what a merge or a reset
+  --- has to look at. Whiteouts come back as { path, removed = true }, and a new
+  --- directory with nothing in it as { path, dir = true }: one with something
+  --- in it is there because of what is in it. A path both removed and made
+  --- again is listed removed first.
   function px.changes()
     local out = {}
     local function walk(dir)
+      local n = 0
       for _, name in ipairs(upper.list(dir) or {}) do
         local bare = name:gsub("/$", "")
         local child = (dir == "/" and "" or dir:gsub("/$", "")) .. "/" .. bare
+        n = n + 1
         if bare:sub(1, #WHITEOUT) == WHITEOUT then
           local d = split(child)
           out[#out + 1] = { path = d .. "/" .. bare:sub(#WHITEOUT + 1), removed = true }
         elseif upper.isDirectory(child) then
-          walk(child)
+          if walk(child) == 0 and not onLower(child) then
+            out[#out + 1] = { path = child, dir = true }
+          end
         else
           out[#out + 1] = { path = child }
         end
       end
+      return n
     end
     walk("/")
-    table.sort(out, function(a, b) return a.path < b.path end)
+    table.sort(out, function(a, b)
+      if a.path == b.path then return a.removed == true and not b.removed end
+      return a.path < b.path
+    end)
     return out
   end
 
@@ -438,29 +487,72 @@ function cowfs.boot(lower, chosen, proxyOf)
                  root = root, layerDisk = px, mark = mark }
 end
 
+--! What a merge left behind is already on the real root, so when that is all
+--! there is, there is nothing to forget. `overlay merge` calls this when it is
+--! done, and a mark then would take with it whatever was written next, up to
+--! the reboot.
 --- Forget the layer at the next boot. Not now: the system is running on it.
 function cowfs.drop(state)
+  local left = state.left
+  if left then
+    local more = false
+    for _, c in ipairs(state.root.changes()) do
+      if c.removed or left[c.path] ~= state.upper.size(c.path) then more = true end
+    end
+    if not more then return true end
+  end
   local h, err = state.layerDisk.open(state.mark, "w")
   if not h then return nil, err end
   state.layerDisk.close(h)
   return true
 end
 
---- Everything in the layer, onto the real disk. Each file goes to a temp name
---- first, and the layer still wins until it is dropped, so stopping half way
+--- Directories with nothing left in them, off the layer.
+local function prune(upper, dir)
+  local n = 0
+  for _, name in ipairs(upper.list(dir or "/") or {}) do
+    local child = (dir or "") .. "/" .. name:gsub("/$", "")
+    if not upper.isDirectory(child) or prune(upper, child) > 0 then
+      n = n + 1
+    else
+      upper.remove(child)
+    end
+  end
+  return n
+end
+
+local function mkdirs(px, path)
+  if path == "" or px.isDirectory(path) then return true end
+  if not mkdirs(px, (split(path))) then return false end
+  px.makeDirectory(path)
+  return px.isDirectory(path) == true
+end
+
+--! The layer used to be left for the next boot to wipe, along with everything
+--! written after the merge. Now what was merged leaves it here. A file still
+--! open stays, because its next write would go nowhere.
+--!
+--! The temp name is the one fs.writeFileAtomic uses, which nothing else is
+--! called. It was "<name>.tmp", which somebody's file can be.
+--- Everything in the layer, onto the real disk, and then out of the layer: the
+--- machine carries on with an empty one. Each file goes to a temp name first,
+--- and the layer still wins until all of it is there, so stopping half way
 --- loses nothing and running it again finishes the job.
 function cowfs.merge(state)
-  local lower, upper = state.lower, state.upper
-  local n = 0
-  for _, c in ipairs(state.root.changes()) do
+  local lower, upper, root = state.lower, state.upper, state.root
+  local list = root.changes()
+  for _, c in ipairs(list) do
     if c.removed then
+      if lower.isDirectory(c.path) then cowfs.wipe(lower, c.path) end
       if lower.exists(c.path) then lower.remove(c.path) end
+      if lower.exists(c.path) then return nil, "cannot remove " .. c.path end
+    elseif c.dir then
+      if not mkdirs(lower, c.path) then return nil, "cannot make " .. c.path end
     else
-      local dir = split(c.path)
-      if dir ~= "" and not lower.exists(dir) then lower.makeDirectory(dir) end
       local data = readAll(upper, c.path)
       if not data then return nil, "cannot read " .. c.path end
-      local tmp = c.path .. ".tmp"
+      if not mkdirs(lower, (split(c.path))) then return nil, "cannot make the directory of " .. c.path end
+      local tmp = c.path .. ".tos-tmp"
       local h, err = lower.open(tmp, "w")
       if not h then return nil, tostring(err) end
       local ok = lower.write(h, data)
@@ -472,9 +564,21 @@ function cowfs.merge(state)
       if lower.exists(c.path) then lower.remove(c.path) end
       if not lower.rename(tmp, c.path) then return nil, "cannot replace " .. c.path end
     end
-    n = n + 1
   end
-  return n
+
+  state.left = {}
+  for i = #list, 1, -1 do
+    local c = list[i]
+    if c.removed then
+      local dir, name = split(c.path)
+      upper.remove(dir .. "/" .. WHITEOUT .. name)
+    elseif root.openHandles(c.path) == 0 then
+      upper.remove(c.path)
+    end
+    if not c.removed and upper.exists(c.path) then state.left[c.path] = upper.size(c.path) end
+  end
+  prune(upper)
+  return #list
 end
 
 return cowfs

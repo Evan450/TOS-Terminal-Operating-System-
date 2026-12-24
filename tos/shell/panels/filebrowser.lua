@@ -54,22 +54,36 @@ local function promptYN(S, message)
   end
 end
 
+--! Paste, move and rename all go through shell/filemove.lua, which is where
+--! a file is kept from being lost on the way: this used to remove the target
+--! before a rename, and on a server that ignores case the target of
+--! notes.txt -> Notes.txt IS notes.txt. (test_cp_mv_safety.lua)
+--- Copy or move, asking before a file is replaced. true; nil for "no";
+--- or false and why.
+local function putAsking(S, src, dst, move)
+  local okM, FM = pcall(require, "shell.filemove")
+  if not okM then return false, tostring(FM) end
+  local ok, why, kind = FM.put(S.F, src, dst, { move = move })
+  if ok or kind ~= "exists" then return ok, why end
+  local name = dst:match("[^/]+$") or dst
+  local overDir = S.F.isDirectory(dst)
+  if overDir and (move or not S.F.isDirectory(src)) then return false, why end
+  if not promptYN(S, overDir and ("Copy into the folder '" .. name .. "' that is there?")
+                     or ("Overwrite '" .. name .. "'?")) then return nil end
+  ok, why = FM.put(S.F, src, dst, { move = move, force = true })
+  return ok, why
+end
+
 function M.doCopy(S)
   local T = S.T
   if S.clipboard then
     local dst = S.F.join(S.browser.path, S.clipboard.name)
-    -- Overwrite gate: don't silently clobber an existing target. The
-    -- previous version called S.F.copy unconditionally, which would
-    -- silently overwrite on most OC fs proxies — easy data loss.
-    if S.F.exists(dst) and not promptYN(S, "Overwrite '" .. S.clipboard.name .. "'?") then
-      S.lastOut = { "Cancelled", T.dim }
-      S.clipboard = nil
-      return
-    end
-    local ok2, err2 = S.F.copy(S.clipboard.path, dst)
+    local ok2, err2 = putAsking(S, S.clipboard.path, dst, false)
+    helpers.refreshBrowser(S)
     if ok2 then
-      helpers.refreshBrowser(S)
       S.lastOut = { "Pasted: " .. S.clipboard.name .. " -> " .. S.browser.path, T.highlight }
+    elseif ok2 == nil then
+      S.lastOut = { "Cancelled", T.dim }
     else
       S.lastOut = { "Paste failed: " .. tostring(err2 or "unknown"), T.error }
     end
@@ -95,35 +109,11 @@ function M.doMove(S, path, f)
   local dst = helpers.resolvePath(S, dest)
   if S.F.isDirectory(dst) then dst = S.F.join(dst, f.name) end
   if not helpers.canWrite(S, dst) then return end
-  -- Overwrite gate
-  if S.F.exists(dst) and dst ~= path then
-    if not promptYN(S, "Overwrite '" .. dst .. "'?") then
-      S.lastOut = { "Cancelled", T.dim }; return
-    end
-  end
-  -- Try same-fs rename first; fall back to copy+remove for cross-fs.
-  -- OC's filesystem.rename returns false (not an error) when the source
-  -- and destination are on different mounts, which is the same code
-  -- path PaneUI handles — backporting that behaviour here.
-  local renamed = S.F.rename(path, dst)
-  if not renamed then
-    local cok, cerr = S.F.copy(path, dst)
-    if not cok then
-      S.lastOut = { "Move failed: " .. tostring(cerr or "copy failed"), T.error }
-      return
-    end
-    local rok, rerr = S.F.remove(path)
-    if not rok then
-      -- Copy succeeded but original couldn't be removed — half-move.
-      -- Still surface the error so the user knows to clean up.
-      S.lastOut = { "Copied to " .. dst .. " but could not remove source: " ..
-        tostring(rerr or "?"), T.warning }
-      helpers.refreshBrowser(S)
-      return
-    end
-  end
+  local ok, why = putAsking(S, path, dst, true)
   helpers.refreshBrowser(S)
-  S.lastOut = { "Moved: " .. f.name .. " -> " .. dst, T.highlight }
+  if ok then S.lastOut = { "Moved: " .. f.name .. " -> " .. dst, T.highlight }
+  elseif ok == nil then S.lastOut = { "Cancelled", T.dim }
+  else S.lastOut = { "Move failed: " .. tostring(why), T.error } end
 end
 
 function M.doDelete(S, path, f)
@@ -172,7 +162,12 @@ function M.doDelete(S, path, f)
 
   if trashMod then
     local ok2, err2 = trashMod.put(path, helpers.sessionOf(S))
-    if ok2 then
+    if ok2 and S.F.exists(path) then
+      helpers.refreshBrowser(S)
+      helpers.fail(S, "Not removed: " .. f.name .. " is still there, because its disk would not "
+        .. "let it go. A copy is in the trash.", nil, "delete")
+      return
+    elseif ok2 then
       helpers.refreshBrowser(S)
       S.lastOut = { "Trashed: " .. f.name .. " (use 'trash restore' to undo)", T.highlight }
       return
@@ -192,6 +187,7 @@ function M.doDelete(S, path, f)
   -- non-empty directories, where OC's filesystem.remove returns false,
   -- leaving a green success message beside a dir still in the list.
   local ok, err = S.F.remove(path)
+  if ok and S.F.exists(path) then ok, err = false, f.name .. " is still there" end
   helpers.refreshBrowser(S)
   if ok then
     S.lastOut = { "Deleted: " .. f.name, T.highlight }
@@ -210,11 +206,12 @@ function M.doMkdir(S)
   if not helpers.canWrite(S, S.browser.path) then return end
   local name = dialogs.promptInput(S, "New directory name: ", 40)
   if not name or #name == 0 then S.lastOut = { "Cancelled", T.dim }; return end
-  if S.F.makeDirectory(S.F.join(S.browser.path, name)) then
+  local ok, why = S.F.makeDirectory(S.F.join(S.browser.path, name))
+  if ok then
     helpers.refreshBrowser(S)
     S.lastOut = { "Created: " .. name, T.highlight }
   else
-    S.lastOut = { "Failed", T.error }
+    S.lastOut = { "Could not create " .. name .. ": " .. tostring(why or "the disk refused"), T.error }
   end
 end
 
@@ -229,23 +226,12 @@ function M.doRename(S, path, f)
   if not newName or #newName == 0 then S.lastOut = { "Cancelled", T.dim }; return end
   local dst = S.F.join(S.browser.path, newName)
   if dst == path then S.lastOut = { "Cancelled", T.dim }; return end
-  -- Overwrite gate. Without this the rename either silently overwrites
-  -- (depending on the OC fs proxy's rename semantics) or returns false
-  -- with an opaque error. Either way the user loses without warning.
-  if S.F.exists(dst) then
-    if not promptYN(S, "Overwrite '" .. newName .. "'?") then
-      S.lastOut = { "Cancelled", T.dim }; return
-    end
-    -- Most OC fs proxies refuse rename-over; remove the destination
-    -- first so the rename has somewhere to land.
-    pcall(S.F.remove, dst)
-  end
-  if S.F.rename(path, dst) then
-    helpers.refreshBrowser(S)
-    S.lastOut = { "Renamed: " .. f.name .. " -> " .. newName, T.highlight }
-  else
-    S.lastOut = { "Rename failed (cross-fs? use F6 Move instead)", T.error }
-  end
+  if not helpers.canWrite(S, dst) then return end
+  local ok, why = putAsking(S, path, dst, true)
+  helpers.refreshBrowser(S)
+  if ok then S.lastOut = { "Renamed: " .. f.name .. " -> " .. newName, T.highlight }
+  elseif ok == nil then S.lastOut = { "Cancelled", T.dim }
+  else S.lastOut = { "Rename failed: " .. tostring(why), T.error } end
 end
 
 function M.doNewFile(S)
@@ -254,11 +240,18 @@ function M.doNewFile(S)
   local name = dialogs.promptInput(S, "New file name: ", 40)
   if not name or #name == 0 then S.lastOut = { "Cancelled", T.dim }; return end
   local p = S.F.join(S.browser.path, name)
-  if S.F.writeFile(p, "") then
+  --! Writing "" to a file that is there empties it. This did, and then said
+  --! "Created". (test_cp_mv_safety.lua)
+  if S.F.exists(p) then
+    S.lastOut = { "There is already a file called " .. name .. ". It was not changed.", T.warning }
+    return
+  end
+  local ok, why = S.F.writeFile(p, "")
+  if ok then
     helpers.refreshBrowser(S)
     S.lastOut = { "Created: " .. name, T.highlight }
   else
-    S.lastOut = { "Failed", T.error }
+    S.lastOut = { "Could not create " .. name .. ": " .. tostring(why or "the disk refused"), T.error }
   end
 end
 

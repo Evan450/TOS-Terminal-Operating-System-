@@ -19,12 +19,12 @@ the wire format — is tested off-box. See [Plan.md](Plan.md).
 
 | Path | What it is |
 |---|---|
-| `controller-skeleton/` | The `rbmk-control` package (v1.0.1, `kind="service"`, installed DISABLED). |
+| `controller-skeleton/` | The `rbmk-control` package (v1.0.2, `kind="service"`, installed DISABLED). |
 | `openos/rbmk-display.lua` | The OpenOS display satellite. Single file, read-only, never transmits. |
 | `test_rbmk.lua` | Binding + safety rules (73 assertions). |
 | `test_rbmk_skala.lua` | Panel model, display wall, wire format, and the satellite's copied constants (196). |
 | `test_rbmk_panel.lua` | End-to-end: console → controller → wire → painted screen (75). |
-| `test_rbmk_ntm.lua` | The real-console driver: scan arithmetic, SCRAM result handling, survey, service (120). |
+| `test_rbmk_ntm.lua` | The real-console driver: scan arithmetic, SCRAM result handling, a failed SCRAM tried again, survey, service (146). |
 
 Run them from the `TOS-Extras` root: `lua rbmk/test_rbmk.lua`, and so on.
 
@@ -79,8 +79,12 @@ has no temperature, which the safety rules treat as a SCRAM.
 **SCRAM, honestly.** `pressAZ5()` sets the target of every *manual*
 control rod within 7 blocks of the core centre to 0. It does not raise
 when there are none — it *returns* `"No control rods found"` — so the
-controller treats any return value as "that did not shut anything down"
-and tries the redstone line too. Automatic control rods are not driven
+controller treats a returned message as "that did not shut anything down"
+and tries the redstone line too. If nothing worked, the SCRAM is still
+wanted: it is tried again on every poll until something accepts it, even
+if the readings recover, and until then the panel, the displays and
+`rbmk status` say `SCRAM FAILED` and why. Only one that worked latches,
+and it is pressed once. Automatic control rods are not driven
 by it, and the mod's control rods only move while they have power, so a
 core that can lose power wants the hard-wired AZ-5 (`az5RedstoneSide`).
 

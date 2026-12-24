@@ -7,6 +7,7 @@
 
 local helpers = require("shell.panels.helpers")
 local tabs = require("shell.panels.tabs")
+local selMod = require("shell.panels.selection")
 
 local M = {}
 
@@ -120,6 +121,33 @@ function M.save(F, path, text)
   end
   if ok then return true end
   return false, (tostring(why or "the write was refused"):gsub("^Write failed: ", ""))
+end
+
+--- One step for ^Z to go back to: the lines as they are now.
+function M.pushUndo(tab)
+  tab.undoStack = tab.undoStack or {}
+  local snap = {}; for j, ln in ipairs(tab.lines) do snap[j] = ln end
+  tab.undoStack[#tab.undoStack + 1] = { lines = snap, row = tab.curRow, col = tab.curCol }
+  if #tab.undoStack > (tab.undoMax or 32) then table.remove(tab.undoStack, 1) end
+end
+
+--- Take out what is selected, if anything, and leave the cursor there.
+function M.dropSelection(tab)
+  if not tab.selAnchor then return end
+  local _, r, c = selMod.removeBlock(tab.lines, tab.selAnchor, { row = tab.curRow, col = tab.curCol })
+  tab.curRow, tab.curCol, tab.selAnchor = r, c, nil
+end
+
+--- The player's own clipboard. The game sends one signal for each line of it,
+--- so signals in a row are one paste, and one step for ^Z.
+function M.pastePlayer(tab, text)
+  if tab.run ~= "paste" or tab.selAnchor then M.pushUndo(tab) end
+  tab.run = "paste"
+  M.dropSelection(tab)
+  local block = {}
+  for l in (text:gsub("\r\n?", "\n") .. "\n"):gmatch("([^\n]*)\n") do block[#block + 1] = l end
+  tab.curRow, tab.curCol = selMod.insertBlock(tab.lines, tab.curRow, tab.curCol, block)
+  tab.modified = true
 end
 
 function M.openEditTab(S, path)

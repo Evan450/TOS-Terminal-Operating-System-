@@ -200,6 +200,17 @@ end
 -- Public API
 -- ============================================================
 
+--! Defaults handed out because the file there would not read. Changing one
+--! setting and saving them used to write over the aliases and login commands
+--! of a profile with a typing mistake in it; save() keeps that file first.
+--! (test_damaged_state.lua)
+local unread = setmetatable({}, { __mode = "k" })
+local function notRead()
+  local p = defaults()
+  unread[p] = true
+  return p
+end
+
 --- Load the profile for `session`. Returns the (sanitized) profile
 --- table, plus a boolean indicating whether a profile file exists.
 --- A missing profile returns defaults() (with `exists=false`) so the
@@ -210,18 +221,22 @@ function profile.load(session)
   local path = profilePathFor(session)
   if not path or not securefs then return defaults(), false end
   if not securefs.exists(path, session) then return defaults(), false end
-  local data = securefs.readFile(path, session)
-  if not data then return defaults(), false end
+  local data, why = securefs.readFile(path, session)
+  if not data then
+    if log then log.warn("profile", "Could not read the profile of " .. session.user
+      .. " (" .. tostring(why) .. "); using defaults") end
+    return notRead(), false
+  end
   if #data > MAX_PROFILE_BYTES then
     if log then log.warn("profile", "Profile file too large for " ..
       session.user .. " (" .. #data .. " bytes); using defaults") end
-    return defaults(), false
+    return notRead(), false
   end
   local ok, raw = pcall(serialize.decode, data, { maxBytes = MAX_PROFILE_BYTES })
   if not ok or type(raw) ~= "table" then
     if log then log.warn("profile", "Corrupt profile for " .. session.user
       .. "; using defaults") end
-    return defaults(), false
+    return notRead(), false
   end
   return sanitize(raw), true
 end
@@ -238,7 +253,19 @@ function profile.save(p, session)
   if #encoded > MAX_PROFILE_BYTES then
     return false, "profile too large after sanitization"
   end
-  return securefs.writeFile(path, encoded, session)
+  if unread[p] and securefs.exists(path, session) then
+    local n = 1
+    local function keep() return path .. ".bad" .. (n > 1 and n or "") end
+    while n < 100 and securefs.exists(keep(), session) do n = n + 1 end
+    local ok, err = securefs.rename(path, keep(), session)
+    if not ok then
+      return false, path .. " cannot be read and could not be kept: " .. tostring(err)
+    end
+    if log then log.warn("profile", "The old profile is kept as " .. keep()) end
+  end
+  local ok, err = (securefs.writeFileAtomic or securefs.writeFile)(path, encoded, session)
+  if ok and p then unread[p] = nil end
+  return ok, err
 end
 
 --- Apply a loaded profile at shell start. Sets the theme override,

@@ -190,7 +190,7 @@ end
 
 -- ── What the operator sees ─────────────────────────────────────────
 do
-  local f = io.open("tos/shell/panels/commands/admin.lua", "rb")
+  local f = io.open("tos/shell/panels/commands/pkg.lua", "rb")
   local admin = f and f:read("*a"):gsub("\r\n", "\n") or ""
   if f then f:close() end
   test("`pkg repo list` shows known repos apart, as not configured or trusted",

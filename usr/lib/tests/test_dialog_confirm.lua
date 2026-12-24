@@ -246,6 +246,7 @@ do
     test("flash was NOT downgraded to a plain confirm",
       admin:find('confirmBox%(%s*"Overwrite this machine') == nil)
   end
+  admin = slurp("tos/shell/panels/commands/pkg.lua")
   if admin then
     -- The per-package run: box preferred, prompt kept, progress passed,
     -- and the box held up between questions.

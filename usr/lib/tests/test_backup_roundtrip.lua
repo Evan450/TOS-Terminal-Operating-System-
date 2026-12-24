@@ -145,6 +145,61 @@ do
     tree["/root/out/a.txt"])
 end
 
+--! Everything called "tmp", at any depth, was left out, and the command said
+--! "Snapshot OK" over what was missing. `/` cannot be the source, so the real
+--! /tmp was never in reach of the rule: it only ever dropped someone's files.
+print("=== what is called tmp is kept, and what is left out is named ===")
+do
+  fresh(); init(CRYPTO)
+  tree["/root/bk/tmp"] = true
+  tree["/root/bk/tmp/one.txt"] = "one"
+  tree["/root/bk/sub/tmp"] = "a file of that name"
+  tree["/root/bk/.trash"] = true
+  tree["/root/bk/.trash/old.txt"] = "thrown away"
+  local ok, s = snap("/root/bk", "/root/bk.bak")
+  test("snapshot succeeds", ok == true, s)
+  restore("/root/bk.bak", "/root/out")
+  test("a directory called tmp comes back", tree["/root/out/tmp/one.txt"] == "one")
+  test("and a file called tmp", tree["/root/out/sub/tmp"] == "a file of that name")
+  test("the trash does not", tree["/root/out/.trash"] == nil)
+  test("nothing is reported missing", #s.skipped == 0)
+
+  -- A directory this account may not list, and a path no restore takes.
+  fresh()
+  tree["/root/bk/shut"] = true
+  tree["/root/bk/shut/in.txt"] = "x"
+  local long = "/root/bk/" .. string.rep("d", 200)
+  tree[long] = true
+  tree[long .. "/" .. string.rep("f", 100)] = "too deep"
+  local realList = securefs.list
+  securefs.list = function(p)
+    if norm(p) == "/root/bk/shut" then return {}, "permission denied" end
+    return realList(p)
+  end
+  ok, s = snap("/root/bk", "/root/bk.bak")
+  securefs.list = realList
+  local why = {}
+  for _, e in ipairs(s.skipped or {}) do why[e.rel] = e.why end
+  test("a directory that cannot be listed is named", has(why["/shut"], "permission denied"), why["/shut"])
+  local okR, r = restore("/root/bk.bak", "/root/out")
+  test("a path longer than a restore takes does not spoil the backup", okR == true, r)
+  test("it is named instead", #s.skipped == 2, #(s.skipped or {}))
+  test("and the rest comes back", okR and r.restored == 5, okR and r.restored)
+
+  -- An empty directory that could not be made.
+  fresh(); tree["/root/bk/hollow"] = true
+  snap("/root/bk", "/root/bk.bak")
+  local realMake = securefs.makeDirectory
+  securefs.makeDirectory = function(p)
+    if norm(p) == "/root/out/hollow" then return false, "disk full" end
+    return realMake(p)
+  end
+  okR, r = restore("/root/bk.bak", "/root/out")
+  securefs.makeDirectory = realMake
+  test("a directory that could not be made is named", okR and r.skipped[1]
+    and r.skipped[1].rel == "/hollow", okR and r.skipped[1] and r.skipped[1].rel)
+end
+
 print("=== a tampered entry and a failed write are named ===")
 do
   fresh(); init(CRYPTO)
@@ -205,7 +260,7 @@ do
   if okA and type(register) == "function" then
     _G._TOS = _G._TOS or {}
     _G._TOS.backup = backup
-    local S = { K = {}, E = { push = function() end }, P = {}, F = {}, D = {},
+    local S = { K = {}, E = { push = function() end }, P = {}, F = securefs, D = {},
       T = { fg = 1, dim = 2, error = 3, warning = 4, highlight = 5, title = 6 },
       tier = 3, W = 80, H = 25, cwd = "/", displayIdx = 1, tabs = {},
       U = { currentSession = function() return SESSION end } }

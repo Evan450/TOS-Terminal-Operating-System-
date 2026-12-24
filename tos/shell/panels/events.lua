@@ -360,6 +360,17 @@ function M.run(S, deps)
     end
   end
 
+  -- The profile's startup commands (shell/init.lua), with the screen up in
+  -- case one of them asks something.
+  do
+    local login = S.login or {}
+    local cmds, notes = login.startup, login.notes or {}
+    login.startup, login.notes = nil, nil
+    if notes[1] then S.lastOut = { table.concat(notes, "  "), T.warning } end
+    if cmds and cmds[1] then S.execLines(cmds) end
+    if notes[1] or cmds and cmds[1] then applyDraw(3) end
+  end
+
   while true do
     -- A command can ask the shell to hand the seat over — today only
     -- `cli`, which drops to the command-line shell. It is a FLAG rather
@@ -542,6 +553,7 @@ function M.run(S, deps)
         end
 
         if not handled and tab then
+          local said = S.lastOut; tab.flash = nil
           if tab.type == "shell" then
             -- ── Home, tiles view ──────────────────────────────────
             -- The tile grid gets first refusal on selection keys; it
@@ -767,39 +779,7 @@ function M.run(S, deps)
               -- Tab: complete the command (first word) or a path (later args).
               -- Single match → filled in (+ space / "/"); several → fill the
               -- common prefix and list the matches on the status row.
-              local okCm, commandsMod = pcall(require, "shell.panels.commands")
-              local cmds = (okCm and commandsMod.commandNames) and commandsMod.commandNames() or {}
-              -- Also offer installed package commands (mousetest, tetris, …),
-              -- which aren't in the static builtin registry.
-              local okP, pkgMod = pcall(require, "kernel.pkg")
-              if okP and pkgMod and pkgMod.commands then
-                local okL, list = pcall(pkgMod.commands)
-                if okL and type(list) == "table" then
-                  for n in pairs(list) do cmds[#cmds + 1] = n end
-                end
-              end
-              local cwd = S.cwd or (S.browser and S.browser.path) or "/"
-              local function listDir(dirPart)
-                local dir = (dirPart:sub(1, 1) == "/") and dirPart
-                  or (dirPart == "" and cwd or F.join(cwd, dirPart))
-                local out = {}
-                local ok, list = pcall(F.list, dir)
-                if ok and list then
-                  local names = {}
-                  if type(list) == "table" then names = list
-                  elseif type(list) == "function" then for n in list do names[#names + 1] = n end end
-                  for _, n in ipairs(names) do
-                    local clean = n:gsub("/$", "")
-                    local isDir = n:sub(-1) == "/"
-                    if not isDir then
-                      local okD, dd = pcall(F.isDirectory, F.join(dir, clean)); isDir = okD and dd
-                    end
-                    out[#out + 1] = { name = clean, dir = isDir }
-                  end
-                end
-                return out
-              end
-              local newCl, matches = helpers.completeCmdline(S.cmdline, cmds, listDir)
+              local newCl, matches = helpers.completeCmdlineIn(S, S.cmdline)
               if newCl ~= S.cmdline then S.cmdline = newCl; S.cmdHistIdx = 0 end
               S.cmdCursor = #S.cmdline + 1
               if #matches > 1 then
@@ -863,11 +843,24 @@ function M.run(S, deps)
             elseif tab.live and (ch == 114 or ch == 82) then    -- r/R: refresh a live tab now
               editorMod.refreshLiveTab(S, tab); tab.lastRefresh = computer.uptime(); draw = 3
             elseif ch == 6 then
-              local term = promptSearch(tab.searchTerm); tab.searchTerm = term
-              if term then for i = tab.offset + 1, #content do
+              -- From the top line on; past it when it is the one found last,
+              -- or ^F and Enter find that same line for ever.
+              local term, quit = promptSearch(tab.searchTerm)
+              if quit then term = nil end
+              local top = tab.offset + 1
+              if term and term == tab.searchTerm and tab.foundAt == top then top = top + 1 end
+              if not quit then tab.searchTerm, tab.foundAt = term, nil end
+              for k = 0, term and #content - 1 or -1 do
+                local i = (top - 1 + k) % #content + 1
                 local e = content[i]; local txt = type(e) == "table" and e[1] or tostring(e)
-                if txt:find(term, 1, true) then tab.offset = math.max(0, i - 1); break end
-              end end; draw = 3
+                if txt:find(term, 1, true) then
+                  tab.offset, tab.foundAt = i - 1, i
+                  if i < top then S.lastOut = { "No more below: on from the top", T.dim } end
+                  break
+                end
+              end
+              if term and not tab.foundAt then S.lastOut = { "Not found: " .. term, T.warning } end
+              draw = 3
             end
 
           elseif tab.type == "edit" then
@@ -882,18 +875,19 @@ function M.run(S, deps)
               --! the only place that knows the gutter width and the
               --! current screen width. Deliberately NOT duplicated here.
             end
-            local function pushUndo()
-              if not tab.undoStack then tab.undoStack = {} end
-              local snap = {}; for j, ln in ipairs(lines) do snap[j] = ln end
-              tab.undoStack[#tab.undoStack + 1] = { lines = snap, row = tab.curRow, col = tab.curCol }
-              if #tab.undoStack > (tab.undoMax or 32) then table.remove(tab.undoStack, 1) end
+            local function pushUndo() editorMod.pushUndo(tab) end
+            -- A run of typing is one step for ^Z: any key that is not typing
+            -- ends it. (Enter starts one, so a line and its end go together.)
+            local run = tab.run; tab.run = nil
+            local function typing()
+              if run ~= "type" then pushUndo() end
+              tab.run = "type"
             end
             -- A program that suits this file better (shell/open.lua) has
             -- its full reason on the status line until the first key;
             -- after that only its name, beside ^O. A one-line note lasts
             -- one key too.
             if tab.suggest and ch ~= 15 then tab.hintSeen = true end
-            tab.flash = nil
 
             -- ── Clipboard, BEFORE the movement chain ───────────
             -- Order matters and this is why: Shift+Delete is `cut`, and
@@ -1004,6 +998,7 @@ function M.run(S, deps)
               tab.selAnchor = nil; tab.modified = true; clampEdit(); draw = 1
             elseif co == 14 then
               if tab.curCol > 1 then
+                typing()
                 local l = lines[tab.curRow]; local p = tc.prevCol(l, tab.curCol)
                 lines[tab.curRow] = l:sub(1, p - 1) .. l:sub(tab.curCol)
                 tab.curCol = p; tab.modified = true; draw = 1
@@ -1014,15 +1009,16 @@ function M.run(S, deps)
               end
             elseif co == 211 then
               local l = lines[tab.curRow]
-              if tab.curCol <= #l then lines[tab.curRow] = l:sub(1, tab.curCol-1) .. l:sub(tc.nextCol(l, tab.curCol)); tab.modified = true; draw = 1
+              if tab.curCol <= #l then typing(); lines[tab.curRow] = l:sub(1, tab.curCol-1) .. l:sub(tc.nextCol(l, tab.curCol)); tab.modified = true; draw = 1
               elseif tab.curRow < #lines then pushUndo(); lines[tab.curRow] = l .. lines[tab.curRow+1]; table.remove(lines, tab.curRow+1); tab.modified = true; draw = 1 end
             elseif co == 28 then
-              pushUndo(); local l = lines[tab.curRow]; local before = l:sub(1, tab.curCol - 1); local after = l:sub(tab.curCol)
+              pushUndo(); tab.run = "type"; local l = lines[tab.curRow]; local before = l:sub(1, tab.curCol - 1); local after = l:sub(tab.curCol)
               lines[tab.curRow] = before
               local indent = before:match("^(%s*)") or ""; local trimmed = before:match("^%s*(.-)%s*$") or ""
               if trimmed:match("then$") or trimmed:match("do$") or trimmed:match("repeat$") or trimmed:match("else$") or trimmed:match("function%s*%(.*%)%s*$") or trimmed:match("{%s*$") then indent = indent .. "  " end
               table.insert(lines, tab.curRow + 1, indent .. after); tab.curRow = tab.curRow + 1; tab.curCol = #indent + 1; tab.modified = true; clampEdit(); draw = 1
             elseif co == 15 then
+              typing()
               local l = lines[tab.curRow]; lines[tab.curRow] = l:sub(1, tab.curCol-1) .. "  " .. l:sub(tab.curCol)
               tab.curCol = tab.curCol + 2; tab.modified = true; draw = 1
             elseif isQuit(ch, co, true) then
@@ -1104,20 +1100,27 @@ function M.run(S, deps)
                 end
               elseif not tab.path then S.lastOut = { "No path set", T.error } end; draw = 1
             elseif ch == 6 then
-              local term = promptSearch(tab.searchTerm)
-              if term and #term > 0 then
+              local term, quit = promptSearch(tab.searchTerm)
+              if quit then                    -- backed out: stay here
+              elseif term and #term > 0 then
                 tab.searchTerm = term; local found = false
                 for i = tab.curRow, #lines do
                   local startCol = i == tab.curRow and tab.curCol + 1 or 1
                   local col = lines[i]:find(term, startCol, true)
                   if col then tab.curRow = i; tab.curCol = col; found = true; break end
                 end
-                if not found then for i = 1, tab.curRow - 1 do
+                if not found then for i = 1, tab.curRow do
                   local col = lines[i]:find(term, 1, true)
                   if col then tab.curRow = i; tab.curCol = col; found = true; break end
                 end end
                 if not found then S.lastOut = { "Not found: " .. term, T.warning } end; clampEdit()
-              elseif term == nil then tab.searchTerm = nil end; draw = 1
+              else tab.searchTerm = nil end; draw = 1
+            elseif ch == 7 then
+              local want = promptInput("Go to line: ", 8)
+              if tonumber(want) then
+                tab.curRow, tab.curCol = math.floor(tonumber(want)), 1; clampEdit()
+              elseif want and want ~= "" then S.lastOut = { "Not a line number: " .. want, T.warning } end
+              draw = 1
             elseif ch == 8 then
               local find = promptInput("Find: ", 40)
               if find and #find > 0 then
@@ -1144,9 +1147,7 @@ function M.run(S, deps)
                   -- case (e.g. an enormous line) drops a readable
                   -- error instead of crashing the panels event loop.
                   local count = 0
-                  if tab.undoStack then local snap = {}; for j, ln in ipairs(lines) do snap[j] = ln end
-                    tab.undoStack[#tab.undoStack + 1] = { lines = snap, row = tab.curRow, col = tab.curCol }
-                    if #tab.undoStack > (tab.undoMax or 32) then table.remove(tab.undoStack, 1) end end
+                  pushUndo()
                   local okRepl = true
                   for i = 1, #lines do
                     local ok, newLine, subs = pcall(string.gsub, lines[i], pat, rep, nil)
@@ -1170,12 +1171,9 @@ function M.run(S, deps)
             elseif ch and ch >= 32 and ch < 127 then
               -- Typing over a selection replaces it.
               if tab.selAnchor then
-                pushUndo()
-                local _, r, c = selMod.removeBlock(lines, tab.selAnchor,
-                                  { row = tab.curRow, col = tab.curCol })
-                tab.curRow, tab.curCol = r, c
-                tab.selAnchor = nil
-              end
+                pushUndo(); tab.run = "type"
+                editorMod.dropSelection(tab)
+              else typing() end
               local l = lines[tab.curRow]; lines[tab.curRow] = l:sub(1, tab.curCol-1) .. string.char(ch) .. l:sub(tab.curCol)
               tab.curCol = tab.curCol + 1; tab.modified = true; draw = 1
             end
@@ -1192,6 +1190,16 @@ function M.run(S, deps)
               draw = dl or 0
             end
           end -- tab type
+
+          --! What a key had to say goes on S.lastOut, and only the shell's own
+          --! tab draws that: in the editor and in a view tab "Not found",
+          --! "Nothing to undo" and "Pasted 3 line(s)" were never seen. There
+          --! it takes the status line until the next key, as a refused save
+          --! does. (test_editor_says.lua)
+          if (tab.type == "edit" or tab.type == "view") and S.tabs[S.activeTab] == tab
+             and S.lastOut and S.lastOut ~= said then
+            tab.flash = tab.flash or S.lastOut[1]
+          end
         end -- not handled
       end -- priority
 
@@ -1199,6 +1207,7 @@ function M.run(S, deps)
       -- Mouse signals: routed through the optional userspace mouse
       -- driver. Ignored (as always) when the driver isn't installed.
       -- Touch tuple: (name, screenAddr, x, y, button, player).
+      if tab then tab.run = nil end          -- a click ends a run of typing
       local mDraw, mResult = mouseMod.handle(S, mouseDeps, sig, a2, ch, co, e5)
       if mResult then return mResult end
       draw = mDraw or 0
@@ -1214,9 +1223,8 @@ function M.run(S, deps)
         S.cmdline = S.cmdline:sub(1, cur - 1) .. ins .. S.cmdline:sub(cur)
         S.cmdCursor = cur + #ins; draw = 1
       elseif tab and tab.type == "edit" then
-        local clean = ch:gsub("\n", " "):gsub("\r", ""); local l = tab.lines[tab.curRow]
-        tab.lines[tab.curRow] = l:sub(1, tab.curCol-1) .. clean .. l:sub(tab.curCol)
-        tab.curCol = tab.curCol + #clean; tab.modified = true; draw = 1
+        editorMod.pastePlayer(tab, ch); draw = 1
+        tab.viewTop = math.max(tab.viewTop, tab.curRow - (H - 2) + 1)
       end
     elseif sig == "tos_focus" then
       T = D.getTheme(); S.T = T; draw = 3

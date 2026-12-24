@@ -221,6 +221,48 @@ end
 -- Subcommand: jobs
 -- ============================================================
 
+-- What came back, a line each: "<assignment>.<task>: value or error".
+local function printResults(list)
+  local lines = {}
+  local function add(where, text)
+    text = tostring(text):gsub("%s+", " ")
+    if #text > 100 then text = text:sub(1, 97) .. "..." end
+    lines[#lines + 1] = "  " .. where .. ": " .. text
+  end
+  local function show(v)
+    if type(v) ~= "table" then return tostring(v) end
+    local n = 0
+    for _ in pairs(v) do n = n + 1 end
+    return "(a table, " .. n .. " entries)"
+  end
+  for _, a in ipairs(list) do
+    local id = tostring(a.assignment_id)
+    local r = type(a.result) == "table" and a.result or {}
+    local out  = type(r.output_inline) == "table" and r.output_inline or { r.output_inline }
+    local errs = type(r.errors) == "table" and r.errors or { r.errors }
+    local seen, tasks = {}, {}
+    for _, t in ipairs({ out, errs }) do
+      for i in pairs(t) do
+        if type(i) == "number" and not seen[i] then seen[i] = true; tasks[#tasks + 1] = i end
+      end
+    end
+    table.sort(tasks)
+    for _, i in ipairs(tasks) do
+      if out[i]  ~= nil then add(id .. "." .. i, show(out[i])) end
+      if errs[i] ~= nil then add(id .. "." .. i, "FAILED: " .. show(errs[i])) end
+    end
+    if a.state == "pending" and a.refused_reason then
+      add(id, "waiting, a Manager said no: " .. a.refused_reason)
+    elseif a.reason and #tasks == 0 then
+      add(id, "gave up: " .. a.reason)
+    end
+  end
+  if #lines == 0 then return end
+  print("")
+  print("Results:")
+  for _, l in ipairs(lines) do print(l) end
+end
+
 function cli.jobs(args)
   if args[1] then
     local job_id = tonumber(args[1]) or die("invalid job_id: " .. args[1])
@@ -237,6 +279,7 @@ function cli.jobs(args)
       {"assigned_to",   "MGR",     18, "left"},
       {"dispatched_at", "START",   12, "left"},
     })
+    printResults(j.assignments_list or {})
   else
     local list = api.listJobs()
     printTable(list, {

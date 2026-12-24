@@ -196,18 +196,31 @@ function term.getCursorBlink()
   return cursor().blink
 end
 
+-- One character, whole: a byte and whatever continues it.
+local CHAR = ".[\128-\191]*"
+
+-- How many cells a character takes: two for a wide one, on hardware that has
+-- the unicode library to ask.
+local function cells(ch)
+  local uni = #ch > 1 and rawget(_G, "unicode")
+  return uni and uni.charWidth and uni.charWidth(ch) or 1
+end
+
+-- The next row, moving the screen up when there is none.
+local function nextRow(c, D)
+  local _, h = D.getSize()
+  c.x, c.y = 1, c.y + 1
+  while type(h) == "number" and c.y > h do
+    D.scrollUp(1, h)
+    c.y = c.y - 1
+  end
+end
+
 function term.write(text, wrap)
   text = tostring(text)
   local D = target()
   local w, h = D.getSize()
   local c = cursor()
-
-  local function scroll()
-    while c.y > h do
-      D.scrollUp(1, h)
-      c.y = c.y - 1
-    end
-  end
 
   -- Buffer runs of normal characters to reduce GPU calls
   local runStart = nil  -- X position where current run started
@@ -221,13 +234,12 @@ function term.write(text, wrap)
     end
   end
 
-  for i = 1, #text do
-    local ch = text:sub(i, i)
+  --! By character, not by byte: the cursor stopped two or three cells past
+  --! every letter outside ASCII, and a wrap could cut one in half.
+  for ch in text:gmatch(CHAR) do
     if ch == "\n" then
       flushRun()
-      c.x = 1
-      c.y = c.y + 1
-      scroll()
+      nextRow(c, D)
     elseif ch == "\r" then
       flushRun()
       c.x = 1
@@ -240,19 +252,18 @@ function term.write(text, wrap)
         c.x = c.x + #tabStr
       end
     else
-      if c.x > w and wrap then
+      local wide = cells(ch)
+      if c.x + wide - 1 > w and wrap then
         flushRun()
-        c.x = 1
-        c.y = c.y + 1
-        scroll()
+        nextRow(c, D)
       end
-      if c.x <= w and c.y <= h then
+      if c.x + wide - 1 <= w and c.y <= h then
         if not runChars then
           runStart = c.x
           runChars = {}
         end
         runChars[#runChars + 1] = ch
-        c.x = c.x + 1
+        c.x = c.x + wide
       end
     end
   end
@@ -387,7 +398,8 @@ end
 -- @param dobreak  if true, print newline after enter (default true)
 -- @param hint     hint callback (optional, unused in minimal impl)
 -- @param pwchar   password mask character (optional)
--- @return string  the entered line, or nil on ctrl-d/ctrl-c
+-- @return string  the entered line and its newline, as OpenOS has it, or nil
+--                 on ctrl-d/ctrl-c
 --! #SEC (AUDIT 5, H-04) — input arrives the way the shells read it, not
 --! off the machine's queue. This was `computer.pullSignal()`, raw and
 --! untimed, from a module that loads OUTSIDE the sandbox (so the real
@@ -421,14 +433,20 @@ local function readLine(history, dobreak, hint, pwchar)
     -- Redraw the input area
     c.x = startX
     c.y = startY
-    local show = pwchar and string.rep(pwchar, #line) or line
+    local show, width = line, 0
+    if pwchar then
+      local _, n = line:gsub(CHAR, "")
+      show, width = string.rep(pwchar, n), n
+    else
+      for ch in line:gmatch(CHAR) do width = width + cells(ch) end
+    end
     -- Clear from startX to end of line
     local clearLen = w - startX + 1
     if clearLen > 0 then
       D.fill(startX, startY, clearLen, 1, " ")
     end
     D.set(startX, startY, show)
-    c.x = startX + #show
+    c.x = startX + width
   end
 
   -- Repaint when the line changes, not on every resume: inside a process
@@ -446,10 +464,7 @@ local function readLine(history, dobreak, hint, pwchar)
 
       if char == 13 or char == 10 then
         -- Enter
-        if dobreak then
-          c.x = 1
-          c.y = c.y + 1
-        end
+        if dobreak then nextRow(c, D) end
         -- #SEC L (term.read password retention) — when in password
         -- mode, run a GC pass after capturing the result so the
         -- intermediate `line` substring is reclaimed promptly rather
@@ -457,31 +472,26 @@ local function readLine(history, dobreak, hint, pwchar)
         -- next allocation cycle. Best-effort: collectgarbage may not
         -- be present in OC sandboxes; pcall keeps it safe.
         if pwchar then
-          local result = line
+          local result = line .. "\n"
           line = ""  -- drop our local ref
           pcall(function() if type(collectgarbage) == "function" then collectgarbage("collect") end end)
           return result
         end
-        return line
+        return line .. "\n"
       elseif char == 8 or code == 14 then
-        -- Backspace
-        if #line > 0 then
-          line = line:sub(1, -2)
-        end
+        -- Backspace: the last character, not its last byte
+        line = line:gsub("[^\128-\191][\128-\191]*$", "")
       elseif char == 3 then
         -- Ctrl-C
-        if dobreak then
-          c.x = 1
-          c.y = c.y + 1
-        end
+        if dobreak then nextRow(c, D) end
         return nil
       elseif char == 4 then
         -- Ctrl-D
         if #line == 0 then
           return nil
         end
-      elseif char >= 32 and char < 127 then
-        line = line .. string.char(char)
+      elseif char >= 32 and char ~= 127 and char <= 0x10FFFF then
+        line = line .. utf8.char(char)
       end
     elseif evType == "clipboard" then
       -- Paste from clipboard
@@ -495,11 +505,8 @@ local function readLine(history, dobreak, hint, pwchar)
         if nl then
           line = line .. text:sub(1, nl - 1)
           redraw()
-          if dobreak then
-            c.x = 1
-            c.y = c.y + 1
-          end
-          return line
+          if dobreak then nextRow(c, D) end
+          return line .. "\n"
         else
           line = line .. text
         end

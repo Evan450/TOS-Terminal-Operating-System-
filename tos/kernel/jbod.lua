@@ -64,9 +64,9 @@ function jbod.makePool(members)
   -- writable member makes the pool writable.
   function proxy.isReadOnly()
     for _, m in ipairs(members) do
-      if m.isReadOnly() then return true end
+      if not m.isReadOnly() then return false end
     end
-    return false
+    return true
   end
 
   -- Capacity is the sum across members (the whole point of pooling).
@@ -136,19 +136,29 @@ function jbod.makePool(members)
     return out
   end
 
-  -- mkdir on every writable member that lacks the dir, so subsequent
-  -- writes (which may land on any member) always have the parent dir.
+  --! A directory of the pool can be missing on any one member: it was there
+  --! before the pool was, or the disk was full or away when it was made. A
+  --! disk only makes a name inside a directory it has, so a write or a move
+  --! makes the directories above it there first.
+  local function ensureParent(m, rel)
+    local dir = rel:match("^(.+)/[^/]+/?$")
+    if not dir or m.exists(dir) or not proxy.isDirectory(dir) then return end
+    ensureParent(m, dir)
+    pcall(m.makeDirectory, dir)
+  end
+
+  -- mkdir on every writable member that lacks the dir. True when any of them
+  -- made it: ensureParent brings the others up to date when they need it.
   function proxy.makeDirectory(rel)
-    local ok = false
+    local made = false
     for _, m in ipairs(members) do
-      if not m.exists(rel) then
-        local mok = pcall(m.makeDirectory, rel)
-        if mok then ok = true end
-      else
-        ok = true
+      if not m.exists(rel) and not m.isReadOnly() then
+        ensureParent(m, rel)
+        local ok, res = pcall(m.makeDirectory, rel)
+        if ok and res then made = true end
       end
     end
-    return ok
+    return made
   end
 
   -- Choose the member a write should go to:
@@ -201,6 +211,7 @@ function jbod.makePool(members)
     if mode:find("[wa]") or mode:find("%+") then
       local m = pickWriteMember(rel)
       if not m then return nil, "no writable pool member" end
+      ensureParent(m, rel)
       local h, err = m.open(rel, mode)
       if not h then return nil, err end
       return wrapHandle(m, h)
@@ -248,37 +259,31 @@ function jbod.makePool(members)
     return allOk
   end
 
+  --! Each member renames what it holds, where it is. This used to copy a file
+  --! to the emptiest member, ignore whether that fitted, and delete the
+  --! original, so a move on a pool with no room lost the file; and only the
+  --! first member's part of a directory moved. In place needs no room, and a
+  --! directory on three disks is three renames, undone if one is refused.
   function proxy.rename(from, to)
-    local srcMember = nil
+    if from == to then return proxy.exists(from) end
+    local holders = {}
     for _, m in ipairs(members) do
-      if m.exists(from) then srcMember = m; break end
+      if m.exists(from) then holders[#holders + 1] = m end
     end
-    if not srcMember then return false, "source not found in pool" end
-    local dstMember = pickWriteMember(to)
-    -- Same member: a real in-place rename is cheap and atomic.
-    if srcMember == dstMember then
-      return srcMember.rename(from, to)
+    if #holders == 0 then return false, "source not found in pool" end
+    --! Two members could not show that the name is taken, so ask. Not when only
+    --! the case changes: a disk that ignores case has "the new name" already.
+    if from:lower() ~= to:lower() and proxy.exists(to) then
+      return false, "destination exists"
     end
-    -- Cross-member rename of a directory would mean walking + copying a
-    -- whole subtree across disks; refuse rather than do it half-way.
-    if srcMember.isDirectory(from) then
-      return false, "cross-member directory rename not supported"
+    for i, m in ipairs(holders) do
+      ensureParent(m, to)
+      local ok, res = pcall(m.rename, from, to)
+      if not (ok and res) then
+        for j = 1, i - 1 do pcall(holders[j].rename, to, from) end
+        return false, "a disk in the pool refused the move"
+      end
     end
-    -- Cross-member file rename = copy to the destination member, then
-    -- drop the source. Chunked so a big file doesn't spike RAM.
-    local rh = srcMember.open(from, "r")
-    if not rh then return false, "cannot open source" end
-    local parts = {}
-    repeat
-      local chunk = srcMember.read(rh, 4096)
-      if chunk then parts[#parts + 1] = chunk end
-    until not chunk
-    srcMember.close(rh)
-    local wh = dstMember.open(to, "w")
-    if not wh then return false, "cannot open dest" end
-    dstMember.write(wh, table.concat(parts))
-    dstMember.close(wh)
-    pcall(srcMember.remove, from)
     return true
   end
 

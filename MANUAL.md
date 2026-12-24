@@ -202,7 +202,7 @@ Configuration screen** ([§2.2](#22-the-system-configuration-screen-post)) for w
 | | |
 |---|---|
 | **Memory** | At least 1 MB (one Tier 3.5 stick). With a network card or linked card, 1.25 MB (a Tier 3.5 and a Tier 1.5 stick), because the network stack and its services take about 170 KB more. Below that, TOS does not reach a usable shell. Below 1.25 MB it cannot install add-ons, because the package manager needs 1.25 MB. Below 1.5 MB it starts at the command line; the full panels interface needs 1.5 MB (two Tier 3 sticks). |
-| **Drive** | About 1.5 MB free. A Tier 2 drive (2 MB) holds TOS on its own, with about 550 KB left after first boot: room for add-ons and for `srm baseline --full` (about 145 KB; [§9.3](#93-srm--system-repair--maintenance)). A smaller drive takes the minimal system ([§1.2](#12-installing-tos)). Installing the full system from OpenOS onto the same drive needs a Tier 3 drive (4 MB), because OpenOS stays there until the install finishes. TOS does not fit on a writable floppy; the read-only TOS loot disk carries it, though ([§1.2](#12-installing-tos)). |
+| **Drive** | About 1.6 MB free. A Tier 2 drive (2 MB) holds TOS on its own, with about 500 KB left after first boot: room for add-ons and for `srm baseline --full` (about 150 KB; [§9.3](#93-srm--system-repair--maintenance)). A smaller drive takes the minimal system ([§1.2](#12-installing-tos)). Installing the full system from OpenOS onto the same drive needs a Tier 3 drive (4 MB), because OpenOS stays there until the install finishes. TOS does not fit on a writable floppy; the read-only TOS loot disk carries it, though ([§1.2](#12-installing-tos)). |
 | **CPU** | Any tier, on the Lua 5.3 or 5.4 architecture. A new CPU is 5.3; to switch one, hold it and sneak + right-click until it names the architecture you want. Lua 5.4 is offered only on OpenComputers 1.8.0 or later, and only where the server has turned it on (`enableLua54` is off by default), so 5.3 is the one to expect. On a 5.2 CPU the installer, the BIOS and TOS all stop and say so. |
 | **To install from** | OpenOS installed on a hard drive (its own floppy is read-only), plus an Internet Card or a TOS install disk; or a TOS loot disk and an empty hard drive of Tier 2 or larger (no OpenOS needed). |
 
@@ -212,13 +212,13 @@ There are three ways in. The first two end at the same installer; the loot disk 
 
 | Route | You need |
 |---|---|
-| **Over the network** (most people) | OpenOS on a hard drive with about 1.5 MB free, and an Internet Card |
+| **Over the network** (most people) | OpenOS on a hard drive with about 1.6 MB free, and an Internet Card |
 | **From an install disk** | OpenOS, and a hard drive another TOS machine prepared |
 | **From a TOS loot disk** | The disk (from the Irradiated Circuits mod), and an empty hard drive of Tier 2 or larger |
 
 Before you start, move into `/home` any files of your own on the drive TOS will go onto. After the copy the installer offers to move or delete everything else outside `/home`, `/mnt` and `/tmp` that is not TOS's (*The old system*, [§1.2.1](#121-what-the-installer-asks)).
 
-**Over the network.** The release is downloaded onto the drive OpenOS runs from (or `/tmp`, if that has more room) before anything is installed, so that drive needs about 1.5 MB free. Two layouts work: OpenOS on a Tier 3 drive, with TOS installed onto that same drive; or OpenOS on one drive with 1.5 MB free and TOS going onto a second drive. On the OpenOS machine, type this one line:
+**Over the network.** The release is downloaded onto the drive OpenOS runs from (or `/tmp`, if that has more room) before anything is installed, so that drive needs about 1.6 MB free. Two layouts work: OpenOS on a Tier 3 drive, with TOS installed onto that same drive; or OpenOS on one drive with 1.6 MB free and TOS going onto a second drive. On the OpenOS machine, type this one line:
 
 ```
 wget -f https://raw.githubusercontent.com/Evan450/TOS-Terminal-Operating-System-/main/bootstrap.lua /bootstrap.lua && /bootstrap.lua
@@ -260,7 +260,7 @@ BIOS it has, which boots TOS too.
 
 With no key pressed for 60 seconds it carries on as with **2**.
 
-**On a small drive.** `install.lua --profile minimal` installs the *minimal system*: the command line and the core of TOS, about 520 KB, with no panels. (It is not the `minimal` boot profile of [§2.1](#21-the-boot-spectrum-etcbootcfg).) From an install disk, a 1 MB drive holds it with OpenOS still on the drive during the install, and has about 430 KB left once TOS is running, if you delete OpenOS's files at *The old system* (the default, moving them into `/openos`, keeps them on the drive). If no drive can hold the full system the installer offers the minimal one anyway. Over the network, though, the whole release is downloaded first, which needs about 1.5 MB on OpenOS's drive, and `--profile` cannot be passed; on a machine whose only drive is 1 MB, use an install disk. On the minimal system, `verify` (the check of every system file) checks only the files that were installed.
+**On a small drive.** `install.lua --profile minimal` installs the *minimal system*: the command line and the core of TOS, about 530 KB, with no panels. (It is not the `minimal` boot profile of [§2.1](#21-the-boot-spectrum-etcbootcfg).) From an install disk, a 1 MB drive holds it with OpenOS still on the drive during the install, and has about 490 KB left once TOS is running, if you delete OpenOS's files at *The old system* (the default, moving them into `/openos`, keeps them on the drive). If no drive can hold the full system the installer offers the minimal one anyway. Over the network, though, the whole release is downloaded first, which needs about 1.6 MB on OpenOS's drive, and `--profile` cannot be passed; on a machine whose only drive is 1 MB, use an install disk. On the minimal system, `verify` (the check of every system file) checks only the files that were installed. It has no `pkg`: the program that installs add-ons is part of the full system.
 
 #### 1.2.1 What the installer asks
 
@@ -269,7 +269,7 @@ With no key pressed for 60 seconds it carries on as with **2**.
 | **Hardware** | It lists memory, GPU, drive, network and crypto (a data card, or software). Below 1 MB of memory, or 1.25 MB with a network card or linked card, it warns that TOS's commands will not load; below 1.5 MB, that TOS will start at the command line. |
 | **Language** | Asked when the release has more than one; a stock release has English and Russian. |
 | **Which drive** | The installer lists every writable drive (not the scratch `/tmp`, a read-only drive, or the install disk itself) with its size, its free space and whether it holds TOS or another system, and asks which one; 0 cancels. Pressing Enter takes the default, which is the boot drive. A drive that is too small is shown greyed with what TOS needs, and cannot be picked. If the boot drive is too small, the first drive with room becomes the default instead of the install ending. With a single drive that fits, nothing is asked. It then says that the drive's `/init.lua` will be replaced (another system's is kept as `/init.lua.pre-tos`) and asks you to continue. |
-| **Existing install** | If the drive already has TOS accounts, you must type `FORCE-WIPE` to go on. The system files and `/etc/tos.cfg` are replaced. Accounts and passwords (`/etc/users.dat`), boot settings (`/etc/boot.cfg`), network trust, `/home` and `/tmp` are kept, so the first boot does not ask for a new root password. Remote commands are switched off again, since the install puts back the file that keeps them off ([§8.6](#86-tools)). |
+| **Existing install** | If the drive already has TOS accounts, you must type `FORCE-WIPE` to go on. The system files are replaced, and the questions offer the settings the drive has now. Accounts and passwords (`/etc/users.dat`), boot settings (`/etc/boot.cfg`), network trust, `/home` and `/tmp` are kept, so the first boot does not ask for a new root password. Remote commands are switched off again, since the install puts back the file that keeps them off ([§8.6](#86-tools)). |
 | **Space** | It adds up what TOS needs on the chosen drive and compares it with what is free, before anything is written. If no drive has room for the full system, it offers the minimal one ([§1.2](#12-installing-tos)); if none has room for that either, nothing is copied and the install ends. |
 | **Copy** | Every file is copied and then checked. If any fails, the BIOS is not flashed later, and the installer asks whether to go on to the questions anyway (Enter means yes). `/init.lua` is the first file copied, so on the boot drive a failed copy has already replaced it: answer no at "Reboot now?" and run the installer again ([§1.2.2](#122-if-it-goes-wrong)). |
 | **The old system** | Asked when the drive had no TOS on it. It counts every file still on the drive outside `/home`, `/mnt` and `/tmp` that TOS did not replace — another system's, such as OpenOS, but also any of your own kept elsewhere — and offers to leave them where they are, move them into `/openos` (the default), or delete them. Move anything of yours into `/home` before you install. The move or delete happens at the very end and takes the saved `/init.lua.pre-tos` with the rest, so afterwards OpenOS no longer boots from this drive. |
@@ -300,6 +300,8 @@ Ctrl+C or Ctrl+D at any of these questions stops the installer there with "Cance
 - **Standard** (the default) — a password is needed to log in, and an account is locked after 5 wrong ones in a row. Wrong passwords never lock the `root` account, so they cannot lock you out of recovery; root's wrong passwords are slowed down instead.
 - **Relaxed** — a password is needed, but nothing is locked.
 - **Open** — like Relaxed (nothing is locked), and also allows a guest login with no password: press F2 at the login screen. A guest can read most system files ([§3.1](#31-tiers)).
+
+Installing over a TOS that is already set up, or running `install.lua --configure`, offers what that TOS is set to now as the default of each question, so Enter changes nothing, and leaves every setting that is not asked about as it is. If `/etc/tos.cfg` cannot be read, it is kept as `/etc/tos.cfg.bad`.
 
 To change these later: `hostname <name>` (admin) renames the machine, `users manage` changes who manages accounts ([§3.3](#33-passwords-lockout--backoff)), and `pkg trust` changes the publisher key ([§7.8](#78-signed-packages-and-the-publisher-trust-store)). The rest is stored in `/etc/tos.cfg`: an admin can see it with `config` and change it with `edit /etc/tos.cfg`, and the change applies on the next boot. Each setting there is a line such as `["listenPort"] = 42,`. The security level is three of them: Standard is `autoLockout = true`, `maxAttempts = 5` and `guestAccess = false`; Relaxed is `autoLockout = false`, `maxAttempts = 999` and `guestAccess = false`; Open is Relaxed with `guestAccess = true`. Encryption is `encryptComms` (`true` or `false`) and the port is `listenPort`. How the machine boots is a separate file, changed with `bootsettings` ([Chapter 2](#2-booting)).
 
@@ -362,7 +364,7 @@ the boot: TOS uses the defaults, starting with the `normal` profile. The file ha
   next boot", or `bootsettings repair on`) and the next boot runs a repair pass
   right after the filesystem comes up, clearing the flag first, so even a
   crashing repair can't loop. It **fixes** what is mechanically safe (finishes
-  interrupted atomic writes, removes orphaned temp files, clears stale
+  interrupted atomic writes, removes stale temp files, clears stale
   `/var/run` state, trims oversized logs, rewrites a corrupt `boot.cfg`) and
   only **reports** what isn't (a corrupt `users.dat` or missing critical file
   is a warning — the wrong auto-fix there could lock every operator out). The
@@ -493,19 +495,19 @@ Every account has one of four tiers, which decides what it may do. (These are no
 
 ### 3.2 First boot
 
-There is nothing to log in to yet: the first boot opens root's session by itself and shows First Boot Setup, a box with **New password** and **Confirm** fields, where you set root's password (6 to 30 characters) before anything else. Until you do, root's password is `root`, and a session opened with it is held at GUEST tier and shows only First Boot Setup. The one exception is the emergency shell, which TOS starts only if its own shell fails to load: it accepts `root` and can read every file. If the step doesn't finish, the next boot asks again.
+There is nothing to log in to yet: the first boot opens root's session by itself and shows First Boot Setup, a box with **New password** and **Confirm** fields, where you set root's password (6 to 64 characters) before anything else. Until you do, root's password is `root`, and a session opened with it is held at GUEST tier and shows only First Boot Setup. The one exception is the emergency shell, which TOS starts only if its own shell fails to load: it accepts `root` and can read every file. If the step doesn't finish, the next boot asks again.
 
 Once the password is set, a tour walks you through the basics and leaves you at the shell; it runs once per account, and you can skip it. On later boots the login screen asks for a username (at first the only account is `root`), then a password, each followed by Enter.
 
 Write the password down: root is the rescue account. If a password you are sure of is refused, it is probably the backoff in [§3.3](#33-passwords-lockout--backoff), which refuses even the right password for a while: wait five minutes before deciding it is forgotten. If it really is forgotten, another account at ROOT tier can set a new one with `passwd root` (make one in advance with `useradd <name>`, then `usermod <name> root`). Root's keychain ([§5.2](#52-trash-vault--keychain)) still opens only with the old password afterwards, so what is in it is out of reach. Without such an account, the only way back is the one below.
 
-**If `/etc/users.dat` is lost.** When that file is missing or cannot be read at boot, TOS starts over as if this were the first boot: only root, with the password `root` (and, at the Open security level, the guest account), and the prompt above. Every other account is gone too, though home folders stay; their keychains, like root's, are then out of reach. So a first-boot prompt on a machine that already had accounts means the file was lost or damaged. A file that cannot be read is overwritten at that boot, so it cannot be recovered afterwards. Whoever is at the screen then sets root's password, so set it at once. This is also the way back from a forgotten root password when no other account has ROOT tier, for someone with the drive in hand: put the drive in another computer, delete `/etc/users.dat` on it, and boot TOS again.
+**If `/etc/users.dat` is lost.** When that file is missing or cannot be read at boot, TOS starts over as if this were the first boot: only root, with the password `root` (and, at the Open security level, the guest account), and the prompt above. Every other account is gone too, though home folders stay; their keychains, like root's, are then out of reach. So a first-boot prompt on a machine that already had accounts means the file was lost or damaged. A file that cannot be read is kept as `/etc/users.dat.bad` (`.bad2` and so on when there is one already), because a machine short of memory cannot read a good one either: log in as root, put it back with `cp /etc/users.dat.bad /etc/users.dat`, and `reboot`. Whoever is at the screen then sets root's password, so set it at once. This is also the way back from a forgotten root password when no other account has ROOT tier, for someone with the drive in hand: put the drive in another computer, delete `/etc/users.dat` on it, and boot TOS again.
 
 Once the machine is set up the way you want it, take a baseline with `srm baseline --full` ([§9.3](#93-srm--system-repair--maintenance)). The recovery menu's check and restore ([Chapter 17](#17-recovery--troubleshooting)) compare against it, and nothing takes one for you.
 
 ### 3.3 Passwords, lockout & backoff
 
-Keep passwords to 6 to 30 characters. `passwd` and `useradd` accept up to 64 without a warning, but the login screen takes no more than 30, so an account given a longer password cannot log in at the login screen. Passwords are salted and stretched by a key-derivation function that runs in software, the same on every machine, with or without a data card. The user DB (`/etc/users.dat`) is admin-readable only and stores no plaintext.
+A password is 6 to 64 characters: letters, digits, spaces and the ordinary symbols, but no accented letters. Passwords are salted and stretched by a key-derivation function that runs in software, the same on every machine, with or without a data card. The user DB (`/etc/users.dat`) is admin-readable only and stores no plaintext.
 
 - **Lockout** (Standard security level only): five wrong passwords in a row lock an account, except the `root` rescue account, until it is unlocked with `usermod <user> unlock`.
 - **Backoff** (every account, `root` included, so even `root` can't be brute-forced quickly): after three wrong passwords, each further attempt must wait 5 seconds after the last failure, doubling up to 5 minutes. The wait is real time, the count survives a reboot, and rebooting never shortens a wait. **During a wait, even the right password is refused** with the usual error; the refused attempt does not add to the count. `sudo`'s elevation password gets the same backoff, per account.
@@ -785,6 +787,10 @@ can ask for longer, up to an hour. A refused notice is still written to
 the log — it just doesn't get to interrupt. Programs layer their own policy on
 top of this floor, never underneath it.
 
+At the **command line** there is no box to draw, so a notice is a question: its
+text, who sent it, and its buttons by number, above the prompt. What you were
+typing is put back once you have answered.
+
 On a multi-seat machine every seat raises each notice once, and the first
 operator to answer settles it for everybody.
 
@@ -843,23 +849,28 @@ The command line supports pipes (`cmd1 | cmd2`), redirect (`> file`), append
 (`>> file`), input (`cat < file`, `grep word < file`), command history
 (Ctrl+P / Ctrl+N in the panels, ↑/↓ at the CLI), and per-process environment
 variables (`env`, `export KEY=VAL`).
+A file name with a space in it goes in quotes: `echo hi > "my file.txt"`. Only a
+command's output goes into the file or down the pipe. What went wrong is shown
+to you instead, and a command that failed outright leaves the file as it was.
 `a && b` runs `b` only if `a` succeeded, and `a || b` only if it failed,
 left to right as in other shells: `mkdir /tmp/x && cd /tmp/x || echo no`. A
 command *failed* if it printed an error or was refused (what `why` explains).
 In a chain, a full-screen program runs to its end before the next command, and
 all the output is shown when the chain ends. There is no `;` and no `$?`;
 inside quotes, `&&` and `||` are plain text.
-Unqualified program names resolve only against system bin dirs (`/bin`,
-`/usr/bin`, `/tos/shell`) and *safe* `PATH` entries — a disk under `/mnt` can't
-shadow a system binary.
+Unqualified program names resolve only against the system bin dirs (`/bin`,
+`/usr/bin`, `/tos/shell`), so a disk under `/mnt` can't shadow a system binary.
+`export PATH=...` is for programs that read it: it does not change where the
+shell looks. A file from anywhere else runs with `run` (ADMIN).
 
 ### 4.3 The editor
 
 `edit <file>` — **ADMIN** ([§3.1](#31-tiers)) — opens an editor tab with undo,
 find/replace, clipboard and Lua syntax coloring. It is part of the panels: at
 the CLI, type `tui` first. Ctrl+S saves, Ctrl+Q closes (with unsaved changes it
-asks `Save? [y]es [n]o [c]ancel`), Ctrl+F finds, Ctrl+H replaces, Ctrl+Z undoes,
-and Tab inserts two spaces.
+asks `Save? [y]es [n]o [c]ancel`), Ctrl+F finds (again: the next one, then round to the first), Ctrl+H replaces,
+Ctrl+Z undoes one run of typing, paste or other change at a time, and Tab
+inserts two spaces.
 
 Below ADMIN, `edit` is refused; write a file with a redirect instead
 (`echo some text > ~/notes.txt`, `>>` to add a line), or with the `write`
@@ -973,14 +984,12 @@ makes it boot.
 ### 5.2 Trash, vault & keychain
 
 - **Trash:** `rm` moves files to per-user trash (use `--hard` to skip it);
-  `trash` lists/empties/restores (`trash restore <name>` undeletes). **Because
-  of a bug, each file you trash currently deletes the oldest entries already in
-  the trash for good**, so in practice only your most recent deletion can be
-  restored; the kernel log records each one it removes. Until it is fixed,
-  treat `rm` as permanent and copy anything you may want back first. The trash
+  `trash` lists/empties/restores (`trash restore <name>` undeletes). The trash
   holds at most 4 MB and 256 entries per user (`trashMaxMB` and
-  `trashMaxItems` in `/etc/tos.cfg` change that); a file over the size cap is
-  refused and `rm` points you to `--hard`. Files under `/tos`, `/etc`, `/var` and `/usr`
+  `trashMaxItems` in `/etc/tos.cfg` change that). When something new does not
+  fit, the oldest entries are deleted for good until it does, and the kernel
+  log records each one. A folder counts for everything in it. A file or folder
+  over the size cap by itself is refused, and `rm` points you to `--hard`. Files under `/tos`, `/etc`, `/var` and `/usr`
   skip the trash and are deleted outright, and a guest has no trash, so `rm` is
   permanent for them.
 - **`vault`** — passphrase-based encryption of files, tapes (with the tape
@@ -989,15 +998,14 @@ makes it boot.
   shows how a file was encrypted (Chapter 14 has the rest). A forgotten
   passphrase cannot be recovered. Real encryption needs a Tier 2 or 3 data card. Without
   one, `vault` falls back to a simple XOR cipher that hides the contents from a
-  casual look but not from anyone determined: `vault encrypt` then reports
-  `algo=xor`, and `encrypt-in-place` says nothing.
+  casual look but not from anyone determined, and says so when it has.
 - **`keychain`** — a per-user passphrase stash, unlocked with your login
   password: `keychain unlock`, then `keychain set <name>`, `get <name>`,
   `list` and `lock` (Chapter 14). It needs a Tier 2 or 3 data card; without one it refuses to store
-  anything. The first unlock is not checked against anything: whatever you
-  type becomes the stash's key, so type your login password exactly. A typo
-  there locks what you store behind the typo; to start again, delete
-  `~/.keychain.vault` (everything stored in it is lost).
+  anything. The first unlock makes the stash, and what you type becomes its
+  key, so it asks twice: use your login password, which a later `passwd` keeps
+  in step. To start again, delete `~/.keychain.vault` (everything stored in it
+  is lost).
 
 ### 5.3 Disk pooling (JBOD, opt-in)
 
@@ -1104,8 +1112,9 @@ you three things:
   every boot. `kiosk.cfg` decides which commands a visitor may run, and this is
   the other half: whatever they did is gone at the next boot.
 - **Try something, then keep it or don't.** Install what you like, read `overlay
-  changes`, then `overlay merge` to write it all to the real root (finished at
-  the next reboot) or `overlay drop` to forget it (at the next boot).
+  changes`, then `overlay merge` to write it all to the real root or `overlay
+  drop` to forget it (at the next boot). A merge empties the layer, and what is
+  written after it lands there again.
 
 The second disk can replace any file on the system, the kernel included, so once
 it holds the overlay it is no longer mounted, and `mount` refuses it;
@@ -1221,7 +1230,10 @@ from a disk or over the network.
   and run `pkg install` (the picker is part of TOS, not of the disk). Name args
   limit the export; omit to include every add-on. Targets
   removable media only (system paths are refused).
-- `pkg uninstall <name>`.
+- `pkg uninstall <name>` — stops its service, if it has one, and removes its
+  files. Refused while another installed package requires it. Settings you
+  edited (`/etc/<name>.cfg`) are not deleted: they become `<name>.cfg.old`,
+  and it says so.
 - `pkg enable <name>` / `pkg disable <name>` — switch an installed package
   on or off without removing it. Disabling stops its commands and its
   service, and keeps the service off at boot; its files stay where they are.
@@ -1239,7 +1251,7 @@ The bundled add-ons ship on the **Optional Utilities** disk, a pick-and-choose
 set modeled on the MS-DOS Supplemental Utilities Disk: games (`tetris`, `snake`,
 `ttt`), `calc`, `write`, `pic`, `tape` and `tape-authenticator`, `rc-pilot`, `stock`,
 the `mouse` and `printer` drivers, `blockfs`, `mail`, `intercom`, the `web`
-browser and its `webproxy`, `warhead`, `rbmk-control`, the cluster packages and their operator agent (`ai-exec`, `ai-uplink`), and `selftest`.
+browser and its `webproxy`, the `logwall` display, `warhead`, `rbmk-control`, the cluster packages and their operator agent (`ai-exec`, `ai-uplink`), and `selftest`.
 Building it is one command,
 `TOS-Extras/build/build-disk.cmd` (Windows) or `build-disk.sh` (POSIX), which
 auto-discovers every add-on with a `package.lua`. Add
@@ -1598,8 +1610,9 @@ pkg expand <name>             back to loose files
 ```
 
 An upgrade is not "install over the top". TOS verifies the candidate first
-(hashes, signature, licence, conflicts) so a failed check never leaves you with
-the old version already deleted; remembers whether the package was enabled and
+(signature, licence, conflicts, every file against its hash, and that it all
+fits on the disk) so a failed check never leaves you with the old version
+already deleted; remembers whether the package was enabled and
 whether its service was set to start at boot; removes the old version's files
 **including any the new version no longer ships** — an install-over would
 strand those forever, owned by nothing; installs the new one; then puts your
@@ -1627,8 +1640,14 @@ on, and however much newer it claims to be. An unsigned package may upgrade to
 a signed one. If a publisher really has changed keys, check the new
 fingerprint with them over a channel that is not the disk, then use `--force`.
 
+**An upgrade keeps your settings.** A package's settings file is
+`/etc/<name>.cfg`. If you have edited it, the upgrade leaves it as it is and
+says "kept your /etc/<name>.cfg". When the new version ships different defaults,
+they go beside it as `/etc/<name>.cfg.new`, for you to compare; TOS never reads
+that file. A settings file you never touched is replaced by the new default.
+
 Services keep their enabled/disabled state across an upgrade but keep running
-the old code until restarted: `service stop <svc>` then `service start <svc>`.
+the old code until restarted: `service restart <svc>`.
 
 ### 7.5 Finding packages
 
@@ -1693,7 +1712,10 @@ useful.
 (`compat` lists which are loaded). `thread` and `uuid` are not provided. The
 compatibility is best-effort: a program that reaches for raw components or the
 global environment runs into the sandbox, and `filesystem.get()` returns a
-description of a disk rather than the disk itself.
+description of a disk rather than the disk itself. `shell.execute("prog a b")`
+runs one program with its arguments; a pipe, a redirect or a second command in
+the line is refused, and so is a program that would be found by its bare name
+under `/home`, `/mnt`, `/tmp` or `/public`: give its full path.
 
 `pkg` reads four manifest forms, so a loot disk or an OPPM repo installs like
 anything else:
@@ -2141,11 +2163,12 @@ the chunk unloaded. You'll see it in the kernel log, on the login screen, and in
 
 ### 9.2 Corruption prevention
 
-The critical state files (`users.dat`, `trust.dat`, `tos.cfg`, the cron DB,
+The critical state files (`users.dat`, `trust.dat`, `tos.cfg`, `cron.dat`,
 `critical.bak`) are written **atomically** (temp file, then replace), so a power
-cut mid-save can't truncate them. Interrupted writes are repaired at boot. On a
-tablet, a **critical battery** is converted into a clean shutdown (set
-`critBatShutdown = false` in `/etc/tos.cfg` to opt out).
+cut mid-save can't truncate them. Interrupted writes are repaired at boot: all of
+`/etc` every time, and home directories, `/var/lib` and `/var/pkg` when the power
+was cut. On a tablet, a **critical battery** is converted into a clean shutdown
+(set `critBatShutdown = false` in `/etc/tos.cfg` to opt out).
 
 ### 9.3 SRM — System Repair & Maintenance
 
@@ -2458,7 +2481,7 @@ whether the breaks were measured by a real printer or estimated.
 | Key | Does |
 |---|---|
 | `F1` | help, including the dot-command list |
-| `F2` / `^S` | save |
+| `F2` / `^S` | save; after a save that failed, save under another name |
 | `F3` | print (asks first, with the cost) |
 | `F4` | set the title |
 | `F5` | page view — see the sheets as they will print |
@@ -2487,11 +2510,15 @@ line is kept as ordinary text — a document does not fail to open over a typo.
 ## 12. Services & Scheduling
 
 - **rc.d:** `/etc/rc.d/` startup scripts with `start`/`stop`. `service [list |
-  start | stop | enable | disable] <name>`. `start` runs a service now and at
-  every boot after. `stop` holds until the next boot: the supervisor restarts a
+  start | stop | restart | enable | disable] <name>`. `start` runs a service now
+  and at every boot after. `restart` stops it and starts it from its file as it
+  is now, which is how it takes up edited settings. `stop` holds until the next boot: the supervisor restarts a
   service that crashed, never one you stopped. `disable` stops it and keeps it
   off at boot (it writes `/etc/rc.d/<name>.disabled`); `enable` removes that
-  marker so it starts at the next boot, without starting it now. The default
+  marker so it starts at the next boot, without starting it now. A service
+  belongs to the machine, not to whoever started it: it keeps running when they
+  log out. One that cannot do its job returns `false` and a reason from its
+  `start`; `service start` prints the reason and it stays stopped. The default
   set: discovery, chat relay, file share, network filesystem, remote shell
   daemon (the last off until started).
   Kernel-tier (`_kernel_`) services come from a hardcoded allowlist; everything
@@ -2659,8 +2686,10 @@ argument, shows the current on/off state and volume. Setting persists to
 **backup** — `backup [snapshot <src> <dest.bak>|inspect <file.bak>|restore <file.bak> [destRoot] [--force]]` **(admin)**
 Snapshot a directory tree into a self-contained backup file, inspect one without
 restoring, or restore it (optionally to a different destination; `--force`
-overwrites). Companion to `trash` (single-file undelete) — `backup` is for
-whole-tree snapshots. Empty files are kept like any other. A file the snapshot
+overwrites). `snapshot` replaces an older backup of the same name, and no other
+file. Companion to `trash` (single-file undelete) — `backup` is for
+whole-tree snapshots. Empty files are kept like any other; the trash
+(`.trash`) is not copied. A file the snapshot
 cannot read is left out rather than stored empty, and a file the restore cannot
 write or whose contents fail their hash is not restored; either way the command
 says **INCOMPLETE** and names each file and why. *See also:* `trash`, `deploy`.
@@ -2669,8 +2698,9 @@ says **INCOMPLETE** and names each file and why. *See also:* `trash`, `deploy`.
 Show stored/maximum energy and the current charge level. Used by the power
 subsystem to warn and clean-shutdown on critical battery ([Chapter 9](#9-power--resilience)).
 
-**bg** — `bg [job]` **(admin)**
-Resume a stopped job in the background. *See also:* `fg`, `ps`, `kill`.
+**bg** — `bg <script.lua> [args...]` **(admin)**
+Run a Lua script in the background, with what it prints in a tab of its own, so
+it needs the full interface. *See also:* `run`, `ps`, `kill`.
 
 **bootsettings** — `bootsettings [show | <setting> <value> | reset]` **(admin)**
 Edit `/etc/boot.cfg` from the shell (the visual editor is **Delete** during
@@ -2747,12 +2777,18 @@ verbatim. *Errors:* `Compression needs a data card`, `Not a file`. *See also:*
 **config** — `config` **(admin)**
 Dump every key in `/etc/tos.cfg`, the machine's settings (hostname, thresholds,
 `swapMaxKB`, `critBatShutdown`, …). Takes no arguments — read-only, no
-`get`/`set` subcommands. How the machine boots is `bootsettings`
+`get`/`set` subcommands. When the file has a mistake in it that stops it being
+read, TOS runs on default settings and logs an error; the next command that saves
+a setting keeps the damaged file as `/etc/tos.cfg.bad`. How the machine boots is `bootsettings`
 (`/etc/boot.cfg`); your own settings are `profile`. *See also:* [Chapter 16](#16-configuration-files).
 
-**cp** — `cp [-r] <src> <dst>`
-Copy a file or directory (recursively). *Errors:* `no such file`,
-`destination exists` (for non-overwrite cases). *See also:* `mv`.
+**cp** — `cp [-f] <src…> <dst>`
+Copy a file or folder (a folder with everything in it; `-r` is accepted and
+changes nothing). Several names are copied into the last one, which must be a
+folder that exists. A file that is already there is left alone and the command
+says so; `-f` replaces it, and keeps the old one until the new one is complete.
+A copy that does not fit is taken away again. *Errors:* `no such file`,
+`already exists`, `no such directory`. *See also:* `mv`.
 
 **crash** — `crash [<name>]` **(admin)**
 List the crash post-mortems in `/var/crash`, or print one. TOS writes a report
@@ -2767,7 +2803,9 @@ message names where (`crash /mnt/<disk>/var/crash/<name>` reads it). *See also:*
 **cron** — `cron [list | add <name> <seconds> <script> | rm <id>]` **(admin)**
 Manage persistent scheduled tasks ([Chapter 12](#12-services--scheduling)). The script is Lua source or the
 full path of a `.lua` file; a shell line is refused when you add it. The interval
-is whole seconds, and jobs are checked every 10 seconds. *Example:*
+is whole seconds, and jobs are checked every 10 seconds. The seconds are counted
+from the start of the machine, so after a reboot each job waits one interval
+before its first run. A job that cannot be saved is not added. *Example:*
 `cron add backup 300 /home/me/backup.lua`.
 
 ### D
@@ -2949,7 +2987,8 @@ module isn't loaded. *Errors:* `JBOD is disabled`, `ambiguous address prefix`,
 
 **keychain** — `keychain [status | unlock | lock | list | set <name> | get <name> | remove <name>]`
 Your own store of passphrases, locked with your login password. `unlock` asks
-for that password; `set` asks for the passphrase to store, without echoing it,
+for that password (twice the first time, which makes it); `set` asks for the
+passphrase to store, without echoing it,
 so neither lands in your command history. `get` prints a stored passphrase on
 the screen. No package can read it yet: `rc` (rc-pilot) asks for its secret instead.
 
@@ -2967,7 +3006,11 @@ ended answers `No such process`, as `ps` would suggest. *See also:* `ps`, `fg`,
 Explain kiosk mode: the locked, guest-facing menu (an allow-list, read-only)
 that runs when someone logs in as an account named `kiosk`. No such account
 ships, so make it first with `useradd kiosk`, then log out and log in as it.
-Its allow-list and menu live in `/etc/kiosk.cfg`. A file that cannot be understood
+Its allow-list and menu live in `/etc/kiosk.cfg`. The list may name an installed
+add-on's command, and `start = "stock"` in the file runs one when the kiosk
+opens and again whenever nobody has typed for a while, for a machine whose job
+is one program. A listed command still needs the kiosk account to have its tier.
+Output longer than the screen is read with **PgDn** and **PgUp**. A file that cannot be understood
 allows nothing and shows *This kiosk is out of order*, with the reason in the
 log. To reset it at every boot as well, see [§5.5](#55-a-copy-on-write-root).
 
@@ -2980,7 +3023,9 @@ machine default via `lang system` (admin). *See also:* [§10.2](#102-language-pa
 `profile`.
 
 **log** — `log [N | denied [N] | clear]` **(admin)**
-Show the last N log lines (kernel + services), or clear the log. `log denied`
+Show the last N log lines (kernel + services). `log clear` starts a new log that
+opens with who cleared it; the old lines stay in `/var/log/kernel.log.1` until
+the next clear, or until the log fills up. `log denied`
 shows only the refusals: a program the sandbox refused a module, a capability
 or a component, and a path securefs refused, each with its time. *See also:*
 `doctor`.
@@ -2989,8 +3034,8 @@ or a component, and a path securefs refused, each with its time. *See also:*
 End the current session and return to the login screen. *See also:* `whoami`,
 `passwd`.
 
-**ls** — `ls [-l|-a] [dir]` (also `dir`)
-List a directory. Names starting with a dot are hidden, and the count says how
+**ls** — `ls [-l|-a] [path...]` (also `dir`)
+List a directory, or show one file's size. Names starting with a dot are hidden, and the count says how
 many; `-a` includes them. `-l` adds when each entry last changed. Flags
 combine (`ls -la`). Names are shown whole: the column widens to the longest,
 and only a name too long for the screen is cut, ending in `~`. *Error:* `no
@@ -3078,9 +3123,11 @@ Page through a file one screen at a time. *See also:* `cat`, `head`.
 Show mounts, or mount a filesystem component at a path. *See also:* `umount`,
 `df`.
 
-**mv** — `mv <src> <dst>`
-Move or rename a file/directory. *Errors:* `no such file`, `destination exists`.
-*See also:* `cp`.
+**mv** — `mv [-f] <src…> <dst>`
+Move or rename a file or folder, or move several into a folder. An existing file
+is replaced only with `-f`, as for `cp`. Between two disks the original is
+removed once the whole copy has arrived. *Errors:* `no such file`,
+`already exists`, `no such directory`. *See also:* `cp`.
 
 ### N
 
@@ -3150,8 +3197,9 @@ the active profile, and what each lever does. The profiles set two knobs:
 
 `blank <secs>` and `idle <secs>` tune one knob without switching profile
 (`blank off` disables blanking; the minimum is 10 s so it cannot blank while you
-read). A named profile resets both. Changes apply immediately on every seat and
-persist in `/etc/tos.cfg` (`powerProfile`); tablets default to `save`.
+read), and the profile is then called `custom`. A named profile resets both.
+Changes apply immediately on every seat and persist in `/etc/tos.cfg`
+(`powerProfile`, `screenBlankSec`, `powerIdleSec`); tablets default to `save`.
 
 *What this actually saves, and why these levers.* OpenComputers bills energy for
 four things TOS can influence: a computer costs an order of magnitude less per
@@ -3203,7 +3251,13 @@ also:* `man pkg`, `man packages`.
 YOUR settings, kept in `~/.profile.cfg`: `set` takes `name`, `theme`, `cwd`
 (where you start) and `prompt`; `env` sets or clears an environment variable;
 `startup` lists, adds or clears commands run when you log in; `reset` goes back
-to the defaults. Changes apply at your next login. This is not the BOOT profile
+to the defaults. Changes apply at your next login. In a prompt, `$user`, `$host`
+and `$cwd` stand for your name, the machine's and the folder you are in:
+`profile set prompt "$user in $cwd> "`. Startup commands run in order, once per
+login (16 at most), at the command line or in the panels, whichever you land in;
+Safe Mode leaves them out, so a bad one cannot lock you out. A profile file with
+a mistake in it is not used; the next change you save keeps it as
+`~/.profile.cfg.bad`. This is not the BOOT profile
 (minimal/normal/full/diagnostic/safe), which `bootsettings profile` sets for the
 whole machine. *See also:* `bootsettings`, `config`, `theme`.
 
@@ -3259,10 +3313,11 @@ Drive an attached robot (move, turn, interact). *See also:* `inventory`,
 Run a chunk of Lua on a TRUSTED remote machine, in a sandbox whose `print` comes
 back to you: `rsh two print(1+2)` answers `3`, and `rsh two print("hi")` keeps its
 quotes ([Chapter 8](#8-networking-zero-trust)). OpenComputers gives the sandbox no
-CPU or memory limit, so a runaway command stops the other machine. It is Lua,
+CPU or memory limit, so a runaway command stops the other machine. At most 5 KB
+of output comes back; more is cut, and the last line says so. It is Lua,
 not a shell line: `rsh two ls` is a syntax error there. `<peer>` is an alias from
-`net alias`, a full address, or a prefix that matches one aliased address, as
-everywhere in `net`. Code with `|`, `<` or `>` in it goes in single quotes as a
+`net alias`, a full address, or its first four letters or more when only one
+machine you know begins with them, as everywhere in `net`. Code with `|`, `<` or `>` in it goes in single quotes as a
 whole: `rsh two 'print(6 | 1)'`. *See also:* `scp`, `ssh`, `net`.
 
 **run** — `run <file> [args...]` **(admin)**
@@ -3274,7 +3329,8 @@ Execute a Lua script file in the session sandbox with `...` set to the arguments
 
 **scp** — `scp <peer>:<path> <local>` **(admin; needs a modem and a TRUSTED peer)**
 Copy a file from a TRUSTED peer's `/public` ([Chapter 8](#8-networking-zero-trust)); `<peer>` is named as for
-`rsh`. It only downloads: nothing on the far side accepts an upload. *See also:*
+`rsh`. A file may be up to 6 KB; for a larger one mount the folder with `netfs`.
+It only downloads: nothing on the far side accepts an upload. *See also:*
 `rsh`, `share`, `net`.
 
 **screen** — `screen [list | next | <index> | res [auto|max|WxH]]`
@@ -3289,8 +3345,9 @@ Capture exactly what's on this seat's screen to a text file (default
 report. Reads the display buffer when active, else the GPU directly. *See also:*
 `crash`, `log`.
 
-**service** — `service [list|start|stop|enable|disable] <name>` **(user to list; admin to change)**
-Manage `/etc/rc.d/` services ([Chapter 12](#12-services--scheduling)). `stop`
+**service** — `service [list|start|stop|restart|enable|disable] <name>` **(user to list; admin to change)**
+Manage `/etc/rc.d/` services ([Chapter 12](#12-services--scheduling)). `restart`
+is a stop and a start, for new settings or a new version. `stop`
 lasts until the next boot; `disable` also keeps it off at boot, and `enable`
 undoes that. *See also:* `cron`.
 
@@ -3530,9 +3587,14 @@ Explain the last refusal or error, in plain English, with the fix.
   principal it declares (root when it declares none) and its libraries load in
   kernel context. A `kind = "command"` package is confined to its capabilities;
   a service package is not, whatever its manifest lists. Install one the way you
-  would hand over the root password. Only root can install one, and only root
-  can install a package that puts a boot self-test check in `/usr/lib/selftest/`,
-  because an armed machine runs those checks inside the kernel.
+  would hand over the root password. Only root can install one.
+- **So are two other kinds of package, and only root can install those too.** One
+  puts a boot self-test check in `/usr/lib/selftest/`, which an armed machine runs
+  inside the kernel. The other provides a library the shell itself loads, such as
+  `mouse` or `blockfs`: that code runs with the shell's own authority, not with the
+  capabilities the package lists. `pkg info` says when a package runs outside the
+  sandbox, and why. No package may write into `/usr/repo`, the first place
+  `pkg install` looks.
 - **Command tiers are enforced where commands are dispatched.** The tier each
   command declares is checked by the executor both shells share, so a command
   never runs below it even where its body forgot a check of its own.

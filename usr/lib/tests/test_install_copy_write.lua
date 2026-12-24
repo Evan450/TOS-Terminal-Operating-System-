@@ -65,7 +65,7 @@ local function run(n, opts)
     close = function() end,
   }
   local env = {
-    io = { open = function(_, mode) if mode == "r" then return inp end; return out end },
+    io = { open = function(_, mode) if mode == "rb" then return inp end; return out end },
     pcall = pcall, tostring = tostring,
   }
   local chunk = assert(load(src:sub(from, to + 4) .. "\nreturn copyFileChunked", "=install.lua", "t", env))()

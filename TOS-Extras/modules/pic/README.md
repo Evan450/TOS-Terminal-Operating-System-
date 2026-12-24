@@ -9,14 +9,14 @@ As admin, with the Optional Utilities disk inserted: `pkg install pic`. No disk?
 ## Use
 
 ```
-pic picture.png                 show one picture
+pic /home/me/picture.png        show one picture
 pic /home/me/pictures           show a directory; N and P move between them
 pic http://example.com/a.png    fetch one and show it
-pic info picture.pic            its format and size
-pic convert in.png out.pic      make a .pic
+pic info /home/me/picture.pic   its format and size
+pic convert /home/me/in.png /home/me/out.pic      make a .pic
 ```
 
-`open picture.png` works too, once `pic` is installed.
+`pic` wants the full path, because a program isn't told which folder the shell is in. `open picture.png` takes a short one, once `pic` is installed.
 
 | Key | Does |
 |---|---|

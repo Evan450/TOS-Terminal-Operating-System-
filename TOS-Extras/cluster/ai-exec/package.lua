@@ -11,9 +11,13 @@
 -- cluster.api with clusterd. It holds NO internet card and needs none.
 -- Ships DISABLED: set `uplink` in /etc/ai-exec.cfg, `net trust` the
 -- uplink box both ways, then `service start ai-exec`.
+--
+-- 1.0.1 — a `jobs` or `managers` listing gives the agent the newest 15 and
+--   how many there are, and a turn that does not fit one message leaves
+--   something out and says so. A list of 40 jobs stopped every later turn.
 return {
   name        = "ai-exec",
-  version     = "1.0.0",
+  version     = "1.0.1",
   kind        = "service",
   category    = "network",
   description = "Operator agent for the cluster Master: runs a language model's proposals through a fixed verb list, rate limits and a human confirm gate.",

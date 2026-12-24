@@ -80,8 +80,12 @@ local function loadDisk(session, masterPass)
   if not path or not securefs or not securefs.exists(path, session) then
     return {}  -- no keychain yet
   end
-  local blob = securefs.readFile(path, session)
-  if not blob or #blob == 0 then return {} end
+  --! Not read is not empty. A machine short of memory answers nil for a good
+  --! file, and an unlock that took that for a new keychain said "Unlocked"
+  --! and wrote its next slot over all the others.
+  local blob, why = securefs.readFile(path, session)
+  if not blob then return nil, "the keychain could not be read: " .. tostring(why) end
+  if #blob == 0 then return {} end
   if not vault.isEncrypted(blob) then
     -- File corrupted or partially overwritten — refuse to use it
     -- rather than risk overwriting a recoverable blob.
@@ -119,6 +123,15 @@ end
 -- ============================================================
 -- Public API
 -- ============================================================
+
+--- True when this user already has a keychain on disk. Without one, the next
+--- unlock accepts any password and makes it the key.
+function keychain.exists(session)
+  session = session or (usermod and usermod.currentSession()) or nil
+  local path = keychainPathFor(session)
+  if not path or not securefs or not securefs.exists(path, session) then return false end
+  return #(securefs.readFile(path, session) or "?") > 0
+end
 
 --- Unlock the keychain for the current session. `masterPass` is
 --- typically the user's login password. Returns (true) on success,
@@ -167,6 +180,15 @@ local function requireUnlocked(session)
   return unlocked[session]
 end
 
+--! The same person can be logged in on two screens, each with a copy of the
+--! slots, and a save writes the whole vault from one of them: what the other
+--! had stored since was lost. Whatever is saved from one goes into all.
+local function shareSlot(user, name, value)
+  for s, rec in pairs(unlocked) do
+    if type(s) == "table" and s.user == user then rec.slots[name] = value end
+  end
+end
+
 --- Set a slot. `name` is a short identifier ("home-tape", "work-floppy").
 --- `passphrase` is the secret to stash. Both must be strings.
 function keychain.set(name, passphrase, session)
@@ -188,6 +210,7 @@ function keychain.set(name, passphrase, session)
   rec.slots[name] = passphrase
   local ok, sErr = saveDisk(session, rec.slots, rec.master)
   if not ok then rec.slots[name] = prev; return false, sErr end
+  shareSlot(session.user, name, passphrase)
   if log then log.info("keychain", "Set slot '" .. name .. "' for " .. session.user) end
   return true
 end
@@ -215,6 +238,7 @@ function keychain.remove(name, session)
   rec.slots[name] = nil
   local ok, sErr = saveDisk(session, rec.slots, rec.master)
   if not ok then rec.slots[name] = prev; return false, sErr end
+  shareSlot(session.user, name, nil)
   return true
 end
 

@@ -1,5 +1,12 @@
 -- CLUSTER-2 — installable manifest for the cluster Master daemon.
 --
+-- 1.2.2 — the state file is read back at any size (it stopped at 256 KB and
+--   the Master then started empty over it); one it cannot read is put aside
+--   as state.dat.damaged; a save a full disk refused is tried again; only
+--   the last 100 finished jobs are kept. Results of any size up to 32 KB
+--   arrive and are acknowledged; what a Manager no longer has is run again;
+--   a forgotten Manager is told to register; one that refuses is left alone
+--   for a minute; `cluster jobs <id>` shows results and errors.
 -- 1.2.1 — `cluster status` and `cluster storage` report a storage pool
 --   (both said "not configured" for one). A big job no longer holds the
 --   state lock across its Public-tier writes, a submit saves twice instead
@@ -26,7 +33,7 @@
 --     advertising itself.
 return {
   name        = "cluster-master",
-  version     = "1.2.1",
+  version     = "1.2.2",
   kind        = "service",
   category    = "network",
   description = "Cluster control-plane Master: registers Managers, schedules jobs, owns persistent state.",

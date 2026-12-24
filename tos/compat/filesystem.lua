@@ -161,7 +161,8 @@ local function makeSafeMountProxy(addr, mountPoint)
     spaceTotal = function() local r = freshRaw(); return r and r.spaceTotal() or 0 end,
     spaceUsed  = function() local r = freshRaw(); return r and r.spaceUsed()  or 0 end,
     getLabel   = function() local r = freshRaw(); return r and r.getLabel()   or "" end,
-    isReadOnly = function() local r = freshRaw(); return r and r.isReadOnly() or true end,
+    -- A disk that is gone cannot be written either.
+    isReadOnly = function() local r = freshRaw(); return not r or r.isReadOnly() == true end,
   }
 
   -- #SEC — Allowlist + __index trap.

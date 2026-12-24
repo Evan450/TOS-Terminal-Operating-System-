@@ -64,14 +64,30 @@ package.loaded["computer"] = {
     return table.unpack(k)
   end,
 }
-package.loaded["shell.panels.helpers"] = {}
+local liveTier, invalidated, shown = 1, 0, {}
+package.loaded["shell.panels.helpers"] = {
+  mayHavePackages = function() return true end,
+  liveTier = function() return liveTier end,
+  tierName = function(t) return ({ [0] = "GUEST", "USER", "ADMIN", "ROOT" })[t] end,
+}
+DISPLAY.invalidate = function() invalidated = invalidated + 1 end
+DISPLAY.set = function(_, _, s) shown[#shown + 1] = tostring(s) end
 
 local ran = {}
+-- `logwall` is no built-in: an add-on registers it.
 package.loaded["shell.panels.commands"] = {
   build = function()
     return setmetatable({}, { __index = function(_, name)
+      if name == "logwall" then return nil end
       return function(args) ran[#ran + 1] = name .. " " .. table.concat(args, " ") end
     end })
+  end,
+  entry = function(name) return name == "drive" and { tier = 2 } or nil end,
+}
+package.loaded["kernel.pkg"] = {
+  getCommand = function(name)
+    if name ~= "logwall" and name ~= "snake" then return nil end
+    return function(args) ran[#ran + 1] = "pkg:" .. name .. " " .. table.concat(args, " ") end
   end,
 }
 
@@ -129,6 +145,86 @@ test("on an empty line, a digit with no menu item starts the line",
 ok, err = session_of(everything, "echo 123\r")
 test("every digit of a number reaches the line",
   ok and ran[1] == "echo 123", ran[1] or err)
+
+-- ── An add-on's command ──────────────────────────
+-- Listing one in `allowed` did nothing: only the built-in table was asked,
+-- and the kiosk said "Command unavailable." for every installed program.
+print("=== An add-on's command, a command's tier, and a program to start in ===")
+ok, err = session_of({ allowed = { "logwall" } }, "logwall x\r")
+test("an add-on's command on the list runs", ok and ran[1] == "pkg:logwall x", ran[1] or err)
+test("...and the screen is redrawn after it, whatever it left there", invalidated == 1, invalidated)
+ok, err = session_of({ allowed = { "logwall" } }, "snake\r")
+test("one that is not on the list does not", ok and #ran == 0, ran[1] or err)
+
+-- Both other shells refuse a command below the tier the registry gives it.
+shown = {}
+ok, err = session_of({ allowed = { "drive" } }, "drive read\r")
+test("a command above the kiosk account's tier is refused though listed",
+  ok and #ran == 0 and table.concat(shown, "\n"):find("needs ADMIN", 1, true) ~= nil, ran[1] or err)
+liveTier = 2
+ok, err = session_of({ allowed = { "drive" } }, "drive read\r")
+test("...and runs for an account that has it", ok and ran[1] == "drive read", ran[1] or err)
+liveTier = 1
+
+ok, err = session_of({ allowed = { "logwall", "date" }, start = "logwall" }, "")
+test("`start` runs when the kiosk opens", ok and ran[1] == "pkg:logwall " and #ran == 1, ran[1] or err)
+ok, err = session_of({ allowed = { "date" }, start = "logwall" }, "")
+test("...and has to be on the list like anything else", ok and #ran == 0, ran[1] or err)
+do
+  -- Idle: back to the start program, as a sign on a wall has to be.
+  local clock, realUp = 0, package.loaded["computer"].uptime
+  local realPull = package.loaded["computer"].pullSignal
+  local pulls = 0
+  package.loaded["computer"].uptime = function() return clock end
+  package.loaded["computer"].pullSignal = function(...)
+    pulls = pulls + 1
+    if pulls <= 3 then clock = clock + 30; return nil end
+    return realPull(...)
+  end
+  ok, err = session_of({ allowed = { "logwall" }, start = "logwall", idleSeconds = 60 }, "")
+  test("...and again when nobody has typed for idleSeconds", ok and #ran == 2, #ran)
+  package.loaded["computer"].uptime, package.loaded["computer"].pullSignal = realUp, realPull
+end
+
+-- `logout` is on the list a kiosk ships with, and it did nothing: the built-in
+-- one tells the panels shell to leave, and there is no panels shell here.
+print("=== logout, and output longer than the screen ===")
+loggedOut, keys = false, {}
+ok, err = session_of(nil, "logout\r")
+test("`logout` logs out", ok and loggedOut and #ran == 0 and #keys == 1, err or #keys)
+ok, err = session_of({ allowed = { "date" } }, "logout\r")
+test("...but only when it is allowed", ok and #keys == 0, err or #keys)
+
+-- Everything past the last row was dropped without a word.
+local long = {}
+for i = 1, 40 do long[i] = "row " .. i .. "." end
+local realBuild = package.loaded["shell.panels.commands"].build
+package.loaded["shell.panels.commands"].build = function()
+  return { cat = function(_, o) for _, l in ipairs(long) do o(l) end end }
+end
+local PGUP, PGDN = { "key_down", "kb", 0, 201 }, { "key_down", "kb", 0, 209 }
+local function shownAfter(extra)
+  local realPull = package.loaded["computer"].pullSignal
+  local n = 0
+  package.loaded["computer"].pullSignal = function(...)
+    n = n + 1
+    -- "cat x" and Enter are six keys; then the paging keys, then Ctrl+D.
+    if n > 6 and extra[n - 6] then shown = {}; return table.unpack(extra[n - 6]) end
+    return realPull(...)
+  end
+  shown = {}
+  local okS = session_of(nil, "cat x\r")
+  package.loaded["computer"].pullSignal = realPull
+  return okS and table.concat(shown, "\n") or ""
+end
+local first = shownAfter({})
+test("long output starts at the top", first:find("row 1.", 1, true) and not first:find("row 40.", 1, true))
+test("...and says there is more", first:find("of 40", 1, true) ~= nil and first:find("PgDn", 1, true) ~= nil)
+local last = shownAfter({ PGDN, PGDN, PGDN, PGDN, PGDN, PGDN })
+test("PgDn reaches the end and stops there", last:find("row 40.", 1, true) ~= nil and not last:find("row 1.", 1, true))
+local back = shownAfter({ PGDN, PGUP, PGUP })
+test("PgUp comes back", back:find("row 1.", 1, true) ~= nil)
+package.loaded["shell.panels.commands"].build = realBuild
 
 -- ── A config it cannot use ───────────────────────
 -- These fell back to the defaults, which are wider than most configs: one

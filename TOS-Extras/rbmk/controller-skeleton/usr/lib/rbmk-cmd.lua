@@ -109,7 +109,10 @@ local function methodsOf(addr)
     local ok, px = pcall(component.proxy, addr)
     if ok and type(px) == "table" then
       for k, v in pairs(px) do
-        if type(v) == "function" and type(k) == "string" then
+        --! A real proxy's methods are callable tables, not functions.
+        local mt = type(v) == "table" and getmetatable(v)
+        if type(k) == "string"
+           and (type(v) == "function" or (type(mt) == "table" and mt.__call)) then
           names[#names + 1] = k
         end
       end
@@ -169,23 +172,30 @@ function M.readColumns(proxy, binding, grid)
   return core.normalizeColumns(raw, grid)
 end
 
---- Fire the shutdown. Returns (ok, how). Tries the console method, then
---- the redstone AZ-5 backup line — Plan.md §Safety rule 2 requires SCRAM
+--- Fire the shutdown. Returns (ok, how); `how` names every path that was
+--- tried and what came of it, so a failure can be put right. Tries the
+--- console method, then the redstone AZ-5 backup line — Plan.md §Safety rule 2 requires SCRAM
 --- to work with the network down, so both paths are local.
 function M.scram(proxy, binding, cfg)
   local fired, how = false, {}
+  -- A raised error without the file and line in front of it: a display cuts
+  -- a reason at 120 characters, and the words are the part to keep.
+  local function said(e) return (tostring(e):gsub("^[^\n]-:%d+: ", "")) end
   if binding and binding.bound and binding.bound.scram and proxy then
     local m = proxy[binding.bound.scram]
     if m then
       --! pressAZ5 does not raise when it finds nothing to drive: it
       --! RETURNS the string "No control rods found". A call that "worked"
-      --! and moved no rod is not a SCRAM, so any non-nil first result is
-      --! a failure and the redstone line below still gets its turn.
+      --! and moved no rod is not a SCRAM, so any first result other than
+      --! nothing or `true` (a getter-style console saying yes) is a failure,
+      --! and the redstone line below still gets its turn.
       local ok, res = pcall(m, true)
-      if ok and res == nil then
+      if ok and (res == nil or res == true) then
         fired = true; how[#how + 1] = "console." .. binding.bound.scram
       elseif ok then
         how[#how + 1] = "console." .. binding.bound.scram .. " refused (" .. tostring(res) .. ")"
+      else
+        how[#how + 1] = "console." .. binding.bound.scram .. " failed (" .. said(res) .. ")"
       end
     end
   end
@@ -195,12 +205,26 @@ function M.scram(proxy, binding, cfg)
     if rsAddr then
       local okP, rs = pcall(component.proxy, rsAddr)
       if okP and rs and rs.setOutput then
-        local ok = pcall(rs.setOutput, side, 15)
-        if ok then fired = true; how[#how + 1] = "redstone side " .. side end
+        local ok, err = pcall(rs.setOutput, side, 15)
+        if ok then fired = true; how[#how + 1] = "redstone side " .. side
+        else how[#how + 1] = "redstone side " .. side .. " failed (" .. said(err) .. ")" end
       end
+    else
+      how[#how + 1] = "no redstone card or I/O block for the AZ-5 line"
     end
   end
+  if #how == 0 then how[1] = "no console method and no redstone AZ-5 line" end
   return fired, table.concat(how, " + ")
+end
+
+--- What the supervising service on this machine has DONE, which is not in
+--- the readings: a reactor that reads OK may be scrammed, and one at its
+--- limit may have refused to be. {} when the service was never loaded, and
+--- asking does not load it.
+function M.service()
+  local svc = package and package.loaded and package.loaded["rbmk-controld"]
+  local st = type(svc) == "table" and svc.state and svc.state()
+  return type(st) == "table" and st or {}
 end
 
 -- ── Command entry ──────────────────────────────────────────────────
@@ -410,7 +434,10 @@ function M.run(args, o, ctx)
     -- stop. Every firing is logged by the service.
     local fired, how = M.scram(proxy, binding, cfg)
     if fired then o("SCRAM fired (" .. how .. ")", 0xFF0000)
-    else o("SCRAM FAILED — no console method and no redstone AZ-5 line.", 0xFF0000) end
+    else
+      o("SCRAM FAILED: nothing has been shut down.", 0xFF0000)
+      o("  " .. how, 0xFF0000)
+    end
     return
   end
 
@@ -434,6 +461,18 @@ function M.run(args, o, ctx)
     or (level == "warn") and 0xFFAA00 or 0x00FF00
   o("  state      " .. level:upper(), col)
   for _, r in ipairs(reasons) do o("    - " .. r, col) end
+  local st = M.service()
+  if not st.running then
+    o("  service    not running: nothing shuts this reactor down by itself", 0xFFAA00)
+  elseif st.scramFailed then
+    o("  service    SCRAM FAILED, trying again every poll", 0xFF0000)
+    o("    - " .. tostring(st.scramError), 0xFF0000)
+  elseif st.scrammed then
+    o("  service    SCRAM fired; restart the service to clear it", 0xFF0000)
+    o("    - " .. tostring(st.scramWhy), 0xFF0000)
+  else
+    o("  service    supervising", 0x00FF00)
+  end
 end
 
 return M

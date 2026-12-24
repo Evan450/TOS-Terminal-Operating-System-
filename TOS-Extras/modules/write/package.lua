@@ -29,8 +29,13 @@
 -- The document model (write/doc.lua) is pure and unit-tested off-box by
 -- modules/write/test_write.lua.
 return {
+  -- 1.1.3 — a save that fails keeps the document, on the screen and on the disk,
+  -- and F2 saves it under another name. The first line of every sheet after the
+  -- first is on the screen, and a long line slides to where you are typing.
+  -- (test_write_ui.lua)
+  --
   name        = "write",
-  version     = "1.1.2",
+  version     = "1.1.3",
   kind        = "command",
   category    = "productivity",
   description = "Word processor: live page breaks, ink/paper cost, dot-command formatting, prints via the printer driver.",

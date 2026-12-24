@@ -154,6 +154,11 @@ do
   test("a scheme-less url still resolves (http:// assumed)", fx.any("ok"))
 end
 
+do
+  local fx = run({ pages = { ["http://nas:8096/x"] = "<p>ok</p>" }, args = { "nas:8096/x" }, keys = script(F10) })
+  test("a name and a port is a host, not a kind of address", fx.any("ok"))
+end
+
 -- ── Following a numbered link ────────────────────────────────────────
 do
   local fx = run({
@@ -165,6 +170,42 @@ do
     keys = script(typed("1"), ENTER, F10),
   })
   test("following link 1 loads the linked page", fx.any("Page B"))
+end
+
+-- ── A link that is not a whole address ───────────────────────────────
+-- Every one of these was fetched as "http://" and the text of the link.
+do
+  local PAGE = '<p><a href="/docs/a.html">docs</a> <a href="two.html#part">next</a> '
+    .. '<a href="http://a.test/q?x=1&amp;y=2">query</a> <a href="mailto:rex@a.test">mail</a></p>'
+  local pages = {
+    ["http://a.test/dir/one.html"] = PAGE,
+    ["http://a.test/docs/a.html"] = "<h1>The docs</h1>",
+    ["http://a.test/dir/two.html"] = "<h1>Page two</h1>",
+    ["http://a.test/q?x=1&y=2"] = "<h1>The answer</h1>",
+  }
+  local function follow(n)
+    return run({ pages = pages, args = { "http://a.test/dir/one.html" }, keys = script(typed(n), ENTER, F10) })
+  end
+  test("a link from the top of the site opens", follow("1").any("The docs"))
+  test("a link to a page beside this one opens", follow("2").any("Page two"))
+  test("a link with &amp; in it opens", follow("3").any("The answer"))
+  test("a mail link says what it is", follow("4").any("not a web page: mailto:rex@a.test"))
+end
+
+-- ── A page that fails leaves you where you were ──────────────────────
+do
+  local fx = run({
+    pages = {
+      ["http://a.test/"] = '<h1>First</h1><a href="/b">b</a>',
+      ["http://a.test/b"] = '<h1>Second</h1><a href="/gone">gone</a>',
+    },
+    args = { "http://a.test/" },
+    keys = script(typed("1"), ENTER, typed("1"), ENTER, char("b"), F10),
+  })
+  local failedAt
+  for i, s in ipairs(fx.screens) do if s:find("Failed:", 1, true) then failedAt = i end end
+  test("the page you were on is still there", failedAt and fx.screens[failedAt]:find("Second", 1, true) ~= nil)
+  test("...and back goes to the one before it", fx.last():find("First", 1, true) ~= nil)
 end
 
 -- ── Back returns to the previous page ────────────────────────────────

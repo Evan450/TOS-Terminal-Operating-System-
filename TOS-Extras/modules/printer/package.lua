@@ -29,8 +29,13 @@
 -- covered by the blanket `component` grant. Installing a game must not
 -- also hand it your ink.
 return {
+  -- 1.0.2 — it prints on a real printer. OpenComputers hands a program every
+  -- component method as a callable table, and the driver looked for functions, so
+  -- it found none. A scan that does not fit keeps the file that was there.
+  -- (test_printer_cmd.lua; not yet tried on a real OpenPrinter)
+  --
   name        = "printer",
-  version     = "1.0.1",
+  version     = "1.0.2",
   kind        = "command",
   category    = "drivers",
   description = "Printer driver for OpenPrinter: require(\"printer\") + a `printer` command (status, print, preview, scan, tags).",

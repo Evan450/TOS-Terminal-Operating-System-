@@ -246,6 +246,12 @@ local function fakePrinter(opts)
   function p.charCount(s) return fmt.charCount(s) end
   function p.printTag(t) p.tag = t; return true end
   function p.scan() return { "scanned one", "scanned two" } end
+  -- On a real machine a method is a table that can be called, never a function.
+  for k, f in pairs(p) do
+    if type(f) == "function" then
+      p[k] = setmetatable({}, { __call = function(_, ...) return f(...) end })
+    end
+  end
   return p
 end
 

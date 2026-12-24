@@ -710,9 +710,19 @@ if arg and arg[0] and arg[0]:match("strip%.lua$") then
           local data = readAll(dst .. p)
           if data then pins[#pins + 1] = string.format("[%q]=%q", p, sha.hex(data)) end
         end
+        local verifiers = #pins
+        --! And the BIOS. It is not in the manifest -- the running system has
+        --! no /bios.lua, it lives on the EEPROM -- so the signed manifest never
+        --! covered it, and a network install downloaded it with no check at
+        --! all and then offered to flash it, the one file of a release that
+        --! runs before anything else on every boot. Pinned here, over the
+        --! minified bytes main serves; bootstrap checks it whenever the
+        --! release's signature verified.
+        local biosData = readAll(dst .. "/bios.lua")
+        if biosData then pins[#pins + 1] = string.format("[%q]=%q", "/bios.lua", sha.hex(biosData)) end
         local n
         boot, n = boot:gsub('"@VERIFIER_PINS@"', function() return "{" .. table.concat(pins, ",") .. "}" end)
-        if n == 1 and #pins == 3 then
+        if n == 1 and verifiers == 3 then
           writeAll(dst .. "/bootstrap.lua", boot)
         else
           io.write("\nWARNING: could not pin the verifier into bootstrap.lua\n")

@@ -48,6 +48,7 @@ package.loaded["kernel.net"] = {
   send = function(to, pkt) sent[#sent + 1] = { to = to, pkt = pkt }; return true end,
   getAddress = function() return "manager-addr-0123456789abcdef" end,
 }
+package.loaded["kernel.serialize"] = dofile("tos/kernel/serialize.lua")   -- a result is measured before it is sent
 package.loaded["kernel.net.protocol"] = {
   TYPE = setmetatable({}, { __index = function(_, k) return "T_" .. k end }),
   makePacket = function(t, p, o) return { type = t, payload = p, to = o and o.to } end,

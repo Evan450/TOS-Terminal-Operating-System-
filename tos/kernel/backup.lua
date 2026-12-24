@@ -43,12 +43,10 @@ local MAGIC = "TOSBAK1\0"
 local MAX_ENTRY_PATH    = 256
 local MAX_ENTRY_BYTES   = 1024 * 1024     -- 1 MB per file
 local MAX_TOTAL_ENTRIES = 4096            -- safety cap for snapshot
-local DEFAULT_EXCLUDES  = {
-  -- Don't recurse into trash (FEAT-1), pkg state, kernel temp, or the
-  -- backup destination itself when it sits inside the source tree.
-  [".trash"]      = true,
-  ["tmp"]         = true,
-}
+--! Only the trash. "tmp" was here too, for the machine's own /tmp, which
+--! cannot be under any source this takes (`/` is refused): what it left out
+--! was every directory and file someone had called tmp, without a word.
+local DEFAULT_EXCLUDES  = { [".trash"] = true }
 
 -- Module refs
 local securefs = nil
@@ -102,15 +100,26 @@ local function walkTree(srcRoot, session, excludes, skipped)
   local function visit(rel)
     if count >= MAX_TOTAL_ENTRIES then return end
     local full = (rel == "") and srcRoot or (srcRoot .. rel)
-    if not securefs.exists(full, session) then return end
+    local function leaveOut(why)
+      if skipped then skipped[#skipped + 1] = { rel = rel, why = why } end
+    end
+    -- Its parent listed it, so not there means not to be seen by this account.
+    if not securefs.exists(full, session) then leaveOut("cannot be read") return end
+    -- restore() refuses a backup that holds a longer one, all of it.
+    if #rel > MAX_ENTRY_PATH then
+      leaveOut("its path is longer than " .. MAX_ENTRY_PATH .. " characters")
+      return
+    end
     if securefs.isDirectory(full, session) then
       -- Record the dir entry (empty data, isDir flag set)
       if rel ~= "" then  -- root itself is recreated by restore from `srcRoot`
         count = count + 1
         entries[count] = { rel = rel, isDir = true }
       end
-      local list = securefs.list(full, session)
-      if type(list) == "table" then
+      local list, listErr = securefs.list(full, session)
+      if type(list) ~= "table" or listErr then
+        leaveOut("cannot be listed: " .. tostring(listErr or "no answer"))
+      else
         for _, name in ipairs(list) do
           local clean = name:gsub("/$", "")
           if not excludes[clean] then
@@ -127,9 +136,7 @@ local function walkTree(srcRoot, session, excludes, skipped)
           log.warn("backup", "Skipping oversized file: " .. full ..
             " (" .. sz .. " > " .. MAX_ENTRY_BYTES .. ")")
         end
-        if skipped then
-          skipped[#skipped + 1] = { rel = rel, why = "larger than " .. MAX_ENTRY_BYTES .. " bytes" }
-        end
+        leaveOut("larger than " .. MAX_ENTRY_BYTES .. " bytes")
         count = count - 1
         return
       end
@@ -224,6 +231,9 @@ function backup.snapshot(srcRoot, destPath, opts)
   if not session then return false, "no session" end
 
   srcRoot = securefs.normalize(srcRoot)
+  if #tostring(srcRoot) > MAX_ENTRY_PATH then
+    return false, "the source's path is longer than " .. MAX_ENTRY_PATH .. " characters"
+  end
   if srcRoot == "/" then
     -- Refuse whole-system backups through this API — too easy to
     -- run yourself out of disk. Operators wanting a full system image
@@ -394,7 +404,11 @@ function backup.restore(srcPath, opts)
     if isDir then
       dirs = dirs + 1
       if not securefs.exists(fullDest, session) then
-        securefs.makeDirectory(fullDest, session)
+        local mOk, mErr = securefs.makeDirectory(fullDest, session)
+        if not mOk then
+          skipped[#skipped + 1] = { rel = relPath,
+            why = "the directory could not be made: " .. tostring(mErr or "no room?") }
+        end
       end
     else
       files = files + 1

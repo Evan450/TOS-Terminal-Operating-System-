@@ -10,14 +10,30 @@ local M = {}
 
 -- ── Path / file helpers ─────────────────────────────
 
+--- The person's own folder: the one on their account, which for root is /root.
+function M.homeOf(S)
+  local s = M.sessionOf(S)
+  return s and type(s.home) == "string" and s.home ~= "" and s.home
+    or (S.who == "root" and "/root" or "/home/" .. tostring(S.who))
+end
+
 function M.resolvePath(S, p)
   if not p or p == "" then return S.cwd end
-  if p:sub(1, 1) == "/" then return p end
-  if p == "~" or p:sub(1, 2) == "~/" then
-    local home = "/home/" .. S.who
-    return home .. p:sub(2)
-  end
-  return S.F.join(S.cwd, p)
+  if p == "~" or p:sub(1, 2) == "~/" then p = M.homeOf(S) .. p:sub(2) end
+  if p:sub(1, 1) ~= "/" then return S.F.join(S.cwd, p) end
+  -- As join leaves a relative one: Tab puts a / behind a folder, and a
+  -- command that takes the last name off the path found an empty one.
+  return S.F.normalize and S.F.normalize(p) or p
+end
+
+--- The prompt a profile asks for (`profile set prompt`), or `usual`. Plain
+--- characters only: the shells count its columns by its length. The [sudo]
+--- mark is not the profile's to leave out.
+function M.promptText(S, host, usual)
+  if type(S.prompt) ~= "string" or S.prompt == "" then return usual end
+  local vars = { user = S.who, host = host, cwd = S.cwd }
+  return (S._sudo and "[sudo] " or "")
+    .. S.prompt:gsub("[^\32-\126]", ""):gsub("%$(%a+)", vars)
 end
 
 function M.loadFiles(S, b)
@@ -258,6 +274,43 @@ function M.codeArg(S, args, from)
   return rest
 end
 
+--- One word as it has to be typed: with quotes round it when it needs them.
+function M.quoteWord(w)
+  w = tostring(w)
+  if w ~= "" and not w:find("[%s\"'\\|<>&$]") then return w end
+  if w:find("'", 1, true) then return '"' .. w:gsub('[\\"]', "\\%0") .. '"' end
+  return "'" .. w .. "'"
+end
+
+--- The command line a command was given, from args[from] on, for the ones
+--- that run it (sudo, watch) or keep it (a startup command, a menu item).
+--! As typed (S.curRest), or put back with quotes round every word that needs
+--! them when an alias took the typed line away. Joined with spaces, `sudo rm
+--! "my file"` removed two other files, my and file. ONE word is taken as a
+--! whole line, so `profile startup add "cd /public"` keeps a cd.
+--! (test_command_line_kept.lua)
+function M.lineArg(S, args, from)
+  if #args <= from then return tostring(args[from] or "") end
+  local rest = S and S.curRest
+  if rest and from > 1 then
+    local starts = {}
+    M.splitLine(rest, starts)
+    rest = starts[from] and rest:sub(starts[from])
+  end
+  if rest and rest ~= "" then return rest end
+  local words = {}
+  for i = from, #args do words[#words + 1] = M.quoteWord(args[i]) end
+  return table.concat(words, " ")
+end
+
+--- A command line split into words the way the shell splits a typed one.
+--- `starts`, if given, is filled with where each word begins.
+function M.splitLine(line, starts)
+  local okE, ex = pcall(require, "shell.panels.executor")
+  if okE and type(ex) == "table" and ex._tokenize then return ex._tokenize(line, starts) end
+  return M.tokenizeSimple(line)
+end
+
 function M.fmtSz(sz)
   if sz >= 1048576 then return string.format("%.1fM", sz / 1048576) end
   if sz >= 1024    then return string.format("%dK", math.floor(sz / 1024)) end
@@ -431,9 +484,21 @@ end
 -- `listDir(dirPart)` -> array of { name=, dir=bool } (the caller resolves the
 -- directory). Returns the new cmdline + the match list (for showing on
 -- ambiguity). A lone command match gets a trailing space; a lone directory
--- match gets a trailing "/". Pure given `listDir`.
+-- match gets a trailing "/". A name the shell would split is filled in with
+-- quotes round it. Pure given `listDir`.
 function M.completeCmdline(cmdline, cmds, listDir)
-  local before, token = (cmdline or ""):match("^(.-)(%S*)$")
+  cmdline = cmdline or ""
+  -- Where the last word starts, and the quote it opens with, if any.
+  local from, q = 1, nil
+  for at = 1, #cmdline do
+    local c = cmdline:sub(at, at)
+    if q then if c == q then q = nil end
+    elseif c == '"' or c == "'" then q = c
+    elseif c:find("%s") then from = at + 1 end
+  end
+  local before, token = cmdline:sub(1, from - 1), cmdline:sub(from)
+  local opened = token:match("^[\"']")
+  if opened then token = token:gsub(opened, "") end
   if not before:find("%S") then            -- still on the first word: a command
     local comp, matches = M.completeToken(token, cmds or {})
     if #matches == 1 then comp = comp .. " " end
@@ -445,13 +510,47 @@ function M.completeCmdline(cmdline, cmds, listDir)
   local names = {}
   for _, e in ipairs(entries) do names[#names + 1] = (type(e) == "table" and e.name or e) end
   local comp, matches = M.completeToken(base, names)
+  local tail = ""
   if #matches == 1 then
     for _, e in ipairs(entries) do
       local nm = type(e) == "table" and e.name or e
-      if nm == comp then comp = comp .. ((type(e) == "table" and e.dir) and "/" or " "); break end
+      if nm == comp then tail = (type(e) == "table" and e.dir) and "/" or " "; break end
     end
   end
-  return before .. dirPart .. comp, matches
+  local word = dirPart .. comp
+  if #matches > 0 and not opened and M.quoteWord(word) ~= word then
+    opened = word:find("'", 1, true) and '"' or "'"
+  end
+  -- Left open after a folder or a part of a name: there is more to type.
+  if opened then word = opened .. word .. (tail == " " and opened or "") end
+  return before .. word .. tail, matches
+end
+
+--- Tab at either prompt: the line completed from the commands there are (the
+--- packages' too) and the files in the folder the word names, from S.cwd.
+function M.completeCmdlineIn(S, line)
+  local okC, commandsMod = pcall(require, "shell.panels.commands")
+  local cmds = okC and commandsMod.commandNames and commandsMod.commandNames() or {}
+  if M.mayHavePackages() then
+    local okP, pkgMod = pcall(require, "kernel.pkg")
+    local okL, list = pcall(okP and pkgMod.commands or error)
+    for n in pairs(okL and type(list) == "table" and list or {}) do cmds[#cmds + 1] = n end
+  end
+  return M.completeCmdline(line, cmds, function(dirPart)
+    local dir = M.resolvePath(S, dirPart)
+    local ok, list = pcall(S.F.list, dir)
+    local names, out = {}, {}
+    if ok and type(list) == "table" then names = list
+    elseif ok and type(list) == "function" then for n in list do names[#names + 1] = n end end
+    for _, n in ipairs(names) do
+      local clean, isDir = n:gsub("/$", ""), n:sub(-1) == "/"
+      if not isDir then
+        local okD, dd = pcall(S.F.isDirectory, S.F.join(dir, clean)); isDir = okD and dd
+      end
+      out[#out + 1] = { name = clean, dir = isDir }
+    end
+    return out
+  end)
 end
 
 -- Horizontal scroll for the command line: given the string length, the 1-based
@@ -1276,6 +1375,43 @@ function M.dirIsSafe(dir)
     if d:sub(1, #p) == p then return false end
   end
   return true
+end
+
+-- ============================================================
+-- Settings that are saved
+-- ============================================================
+
+--! Save /etc/tos.cfg after a change that is already live. Nobody looked at
+--! what config.save answers, so on a full disk `date tz`, `internet off` and
+--! the rest reported success and the next boot took it back. Returns true,
+--! or false and what to tell the operator. (test_settings_not_saved.lua)
+function M.saveConfig(cfg)
+  local okC, ok, why = pcall(cfg.save)
+  if okC and ok then return true end
+  why = tostring((okC and why) or (not okC and ok) or "the write was refused")
+  return false, "/etc/tos.cfg could not be saved (" .. why
+    .. "), so this lasts until the next reboot."
+end
+
+--- One of the operator's own lists (~/.keys.cfg, ~/.menu.cfg), decoded: {}
+--- when there is none, nil and why when there is one that cannot be read.
+--- Saving over that one would lose it.
+function M.loadOwnList(S, path)
+  if not S.F.exists(path) then return {} end
+  local d, why = S.F.readFile(path)
+  if not d then return nil, tostring(why or "it cannot be read") end
+  local ok, t = pcall(require("kernel.serialize").decode, d, { maxBytes = 8192 })
+  if ok and type(t) == "table" then return t end
+  return nil, "it is damaged"
+end
+
+--- Save it whole or not at all. Prints why when it did not.
+function M.saveOwnList(S, path, t, o)
+  local ok, why = S.F.writeFileAtomic(path, require("kernel.serialize").encode(t))
+  if not ok then
+    o("Not saved: " .. path .. ": " .. tostring(why or "the write was refused"), S.T.error)
+  end
+  return ok
 end
 
 -- ============================================================

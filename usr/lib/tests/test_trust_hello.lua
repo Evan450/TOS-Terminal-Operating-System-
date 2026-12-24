@@ -100,6 +100,9 @@ print()
 local a, b = makeNode(A), makeNode(B)
 test("both machines have a DH identity", a.trust.getMyDhPublicKey() and b.trust.getMyDhPublicKey())
 
+-- `net scan` on B: A hears of B, by address only, before either is trusted.
+b.net.discover(); deliver(b, a); for i = #a.out, 1, -1 do a.out[i] = nil end
+
 assert(a.trust.setLevel("root", B, a.trust.LEVEL.TRUSTED, 3))
 test("A trusting B sends B a hello", typesIn(a):find("hello", 1, true) ~= nil, typesIn(a))
 deliver(a, b)
@@ -110,6 +113,10 @@ assert(b.trust.setLevel("root", A, b.trust.LEVEL.TRUSTED, 3))
 test("B trusting A sends A a hello", typesIn(b):find("hello", 1, true) ~= nil, typesIn(b))
 deliver(b, a)
 test("A now has a secret for B", secret(a, B) ~= nil)
+local listed
+for _, p in ipairs(a.net.peers()) do if p.addr == B then listed = p end end
+test("...and `net peers` shows the name B gave", listed and listed.hostname == b.net.getHostname()
+  and listed.hostname ~= nil, listed and listed.hostname)
 test("A answers with a hello_ack", typesIn(a):find("hello_ack", 1, true) ~= nil, typesIn(a))
 deliver(a, b)
 test("B now has a secret for A", secret(b, A) ~= nil)
@@ -162,6 +169,26 @@ clock = clock + 31
 a.net.sendMessage(D, "3")
 hellos = select(2, typesIn(a):gsub("hello", ""))
 test("...and again after 30 s", hellos == 2, typesIn(a))
+
+-- Mail, announcements and the log wall go over the mesh, which looks the
+-- secret up itself. It refused and never asked, so when the one hello was
+-- lost they stayed refused for good. Seen once on two booted machines.
+local E = "eeee0000-0000-0000-0000-00000000000e"
+local e = makeNode(E)
+a.trust.setLevel("root", E, a.trust.LEVEL.TRUSTED, 3)
+e.trust.setLevel("root", A, e.trust.LEVEL.TRUSTED, 3)
+for i = #a.out, 1, -1 do a.out[i] = nil end
+for i = #e.out, 1, -1 do e.out[i] = nil end
+local id, why = a.net.meshSend({ svc = "x", to = E, payload = { n = 1 } })
+test("a mesh send with no secret is refused", id == nil and tostring(why):find("E-502", 1, true) ~= nil, why)
+test("...and asks the peer for its key too", typesIn(a):find("hello", 1, true) ~= nil, typesIn(a))
+deliver(a, e); deliver(e, a)
+local sealed
+id, sealed = a.net.meshSend({ svc = "x", to = E, payload = { n = 1 } })
+test("the retry is accepted, sealed", id ~= nil and sealed == true, sealed)
+for i = #a.out, 1, -1 do a.out[i] = nil end
+a.net.meshSend({ svc = "x", to = "ffff0000-0000-0000-0000-00000000000f", payload = {} })
+test("a machine that is not TRUSTED is asked nothing", #a.out == 0, typesIn(a))
 
 print()
 print("=== The reinstalled peer, end to end ===")

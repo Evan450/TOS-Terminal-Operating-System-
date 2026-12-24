@@ -40,7 +40,9 @@ A bare host gets `http://` assumed. Inside:
 | `b` | back to the previous page |
 | F10 or Ctrl+Q | quit |
 
-Every link in the text gets a bracketed ordinal (`[12]`) inline and is listed again at the bottom under "References:" with its full URL, so you always know where a number actually goes before you follow it.
+Every link in the text gets a bracketed ordinal (`[12]`) inline and is listed again at the bottom under "References:" with its full URL, so you always know where a number actually goes before you follow it. A link relative to its page is worked out the way a browser does it, `<base>` included. The internet card does not say when a server sent it on to another address, so on such a page relative links are worked out from the address you asked for.
+
+When a page cannot be read, the one you were on stays, with the reason under it.
 
 ## What it is not
 
@@ -53,7 +55,7 @@ Every link in the text gets a bracketed ordinal (`[12]`) inline and is listed ag
 | Installed at | What it is |
 |---|---|
 | `/usr/modules/web/init.lua` | the program: fetching, drawing, keys |
-| `/usr/modules/web/render.lua` | `render(html, width) -> { lines, links }` — pure, no network, no screen, no filesystem |
+| `/usr/modules/web/render.lua` | `render(html, width, url) -> { lines, links }` — pure, no network, no screen, no filesystem |
 
 Asks for `internet` (the fetch, here or through a proxy), `component` (the screen), and `fs.read`/`fs.write` for one file, `/etc/web.cfg`, which holds the chosen proxy and which only an admin can write. When backgrounded it freezes: a rendered page is static, so nothing should keep running while you're not looking at it.
 

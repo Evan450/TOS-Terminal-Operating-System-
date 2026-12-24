@@ -74,6 +74,8 @@ end
 
 local okR, register = pcall(require, "shell.panels.commands.admin")
 assert(okR and type(register) == "function", tostring(register))
+local okP, registerPkg = pcall(require, "shell.panels.commands.pkg")
+assert(okP and type(registerPkg) == "function", tostring(registerPkg))
 local refused = 0
 local S = {
   K = {}, E = { push = function() end }, P = {}, F = {}, D = {}, U = {},
@@ -91,6 +93,7 @@ local deps = {
 }
 local C = {}
 assert(pcall(register, C, S, deps))
+assert(pcall(registerPkg, C, S, deps))
 
 local function run(fn, ...)
   refused, called = 0, {}

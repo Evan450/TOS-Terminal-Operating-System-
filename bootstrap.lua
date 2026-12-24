@@ -154,8 +154,10 @@ local BRANCH_CANDIDATES = { "main", "master" }
 --! repository's optional-utilities branch, which is the same one.
 local RELEASE_KEY = "dcdafa5342333048be0ad519911a6bd1ecffefcffde73879a4e246fc20d7fd8b"
 --! Filled in by build/strip.lua: a digest for each verifier file, over the
---! bytes this release ships. Still this string in the source tree, which is
---! how a copy that did not come from a build knows it cannot vouch for anything.
+--! bytes this release ships, and for /bios.lua, which the manifest cannot
+--! carry (the running system has no such file) and which the installer
+--! offers to flash. Still this string in the source tree, which is how a copy
+--! that did not come from a build knows it cannot vouch for anything.
 local VERIFIER_PINS = "@VERIFIER_PINS@"
 
 -- Subdirectory inside the repo that holds the install-disk root
@@ -337,7 +339,7 @@ local function printHelp()
   print()
   print("You need:")
   print("  - an Internet Card in this computer")
-  print("  - about 1.5 MB free for the download (it picks")
+  print("  - about 1.6 MB free for the download (it picks")
   print("    the drive with the most room)")
   print()
   print("It checks every file against the release's")
@@ -633,6 +635,7 @@ local function verifyRelease(manifestSrc, get, key, pins, env, hash, yield)   --
   return nil, "its signature does not match its manifest"
 end                                            --[[/TEST-EXTRACT]]
 
+local releaseSigned = false
 do
   local official = owner == DEFAULT_OWNER and repoName == DEFAULT_REPO and baseBranch == "main"
   io.write("  checking the publisher's signature... ")
@@ -641,6 +644,7 @@ do
   end, RELEASE_KEY, VERIFIER_PINS, VERIFIER_ENV, sha256hex,
     function() computer.pullSignal(0) end)
   if signed then
+    releaseSigned = true
     color(0x00FF00); print("valid"); color(0xFFFFFF)
     ok("This release is the one the publisher signed.")
   elseif official and not parsed.allowUnsigned then
@@ -739,9 +743,11 @@ end
 --! an unusual layout that knows better is not blocked by our guess. It was
 --! 1400 KB; the release staged 1412 KB by the audit of 2026-11-15 (B3),
 --! counting OpenComputers' 512 bytes per file and directory, and 1419 KB
---! a week on. test_install_bootstrap.lua measures the built release
---! against it, as it does MAX_FILE_BYTES, so it cannot drift under again.
-local NEED_BYTES = 1536 * 1024
+--! a week on, and 1472 KB by 2026-12-23, when 1536 KB became this.
+--! test_install_bootstrap.lua measures the built release against it, as it
+--! does MAX_FILE_BYTES, so it cannot drift under again. The README, the
+--! MANUAL and the header below state it as "about 1.6 MB".
+local NEED_BYTES = 1600 * 1024
 
 local stagingDir, stagingFree
 do
@@ -836,12 +842,31 @@ for i, path in ipairs(fileList) do
     end
   end
   local url = rawUrl(owner, repoName, baseBranch, baseSubdir, path)
-  local body, err = httpGet(card, url)
+  --! The manifest is staged from the bytes already checked, never fetched
+  --! again. It is in its own file list and carries no digest (it cannot
+  --! hold its own), so a second download was installed unchecked: the
+  --! system's future `verify` and SRM would trust whatever that second
+  --! request returned, not the manifest whose signature passed above.
+  local body, err
+  if path == "/tos/system_manifest.lua" and manifestSrc then
+    body = manifestSrc
+  else
+    body, err = httpGet(card, url)
+  end
   if body then
     --! Verify BEFORE writing. A file that fails its digest never reaches
     --! the staging tree, so a later retry cannot find a bad copy sitting
     --! there and a partial install cannot be completed by accident.
     local want = verifyOn and hashes[path] or nil
+    --! bios.lua is the one file the signed manifest cannot list, and the
+    --! installer offers to flash it. A signed release is the build this
+    --! file's pins came from (the verifier pins already tie them), so its
+    --! BIOS must match the pinned digest. An unsigned source keeps the old
+    --! behaviour, and was already told nothing vouches for it.
+    if not want and releaseSigned and path == "/bios.lua"
+       and type(VERIFIER_PINS) == "table" then
+      want = VERIFIER_PINS["/bios.lua"]
+    end
     if want and sha256.hex(body) ~= want then
       failed = failed + 1
       failedPaths[#failedPaths + 1] = path .. ": DIGEST MISMATCH (corrupt or tampered)"

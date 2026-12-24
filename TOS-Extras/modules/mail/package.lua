@@ -19,8 +19,14 @@
 -- `mail` command stub that pcall-requires this package and prints an
 -- install hint when it's absent — exactly how `drive` relates to blockfs.
 return {
+  -- 1.0.2 — a mailbox over 256 KB came back as "no mail", and the next message
+  -- replaced everything in it; on a full disk a delivery emptied the box and
+  -- was still acknowledged. A box is read at any size and kept to the newest
+  -- 200 messages or 200 KB, and what cannot be stored is refused, so the
+  -- sender keeps trying. (test_mail_box_limits.lua)
+  --
   name        = "mail",
-  version     = "1.0.1",
+  version     = "1.0.2",
   kind        = "service",
   category    = "network",
   description = "Mesh email: store-and-forward mailbox, end-to-end sealed, with an inbox tab + CLI TUI.",

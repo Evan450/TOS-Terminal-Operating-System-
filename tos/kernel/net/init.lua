@@ -403,7 +403,26 @@ end
 --- plaintext was the review's "silent fallback" finding).
 function net.meshSend(opts)
   if not net._meshctl then return nil, "mesh not available (no network?)" end
-  return net._meshctl:send(opts or {})
+  opts = opts or {}
+  --! The secret is found by the start of an address too, but a machine takes
+  --! only what names it whole: a message to "6d237809" was sealed, passed on
+  --! by everyone and taken by no one. (test_net_peer_prefix.lua)
+  local full = opts.to and opts.to ~= "*" and trustMgr and trustMgr.resolveAddress
+    and trustMgr.resolveAddress(opts.to)
+  if full and full ~= opts.to then
+    local named = {}
+    for k, v in pairs(opts) do named[k] = v end
+    named.to = full
+    opts = named
+  end
+  local id, how = net._meshctl:send(opts)
+  -- Refused, or sent in the clear, for want of a secret with a TRUSTED peer.
+  if (not id or how == false) and not opts.unsealed and type(opts.to) == "string"
+     and trustMgr.getLevel(opts.to) >= trustMgr.LEVEL.TRUSTED
+     and not trustMgr._internalGetSecret(opts.to, net._trustToken) then
+    net._askForKey(opts.to)
+  end
+  return id, how
 end
 
 --- Register the local delivery handler for a mesh service kind.
@@ -607,16 +626,7 @@ function net.send(address, packet, port)
           "run 'net trust gen %s' as admin to provision one",
           address:sub(1, 8), packet.type or "?", address:sub(1, 8)))
       end
-      -- No secret usually means no DH key from the peer yet: a peer
-      -- trusted before trust changes said hello, or a hello that was
-      -- lost. Ask again, at most every 30 s a peer; HELLO is public, so
-      -- this send cannot come back here.
-      net._helloAsked = net._helloAsked or {}
-      local now = computer.uptime()
-      if now - (net._helloAsked[address] or -math.huge) >= 30 then
-        net._helloAsked[address] = now
-        pcall(net.hello, address)
-      end
+      net._askForKey(address)
       return false, "TRUSTED peer has no shared secret; refusing plaintext send"
     end
   end
@@ -637,6 +647,9 @@ function net.send(address, packet, port)
     ok, err2 = pcall(tunnel.send, data)
   end
   if not ok then
+    -- The card counts a few bytes more than #data, so the last few under
+    -- MAX_SIZE are still refused: the same answer, so a caller can send less.
+    if tostring(err2):find("packet too big", 1, true) then return false, "Packet too large" end
     return false, "Send failed: " .. tostring(err2)
   end
 
@@ -1321,6 +1334,16 @@ end
 local verifyCache = {}  -- addr → expiry timestamp (computer.uptime)
 local VERIFY_CACHE_TTL = 60
 
+--! addr → the challenge that is out to that peer now, shared by everyone who
+--! asks meanwhile. A peer answers one challenge a second (#SEC H16), and two
+--! requests from it that arrive together are both verified at once, the second
+--! inside the first one's wait. Each used to send its own: the second went
+--! unanswered, timed out and was refused, so two programs opening files on one
+--! share after a quiet minute got one file and one "File not found".
+--! (test_netfs_honest.lua)
+local verifying = {}
+local CHALLENGE_AGAIN = 1.6     -- one or the other packet was lost: ask again
+
 -- Constant-time string compare. Prefers the crypto module's
 -- constant-time primitive; the inline fallback is itself
 -- constant-time over max(#a,#b) so a missing crypto module never
@@ -1371,20 +1394,27 @@ function net.verifyPeer(addr, timeout, force)
     return false, "no shared secret with peer  [E-502 ERR_NET_NO_SECRET]"
   end
 
-  -- Fresh nonce per challenge — replay protection. salt() pulls
-  -- from the entropy-mixed kernel RNG. Fall back to a less-good
-  -- source only if crypto.salt is unavailable; in that case the
-  -- challenge is best-effort.
-  local nonce
-  if crypto.salt then
-    nonce = crypto.salt(16)
-  else
-    -- Best-effort: 16 bytes from math.random. Marked as such so
-    -- a future audit can find this branch; in practice crypto.salt
-    -- is always present.
-    local parts = {}
-    for i = 1, 16 do parts[i] = string.char(math.random(0, 255)) end
-    nonce = table.concat(parts)
+  local now = computer.uptime()
+  local flight = verifying[addr]
+  local mine = not (flight and flight.secret == secret and now < flight.deadline)
+  if mine then
+    -- Fresh nonce per challenge — replay protection. salt() pulls
+    -- from the entropy-mixed kernel RNG. Fall back to a less-good
+    -- source only if crypto.salt is unavailable; in that case the
+    -- challenge is best-effort.
+    local nonce
+    if crypto.salt then
+      nonce = crypto.salt(16)
+    else
+      -- Best-effort: 16 bytes from math.random. Marked as such so
+      -- a future audit can find this branch; in practice crypto.salt
+      -- is always present.
+      local parts = {}
+      for i = 1, 16 do parts[i] = string.char(math.random(0, 255)) end
+      nonce = table.concat(parts)
+    end
+    flight = { secret = secret, nonce = nonce, deadline = now + (timeout or 5),
+      again = now + CHALLENGE_AGAIN }
   end
 
   -- #SEC H16/CR-2 — also capture the server-chosen nonce that the
@@ -1395,25 +1425,39 @@ function net.verifyPeer(addr, timeout, force)
   -- for a chosen client nonce pass verification, collapsing the
   -- oracle bound. Every TOS responder sends one (see CHALLENGE
   -- handler above); there is no pre-H16 compatibility path.
-  local got, gotProof, gotServerNonce = false, nil, nil
-  local lid = net.onceFrom(protocol.TYPE.CHALLENGE_RES, addr, function(pkt)
-    if pkt.payload and pkt.payload.nonce == nonce then
-      gotProof = pkt.payload.proof
-      gotServerNonce = pkt.payload.serverNonce
-      got = true
+  local lid
+  if mine then
+    -- net.on, not onceFrom: a late answer to an earlier challenge would be
+    -- the "once", and the answer to this one would never be looked at.
+    lid = net.on(protocol.TYPE.CHALLENGE_RES, function(pkt, from)
+      local p = pkt.payload
+      if from == addr and not flight.got and type(p) == "table" and p.nonce == flight.nonce then
+        flight.proof, flight.serverNonce, flight.got = p.proof, p.serverNonce, true
+      end
+    end)
+    local sent, sErr = net.send(addr, protocol.challenge(flight.nonce))
+    if not sent then
+      net.off(protocol.TYPE.CHALLENGE_RES, lid)
+      return false, "send failed: " .. tostring(sErr)
     end
-  end)
-
-  local sent, sErr = net.send(addr, protocol.challenge(nonce))
-  if not sent then
-    net.off(protocol.TYPE.CHALLENGE_RES, lid)
-    return false, "send failed: " .. tostring(sErr)
+    verifying[addr] = flight
   end
 
-  net.waitFor(function() return got end, timeout or 5)
-  net.off(protocol.TYPE.CHALLENGE_RES, lid)
+  net.waitFor(function()
+    if not flight.got and computer.uptime() >= flight.again then
+      flight.again = computer.uptime() + CHALLENGE_AGAIN
+      net.send(addr, protocol.challenge(flight.nonce))
+    end
+    return flight.got
+  end, flight.deadline - now)
+  if mine then
+    net.off(protocol.TYPE.CHALLENGE_RES, lid)
+    if verifying[addr] == flight then verifying[addr] = nil end
+  end
 
-  if not got then return false, "challenge timeout" end
+  if not flight.got then return false, "challenge timeout" end
+  if flight.proven then return true end
+  local nonce, gotProof, gotServerNonce = flight.nonce, flight.proof, flight.serverNonce
 
   -- Server nonce is mandatory and length-bounded (8..64, matching the
   -- CHALLENGE handler's own bounds); reject empty/absent outright.
@@ -1437,6 +1481,7 @@ function net.verifyPeer(addr, timeout, force)
     return false, "bad proof"
   end
 
+  flight.proven = true
   verifyCache[addr] = computer.uptime() + VERIFY_CACHE_TTL
   return true
 end
@@ -1461,6 +1506,18 @@ function net.discover()
   -- broadcastPort is nil. Pass nil through explicitly so the
   -- single-port case isn't accidentally bypassed.
   return net.broadcast(ping, broadcastPort)
+end
+
+--- Ask a TRUSTED peer that we have no secret with for its key, at most every
+--- 30 s a peer. No secret usually means no DH key from it yet: a peer trusted
+--- before trust changes said hello, or a hello that was lost. HELLO is
+--- public, so this send cannot come back here.
+function net._askForKey(address)
+  net._helloAsked = net._helloAsked or {}
+  local now = computer.uptime()
+  if now - (net._helloAsked[address] or -math.huge) < 30 then return end
+  net._helloAsked[address] = now
+  pcall(net.hello, address)
 end
 
 --- Send hello to a known peer (exchange hostnames)
@@ -1577,9 +1634,11 @@ function net.peers()
   local result = {}
   for addr, peer in pairs(discoveredPeers) do
     -- The record keeps the level from when it was heard, so a peer trusted
-    -- since then still read UNK in `net peers`.
+    -- since then still read UNK in `net peers`. So does the name, which only
+    -- a hello brings, after trust.
     local rec = trustMgr and trustMgr.getPeer and trustMgr.getPeer(addr)
     if rec and rec.level ~= nil then peer.trust = rec.level end
+    if rec and rec.hostname then peer.hostname = rec.hostname end
     result[#result + 1] = peer
   end
   table.sort(result, function(a, b) return (a.hostname or "") < (b.hostname or "") end)

@@ -12,6 +12,10 @@
 -- ║  Case D (Sep 2026 pentest, RAM pass): each OS file is copied in  ║
 -- ║  4 KB pieces. It was read whole, and the largest are 67-120 KB.  ║
 -- ║                                                                  ║
+-- ║  Case E (Dec 2026): a file that could not be opened was left     ║
+-- ║  out without a word, and one that stopped reading half way was   ║
+-- ║  counted as copied.                                              ║
+-- ║                                                                  ║
 -- ║  Drives the REAL C.deploy (TOS-Dev) against the REAL blockfs     ║
 -- ║  (TOS-Extras) on a fake raw drive that counts sector writes, so   ║
 -- ║  "nothing was erased" is measured rather than read off a message. ║
@@ -238,6 +242,37 @@ do
   end
   test("D: every 10 KB file on the drive matches its source, byte for byte", same == #m, same .. "/" .. #m)
   if p then p.unmount() end
+end
+
+-- ── E. A file this machine lacks, and one that stops reading ───────
+print("\n-- E: a source that is missing or fails --")
+do
+  local m = manifestOf(6, 10000, { "/tos/kernel" })
+  FILES[m[2].path] = nil
+  DRIVES = { ["eeee5555"] = fakeDrive(2 * 1024 * 1024) }
+  local _, _, text = deploy("eeee")
+  test("E: a file that is not on this machine is said, and named",
+    text:find("not on this machine", 1, true) ~= nil and text:find(m[2].path, 1, true) ~= nil, text)
+
+  manifestOf(6, 10000, { "/tos/kernel" })
+  local realOpen = F.open
+  F.open = function(p, mode)
+    local h = realOpen(p, mode)
+    if h and p == m[3].path then
+      local read, n = h.read, 0
+      h.read = function(self, c)
+        n = n + 1
+        if n > 1 then return nil, "bad sector" end
+        return read(self, c)
+      end
+    end
+    return h
+  end
+  DRIVES = { ["ffff6666"] = fakeDrive(2 * 1024 * 1024) }
+  _, _, text = deploy("ffff")
+  F.open = realOpen
+  test("E: a file cut short by a read error is a failure, not an install",
+    text:find("FAIL " .. m[3].path, 1, true) ~= nil and text:find("TBFS install written", 1, true) == nil, text)
 end
 
 print(string.format("\n%d passed, %d failed", passed, failed))

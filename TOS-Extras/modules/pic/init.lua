@@ -132,6 +132,13 @@ function V.paint(gpu, img, sx, sy, dx, dy, w, h, mono, pump)
 end
 
 -- ── Getting a picture ──────────────────────────────────────────────────
+--- nil when `path` is a full one, or what to say about it: an add-on is not
+--- told which folder the shell is in.
+local function notFull(path)
+  if path:sub(1, 1) == "/" then return nil end
+  return "Give the full path, like " .. (fs and fs.home and fs.home() or "") .. "/" .. path
+end
+
 --- Bytes from a path or a URL.
 local function fetch(src)
   if src:match("^https?://") then
@@ -142,6 +149,7 @@ local function fetch(src)
     if not body then return nil, tostring(err) end
     return body
   end
+  if notFull(src) then return nil, notFull(src) end
   if not (fs and fs.exists and fs.exists(src)) then return nil, "no such file: " .. src end
   local ok, data = pcall(fs.readFile, src)
   if not ok or type(data) ~= "string" then return nil, "cannot read " .. src .. ": " .. tostring(data) end
@@ -386,6 +394,7 @@ end
 local function cliConvert(args, o)
   local opts, src, dest = V.parseConvert(args)
   if not opts then o(src, 0xFF5555); return end
+  if notFull(dest) then o(notFull(dest), 0xFF5555); return end
   local data, err = fetch(src)
   if not data then o(err, 0xFF5555); return end
   if not P.is(data) then o(baseName(src) .. " is not a PNG.", 0xFF5555); return end
@@ -396,6 +405,13 @@ local function cliConvert(args, o)
   if not img then o("Cannot convert: " .. tostring(err), 0xFF5555); return end
   local body = O.encode(img)
   if not (fs and fs.writeFile) then o("Nothing here can write a file.", 0xFF5555); return end
+  -- Writing a file empties it first: one that will not fit is not begun.
+  local free = fs.spaceFree and fs.spaceFree(dest)
+  -- 0 is a share that did not answer, not a full one.
+  if type(free) == "number" and fs.spaceTotal(dest) > 0 then
+    local short = #body - free - (fs.exists(dest) and fs.size(dest) or 0)
+    if short > 0 then o(string.format("Not saved: not enough room: %d bytes short.", short), 0xFF5555); return end
+  end
   -- A refusal is a return of false and a reason, not an error.
   local okW, wErr, why = pcall(fs.writeFile, dest, body)
   if not okW or wErr == false or wErr == nil then
@@ -419,7 +435,7 @@ local function picCmd(args, o)
     return
   end
   if not a:match("^https?://") and not (fs and fs.exists and fs.exists(a)) then
-    o("No such file: " .. a, 0xFF5555)
+    o(notFull(a) or "No such file: " .. a, 0xFF5555)
     return
   end
   ui(o, { a })

@@ -22,6 +22,8 @@ printer tag <text>          print a name tag
 printer clear               empty the printer's buffer
 ```
 
+Give full paths (`/home/alice/letter.txt`): an add-on is not told which folder the shell is in.
+
 `file` and `preview` take:
 
 | Flag | Does |

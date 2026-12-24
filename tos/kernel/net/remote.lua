@@ -111,6 +111,7 @@ local function warnBudgetOnce()
   end
 end
 local protocol = nil
+local parts    = nil
 
 -- ============================================================
 -- Initialization
@@ -124,6 +125,7 @@ function remote.init(modules)
   event    = modules.event
 
   protocol = require("kernel.net.protocol")
+  parts    = require("kernel.net.parts")
 
   -- Register handler for incoming remote_exec packets
   if net then
@@ -182,18 +184,18 @@ function remote.execute(address, command)
     return nil, "Command too large (max " .. CMD_LIMIT .. " bytes)"
   end
 
-  -- Register response listener BEFORE sending. net.onceFrom does the
+  -- Register response listener BEFORE sending. parts.once does the
   -- peer-address filter and one-shot de-dup so late duplicates from
   -- retransmits — or a malicious peer flooding responses — can't
   -- overwrite the captured output after we've already returned.
+  local req      = parts.newRequest()
   local received = false
   local output   = nil
   local exitCode = nil
 
   local listeners = {
     { type = REMOTE_RES,
-      id   = net.onceFrom(REMOTE_RES, address, function(rpkt)
-        local payload = rpkt.payload or {}
+      id   = parts.once(net, address, REMOTE_RES, "output", req, function(payload)
         output   = type(payload.output) == "string" and payload.output or ""
         exitCode = type(payload.exitCode) == "number" and payload.exitCode or 0
         received = true
@@ -203,6 +205,7 @@ function remote.execute(address, command)
   -- Build and send remote_exec packet
   local pkt = protocol.makePacket(REMOTE_EXEC, {
     cmd = command,
+    req = req,
   }, { to = address })
 
   local ok, sendErr = net.send(address, pkt)
@@ -266,15 +269,15 @@ function remote.handleExec(packet, fromAddr)
     end
   end
 
-  local payload = packet.payload or {}
+  local payload = type(packet.payload) == "table" and packet.payload or {}
   local cmd = payload.cmd
+  local function reply(output, exitCode)
+    return parts.send(net, fromAddr, REMOTE_RES,
+      { output = output, exitCode = exitCode }, "output", payload.req)
+  end
 
   if type(cmd) ~= "string" or cmd == "" then
-    local res = protocol.makePacket(REMOTE_RES, {
-      output   = "Error: no command provided",
-      exitCode = 1,
-    }, { to = fromAddr })
-    net.send(fromAddr, res)
+    reply("Error: no command provided", 1)
     return
   end
 
@@ -285,11 +288,7 @@ function remote.handleExec(packet, fromAddr)
       log.warn("remote", "Oversized remote cmd from " ..
         fromAddr:sub(1, 8) .. "... (" .. #cmd .. " bytes)")
     end
-    local res = protocol.makePacket(REMOTE_RES, {
-      output   = "Error: command too large (max " .. CMD_LIMIT .. " bytes)",
-      exitCode = 1,
-    }, { to = fromAddr })
-    net.send(fromAddr, res)
+    reply("Error: command too large (max " .. CMD_LIMIT .. " bytes)", 1)
     return
   end
 
@@ -299,11 +298,7 @@ function remote.handleExec(packet, fromAddr)
     if log then
       log.warn("remote", "Refusing remote exec: low memory")
     end
-    local res = protocol.makePacket(REMOTE_RES, {
-      output   = "Error: host low on memory, retry later",
-      exitCode = 1,
-    }, { to = fromAddr })
-    net.send(fromAddr, res)
+    reply("Error: host low on memory, retry later", 1)
     return
   end
 
@@ -316,6 +311,8 @@ function remote.handleExec(packet, fromAddr)
   local outputLines = {}
   local outputSize = 0
   local OUTPUT_LIMIT = 5120
+  local CUT = "... (output truncated)"
+  local cut = false
 
   -- Shallow-copy shared libraries so the sandbox cannot poison the host.
   -- `deny` lets us drop entries we don't want inside the sandbox (string.dump
@@ -337,7 +334,7 @@ function remote.handleExec(packet, fromAddr)
 
   local sandbox = {
     print = function(...)
-      if outputSize >= OUTPUT_LIMIT then return end
+      if cut then return end
       local parts = {}
       for i = 1, select("#", ...) do
         parts[#parts + 1] = tostring((select(i, ...)))
@@ -346,7 +343,7 @@ function remote.handleExec(packet, fromAddr)
       -- Truncate lines that alone would blow the budget so a single call
       -- like print(string.rep("x", 1e6)) can't bypass OUTPUT_LIMIT.
       local remaining = OUTPUT_LIMIT - outputSize
-      if #line > remaining then line = line:sub(1, math.max(0, remaining)) end
+      if #line > remaining then line, cut = line:sub(1, math.max(0, remaining)), true end
       outputSize = outputSize + #line + 1
       outputLines[#outputLines + 1] = line
     end,
@@ -401,9 +398,14 @@ function remote.handleExec(packet, fromAddr)
   -- Load and execute the command in the sandbox
   local fn, loadErr = load(cmd, "=remote", "t", sandbox)
   local exitCode = 0
+  local function failed(what, err)
+    err = tostring(err)
+    if #err > 1000 then err = err:sub(1, 1000) .. CUT end
+    return what .. err
+  end
 
   if not fn then
-    outputLines[#outputLines + 1] = "Load error: " .. tostring(loadErr)
+    outputLines[#outputLines + 1] = failed("Load error: ", loadErr)
     exitCode = 1
   else
     -- CPU/step budget via debug.sethook. Two subtleties worth noting:
@@ -475,31 +477,28 @@ function remote.handleExec(packet, fromAddr)
       end
     end
 
+    --! The print above stops at OUTPUT_LIMIT, so a check of the finished
+    --! text's length never saw a cut, and 900 lines came back as 581 with
+    --! nothing to say so.
+    if cut then outputLines[#outputLines + 1] = CUT end
     if not execOk then
-      outputLines[#outputLines + 1] = "Runtime error: " .. tostring(execErr)
+      outputLines[#outputLines + 1] = failed("Runtime error: ", execErr)
       exitCode = 1
     end
   end
 
   local output = table.concat(outputLines, "\n")
 
-  -- Truncate output if it would exceed safe packet size
-  if #output > OUTPUT_LIMIT then
-    output = output:sub(1, OUTPUT_LIMIT) .. "\n... (output truncated)"
-  end
-
   if log then
     log.info("remote", "Command finished (exit=" .. exitCode ..
       ", output=" .. #output .. " bytes)")
   end
 
-  -- Send the result back
-  local res = protocol.makePacket(REMOTE_RES, {
-    output   = output,
-    exitCode = exitCode,
-  }, { to = fromAddr })
-
-  local ok, err = net.send(fromAddr, res)
+  -- Send the result back. An older peer takes one packet: the start of it.
+  local ok, err = reply(output, exitCode)
+  if not ok and err == "Packet too large" then
+    ok, err = reply(output:sub(1, 2000) .. "\n" .. CUT, exitCode)
+  end
   if not ok and log then
     log.warn("remote", "Failed to send result: " .. tostring(err))
   end

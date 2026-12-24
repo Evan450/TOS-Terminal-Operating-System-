@@ -613,7 +613,8 @@ function M.cmdGeom(S)
   local elevated = S._sudo ~= nil
   local mark  = elevated and "[sudo] " or ""
   local sigil = elevated and "# " or "$ "
-  local pr   = mark .. S.who .. "@" .. host .. ":" .. S.cwd .. sigil
+  local pr   = helpers.promptText(S, host,
+    mark .. S.who .. "@" .. host .. ":" .. S.cwd .. sigil)
   if #pr > math.floor(W / 2) then pr = mark .. S.who .. sigil end
   local px    = #pr + 1
   local avail = W - #pr                       -- columns for cmdline + cursor cell
@@ -744,6 +745,7 @@ function M.viewTab(S, tab)
   local cyc = home and home.cycleKeyLabel(S) or "F2"
   local info = string.format("%d-%d / %d%s  [" .. require("shell.keys").quitHint(S.who) .. "]Close [^F]Find [%s]Tab",
     tab.offset + 1, tab.offset + shown, #content, searchInfo, cyc)
+  if tab.flash then info = tab.flash end      -- one key, as in the editor
   ui.drawRampBar(D, T, H, W, info, nil, T.bar_fg, T.bar_bg)
 end
 

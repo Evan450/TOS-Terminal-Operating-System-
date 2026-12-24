@@ -35,7 +35,7 @@ if not body then print("*** TESTS FAILED ***"); os.exit(1) end
 -- rebootRequested, ...) become fields of this environment.
 local function machine(opts)
   opts = opts or {}
-  local m = { powered = {}, logged = {}, shown = {}, killed = {} }
+  local m = { powered = {}, logged = {}, shown = {}, killed = {}, last = {} }
   local env
   env = setmetatable({
     running = true, shuttingDown = false, rebootRequested = false,
@@ -64,7 +64,10 @@ local function machine(opts)
       rc = { stopAll = function()
         if opts.yieldIn == "rc" and coroutine.isyieldable() then coroutine.yield("to the scheduler") end
       end },
-      fs = { writeFile = function() return true end },
+      fs = {
+        writeFile  = function() m.last[#m.last + 1] = "stamp" return true end,
+        sayGoodbye = function() m.last[#m.last + 1] = "goodbye" end,
+      },
       bootCount = 7,
     } },
   }, { __index = _G })
@@ -121,6 +124,8 @@ do
   local m = machine()
   m.kernel.shutdown(true)
   test("every process is still killed on the way down", #m.killed == 2, #m.killed)
+  test("the disks are told last, after the last write", table.concat(m.last, " ") == "stamp goodbye",
+    table.concat(m.last, " "))
 end
 
 print()

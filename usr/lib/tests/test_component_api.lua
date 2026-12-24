@@ -398,6 +398,13 @@ do
           wrong[#wrong + 1] = path .. ": type(" .. var .. "." .. method .. ")"
         end
       end
+      -- The same with the name in a variable, which is how the printer driver
+      -- hid it: it called its proxy `p`.
+      for var, key in code:gmatch('type%(%s*(%a+)(%b[])%s*%)%s*[~=]=%s*"function"') do
+        if var == "px" or var == "proxy" or var == "prx" or var == "p" or var == "drive" then
+          wrong[#wrong + 1] = path .. ": type(" .. var .. key .. ")"
+        end
+      end
     end
   end
   test("nothing asks whether a proxy's method is a function", #wrong == 0)

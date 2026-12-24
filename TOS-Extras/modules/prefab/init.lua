@@ -35,11 +35,31 @@ V.fitKeys, V.wrap = U.fitKeys, U.wrap
 
 V.KEY_LINES = { "R Rect  C Copy", "V Paste U Undo", "A Add   M Report", "S Save  O Open" }
 
+--- A name with no folder, in the user's own: an add-on is not told which
+--- folder the shell is in, so by itself such a name means the top of the disk.
+local function inHome(name)
+  if name:sub(1, 1) == "/" then return name end
+  return (fs and fs.home and fs.home() or "") .. "/" .. name
+end
+
+--- nil when `path` is a full one, or what to say about it.
+local function notFull(path)
+  if path:sub(1, 1) ~= "/" then return "give the full path, like " .. inHome(path) end
+end
+
 --! The sandbox's fs.writeFile refuses by returning false and a reason, not
 --! by throwing, so `pcall` alone calls a refused write a success, and its
 --! second value is only that false. (test_prefab_links.lua)
 local function writeFile(path, data)
   if not (fs and fs.writeFile) then return false, "nothing here can write a file" end
+  if notFull(path) then return false, notFull(path) end
+  -- Writing a file empties it first: one that will not fit is not begun.
+  local free = fs.spaceFree and fs.spaceFree(path)
+  -- 0 is a share that did not answer, not a full one.
+  if type(free) == "number" and fs.spaceTotal(path) > 0 then
+    local short = #data - free - (fs.exists(path) and fs.size(path) or 0)
+    if short > 0 then return false, string.format("not enough room: %d bytes short", short) end
+  end
   local ok, done, why = pcall(fs.writeFile, path, data)
   if not ok then return false, tostring(done) end
   if done == false or done == nil then return false, tostring(why or "the write was refused") end
@@ -47,6 +67,17 @@ local function writeFile(path, data)
 end
 
 local function saveFile(path, bp) return writeFile(path, B.serialize(bp)) end
+
+--- Ask for the name to save under, or nil for a no. `ours` is the file this
+--- design came from, the only one that is written over without a question.
+local function askSave(kit, title, ours, suggest)
+  local name = kit.prompt(title, "File:", ours or inHome(suggest))
+  if not name or name == "" then return nil end
+  name = inHome(name)
+  if name ~= ours and fs and fs.exists and fs.exists(name)
+     and not kit.yesNo(name .. " is there already. Write over it?") then return nil end
+  return name
+end
 
 --- A file's text, or nil: how a base reaches a part of your own.
 local function readText(path)
@@ -58,6 +89,7 @@ end
 --! A base compiles here, so everything that loads a blueprint takes a base
 --! and none of it needs to know: survey, export, need, print, csv.
 local function loadFile(path)
+  if notFull(path) then return nil, notFull(path) end
   if not (fs and fs.exists and fs.exists(path)) then return nil, "no such file: " .. path end
   local data = readText(path)
   if not data then return nil, "cannot read " .. path end
@@ -269,8 +301,8 @@ local function ui(o, bp, path)
   end
 
   local function save()
-    local name = prompt("Save blueprint", "File:", path or (bp.name:gsub("%W+", "-"):lower() .. ".bp"))
-    if not name or name == "" then return end
+    local name = askSave(kit, "Save blueprint", path, bp.name:gsub("%W+", "-"):lower() .. ".bp")
+    if not name then return end
     local ok, err = saveFile(name, bp)
     if ok then path, dirty = name, false; say("Saved " .. name .. ".")
     else say("NOT saved: " .. tostring(err), "warn") end
@@ -280,6 +312,7 @@ local function ui(o, bp, path)
     if dirty and not yesNo("Open another without saving this one?") then return end
     local name = prompt("Open blueprint", "File:", path or "")
     if not name or name == "" then return end
+    name = inHome(name)
     local loaded, err = loadFile(name)
     if not loaded then say("Cannot open: " .. tostring(err), "warn"); return end
     bp, path, dirty, undoList, current = loaded, name, false, {}, 1
@@ -675,6 +708,7 @@ end
 
 local function layout(o, base, path)
   require("prefab.layout").run(o, { U = U, read = readText, write = writeFile,
+    inHome = inHome, askSave = askSave,
     reportLines = function(bp) return V.reportLines(bp, 16) end }, base, path)
 end
 
@@ -689,7 +723,7 @@ end
 local function baseArg(args, o)
   if not args[2] then o("Which base?", 0xFF5555); return nil end
   local text = readText(args[2])
-  if not text then o("no such file: " .. args[2], 0xFF5555); return nil end
+  if not text then o(notFull(args[2]) or "no such file: " .. args[2], 0xFF5555); return nil end
   local base, err = Base.parse(text)
   if not base then o(tostring(err), 0xFF5555) end
   return base

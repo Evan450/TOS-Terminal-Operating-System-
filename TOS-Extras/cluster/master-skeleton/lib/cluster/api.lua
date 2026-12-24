@@ -258,7 +258,7 @@ function api.cancelJob(job_id)
   _state.withLock(function()
     for aid, a in pairs(job.assignments) do
       if a.state == "running" and a.assigned_to then
-        pcall(net.sendCancel, a.assigned_to, aid)
+        pcall(net.sendCancel, a.assigned_to, aid, a.attempts)
       end
       if a.state == "pending" or a.state == "running" then
         _state.setAssignmentState(job_id, aid, "cancelled",

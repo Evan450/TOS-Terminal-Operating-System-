@@ -45,7 +45,20 @@ local function newMemFS()
     spaceUsed  = function() return 0 end,
     exists      = function(p) return files[p] ~= nil or dirs[p] == true end,
     isDirectory = function(p) return dirs[p] == true end,
-    list        = function() return {} end,
+    list        = function(p)
+      local out, seen, prefix = {}, {}, p == "/" and "/" or (p .. "/")
+      for _, t in ipairs({ files, dirs }) do
+        for k in pairs(t) do
+          local rest = k:sub(1, #prefix) == prefix and k:sub(#prefix + 1) or ""
+          local name = rest:match("^[^/]+")
+          if name and not seen[name] then
+            seen[name] = true
+            out[#out + 1] = name .. ((rest ~= name or t == dirs) and "/" or "")
+          end
+        end
+      end
+      return out
+    end,
     size        = function(p) return files[p] and #files[p] or 0 end,
     lastModified = function() return 0 end,
     makeDirectory = function(p) dirs[p] = true; return true end,
@@ -123,6 +136,58 @@ test("stale temp not recovered", 0, rec2)
 test("stale temp cleaned (count)", 1, cleaned2)
 test("base left intact", "good-config", fs.readFile("/etc/tos.cfg"))
 test("stale temp removed", false, fs.exists("/etc/tos.cfg.tos-tmp"))
+
+-- ── The sweep: every interrupted save, not a list of five ──────────
+--! Boot recovered from a list of file names, and one of them was wrong: cron
+--! writes /etc/cron.dat and the list said cron.db. So a save cut off in the
+--! middle lost every job, with the whole file sitting beside where it should
+--! be. A dozen more files are written this way and were on no list. The real
+--! cron, stopped at the rename, then the sweep the boot does.
+do
+  local real = {}
+  package.loaded["computer"] = { uptime = function() return 100 end }
+  for _, n in ipairs({ "serialize", "cron" }) do
+    for _, p in ipairs({ base .. "../../../tos/kernel/", "tos/kernel/", "TOS-Dev/tos/kernel/" }) do
+      local chunk = loadfile(p .. n .. ".lua")
+      if chunk then
+        real[n] = chunk
+        if n == "serialize" then package.loaded["kernel.serialize"] = chunk() end
+        break
+      end
+    end
+  end
+  package.loaded["kernel.users"] = { currentSession = function() return { user = "root", tier = 3 } end }
+  local cron = real.cron()
+  cron.init({ fs = fs })
+  cron.add("first", 60, "x = 1")
+  local realRename = mem.rename
+  mem.rename = function() error("power cut") end
+  cron.add("second", 60, "x = 2")
+  mem.rename = realRename
+  test("a cron save cut off at the rename leaves no cron.dat", false, fs.exists("/etc/cron.dat"))
+
+  test("the sweep finds it", 1, (fs.sweepAtomic({ "/etc" })))
+  local again = real.cron()
+  again.init({ fs = fs })
+  test("and both jobs are there after the reboot", 2, #again.list())
+
+  mem._files["/etc/jbod.cfg.tos-tmp"] = "pools"
+  mem._files["/etc/motd"] = "hi"
+  mem._files["/etc/motd.tos-tmp"] = "stale"
+  local r, c = fs.sweepAtomic({ "/etc" })
+  test("one with its file gone is put back", "pools", fs.readFile("/etc/jbod.cfg"))
+  test("one with its file there is taken away", nil, mem._files["/etc/motd.tos-tmp"])
+  test("and the file is as it was", "hi", fs.readFile("/etc/motd"))
+  test("each is counted", "1 1", r .. " " .. c)
+
+  for _, d in ipairs({ "/home", "/home/bob", "/home/bob/docs" }) do mem.makeDirectory(d) end
+  mem._files["/home/bob/docs/plan.txt.tos-tmp"] = "the plan"
+  fs.sweepAtomic({ "/home" })
+  test("a plain sweep stays in the directory it was given", nil, mem._files["/home/bob/docs/plan.txt"])
+  fs.sweepAtomic({ "/home" }, true)
+  test("a deep one goes all the way down", "the plan", mem._files["/home/bob/docs/plan.txt"])
+  test("a directory that is not there is no trouble", 0, (fs.sweepAtomic({ "/nope" }, true)))
+end
 
 -- ── Dirty-bit marker convention ────────────────────────────────────
 -- Mirrors the logic inlined in kernel/init.lua (kernel.boot): the first

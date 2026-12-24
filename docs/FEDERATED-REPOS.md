@@ -62,8 +62,8 @@ Signals that raise trust: signed by a trusted key; re-checkable source; consensu
 
 | The package is… | Default behaviour |
 |---|---|
-| Signed by a trusted key | Installs normally. The admin gate still applies; a `service` still needs root. |
-| Signed by an unknown key | Shown once — fingerprint, where it was seen, how current it looks — and the admin pins the key (trust on first use, like SSH). **Never for `service` or `driver` kinds**, which run outside the sandbox: those need an explicit `pkg trust add`. |
+| Signed by a trusted key | Installs normally. The admin gate still applies; a package that runs outside the sandbox (`pkg.outsideSandbox`: a `service`, a boot self-test check, a library the shell loads) still needs root. |
+| Signed by an unknown key | Shown once — fingerprint, where it was seen, how current it looks — and the admin pins the key (trust on first use, like SSH). **Never for a `driver`, or for a package that runs outside the sandbox**: those need an explicit `pkg trust add`. |
 | Unsigned | Visible in search. Installable only from a repo an admin added, with `--allow-unverified`, as today. **Never pulled in automatically as a dependency from a discovered repo** — it has no key, so nothing can pin it and identity has nothing to resolve against. |
 
 The operator can tighten this (no trust-on-first-use at all; `pkg trust require on` already exists at the strict end) or loosen it. The knob's exact shape is slice 2.

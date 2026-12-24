@@ -14,7 +14,7 @@
 -- DISABLED: `service start webproxyd` after filling allow_hosts.
 return {
   name        = "webproxy",
-  version     = "1.0.0",
+  version     = "1.0.2",
   kind        = "service",
   category    = "network",
   description = "Fetch proxy: fetches allowed pages for trusted peers with no internet card, and serves what it kept.",

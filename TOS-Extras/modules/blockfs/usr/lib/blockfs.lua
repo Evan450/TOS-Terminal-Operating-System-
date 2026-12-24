@@ -35,7 +35,7 @@
 -- ╚══════════════════════════════════════════════════════════════╝
 
 local blockfs = {}
-blockfs._VERSION = "1.2.2"
+blockfs._VERSION = "1.2.3"
 
 local MAGIC        = "TBFS"
 local FMT_VERSION  = 1
@@ -810,6 +810,10 @@ end
 -- The managed-filesystem proxy (what TOS mounts)
 -- ============================================================
 
+-- An inode's flag for a file that was deleted while a program had it open.
+-- It has no name any more; the last close frees it. (blockfs.check)
+local GONE = 1
+
 --- Build the OC-`filesystem`-shaped proxy over a formatted drive.
 --- Returns (proxy, fs) or (nil, err).
 function blockfs.mount(drive, opts)
@@ -817,6 +821,20 @@ function blockfs.mount(drive, opts)
   if not fs then return nil, err end
   fs.clean = false; writeSuper(fs)          -- mark dirty until a clean unmount
   local handles, nextH = {}, 1
+  --! ONE RECORD PER OPEN FILE, shared by everything that has it open:
+  --! inode -> { node, n = handles on it }. Each open() used to read its own
+  --! copy, and each write put that copy back, so two programs appending to
+  --! one log lost each other's lines, and a file deleted while a program
+  --! wrote it came back over whatever had its inode and blocks by then: `rm`
+  --! of a download in progress rewrote the next file made.
+  --! (test_blockfs_handles.lua)
+  local live = {}
+
+  local function freeFile(node)
+    freeInodeBlocks(fs, node)
+    node.type, node.flags = T_FREE, 0
+    writeInode(fs, node)
+  end
 
   local function nodeAt(path)
     local node = select(1, resolve(fs, path))
@@ -912,8 +930,12 @@ function blockfs.mount(drive, opts)
         P.remove((path:gsub("/+$", "")) .. "/" .. e.name)
       end
     end
-    freeInodeBlocks(fs, node)
-    node.type = T_FREE; writeInode(fs, node)
+    local open = live[node.num]
+    if open then                       -- close() frees it, for the last one out
+      open.node.flags = GONE; writeInode(fs, open.node)
+    else
+      freeFile(node)
+    end
     dirRemove(fs, parent, leaf)
     writeSuper(fs)
     return true
@@ -935,6 +957,9 @@ function blockfs.mount(drive, opts)
     local existing, tparent, tleaf = resolve(fs, to)
     if not tparent or not tleaf then return false end
     if existing and existing.num == node.num then return true end   -- same entry
+    --! A folder is never what a rename replaces. This removed it, with all
+    --! that was in it, and gave its name to the file.
+    if existing and existing.type == T_DIR then return false end
     if existing then P.remove(to) end
     local ok = dirAdd(fs, tparent, tleaf, node.num)
     if not ok then return false end
@@ -956,10 +981,15 @@ function blockfs.mount(drive, opts)
           node.type = T_FREE; writeInode(fs, node); return nil, "cannot link"
         end
       elseif node.type ~= T_FILE then return nil, "is a directory" end
-      if mode == "w" then freeInodeBlocks(fs, node); writeInode(fs, node) end
     end
+    local open = live[node.num]
+    if not open then open = { node = node, n = 0 }; live[node.num] = open end
+    open.n = open.n + 1
+    node = open.node
+    if mode == "w" then freeInodeBlocks(fs, node); writeInode(fs, node) end
     local h = nextH; nextH = nextH + 1
-    handles[h] = { node = node, mode = mode, pos = (mode == "a") and node.size or 0 }
+    handles[h] = { node = node, mode = mode, pos = (mode == "a") and node.size or 0,
+                   atEnd = mode == "a" }
     return h
   end
 
@@ -974,6 +1004,7 @@ function blockfs.mount(drive, opts)
   function P.write(h, data)
     local st = handles[h]; if not st then return false, "bad handle" end
     if st.mode == "r" then return false, "read-only handle" end
+    if st.atEnd then st.pos = st.node.size end   -- where the end is by now
     local ok, err = writeData(fs, st.node, st.pos, data)
     if not ok then writeSuperIfDirty(fs); return false, err end   -- rolled back
     st.pos = st.pos + #data
@@ -988,6 +1019,7 @@ function blockfs.mount(drive, opts)
     elseif whence == "cur" then st.pos = st.pos + offset
     elseif whence == "end" then st.pos = st.node.size + offset end
     if st.pos < 0 then st.pos = 0 end
+    st.atEnd = st.mode == "a" and st.pos == st.node.size
     return st.pos
   end
 
@@ -997,7 +1029,14 @@ function blockfs.mount(drive, opts)
   -- instead of at their own missing check.
   function P.close(h)
     if h == nil or handles[h] == nil then return false, "bad file descriptor" end
+    local node = handles[h].node
     handles[h] = nil
+    local open = live[node.num]
+    open.n = open.n - 1
+    if open.n == 0 then
+      live[node.num] = nil
+      if node.flags == GONE then freeFile(node); writeSuper(fs) end
+    end
     return true
   end
 
@@ -1015,7 +1054,12 @@ function blockfs.mount(drive, opts)
   -- Flush the clean bit so a later mount knows the volume was shut down
   -- properly (fsck can then trust the free counts). Call on unmount.
   function P.sync() fs.clean = true; writeSuper(fs); fs.clean = false; writeSuper(fs) end
-  function P.unmount() fs.clean = true; writeSuper(fs) end
+  function P.unmount()
+    -- Nothing else will close what a program left open.
+    for _, open in pairs(live) do if open.node.flags == GONE then freeFile(open.node) end end
+    live, handles = {}, {}
+    fs.clean = true; writeSuper(fs)
+  end
 
   return P, fs
 end
@@ -1090,7 +1134,13 @@ function blockfs.check(drive, opts)
   for ino = ROOT_INODE, fs.inodeCount - 1 do
     if yield then yield() end
     local n = readInode(fs, ino)
-    if n.type == T_FILE or n.type == T_DIR then
+    if n.type == T_FILE and n.flags == GONE then
+      --! No name leads to it, so nothing else can ever free it. A repair does,
+      --! and leaves its blocks out of `used`, so they are free as well.
+      problems[#problems + 1] = "a file deleted while it was open still has its blocks"
+      if opts.repair then n.type, n.flags = T_FREE, 0; writeInode(fs, n)
+      else walkBlocks(fs, n, function(b) mark(b) end) end
+    elseif n.type == T_FILE or n.type == T_DIR then
       walkBlocks(fs, n, function(b) mark(b) end)
     end
   end

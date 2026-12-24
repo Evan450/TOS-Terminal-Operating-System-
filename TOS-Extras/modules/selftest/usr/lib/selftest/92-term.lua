@@ -123,6 +123,8 @@ return function(t)
     if not okR then err = r; break end
     if coroutine.status(co) == "dead" then line = r end
   end
+  -- With its newline, as OpenOS has it; TOS 1.5 and before left that off.
+  if type(line) == "string" then line = line:gsub("\n$", "") end
   t.eq("term.read returns the line it was fed" .. (err and (" (raised: " .. tostring(err) .. ")") or ""),
     "hi", line)
 

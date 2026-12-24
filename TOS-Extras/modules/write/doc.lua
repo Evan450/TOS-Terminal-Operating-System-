@@ -212,18 +212,21 @@ end
 -- ── Serializing ───────────────────────────────────────────────────────
 --- Rebuild source text from the editor's line buffer. Trivial by design:
 --- the buffer IS the source, so saving is a join and there is no lossy
---- model to round-trip through.
-function doc.serialize(lines)
-  return table.concat(lines or {}, "\n")
+--- model to round-trip through. `finalNewline` is toBuffer's second answer:
+--- a file that ended in a newline is given it back, so opening a document
+--- and saving it changes nothing.
+function doc.serialize(lines, finalNewline)
+  return table.concat(lines or {}, "\n") .. (finalNewline and "\n" or "")
 end
 
 --- Split loaded text into the editor's line buffer. An empty file opens
 --- as one empty line, not zero lines — a buffer with no lines has no
 --- cursor position and every editor that allows it grows a special case.
+--- @return lines, whether the text ended in a newline
 function doc.toBuffer(text)
   local lines = fmt.lines(text or "")
   if #lines == 0 then lines[1] = "" end
-  return lines
+  return lines, tostring(text or ""):find("[\r\n]$") ~= nil
 end
 
 return doc

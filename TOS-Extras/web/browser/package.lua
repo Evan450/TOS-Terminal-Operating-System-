@@ -5,6 +5,10 @@
 --   taken); `web proxy list` shows the TRUSTED peers that answer. A page
 --   from the proxy's cache says how old it is, and "stale" past its TTL.
 --
+-- 1.2.1 — links work. A relative one was fetched as "http://" and its own
+--   text, "&amp;" in one was sent as it stood, and a "<" inside a script
+--   took the rest of the page with it. (test_web.lua, test_web_ui.lua)
+--
 -- browser-spec-draft.md's steps 1-2 are this package: the pure HTML
 -- renderer (render.lua, §6) and the browser (init.lua). Steps 3-4, the
 -- proxy and its cache, are the `webproxy` package; the exchange with a
@@ -23,7 +27,7 @@
 -- file, /etc/web.cfg (the chosen proxy), which only an admin can write.
 return {
   name        = "web",
-  version     = "1.1.0",
+  version     = "1.2.1",
   kind        = "command",
   category    = "network",
   description = "Text-mode browser: headings, paragraphs, lists, links and <pre>, read with this machine's internet card or a trusted peer's webproxy.",

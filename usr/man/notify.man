@@ -17,7 +17,8 @@ DESCRIPTION
     of the screen over whatever you were doing and blocks until you deal with
     it. That is right for things you cannot be allowed to miss.
 
-    `notify` raises the second kind, on every seat.
+    `notify` raises the second kind, on every seat. At the command line,
+    where there is no box to draw, it is a question at the prompt.
 
         notify "Reactor maintenance in 5 minutes"
         notify "Backup finished" --style info

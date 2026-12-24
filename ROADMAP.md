@@ -2,16 +2,16 @@
 
 What is actually open. Generated from our working notes, which are not published — the notes interleave open work with a long done-history and occasional machine-local paths, so this is the extracted, scrubbed view of it. Do not hand-edit; raise an item in an issue or pull request instead.
 
-**35 open items.** This is the honest list, including the things deliberately *not* done and the reasons why — those entries are often the most useful ones to read before proposing a change.
+**32 open items.** This is the honest list, including the things deliberately *not* done and the reasons why — those entries are often the most useful ones to read before proposing a change.
 
 | Status | Count | Meaning |
 |---|---:|---|
-| Open bug | 0 | Known broken. Fixing one of these is the most valuable thing you can do. |
+| Open bug | 3 | Known broken. Fixing one of these is the most valuable thing you can do. |
 | In progress | 1 | Started, unfinished. Ask before duplicating the work. |
-| Planned | 16 | Planned or under investigation. Most contributions belong here. |
+| Planned | 10 | Planned or under investigation. Most contributions belong here. |
 | Idea / far future | 18 | Idea, no commitment. Discuss before building. |
 
-**By area:** [Testing in the game](#testing-in-the-game) (5) · [Add-ons](#add-ons) (5) · [Packages](#packages) (6) · [Networking](#networking) (2) · [Security and accounts](#security-and-accounts) (2) · [Boot, memory and the kernel](#boot-memory-and-the-kernel) (4) · [Files and storage](#files-and-storage) (1) · [Shell and interface](#shell-and-interface) (5) · [The project](#the-project) (5)
+**By area:** [Testing in the game](#testing-in-the-game) (5) · [Add-ons](#add-ons) (7) · [Packages](#packages) (5) · [Networking](#networking) (1) · [Security and accounts](#security-and-accounts) (2) · [Boot, memory and the kernel](#boot-memory-and-the-kernel) (4) · [Files and storage](#files-and-storage) (1) · [Shell and interface](#shell-and-interface) (2) · [The project](#the-project) (5)
 
 The *Testing in the game* items need a real OpenComputers machine to check — the off-box suite runs on stock Lua and cannot see that class of bug. Many can now be run without Minecraft on the headless machine (`build/headless-session.py`); the rest are good contributions if you play the mod.
 
@@ -113,6 +113,18 @@ Run a verification round in REAL Minecraft OpenComputers: the Ocelot emulator ha
 
 ## Add-ons
 
+### The network and the cluster
+
+*Open bug* · from the round *The bug hunt (2026-12-22)*
+
+THE NETWORK AND THE CLUSTER. netfs: mv of a folder whose listing does not fit a packet says Moved, copies nothing and DELETES the server's folder; a lost reply reads as the end of the file; a full remote disk reads as success. mail: an inbox past 256 KB does not load and the next letter replaces it; a delivery on a full disk empties it. Cluster: a Master's state past 256 KB and a Storage index past 64 KB do not load and are overwritten; a job whose result is over about 5 KB, or that was out when a Master or Manager restarted, runs for ever; a forgotten Manager and a worker whose Manager restarted never come back; a worker drops a task's return value and has no \_input. webproxy loses 1 KB of every 3 KB of a cached page. rsh cuts output without saying so, scp promises a size it cannot send, and ai-exec stops for good once the job list outgrows a packet.
+
+### The add-ons and the package manager
+
+*Open bug* · from the round *The bug hunt (2026-12-22)*
+
+THE ADD-ONS AND THE PACKAGE MANAGER. rbmk-control's scram counts as done when no path worked and is never tried again. write closes and loses the document when the save was refused; write and calc save in a way that a full disk destroys the old file too. pkg upgrade replaces an operator's edited /etc/\*.cfg with the shipped one. pkg: a failed write blocks every later install, an upgrade on a full disk deletes the old version first, requirements written as strings are ignored by uninstall, uninstall leaves the service running, and a disk made from a repository package cannot be installed from. printer finds no methods on a real machine, so nothing prints. calc exports 4 digits to CSV, overflows past 2^63 and cuts a long import. tape overwrites an encrypted tape, and restores only one of two folders. web resolves no relative link. blockfs: a file removed while open for writing lets the old handle write into another file.
+
 ### The operator agent (ai-exec, ai-uplink, ai-proxy; built 2026-11-22) waits on four things
 
 *Planned* · from the round *The cluster on three headless machines (2026-11-22)*
@@ -155,12 +167,6 @@ PR OPENED 2026-11-07, the operator's yes: https://github.com/OpenPrograms/openpr
 
 FOUND FIRST, AND FIXED: the master branch's bootstrap was a copy of the 2026-09-07 source, from before releases were signed, so `oppm install tos` installed TOS without the signature check the wget one-liner makes. programs.cfg now names main/bootstrap.lua (oppm fetches raw.githubusercontent.com/&lt;repo&gt;/&lt;key&gt;, so the first segment is the branch), the copy is gone from master, and the note's stale figures (\~1.5 MB; Lua 5.4 needing 1.8.0) match the README, which test\_oppm\_index.lua now ties them to. SEEN on OpenOS 1.8.9 with upstream oppm and a live Internet Card: register, info, install, then `bootstrap` from /usr/bin: "checking the publisher's signature... valid", 172 files in 139 s, Setup v1.5.0's language prompt.
 
-### The boot battery's signing check can trip OC's 5 s watchdog on a loaded host
-
-*Planned* · from the round *An outside audit of dev 1183c69 (2026-11-15), fixed 2026-11-21*
-
-THE BOOT BATTERY'S SIGNING CHECK CAN TRIP OC's 5 s WATCHDOG ON A LOADED HOST. Seen once (publish, 2026-11-21 13:11): 80-pkg-signing crashed with "too long without yielding". The kept run's file times show the first verifyManifest took 3.7 s (0.05 s natively; the whole battery is normally 6.5 s), so the host was running the machine very slowly; the next verify crossed 5 s. Four reruns on the same release passed. Why it can happen at all: the battery runs in kernel context, where proc.yieldCooperative is a no-op (no process to slice), so ed25519's every-16-steps yield never yields there. Real `pkg install` runs in a process and does yield. Options, none tried: retry the battery once on a watchdog crash, or give kernel context a yield that keeps the signal queue intact. Not worth either on one sighting; worth it if it recurs.
-
 ### Slice 3: resolution
 
 *Planned* · from the round *Federated package repos (2026-09-27)*
@@ -200,12 +206,6 @@ NOT DONE, deliberate: OPPM's MASTER LIST (the index-of- indexes at openprograms.
 Later: teach `pkg install` to refresh the baseline for files it replaces, so an upgrade doesn't leave scan crying drift on every file it legitimately changed. Today that needs a manual `srm baseline` after upgrading (scan says so).
 
 ## Networking
-
-### The canonical number format is still architecture-dependent
-
-*Planned* · from the round *Extras sweep 2: the packaging seam (2026-09-06)*
-
-THE CANONICAL NUMBER FORMAT IS STILL ARCHITECTURE-DEPENDENT. The fix above removes the only float that crosses the wire; it does not make the FORMAT safe for the next one. A field carrying an integral float still canonicalizes differently on 5.2 and 5.3. The fix is one line in each half -- render numbers with a subtype-independent rule ("%d" when the value is integral, else "%.14g") -- but it changes the MAC for every frame, so both sides must be upgraded together AND the OpenOS worker is hand-copied to each worker box. Worth doing at the next protocol version bump, not on its own.
 
 ### Later: per-group mesh sealing
 
@@ -298,34 +298,6 @@ A READ-ONLY FOREIGN-VOLUME READER. Split from the entry above: now TOS can NAME 
 
 ## Shell and interface
 
-### The shadow buffer is tuned for TUI redraw
-
-*Planned* · from the round *Log wall / streaming-console appliance (2026-08-10)*
-
-The shadow buffer is tuned for TUI redraw — repaint mostly- unchanged cells, elide what matches. A scrolling log is the opposite profile: nearly every cell is new every frame, so the diff scan finds nothing to elide and we pay the scan AND the \~W\*H\*3 table slots for no return. The right renderer there is Cynosure's: hardware gpu.copy to scroll, then ONE batched gpu.set for the newly exposed line.
-
-- Half of this already exists — bufferMode = "off" is an operator override today (screen.setBuffer). The missing half is a streaming-console writer that batches runs instead of going cell-by-cell.
-- Which makes the honest framing: not "a new renderer", but "our second renderer", picked by workload. Say that out loud in the code or someone will try to unify them.
-
-### Mostly composition of parts we already have — the work is picking them, not writing them
-
-*Planned* · from the round *Log wall / streaming-console appliance (2026-08-10)*
-
-Mostly COMPOSITION of parts we already have — the work is picking them, not writing them:
-
-- kiosk.cfg for the lockdown (allowed commands, banner)
-- rc.d service for the feed
-- notify + mesh handlers as the event SOURCE
-- boot profile + (later) a build config to strip the rest
-
-Deliberately NOT the kernel log ring: it is 64 entries (16/32 on low RAM) and it is a KERNEL DIAGNOSTIC, not a display feed. A log wall wants to subscribe and append, not mirror a debug ring. Pick the source before building the UI.
-
-### Open question worth settling first: is the feed local
-
-*Planned* · from the round *Log wall / streaming-console appliance (2026-08-10)*
-
-Open question worth settling first: is the feed LOCAL (this machine's own events) or REMOTE (mesh packets from the whole base)? Remote is the interesting one and the one that justifies a dedicated machine — but it means the log wall is a network endpoint, so it inherits the whole trust-tier question. A display that renders whatever any peer sends it is an injection surface, not a feature.
-
 ### Split tabs — two or more tabs sharing one screen
 
 *Idea / far future* · from the round *Deferred by operator: split tabs (design captured)*
@@ -363,17 +335,17 @@ Translate TOS to other languages by the following priority table:
 
 ## The project
 
+### The kernel's filesystems, recovery and services
+
+*Open bug* · from the round *The bug hunt (2026-12-22)*
+
+THE KERNEL'S FILESYSTEMS, RECOVERY AND SERVICES. jbod: mv between members with no room says Moved, leaves 0 bytes and removes the source; a directory rename moves one member's copy. Overlay root: an append with little room truncates a good file; rm of a lower directory says Trashed and does nothing; what is written between `overlay merge` and the reboot is wiped. Recovery looks for /etc/cron.db while cron writes /etc/cron.dat, and repair deletes the only copy. A service started by hand loses its timers when that person logs out and still reads "running". A service that refuses to start is reported started. A cron job goes quiet after a reboot until uptime passes its last run. event.pull(n, "touch") freezes every other seat. install --configure drops every setting it does not ask about. backup leaves out anything named tmp and says OK. The OpenOS layer: isReadOnly always true, io.write on a full disk says ok, formats "\*L", "\*all", "\*line" and "\*number" missing, term.read has no newline, shell.execute does not split its line.
+
 ### Public storage's other two pointers are still dead
 
 *Planned* · from the round *What nobody wrote down (2026-10-26)*
 
 PUBLIC STORAGE'S OTHER TWO POINTERS ARE STILL DEAD: inputs\_ref and result\_sink = "public" (storage-spec section 9 step 5). Inputs are job-wide rather than per-slice, so they want a different key and a lifetime that outlasts any one assignment; the public result sink needs the MANAGER to write its result and send back a ref, which means a store client on the Manager and the Master granting it job\_assignee for that job (cluster-storaged's writerFor says why it does not today). Both are design work the spec names but does not settle. The same Manager-side store client would let a Manager write its own domain-&lt;id&gt;/ scratch, which the nodes already accept from a declared Manager and cluster.placement already knows where to put.
-
-### Cache reads below trusted cannot reach a TOS browser: browser-spec answers 1 and 2 meet
-
-*Planned* · from the round *What nobody wrote down (2026-10-26)*
-
-CACHE READS BELOW TRUSTED CANNOT REACH A TOS BROWSER: browser-spec answers 1 and 2 meet. OPERATOR'S CALL. webproxyd serves its cache to a peer it holds at KNOWN (the default) or UNKNOWN (`webproxy trust unknown`, typed `public`), and enforces that. But TOS seals traffic between TRUSTED peers and drops anything unsealed from a TRUSTED peer it shares a secret with, and `web proxy set` takes only a proxy this machine TRUSTS (answer 1). So a proxy answering a client it holds below TRUSTED sends an unsealed reply that the client drops: the cache levels below "trusted" serve no TOS browser, only a client that holds the proxy below TRUSTED too, which `web` refuses to be. Reasoned from the code (kernel/net/init.lua's send and receive rules), not seen on a machine. Options: let `web proxy set` take a KNOWN proxy for cache reads only (fetches stay TRUSTED-only); or drop the levels below "trusted" and say the cache is for peers the proxy trusts. Neither loosens the sealing rule, which is a security fix of its own.
 
 ### GitHub, now that CI has run
 

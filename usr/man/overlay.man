@@ -39,8 +39,9 @@ SUBCOMMANDS
     off            From the next boot this is the real root. What was written
                    stays on the disk, and `overlay on` picks it up again.
     changes        Every file the overlay holds (+) or hides (-).
-    merge          Write all of it to the real root. Reboot to finish. If it
-                   stops part way, nothing is lost: run it again.
+    merge          Write all of it to the real root. The layer is empty after
+                   that, and new writes land on it as before. If it stops part
+                   way, nothing is lost: run it again.
     drop           Forget all of it at the next boot.
 
 SAFETY

@@ -122,6 +122,8 @@ cluster.state = {
 
 **Persistence strategy:** write-through on mutation, not journaled. This is Minecraft, not a bank; the Master going down and losing the last 500ms of mutations is acceptable. What's NOT acceptable is losing the fact that a Manager exists, so persistence happens synchronously on registration/deregistration/job submission/assignment state changes. Heartbeat updates are in-memory only and rebuilt from the next round of heartbeats after restart.
 
+The file is read back at whatever size it was written. To keep that size bounded, the Master forgets the oldest finished jobs past 100, or past 128 KB of them, and never one that is still running or the newest. A file that will not parse is renamed `state.dat.damaged` and the Master starts empty; one that cannot be read at all (no memory, a disk error) stops the Master from starting, since its first save would replace it. `saved_at` in the file is the uptime of the save, so deadlines can be moved to the new boot's clock.
+
 ### 0.5.5 Operator CLI surface
 
 v1 commands, grouped by purpose:
@@ -404,14 +406,13 @@ Implemented (this is no longer an open question — see §11). Manager side:
 the Manager (TOS) and stock `serialization.serialize` on the Worker
 (OpenOS) — both produce the same on-wire representation, so no shared
 library is needed. Every frame carries `magic = "WRK"`. Max frame size
-8192 bytes; task output is separately capped (5120 bytes in the OpenOS
-worker's constants).
+8192 bytes; a result goes in as many frames as it needs, up to 32 KB.
 
 **Worker → Manager ops:**
 
 ```lua
-{ magic="WRK", op="REGISTER", hostname=<s>, capabilities=<t> }
-{ magic="WRK", op="RESULT",   task_id=<n>, status=<s>, output=<s>, err=<s|nil> }
+{ magic="WRK", op="REGISTER", rev=2, hostname=<s>, capabilities=<t> }
+{ magic="WRK", op="RESULT",   task_id=<n>, status=<s>, err=<s|nil>, value=<s|nil>, part=<n>, parts=<n> }
 { magic="WRK", op="PROGRESS", task_id=<n>, progress=<0..1>, msg=<s> }
 { magic="WRK", op="PONG",     time=<n> }
 ```
@@ -419,11 +420,19 @@ worker's constants).
 **Manager → Worker ops:**
 
 ```lua
-{ magic="WRK", op="REGISTER_ACK", worker_id=<n>, accepted=<b>, reason=<s|nil> }
-{ magic="WRK", op="TASK",         task_id=<n>, code=<s>, inputs=<t>, timeout=<n> }
+{ magic="WRK", op="REGISTER_ACK", rev=2, worker_id=<n>, accepted=<b>, reason=<s|nil> }
+{ magic="WRK", op="TASK",         task_id=<n>, code=<s>, input=<s|nil>, timeout=<n> }
 { magic="WRK", op="CANCEL",       task_id=<n> }
 { magic="WRK", op="PING",         time=<n> }
 ```
+
+`value` and `input` are serialized text of their own, so either can be any
+value that can be sent, and a long `value` can be cut into parts. `rev=2`
+says a side knows them. A side that does not say it (a worker or a Manager
+from before cluster-manager 1.4.2) is spoken to as before: `TASK` carries
+`inputs=<t>`, and `RESULT` carries `output=<s>`, the text the task printed and
+nothing else. `cluster-manager workers` marks such a worker; copy the new
+`cluster-worker.lua` to it.
 
 **Authentication (#SEC H21/H2/CR-3):** every frame carries `nonce` and
 `mac` fields. `mac = HMAC-SHA256(shared_secret, canonicalFrame(frame))`,
@@ -449,6 +458,25 @@ layer.
 **Lifecycle:** matches §6.2 (Worker lifecycle). A Worker that misses its
 task deadline yields a synthetic `"timeout"` result on the Manager side so
 an assignment never hangs on a dead Worker.
+
+### 3.6 What a task's code sees
+
+A task is `{ code = "<lua source>", input = <any>, via_bridge = <b|nil> }`. It
+runs on the Manager or on one of its Workers, and it cannot tell which:
+
+- `_input` is the task's `input`, whatever it is. When the task has none it is
+  the job's `inputs`. `inputs`, the older name, is the same thing when that is
+  a table and an empty table otherwise.
+- It can use `print`, `tostring`, `tonumber`, `type`, `pairs`, `ipairs`,
+  `next`, `select`, `pcall`, `xpcall`, `error`, `assert`, `unpack`, its own
+  copies of `table`, `string` (without `dump`) and `math`, and `os.clock`,
+  `os.time` and `os.date`. No files, no components and no network, on either.
+- Its result is the first value it returns, or else the text it printed (5 KB
+  of it). A result that cannot be sent (a function, a table that holds itself,
+  infinity, more than 32 KB) fails the task with a `result: ...` error, and an
+  assignment with no other failure is not tried again.
+- An error starts with `compile:` or `runtime:`; what was printed before it is
+  kept as the output.
 
 ---
 
@@ -483,8 +511,11 @@ All payloads are Lua tables. The 6 KB effective limit (8192 − TOS envelope −
   heartbeat_interval = 5,           -- seconds
   master_protocol = "1.0",          -- Master's cluster protocol version
   min_supported_protocol = "1.0",   -- minimum protocol version Master accepts
+  result_acks = true,               -- it acknowledges results and takes them in parts (§4.4)
 }
 ```
+
+The Master also sends this unasked: accepted, to a Manager it knows on the first heartbeat since the Master started (the Manager may hold results nobody was there to take); and refused with `register_again`, at most once a minute, to one that heartbeats without being known here. A Manager that is registered and is refused registers again.
 
 ### 4.2 Heartbeat
 
@@ -536,7 +567,7 @@ per-job storage descriptor — that would be job-derived and would break the loc
   tasks_ref     = nil,            -- OR "public://job-104/tasks/assignment-17"
   store_addr    = nil,            -- the Storage Node holding it; set with tasks_ref
   
-  -- Inputs: same pattern
+  -- Inputs of the whole job, for tasks that have none of their own (§3.6)
   inputs_inline = { ... },
   inputs_ref    = nil,
   
@@ -573,9 +604,20 @@ per-job storage descriptor — that would be job-derived and would break the loc
   chunk_idx     = 2,
   chunk_total   = 5,
   data          = "<serialized fragment>",
+  whole         = true,            -- the pieces are the whole CLUSTER_RESULT payload
+  attempt       = 1,
   final_stats   = nil,             -- set on last chunk only
 }
+
+-- CLUSTER_ASSIGN_ACK (Master → Manager): "I have that result"
+{ assignment_id = 17, result = true }
 ```
+
+**A result is kept until the Master has it.** The Manager holds each result and sends it again (after 10 s, then up to a minute apart, and at once when the Master says hello) until the acknowledgement above arrives. Every result is acknowledged, a duplicate and an unknown one too. A payload over 1500 bytes goes in parts of 2000, which fit a packet however it is escaped or sealed. One assignment may return 32 KB; more than that is a failure that says so, with `final = true`, meaning that another try would end the same way. `attempt` comes from the assignment and goes back with the result: a failure or a "cancelled" about an earlier try is ignored, a success never is (§8.6).
+
+**What is running is checked, not remembered.** An assignment the Master believes to be on a Manager, and which two heartbeats running do not name in `assignments_running`, is queued again under its retry policy, or is lost when that was its last try. A Manager refusing an assignment is not asked about it again for a minute, and a refusal is not counted as a try.
+
+⚠️ **Versions:** `result_acks` is what tells a Manager it may do any of this. To a Master without it a result goes once, in one packet, and one too big for that is a failure that names the update.
 
 ⚠️ **Assumption:** chunked inline results are supported but discouraged. If a Manager produces >6 KB of output it should prefer writing to Public (when Public exists) and returning a pointer. Chunking is the fallback when Public isn't available.
 
@@ -752,7 +794,13 @@ The Storage Node never evicts a key whose lease is current, *unless* the RAID is
                                  └──[missed 2 heartbeats]── (probing) 
 ```
 
-Workers heartbeat implicitly: every task result is an implicit "alive" signal. Between tasks, Managers ping idle workers every 10s. Two missed pings → worker marked unresponsive.
+Workers heartbeat implicitly: every task result is an implicit "alive" signal. Between tasks, Managers ping idle workers every 10s. Two missed pings → worker marked unresponsive. It is still pinged, and anything it says brings it back.
+
+A worker whose task ran out of time, or was cancelled, is unresponsive until it says something: it cannot be interrupted and answers nothing while a task runs, so handing it the next one would only lose that one too.
+
+A worker that hears nothing from its Manager for 45 s registers again (a Manager that restarted knows no workers). The Manager's bootstrap window has to be open for that, as it is for the first minutes after its start.
+
+With `task_execution = "bridge"` tasks wait on the Manager while every worker is busy. An assignment that arrives with no worker registered is refused, and tasks still waiting a minute after the last worker went quiet fail.
 
 ### 6.3 Assignment lifecycle (Manager's view)
 

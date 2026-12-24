@@ -93,26 +93,30 @@ return function(C, S, deps)
   C.help = function(args, o)
     local topic = args and args[1] and args[1]:lower()
     if topic == "cp" or topic == "copy" then
-      o("cp <source> <dest>", T.title)
-      o("  Copy a file. Both paths are required.", T.fg)
+      o("cp [-f] <source...> <dest>", T.title)
+      o("  Copy a file or folder, or several into a folder.", T.fg)
+      o("  A file that is already there is left alone unless you add -f.", T.fg)
       o("  Paths starting with / are absolute; others are relative to cwd.", T.fg)
       o("  Examples:", T.dim)
+      o("    cp a.txt b.txt docs", T.dim)
       o("    cp notes.txt /home/root/notes_bak.txt", T.dim)
       o("    cp /etc/cfg.conf /tmp/cfg.conf", T.dim)
       o("  Tip: Use F5 in the browser for clipboard-style copy.", T.highlight)
     elseif topic == "mv" then
-      o("mv <source> <dest>", T.title)
-      o("  Move or rename a file.", T.fg)
+      o("mv [-f] <source...> <dest>", T.title)
+      o("  Move or rename a file or folder, or move several into a folder.", T.fg)
+      o("  A file that is already there is left alone unless you add -f.", T.fg)
       o("  Examples:", T.dim)
       o("    mv old.txt new.txt           (rename in cwd)", T.dim)
-      o("    mv /tmp/work.lua /home/root/ (move to dir)", T.dim)
+      o("    mv /tmp/work.lua /root/      (move to dir)", T.dim)
     elseif topic == "cd" then
       o("cd [dir]", T.title)
-      o("  Change directory. With no argument, prints current directory.", T.fg)
-      o("  Special paths:  ..  (parent)   ~  (home dir)", T.fg)
+      o("  Change directory. With no argument, goes to your home folder.", T.fg)
+      o("  Special paths:  ..  (parent)   ~  (home)   -  (the one before)", T.fg)
     elseif topic == "find" then
       o("find [path] [-name pattern]", T.title)
-      o("  Recursively search for files. Pattern uses Lua patterns.", T.fg)
+      o("  Search a folder and the folders in it. * and ? stand for any letters;", T.fg)
+      o("  a plain word finds every name with it in.", T.fg)
       o("  Examples:", T.dim)
       o("    find /tos -name *.lua", T.dim)
       o("    find /home", T.dim)
@@ -220,6 +224,7 @@ return function(C, S, deps)
       o("    (none)              List all services and status", T.dim)
       o("    start <name>        Start it now and at every boot", T.dim)
       o("    stop <name>         Stop it until the next boot", T.dim)
+      o("    restart <name>      Stop it and start it, to take up new settings", T.dim)
       o("    enable <name>       Start it at boot (not now)", T.dim)
       o("    disable <name>      Stop it, and not at boot", T.dim)
     elseif topic == "users" or topic == "useradd" or topic == "userdel" or topic == "usermod" then
@@ -313,15 +318,15 @@ return function(C, S, deps)
       o("=== TOS Command Reference ===  (help <cmd> for detail)", T.title)
       o("", T.fg)
       o(" Navigation & Files", T.highlight)
-      o("  cd [dir]              Change directory  (~ = home, .. = parent)", T.fg)
+      o("  cd [dir]              Change directory  (alone = home, - = back, .. = parent)", T.fg)
       o("  ls [path]             List directory  (dir = alias)", T.fg)
       o("  cat <file...>         View file contents  (type = alias)", T.fg)
       o("  more <file>           Open file in view tab", T.fg)
       if S.userTier >= 1 then -- USER+
       o("  mkdir [-p] <dir...>   Create directories", T.fg)
       o("  touch <file...>       Create empty files", T.fg)
-      o("  cp <src> <dst>        Copy file (both paths required)", T.fg)
-      o("  mv <src> <dst>        Move or rename file", T.fg)
+      o("  cp <src...> <dst>     Copy files  (-f replaces one that is there)", T.fg)
+      o("  mv <src...> <dst>     Move or rename files  (-f as for cp)", T.fg)
       o("  rm <path>             Delete file or directory", T.fg)
       end
       o("  find [path] [-name p] Recursive file search", T.fg)
@@ -415,7 +420,7 @@ return function(C, S, deps)
       o("", T.fg)
       o(" Environment & Services", T.highlight)
       o("  env [KEY=VAL]   Show/set environment variables", T.fg)
-      o("  service [start|stop|disable <n>]  Manage services", T.fg)
+      o("  service [start|stop|restart <n>]  Manage services", T.fg)
       o("  cron [list|add|rm]        Scheduled tasks", T.fg)
       end
       -- Install-aware: only list peripherals actually attached / installed.
@@ -652,43 +657,42 @@ return function(C, S, deps)
   end
   C.clear = C.cls
   C.cd = function(args, o)
-    if not args[1] then o(S.cwd, T.fg); return end
-    local target = args[1]
+    local target, t = args[1] or helpers.homeOf(S), nil
     if target == ".." then
-      S.cwd = S.cwd:match("^(.*)/[^/]+/?$") or "/"
-      if S.cwd == "" then S.cwd = "/" end
+      t = S.cwd:match("^(.*)/[^/]+/?$") or "/"
+      if t == "" then t = "/" end
     else
-      local t = rp(target):gsub("//+", "/")
+      if target == "-" then
+        target = S.prevCwd
+        if not target then o("No folder to go back to yet.", T.error); return end
+      end
+      t = rp(target):gsub("//+", "/")
       if t ~= "/" and t:sub(-1) == "/" then t = t:sub(1,-2) end
-      if F.isDirectory(t) then S.cwd = t
-      else o("Not a directory: " .. target, T.error); return end
+      if not F.isDirectory(t) then o("Not a directory: " .. target, T.error); return end
     end
+    if args[1] == "-" then o(t, T.fg) end
+    if t ~= S.cwd then S.prevCwd = S.cwd end
+    S.cwd = t
     S.browser.path = S.cwd
     S.browser.sel  = 1
     S.browser.scroll = 0
     deps.loadFiles(S.browser)
   end
 
-  C.ls = function(args, o)
-    -- `ls [-l|-a] [dir]`, as the manual has always said. The flags were
-    -- never parsed: `-l` became the PATH and listed "0 items" -- which
-    -- broke the manual's own `alias ll ls -l` -- a missing directory
-    -- listed as empty, and nothing was ever hidden for -a to show.
-    -- (test_ls_flags.lua)
-    local long, all, target = false, false, nil
-    for _, a in ipairs(args) do
-      if not target and a:sub(1, 1) == "-" and #a > 1 then
-        for ch in a:sub(2):gmatch(".") do
-          if ch == "l" then long = true
-          elseif ch == "a" then all = true
-          else o("Usage: ls [-l|-a] [dir]", T.dim); return end
-        end
-      elseif not target then target = a end
-    end
+  --- One folder, or one file by name.
+  local function lsOne(target, long, all, o)
     local p  = rp(target or S.cwd)
     if not canRead(p, o) then return end
     if F.exists and not F.exists(p) then o("no such file: " .. (target or p), T.error); return end
-    local ok2, l = pcall(F.list, p)
+    local ok2, l
+    if F.isDirectory(p) then ok2, l = pcall(F.list, p)
+    else
+      -- Listed as the one entry of its folder: the size asked for below is
+      -- folder/name, and it was p/name for a file, which is nothing: 0B.
+      ok2, l, all = true, { p:match("[^/]+$") }, true
+      p = p:match("^(.*)/[^/]+$")
+      if p == "" then p = "/" end
+    end
     if not ok2 or not l then o("Cannot list: " .. p, T.error); return end
     local e, hidden = {}, 0
     local function add(n)
@@ -759,6 +763,28 @@ return function(C, S, deps)
       o(count .. " (" .. hidden .. " hidden: ls -a shows them)", T.dim)
     else
       o(count, T.dim)
+    end
+  end
+  C.ls = function(args, o)
+    -- `ls [-l|-a] [dir]`, as the manual has always said. The flags were
+    -- never parsed: `-l` became the PATH and listed "0 items" -- which
+    -- broke the manual's own `alias ll ls -l` -- a missing directory
+    -- listed as empty, and nothing was ever hidden for -a to show.
+    -- (test_ls_flags.lua)
+    local long, all, targets = false, false, {}
+    for _, a in ipairs(args) do
+      if a:sub(1, 1) == "-" and #a > 1 then
+        for ch in a:sub(2):gmatch(".") do
+          if ch == "l" then long = true
+          elseif ch == "a" then all = true
+          else o("Usage: ls [-l|-a] [dir]", T.dim); return end
+        end
+      else targets[#targets + 1] = a end
+    end
+    if #targets < 2 then lsOne(targets[1], long, all, o); return end
+    for _, t in ipairs(targets) do
+      if F.isDirectory(rp(t)) then o(t .. ":", T.title) end
+      lsOne(t, long, all, o)
     end
   end
   C.dir = C.ls
@@ -1008,10 +1034,17 @@ return function(C, S, deps)
       if okT and trashMod and trashMod.put then
         local sess = helpers.sessionOf(S)  -- #SEC CR-9 — seat-bound principal
         local ok2, err2 = trashMod.put(p, sess)
-        if ok2 then
+        --! Look, rather than believe it: a locked floppy, or a folder under
+        --! an overlay, stays where it was. (test_rm_still_there.lua)
+        if ok2 and F.exists(p) then
+          refreshBrowser()
+          o("Not removed: " .. target .. " is still there, because its disk would not let it go. "
+            .. "A copy is in the trash.", T.error)
+          return
+        elseif ok2 then
           trashOk = true
           o("Trashed: " .. target .. " (use 'trash restore "
-            .. (target:match("[^/]+$") or target) .. "' to undo)", T.highlight)
+            .. helpers.quoteWord(target:match("[^/]+$") or target) .. "' to undo)", T.highlight)
         else
           local why = tostring(err2 or "unknown reason")
           if why:find("no trash", 1, true) then
@@ -1021,7 +1054,7 @@ return function(C, S, deps)
           else
             o("Not trashed: " .. why .. "  [E-304 ERR_TRASH_REFUSED]", T.error)
             o("It is still there. Delete it for good with:  rm " ..
-              (recursive and "-r " or "") .. "--hard " .. target, T.dim)
+              (recursive and "-r " or "") .. "--hard " .. helpers.quoteWord(target), T.dim)
             return
           end
         end
@@ -1030,7 +1063,10 @@ return function(C, S, deps)
 
     if not trashOk then
       local okRm, errRm = F.remove(p)
-      if okRm then
+      if okRm and F.exists(p) then
+        refreshBrowser()
+        o("Not removed: " .. target .. " is still there, because its disk would not let it go.", T.error)
+      elseif okRm then
         refreshBrowser()
         o("Removed: " .. target, T.highlight)
       else o(tostring(errRm or "Could not remove " .. target), T.error) end
@@ -1089,6 +1125,11 @@ return function(C, S, deps)
       for i = 3, #args do
         if args[i] == "--force" or args[i] == "-f" then force = true
         else dest = args[i] end
+      end
+      -- As in cp and mv: a short name is one here, and a folder is put into.
+      dest = dest and rp(dest)
+      if dest and F.isDirectory(dest) then
+        dest = F.join(dest, args[2]:match("[^/]+$") or args[2])
       end
       local ok2, where = trashMod.restore(args[2],
         { session = sess, dest = dest, force = force })
@@ -1168,6 +1209,14 @@ return function(C, S, deps)
       return a
     end
 
+    -- Without a Tier 2 data card this is XOR. Asking for encryption and
+    -- getting that has to be said, not left to three letters.
+    local function warnWeak(info)
+      if tostring(info and info.algo) ~= "xor" then return end
+      o("No Tier 2 data card here, so this is only scrambled: it hides the", T.warning)
+      o("contents from a glance, not from anyone who tries.", T.warning)
+    end
+
     if sub == "encrypt" or sub == "decrypt" then
       local src, dst = args[2], args[3]
       if not src or not dst then
@@ -1192,6 +1241,7 @@ return function(C, S, deps)
       o(string.format("%s %d -> %d bytes (algo=%s)",
         sub == "encrypt" and "Encrypted" or "Decrypted",
         #data, #out, tostring(info.algo)), T.highlight)
+      if sub == "encrypt" then warnWeak(info) end
 
     elseif sub == "encrypt-in-place" or sub == "decrypt-in-place" then
       local file = args[2]
@@ -1241,9 +1291,10 @@ return function(C, S, deps)
         o("Write failed: " .. tostring(wErr):gsub("^Write failed: ", ""), T.error)
         return
       end
-      o(string.format("%s in place: %d -> %d bytes",
-        sub:sub(1, 7) == "encrypt" and "Encrypted" or "Decrypted",
-        #data, #out), T.highlight)
+      o(string.format("%s in place: %d -> %d bytes (algo=%s)",
+        encrypting and "Encrypted" or "Decrypted",
+        #data, #out, tostring(info and info.algo)), T.highlight)
+      if encrypting then warnWeak(info) end
 
     elseif sub == "info" then
       local file = args[2]
@@ -1317,6 +1368,17 @@ return function(C, S, deps)
       if not promptInput then o("interactive prompt unavailable", T.error); return end
       local master = promptInput("Master password: ", 64, "*") or ""
       if #master == 0 then o("(empty — cancelled)", T.dim); return end
+      --! With no keychain yet there is nothing to check this against: it
+      --! BECOMES the key, and a typo nobody saw would lock everything stored
+      --! next. (test_keychain_first_unlock.lua)
+      if km.exists and not km.exists(sess) then
+        o("This makes a new keychain. Use your login password, and type it again.", T.dim)
+        local again = promptInput("Again, to confirm: ", 64, "*")
+        if again ~= master then
+          o(again and "The two did not match; no keychain was made." or "Cancelled.", T.error)
+          return
+        end
+      end
       local ok2, err = km.unlock(master, sess)
       if ok2 then o("Keychain unlocked.", T.highlight)
       else o("Unlock failed: " .. tostring(err), T.error) end
@@ -1366,6 +1428,12 @@ return function(C, S, deps)
     if not pmod then o("profile module unavailable", T.error); return end
     local sess = helpers.sessionOf(S)  -- #SEC CR-9 — seat-bound principal
     local sub = args[1] or "show"
+    -- `env` and `startup` said "set" and "Added." without looking.
+    local function keep(p, done)
+      local okS, err = pmod.save(p, sess)
+      if okS then o(done, T.highlight)
+      else o("Not saved: " .. tostring(err or "the write failed"), T.error) end
+    end
 
     if sub == "show" then
       local p, exists = pmod.load(sess)
@@ -1385,6 +1453,18 @@ return function(C, S, deps)
         return
       end
       local field, value = args[2], args[3]
+      if field == "prompt" then
+        value = table.concat(args, " ", 3)
+        if value:find("[^\32-\126]") or #value > 200 then
+          o("A prompt is plain keyboard characters, 200 at most.", T.error); return
+        end
+      elseif field == "name" and (#value > 32 or not value:match("^[%w_%-]+$")) then
+        o("A name is letters, digits, - and _, 32 at most.", T.error); return
+      elseif field == "cwd" then
+        value = rp(value)
+        if not F.isDirectory(value) then o("No such directory: " .. value, T.error); return end
+        if #value > 256 then o("That path is too long to keep, 256 characters at most.", T.error); return end
+      end
       local p = pmod.load(sess)
       if field == "name" or field == "theme" or field == "cwd" or field == "prompt" then
         -- Catch a bad preset name at set time instead of silently
@@ -1400,9 +1480,7 @@ return function(C, S, deps)
           end
         end
         p[field] = value
-        local ok2, err2 = pmod.save(p, sess)
-        if ok2 then o("Profile updated. Re-login to apply.", T.highlight)
-        else o(tostring(err2 or "save failed"), T.error) end
+        keep(p, "Profile updated. Re-login to apply.")
       else
         o("Unknown field: " .. field, T.error)
       end
@@ -1411,27 +1489,39 @@ return function(C, S, deps)
       if not args[2] then o("Usage: profile env <KEY> [VALUE]", T.dim); return end
       local p = pmod.load(sess)
       if args[3] then
-        p.env[args[2]] = args[3]
-        o("env[" .. args[2] .. "] set", T.highlight)
+        -- What a profile will not hold is dropped on save (kernel/profile.lua).
+        local n, value = 0, table.concat(args, " ", 3)
+        for _ in pairs(p.env) do n = n + 1 end
+        if not args[2]:match("^[%a_][%w_]*$") or #args[2] > 32 then
+          o("A variable's name is letters, digits and _, 32 at most.", T.error); return
+        elseif #value > 1024 or (n >= 32 and not p.env[args[2]]) then
+          o("A profile holds 32 variables of up to 1024 characters.", T.error); return
+        end
+        p.env[args[2]] = value
+        keep(p, "env[" .. args[2] .. "] set. Re-login to apply.")
       else
         p.env[args[2]] = nil
-        o("env[" .. args[2] .. "] cleared", T.highlight)
+        keep(p, "env[" .. args[2] .. "] cleared")
       end
-      pmod.save(p, sess)
 
     elseif sub == "startup" then
       local action = args[2] or "list"
       local p = pmod.load(sess)
       if action == "add" then
-        local cmd = table.concat(args, " ", 3)
+        local cmd = helpers.lineArg(S, args, 3)
         if #cmd == 0 then o("Usage: profile startup add <cmd>", T.dim); return end
+        local word = cmd:match("^%S+"):lower()
+        if #p.startup >= 16 or #cmd > 200 then
+          o("A profile holds 16 startup commands of up to 200 characters.", T.error); return
+        elseif word == "logout" or word == "exit" or word == "reboot" or word == "shutdown" then
+          o("'" .. word .. "' would run every time you log in, and you could not stay.", T.error)
+          return
+        end
         p.startup[#p.startup + 1] = cmd
-        pmod.save(p, sess)
-        o("Added.", T.highlight)
+        keep(p, "Added. It runs at your next login.")
       elseif action == "clear" then
         p.startup = {}
-        pmod.save(p, sess)
-        o("Startup commands cleared.", T.highlight)
+        keep(p, "Startup commands cleared.")
       else
         for i, cmd in ipairs(p.startup) do
           o(string.format(" %d. %s", i, cmd), T.fg)
@@ -1441,8 +1531,10 @@ return function(C, S, deps)
 
     elseif sub == "reset" then
       local pmodSecfs = _G._TOS and _G._TOS.securefs
-      if pmodSecfs and sess and sess.home and sess.home ~= "/" then
-        pmodSecfs.remove(sess.home .. "/.profile.cfg", sess)
+      local file = sess and sess.home and sess.home ~= "/" and sess.home .. "/.profile.cfg"
+      if pmodSecfs and file then
+        pmodSecfs.remove(file, sess)
+        if pmodSecfs.exists(file, sess) then o("Cannot remove " .. file .. ".", T.error); return end
       end
       o("Profile reset to defaults.", T.highlight)
 
@@ -1453,53 +1545,59 @@ return function(C, S, deps)
 
   -- (v1.4.0 consolidation: `restore` moved to `trash restore`.)
 
-  C.cp = function(args, o)
-    -- -r is what a hand types for a directory, and cp does that anyway.
-    local opts, paths = helpers.getopt(args, { ["-r"] = "r", ["-R"] = "r" }, o, T,
-      "Usage: cp <src> <dst>")
+  --! `cp` and `mv` differ in one word, and each used to take the first two
+  --! names and drop the rest: `mv a b docs` replaced b with a and never looked
+  --! at docs. Several names go into a folder, the last one, or nothing is done.
+  --! What must never be lost on the way is shell/filemove.lua's business.
+  --! (test_cp_mv_safety.lua)
+  local function copyOrMove(args, o, move)
+    local name, did = move and "mv" or "cp", move and "moved" or "copied"
+    local usage = "Usage: " .. name .. " [-f] <src...> <dst>"
+    -- -r is what a hand types for a folder, and both do folders anyway.
+    local opts, paths = helpers.getopt(args,
+      { ["-r"] = "r", ["-R"] = "r", ["-f"] = "force" }, o, T, usage)
     if not opts then return end
-    args = paths
-    if not args[2] then o("Usage: cp <src> <dst>", T.dim); return end
-    local src, dst = rp(args[1]), rp(args[2])
-    -- #REV — Unix semantics: copying onto a directory copies INTO it.
-    -- Without this, `cp foo.txt /tmp` tried to create a file literally
-    -- named /tmp and failed (or clobbered the dir on lax proxies).
-    if F.isDirectory(dst) then dst = F.join(dst, src:match("[^/]+$") or src) end
-    local ok2, err2 = F.copy(src, dst)
-    if ok2 then
-      refreshBrowser()
-      o("Copied: " .. args[2], T.highlight)
-    else o(err2 or "Failed", T.error) end
-  end
-  C.mv = function(args, o)
-    if not args[2] then o("Usage: mv <src> <dst>", T.dim); return end
-    local src, dst = rp(args[1]), rp(args[2])
-    if not F.exists(src) then o("No such file: " .. args[1], T.error); return end
-    -- #REV — Unix semantics: moving onto a directory moves INTO it.
-    if F.isDirectory(dst) then dst = F.join(dst, src:match("[^/]+$") or src) end
-    -- A disk's rename makes missing parents without saying so, so a typo in
-    -- the path quietly built a directory tree.
-    local parent = dst:match("^(.*)/[^/]+/?$")
-    if parent and parent ~= "" and not F.isDirectory(parent) then
-      o("No such directory: " .. parent, T.error); return
+    if #paths < 2 then o(usage, T.dim); return end
+    local last = table.remove(paths)
+    local into = rp(last)
+    -- Copying or moving onto a folder means INTO it.
+    local folder = F.isDirectory(into)
+    if #paths > 1 and not folder then
+      o("With several files, the last name must be a folder that exists, and "
+        .. last .. " is not. Nothing was " .. did .. ".", T.error)
+      return
     end
-    if not canWrite(src, o) then return end
-    if not canWrite(dst, o) then return end
-    -- #REV — fall back to copy+remove for cross-filesystem moves (OC's
-    -- rename returns false across mounts), matching the browser's F6.
-    if F.rename(src, dst) then
-      refreshBrowser()
-      o("Moved: " .. args[2], T.highlight)
-    else
-      local cok, cerr = F.copy(src, dst)
-      if cok and F.remove(src) then
-        refreshBrowser()
-        o("Moved: " .. args[2], T.highlight)
-      else
-        o("Move failed: " .. tostring(cerr or "cross-fs copy failed"), T.error)
+    if not folder and last:sub(-1) == "/" then
+      o("No such directory: " .. into, T.error); return
+    end
+    local okM, FM = pcall(require, "shell.filemove")
+    if not okM then o("Cannot " .. name .. ": " .. tostring(FM), T.error); return end
+    local any = false
+    for _, p in ipairs(paths) do
+      local src = rp(p)
+      local dst = folder and F.join(into, src:match("[^/]+$") or "") or into
+      if not canRead(src, o) then
+        any = any   -- it has said why
+      elseif not F.exists(src) then
+        o("No such file: " .. p, T.error)
+      elseif (not move or canWrite(src, o)) and canWrite(dst, o) then
+        local ok, why, kind = FM.put(F, src, dst, { move = move, force = opts.force })
+        if ok then
+          any = true
+          o((move and "Moved: " or "Copied: ") .. p .. " -> " .. dst, T.highlight)
+        else
+          o(tostring(why), T.error)
+          if kind == "exists" and not opts.force and not F.isDirectory(dst) then
+            o("To replace it:  " .. name .. " -f " .. helpers.quoteWord(p) .. " "
+              .. helpers.quoteWord(last), T.dim)
+          end
+        end
       end
     end
+    if any then refreshBrowser() end
   end
+  C.cp = function(args, o) copyOrMove(args, o, false) end
+  C.mv = function(args, o) copyOrMove(args, o, true) end
   C.find = function(args, o)
     -- `find [path] <pattern>`, or -name <pattern>. Every bare word used to be
     -- a root, so the documented form searched the pattern as a path. One bare
@@ -1595,7 +1693,7 @@ return function(C, S, deps)
         if matched then
           results[#results+1] = { full .. (isDir and "/" or ""), isDir and (T.dir or T.highlight) or T.fg }
         end
-        if isDir and not full:match("^/tos") then scan(full, depth + 1) end
+        if isDir then scan(full, depth + 1) end
       end
     end
     scan(root, 0)
@@ -1812,7 +1910,7 @@ return function(C, S, deps)
       return OP.parseDefaults(okE and there and F.readFile(file) or nil)
     end
     local function writeCfg(file, t)
-      local okW, werr = F.writeFile(file, OP.serializeDefaults(t))
+      local okW, werr = F.writeFileAtomic(file, OP.serializeDefaults(t))
       if not okW then o("Not saved: " .. tostring(werr or file), T.error) end
       return okW
     end
@@ -1933,6 +2031,16 @@ return function(C, S, deps)
       return
     end
 
+    -- An alias is a plain list of words (helpers.tokenizeSimple says why),
+    -- so a name with a space in it would come back as two.
+    if #args > 2 then
+      for i = 2, #args do
+        if tostring(args[i]):find("%s") then
+          o("An alias cannot hold a name with a space in it: " .. args[i], T.error)
+          return
+        end
+      end
+    end
     local expansion = table.concat(args, " ", 2)
     -- Refuse an alias whose expansion starts with itself. It would work —
     -- expandAlias breaks the cycle — but it reads like recursion to whoever
@@ -2217,8 +2325,9 @@ return function(C, S, deps)
     if interval then idx = 2 else interval = 1 end
     if interval < 1 then interval = 1 end
     if not args[idx] then o("Usage: watch [seconds] <command ...>", T.dim); return end
-    local cmdline = table.concat(args, " ", idx)
-    local name = (cmdline:match("^(%S+)") or ""):lower()
+    local cmdline = helpers.lineArg(S, args, idx)
+    local parts = helpers.splitLine(cmdline)
+    local name = (parts[1] or ""):lower()
     -- Interactive / screen-driven commands can't be watched: they'd block the
     -- refresh tick or fight the watched tab for the screen.
     local UNSAFE = {
@@ -2251,8 +2360,6 @@ return function(C, S, deps)
     -- Reuses the live command table `C` (lazy-resolved) + package commands.
     local function runOnce()
       local out = {}
-      local parts = {}
-      for w in cmdline:gmatch("%S+") do parts[#parts + 1] = w end
       if #parts == 0 then return out end
       local cname = parts[1]:lower()
       local cargs = {}
@@ -2432,9 +2539,11 @@ return function(C, S, deps)
         .. "  mine=" .. tostring(st.myWriterGen)
         .. "  lastWriterIsMe=" .. tostring(st.lastWriterIsMe) .. NL
     end
-    local fs = _G._TOS and _G._TOS.fs
-    if not (fs and fs.writeFile) then o("No filesystem available to write the dump.", T.error); return end
-    local ok, err = fs.writeFile(path, blob)
+    --! #SEC — through securefs, as the person at this seat. This wrote with
+    --! the kernel's own fs, which asks nobody, so any account could replace
+    --! any file on the machine with a picture of its screen.
+    --! (test_shell_raw_fs.lua)
+    local ok, err = F.writeFile(path, blob, helpers.sessionOf(S))
     if ok then
       o("Screen captured -> " .. path .. "  (" .. (cap.h or 0) .. " rows)", T.success or T.fg)
       o("Attach it to a bug report, or 'cat' it to read it back.", T.dim)
@@ -2448,16 +2557,21 @@ return function(C, S, deps)
   -- lines (mirrors `log` being privileged).
   C.crash = function(args, o)
     if not adminOnly(o) then return end
-    local fs = _G._TOS and _G._TOS.fs
-    if not (fs and fs.list) then o("No filesystem.", T.error); return end
+    -- securefs, not the kernel's fs: PATH may be any file, and an admin may
+    -- not read everything (/root). (test_shell_raw_fs.lua)
+    local sess = helpers.sessionOf(S)
     if args and args[1] then
       local p = args[1]:find("/") and rp(args[1]) or ("/var/crash/" .. args[1])
-      local ok, data = pcall(fs.readFile, p)
-      if not ok or not data then o("No such crash report: " .. p, T.error); return end
+      local ok, data, why = pcall(F.readFile, p, sess)
+      if not ok or not data then
+        if tostring(why):find("denied", 1, true) then o(tostring(why), T.error)
+        else o("No such crash report: " .. p, T.error) end
+        return
+      end
       for line in (tostring(data) .. "\n"):gmatch("(.-)\n") do o(line, T.fg) end
       return
     end
-    local ok, entries = pcall(fs.list, "/var/crash")
+    local ok, entries = pcall(F.list, "/var/crash", sess)
     local names = {}
     if ok and type(entries) == "table" then
       for _, n in ipairs(entries) do
@@ -2521,8 +2635,9 @@ return function(C, S, deps)
       if not adminOnly(o) then return end
       if not (cfg and cfg.set) then o("No writable config available.", T.error); return end
       cfg.set("timezone", n)
-      if cfg.save then cfg.save() end
+      local saved, why = helpers.saveConfig(cfg)
       o("Timezone offset set to " .. n .. "h. (was " .. cur .. "h)", T.highlight)
+      if not saved then o(why, T.warning) end
       return
     end
     local fmt = args[1] or "%Y-%m-%d %H:%M:%S"
@@ -2552,18 +2667,17 @@ return function(C, S, deps)
     end
     local home = (S.who == "root") and "/root" or ("/home/" .. (S.who or ""))
     local path = system and "/etc/keys.cfg" or (home .. "/.keys.cfg")
-    local okS, ser = pcall(require, "kernel.serialize")
 
+    --- nil: there is a list and it cannot be read, so it is left alone.
     local function loadCfg()
-      if not (okS and ser and S.F.exists(path)) then return {} end
-      local d = S.F.readFile(path)
-      if not d then return {} end
-      local ok2, t = pcall(ser.decode, d, { maxBytes = 8192 })
-      return (ok2 and type(t) == "table") and t or {}
+      local t, why = helpers.loadOwnList(S, path)
+      if not t then
+        o("Nothing changed: " .. path .. ": " .. why .. ". 'keys reset' starts it over.", T.error)
+      end
+      return t
     end
     local function saveCfg(t)
-      if not (okS and ser) then return false end
-      local ok2 = S.F.writeFile(path, ser.encode(t))
+      local ok2 = helpers.saveOwnList(S, path, t, o)
       if ok2 then K2.reload() end
       return ok2
     end
@@ -2617,28 +2731,24 @@ return function(C, S, deps)
         names[#names + 1] = nm
       end
       local cfg = loadCfg()
+      if not cfg then return end
       cfg[action] = names
       if saveCfg(cfg) then
         o(action .. " is now " .. table.concat(names, " ")
           .. (system and "  (machine-wide)" or ""), T.highlight)
-      else
-        o("Save failed" .. (system and " (needs admin for /etc)." or "."), T.error)
       end
 
     elseif sub == "reset" then
       local action = args[2]
-      local cfg = loadCfg()
       if action then
         if not K2.DEFAULTS[action] then
           o("No such action: " .. action, T.error); return
         end
+        local cfg = loadCfg()
+        if not cfg then return end
         cfg[action] = nil
-        if saveCfg(cfg) then o(action .. " is back to the default.", T.highlight)
-        else o("Save failed.", T.error) end
-      else
-        if saveCfg({}) then o("All shortcuts back to the defaults.", T.highlight)
-        else o("Save failed.", T.error) end
-      end
+        if saveCfg(cfg) then o(action .. " is back to the default.", T.highlight) end
+      elseif saveCfg({}) then o("All shortcuts back to the defaults.", T.highlight) end
 
     else
       o("keys — TOS's standard keyboard shortcuts", T.title)
@@ -2657,20 +2767,23 @@ return function(C, S, deps)
     -- gate would be a second thing to keep in step.
     local system = false
     for i = 2, #args do
-      if args[i] == "--system" then system = true; table.remove(args, i); break end
+      if args[i] == "--system" then
+        system = true; table.remove(args, i)
+        S.curRest = nil                -- the typed line still has it
+        break
+      end
     end
     local home = (S.who == "root") and "/root" or ("/home/" .. (S.who or ""))
     local path = system and "/etc/menu.cfg" or (home .. "/.menu.cfg")
-    local okS, ser = pcall(require, "kernel.serialize")
-    if not okS or not ser then o("serialize unavailable", T.error); return end
+    --- nil: there is a list and it cannot be read, so it is left alone.
     local function loadList()
-      if not S.F.exists(path) then return {} end
-      local d = S.F.readFile(path)
-      if not d then return {} end
-      local ok, list = pcall(ser.decode, d, { maxBytes = 8192 })
-      return (ok and type(list) == "table") and list or {}
+      local t, why = helpers.loadOwnList(S, path)
+      if not t then
+        o("Nothing changed: " .. path .. ": " .. why .. ". 'menu reset' starts it over.", T.error)
+      end
+      return t
     end
-    local function saveList(list) return S.F.writeFile(path, ser.encode(list)) end
+    local function saveList(list) return helpers.saveOwnList(S, path, list, o) end
     local function rebuild()
       local okD, dm = pcall(require, "shell.panels.draw")
       if okD and dm and dm.buildMenuDefs then S.menuDefs = dm.buildMenuDefs(S) end
@@ -2688,6 +2801,7 @@ return function(C, S, deps)
 
     if sub == "list" or sub == "ls" then
       local list = loadList()
+      if not list then return end
       if #list == 0 then
         o("No menu edits in " .. path .. ".", T.dim)
         o("Add one:  menu add <label> <command...> [in <Menu>]", T.dim)
@@ -2729,9 +2843,9 @@ return function(C, S, deps)
         return
       end
       local list = loadList()
+      if not list then return end
       list[#list + 1] = (sub == "rename") and { rename = a, to = b } or { move = a, menu = b }
-      if saveList(list) then rebuild(); o("Saved. " .. describe(list[#list]), T.highlight)
-      else o("Save failed" .. (system and " (needs admin for /etc)." or "."), T.error) end
+      if saveList(list) then rebuild(); o("Saved. " .. describe(list[#list]), T.highlight) end
 
     elseif sub == "hide" then
       -- Removing a BUILT-IN is an edit, not a deletion from the list —
@@ -2743,15 +2857,15 @@ return function(C, S, deps)
         return
       end
       local list = loadList()
+      if not list then return end
       list[#list + 1] = { remove = target, menu = (args[3] == "menu") or nil }
-      if saveList(list) then rebuild(); o("Hidden: " .. target, T.highlight)
-      else o("Save failed" .. (system and " (needs admin for /etc)." or "."), T.error) end
+      if saveList(list) then rebuild(); o("Hidden: " .. target, T.highlight) end
 
     elseif sub == "reset" then
       if saveList({}) then
         rebuild()
         o("Menu reset to the built-in bar (" .. path .. " cleared).", T.highlight)
-      else o("Reset failed" .. (system and " (needs admin for /etc)." or "."), T.error) end
+      end
 
     elseif sub == "add" then
       local label = args[2]
@@ -2760,23 +2874,23 @@ return function(C, S, deps)
         o("  e.g. menu add Tetris tetris   |   menu add Disk df in System", T.dim)
         return
       end
-      local cmd = table.concat(args, " ", 3)
+      local cmd = helpers.lineArg(S, args, 3)
       local targetMenu = cmd:match("%s+in%s+(%S+)%s*$")
       if targetMenu then cmd = cmd:gsub("%s+in%s+%S+%s*$", "") end
       if #label > 24 then o("Label too long (max 24).", T.error); return end
       if #cmd == 0 or #cmd > 200 then o("Command empty or too long.", T.error); return end
       local list = loadList()
+      if not list then return end
       list[#list + 1] = { label = label, cmd = cmd, menu = targetMenu or "Tools" }
       if saveList(list) then
         rebuild()
         o(string.format("Added '%s' -> %s  (menu: %s)", label, cmd, targetMenu or "Tools"),
           T.highlight)
-      else
-        o("Save failed (is your home writable?).", T.error)
       end
     elseif sub == "remove" or sub == "rm" or sub == "del" then
       local n = tonumber(args[2])
       local list = loadList()
+      if not list then return end
       if not n or not list[n] then
         o("Usage: menu remove <#>   (see 'menu list')", T.error); return
       end
@@ -2784,7 +2898,7 @@ return function(C, S, deps)
       if saveList(list) then
         rebuild()
         o("Removed '" .. (rem.label or "?") .. "'.", T.highlight)
-      else o("Save failed.", T.error) end
+      end
     else
       o("menu — adjust the menu bar", T.title)
       o("  menu show                     The bar as it is right now", T.fg)
@@ -2839,10 +2953,8 @@ return function(C, S, deps)
     end
   end
   C.whoami = function(args, o)
-    if U then
-      local s = U.getSession(st)
-      o(s and s.user or "root", T.fg)
-    else o(S.who, T.fg) end
+    local s = U and U.getSession(st)
+    o((s and s.user or S.who) .. " (" .. helpers.tierName(helpers.liveTier(S)) .. ")", T.fg)
   end
   C.passwd = function(args, o)
     if not U then o("No user system", T.error); return end
@@ -2970,6 +3082,7 @@ return function(C, S, deps)
       o("sudo: elevation is not configured. Root: sudo setup [admin|root]", T.warning); return
     end
 
+    local cmdline = helpers.lineArg(S, args, 1)
     local pw = promptInput("[sudo] elevation password: ", 64, true)
     if pw == nil then o("Aborted.", T.dim); return end
     local elevated, err = U.elevate(sess, pw)
@@ -2990,7 +3103,6 @@ return function(C, S, deps)
     end
 
     -- Per-command: run the rest of the line elevated, capture its output.
-    local cmdline = table.concat(args, " ")
     sudoRunElevated(elevated, function()
       if not S.execOne then o("sudo: executor unavailable", T.error); return end
       local buf = S.execOne(cmdline)
@@ -3061,6 +3173,22 @@ return function(C, S, deps)
       if k then
         envMod.write(cur, k, v)
         o(k .. "=" .. v, T.highlight)
+        --! PATH goes to programs that read it and never to the shell's own
+        --! lookup: a file from anywhere else runs through `run`, an ADMIN
+        --! command, and a PATH a USER sets must not be a way round that.
+        --! So say it here. (helpers.resolveProgram; test_export_path.lua)
+        local other = nil
+        for dir in (k == "PATH" and v or ""):gmatch("[^:]+") do
+          local known = false
+          for _, d in ipairs(helpers.SYSTEM_BIN_DIRS) do known = known or F.normalize(dir) == d end
+          if not known then other = other or dir end
+        end
+        if other then
+          o("Programs can read it, but the shell does not look in " .. other .. ": it looks for "
+            .. "commands only in " .. table.concat(helpers.SYSTEM_BIN_DIRS, ", ") .. "."
+            .. (helpers.liveTier(S) >= 2 and " To run one from there: 'run "
+              .. F.join(other, "NAME.lua") .. "'." or ""), T.dim)
+        end
       else
         -- get: env KEY
         local val = envMod.read(cur, args[1])
@@ -3102,8 +3230,7 @@ return function(C, S, deps)
     local CTable = nil
     local function runLine(line)
       local out = {}
-      local parts = {}
-      for w in line:gmatch("%S+") do parts[#parts + 1] = w end
+      local parts = helpers.splitLine(line)
       if #parts == 0 then return out end
       local name = parts[1]
       local cargs = {}
@@ -3256,8 +3383,12 @@ return function(C, S, deps)
       if not code then o("Usage: lang system <code|en>", T.dim); return end
       local ok, err = i18nMod.setLanguage(code)
       if not ok then o("Cannot set: " .. tostring(err), T.error); return end
-      if SC and SC.set then SC.set("language", code); if SC.save then SC.save() end end
       o("System language: " .. i18nMod.language(), T.highlight)
+      if SC and SC.set then
+        SC.set("language", code)
+        local saved, why = helpers.saveConfig(SC)
+        if not saved then o(why, T.warning) end
+      end
       return
     end
 

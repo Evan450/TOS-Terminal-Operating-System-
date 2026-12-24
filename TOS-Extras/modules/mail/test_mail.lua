@@ -50,6 +50,8 @@ package.loaded["kernel.fs"] = {
   exists = function(p) return FS[p] ~= nil or dirs[p] == true end,
   readFile = function(p) return FS[p] end,
   writeFile = function(p, d) FS[p] = d; return true end,
+  writeFileAtomic = function(p, d) FS[p] = d; return true end,
+  recoverAtomic = function() return 0, 0 end,
   makeDirectory = function(p) dirs[p] = true; return true end,
 }
 package.loaded["kernel.log"] = {
@@ -378,6 +380,22 @@ eq("delete removed one", 1, #mail.inboxBox("root"):list())
 local okC = pcall(mailApp.handleKey, S, tab, 99, nil)   -- c = compose (^Q cancels)
 test("compose with immediate ^Q cancels without error", okC)
 eq("still in list mode after cancel", "list", tab.mode)
+
+do
+  -- An inbox that will not load must not look like an empty one.
+  local good, shown = FS["/var/mail/root/inbox.dat"], {}
+  FS["/var/mail/root/inbox.dat"] = "{ { id = "
+  local realSet = S.D.set
+  S.D.set = function(_, _, text) shown[#shown + 1] = tostring(text) end
+  mailApp.refresh(S, tab)
+  mailApp.draw(S, tab)
+  S.D.set = realSet
+  shown = table.concat(shown, "\n")
+  test("the tab says an inbox is damaged", shown:find("damaged", 1, true) ~= nil
+    and not shown:find("inbox empty", 1, true))
+  FS["/var/mail/root/inbox.dat"] = good
+  mailApp.refresh(S, tab)
+end
 
 mailApp.handleClick(S, tab, { y = 4, button = 0 })   -- first row (LIST_TOP=4)
 eq("click selects the row under it", 1, tab.sel)

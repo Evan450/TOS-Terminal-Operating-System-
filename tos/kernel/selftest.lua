@@ -313,6 +313,48 @@ local function withIsolatedModules(fn)
 end
 
 -- ============================================================
+-- Slicing
+-- ============================================================
+
+--! OpenComputers stops a machine that runs 5 seconds without yielding, and
+--! the battery runs in kernel context, where proc.yieldCooperative does
+--! nothing. On a host too busy to give the machine its share, verifying one
+--! signature took 3.7 s where it normally takes a fraction, and the next
+--! crossed the line: "too long without yielding", from code that yields
+--! every 16 steps when `pkg install` runs it in a process (2026-11-21).
+--! So while the battery runs, that same call pauses here instead. A pause
+--! hands back whatever signal is waiting, so each one is kept and put back,
+--! in order, when the battery ends: a key pressed or a card inserted during
+--! it still reaches the kernel. (test_selftest_slice.lua)
+local KERNEL_SLICE = 0.5   -- seconds of work between pauses
+local function newSlicer(comp)
+  local held, last = {}, comp.uptime()
+  local function pull()
+    local sig = table.pack(comp.pullSignal(0))
+    if sig[1] == nil then return false end
+    held[#held + 1] = sig
+    return true
+  end
+  return {
+    slice = function()
+      if comp.uptime() - last < KERNEL_SLICE then return false end
+      pull()
+      last = comp.uptime()
+      return true
+    end,
+    -- What is still queued came after what was held, so it is taken too and
+    -- the lot goes back oldest first. The bound is for a host that never
+    -- stops sending: OC queues 256 at most.
+    finish = function()
+      if #held == 0 then return end
+      for _ = 1, 256 do if not pull() then break end end
+      for _, sig in ipairs(held) do pcall(comp.pushSignal, table.unpack(sig, 1, sig.n)) end
+      held = {}
+    end,
+  }
+end
+
+-- ============================================================
 -- The run
 -- ============================================================
 
@@ -326,8 +368,7 @@ local function appendLine(fsMod, line)
   end
 end
 
-function selftest.run(opts)
-  opts = opts or {}
+local function runBattery(opts)
   local fsMod = opts.fs or fs
   local comp  = opts.computer or computer
   local cfg   = opts.cfg or selftest.readMarker(fsMod)
@@ -351,7 +392,9 @@ function selftest.run(opts)
     appendLine(fsMod, string.format("ENV mem_free=%dK", math.floor(comp.freeMemory() / 1024)))
   end
 
+  local pause = opts._pause
   for _, path in ipairs(files) do
+    if pause then pause() end
     local short = path:match("([^/]+)%.lua$") or path
     if cfg.only and short:sub(1, #cfg.only) ~= cfg.only then
       appendLine(fsMod, "SKIPFILE " .. short)
@@ -446,7 +489,32 @@ function selftest.run(opts)
   return state
 end
 
+--- Run the battery and return its tallies.
+function selftest.run(opts)
+  local o = {}
+  for k, v in pairs(opts or {}) do o[k] = v end
+  local comp = o.computer or computer
+  local okP, procMod = pcall(require, "kernel.process")
+  local slicer
+  if okP and type(procMod) == "table" and procMod.setKernelSlice
+     and comp and comp.uptime and comp.pullSignal and comp.pushSignal then
+    slicer = newSlicer(comp)
+    procMod.setKernelSlice(slicer.slice)
+    o._pause = procMod.yieldCooperative
+  end
+  local ok, res = pcall(runBattery, o)
+  -- Whatever happened, the kernel loop that runs next must not find the
+  -- battery's pause still in place: it would hold signals nobody puts back.
+  if slicer then
+    procMod.setKernelSlice(nil)
+    slicer.finish()
+  end
+  if not ok then error(res, 0) end
+  return res
+end
+
 selftest._internal = {
+  newSlicer = newSlicer,
   makeT = makeT,
   withIsolatedModules = withIsolatedModules,
 }

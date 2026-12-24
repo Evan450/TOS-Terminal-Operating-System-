@@ -54,6 +54,35 @@ local function now()
   return (ok and type(c) == "table" and type(c.uptime) == "function") and c.uptime() or 0
 end
 
+--! A service lives until it is stopped, so none of its code may run as the
+--! process that happened to start it: `service start` used to hand every
+--! timer it made to that shell, and logging out killed them while `service
+--! list` went on saying running. Boot has no process to be run as, which is
+--! why only a start by hand showed it. (test_rc_service_owner.lua)
+local function runDetached(fn)
+  if proc and proc.detached then return pcall(proc.detached, fn) end
+  return pcall(fn)
+end
+
+--! A start() that refuses says so by returning false and a reason, as
+--! rbmk-controld does with no console in reach. Only a thrown error used to
+--! count: that was "Started", then "stopped" at the supervisor's next look,
+--! with the reason gone.
+--- Run a service's start(). True when it started; false and why when it
+--- threw, returned false, or returned nil and a reason.
+local function launch(svc)
+  local ok, res, why = runDetached(svc.start)
+  if ok and res ~= false and not (res == nil and type(why) == "string") then
+    svc.running = true
+    svc.startedAt = now()
+    return true
+  end
+  svc.running = false
+  if ok then why = why or "it refused, and gave no reason" else why = res end
+  svc.lastError = tostring(why)
+  return false, svc.lastError
+end
+
 local function normalizeCaps(spec)
   if type(spec) ~= "table" then
     local out = {}
@@ -421,7 +450,7 @@ local function loadService(name)
       end
       local fn, err = load(source, "=" .. path, "t", svcEnv)
       if fn then
-        local ok, result = pcall(fn)
+        local ok, result = runDetached(fn)
         if ok then
           if type(result) == "table" and result.start then
             -- #SVC — a sibling `<name>.disabled` marker (written by pkg.install
@@ -512,15 +541,11 @@ function rc.runAll()
       -- Registered but intentionally not started (disabled-by-default package).
       if log then log.info("rc", "Service registered (disabled): " .. svcName) end
     elseif svc and not svc.running then
-      local sok, serr = pcall(svc.start)
+      local sok, serr = launch(svc)
       if sok then
-        svc.running = true
-        svc.startedAt = now()
         if log then log.info("rc", "Service started: " .. svcName) end
       else
-        svc.running = false
-        svc.lastError = tostring(serr)
-        if log then log.warn("rc", "Service start failed: " .. svcName .. ": " .. tostring(serr)) end
+        if log then log.warn("rc", "Service start failed: " .. svcName .. ": " .. serr) end
       end
     end
   end
@@ -582,12 +607,10 @@ function rc.start(name)
     svc = nil
   end
   if not svc then return false, "Unknown service: " .. name end
-  local ok, err = pcall(svc.start)
+  local ok, err = launch(svc)
   if ok then
-    svc.running = true
     -- An operator's start is a fresh start: the restart budget is theirs
     -- to give back (see RESTART_DECAY).
-    svc.startedAt = now()
     svc.restartCount = 0
     svc.operatorStopped = nil
     -- #SVC — an explicit operator start persists the enable: clear the
@@ -598,7 +621,7 @@ function rc.start(name)
     end
     return true
   end
-  return false, tostring(err)
+  return false, err
 end
 
 --- Stop a specific service
@@ -695,13 +718,9 @@ function rc.tryRestart(name)
   end
   svc.restartCount = svc.restartCount + 1
   if log then log.info("rc", "Restarting service: " .. name .. " (attempt " .. svc.restartCount .. ")") end
-  local ok, err = pcall(svc.start)
-  if ok then
-    svc.running = true
-    svc.startedAt = now()
-    return true
-  end
-  if log then log.warn("rc", "Restart failed: " .. name .. ": " .. tostring(err)) end
+  local ok, err = launch(svc)
+  if ok then return true end
+  if log then log.warn("rc", "Restart failed: " .. name .. ": " .. err) end
   return false
 end
 

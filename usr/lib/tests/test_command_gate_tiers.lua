@@ -41,7 +41,7 @@ end
 -- ── The bodies: C.name = function(...) whose first lines gate ───────
 local GATE = { rootOnly = 3, adminOnly = 2 }
 local gated, checked = {}, 0
-for _, file in ipairs({ "core", "admin", "extras" }) do
+for _, file in ipairs({ "core", "admin", "pkg", "extras" }) do
   local src = read("tos/shell/panels/commands/" .. file .. ".lua")
   for name, body in src:gmatch("\n%s*C%.([%w_]+)%s*=%s*function%s*%b()\n(.-)\n%s*end\n") do
     -- Only a gate in the opening lines counts: a gate deeper in is a

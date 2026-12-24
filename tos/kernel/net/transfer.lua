@@ -5,16 +5,15 @@
 -- ║  FILE_REQ / FILE_RES / FILE_DENY     ║
 -- ╚══════════════════════════════════════╝
 -- Allows TRUSTED peers to request and receive files.
--- Files larger than 6KB are denied (OC modem limit is ~8KB;
--- with packet overhead, 6KB payload is the safe maximum).
+-- Files larger than 6KB are denied: this is for a program or a config
+-- file, and a mounted share (netfs) is for the rest.
 
 local computer = require("computer")
 
 local transfer = {}
 
--- Max payload size for a single file transfer packet.
--- OC modem max message is 8192 bytes; reserve 2KB for packet
--- framing, headers, and serialization overhead.
+-- The largest file served. One packet does not hold that much once it is
+-- sealed, so it goes in parts (kernel.net.parts).
 local MAX_FILE_SIZE = 6144  -- 6KB
 
 -- Timeout for waiting on a response (seconds)
@@ -30,6 +29,7 @@ local event    = nil
 local protocol = nil
 local securefs = nil
 local usersmod = nil
+local parts    = nil
 
 -- #SEC L — runtime enable switch for the FILE_REQ server. The handler is
 -- registered once at boot and stays registered, so the fileshare rc
@@ -67,6 +67,7 @@ function transfer.init(modules)
   usersmod = modules.users
 
   protocol = require("kernel.net.protocol")
+  parts    = require("kernel.net.parts")
 
   -- Register handler for incoming FILE_REQ packets
   if net then
@@ -152,28 +153,30 @@ function transfer.request(address, remotePath, localPath, opts)
     return false, "Refusing to write outside /tmp, /public, or /home/<you>: " .. normLocal
   end
 
-  -- Register listeners BEFORE sending. net.onceFrom handles peer-address
+  -- Register listeners BEFORE sending. parts.once handles peer-address
   -- filtering and one-shot semantics so a flood of late duplicates can't
   -- re-trigger the file write.
+  local req      = parts.newRequest()
+  local asked    = fs.normalize and fs.normalize(remotePath) or remotePath
   local received = false
   local result   = false
   local errMsg   = "Timeout waiting for response"
 
   local listeners = {
     { type = protocol.TYPE.FILE_RES,
-      id   = net.onceFrom(protocol.TYPE.FILE_RES, address, function(rpkt)
+      id   = parts.once(net, address, protocol.TYPE.FILE_RES, "data", req, function(payload)
         received = true
-        local payload = rpkt.payload or {}
         -- #SEC C9 — validate the response before touching disk.
         -- 1. payload.data must be a string (a trusted peer could send a
         --    table that, when serialized into fs.writeFile, becomes a
         --    Lua string of `"table: 0x..."`).
         -- 2. payload.path, when present, must match the path we asked for
-        --    (no silently substituting a different source file).
+        --    (no silently substituting a different source file). The peer
+        --    answers with the path tidied up, so ours is compared that way.
         -- 3. Size must not exceed MAX_FILE_SIZE.
         if type(payload.data) ~= "string" then
           errMsg = "Invalid response: data not a string"
-        elseif payload.path and payload.path ~= remotePath then
+        elseif payload.path and payload.path ~= remotePath and payload.path ~= asked then
           errMsg = "Invalid response: path mismatch (" ..
             tostring(payload.path) .. " ~= " .. tostring(remotePath) .. ")"
         elseif #payload.data > MAX_FILE_SIZE then
@@ -204,9 +207,8 @@ function transfer.request(address, remotePath, localPath, opts)
         end
       end) },
     { type = protocol.TYPE.FILE_DENY,
-      id   = net.onceFrom(protocol.TYPE.FILE_DENY, address, function(rpkt)
+      id   = parts.once(net, address, protocol.TYPE.FILE_DENY, "reason", req, function(payload)
         received = true
-        local payload = rpkt.payload or {}
         errMsg = payload.reason or "File request denied"
       end) },
   }
@@ -214,6 +216,7 @@ function transfer.request(address, remotePath, localPath, opts)
   -- Build and send FILE_REQ
   local pkt = protocol.makePacket(protocol.TYPE.FILE_REQ, {
     path = remotePath,
+    req  = req,
   }, { to = address })
 
   local ok, sendErr = net.send(address, pkt)
@@ -244,12 +247,23 @@ end
 -- Handle incoming FILE_REQ from a remote peer
 -- ============================================================
 
+local function tooLarge(size)
+  return "File too large: " .. size .. " bytes, and at most " .. MAX_FILE_SIZE
+    .. " can be copied this way. Mount the folder with netfs for more"
+end
+
 --- Process an incoming file request.
 -- @param packet table: The deserialized FILE_REQ packet
 -- @param fromAddr string: The sender's modem address
 function transfer.handleRequest(packet, fromAddr)
   if not net or not protocol then return end
   if not enabled then return end  -- #SEC L — fileshare stopped: don't serve
+
+  local payload = type(packet.payload) == "table" and packet.payload or {}
+  local function deny(reason)
+    net.send(fromAddr, protocol.makePacket(protocol.TYPE.FILE_DENY,
+      { reason = reason, req = payload.req }, { to = fromAddr }))
+  end
 
   -- Trust check: must be TRUSTED
   local level = trustMgr.getLevel(fromAddr)
@@ -258,10 +272,7 @@ function transfer.handleRequest(packet, fromAddr)
       log.warn("transfer", "FILE_REQ denied from non-trusted peer: " ..
         fromAddr:sub(1, 8) .. "...")
     end
-    local deny = protocol.makePacket(protocol.TYPE.FILE_DENY, {
-      reason = "Insufficient trust level",
-    }, { to = fromAddr })
-    net.send(fromAddr, deny)
+    deny("Insufficient trust level")
     return
   end
 
@@ -281,22 +292,15 @@ function transfer.handleRequest(packet, fromAddr)
       -- "Insufficient trust" rather than "verification failed" —
       -- to avoid signalling that we have a secret with this peer
       -- (which would let an attacker map the secret-set graph).
-      local deny = protocol.makePacket(protocol.TYPE.FILE_DENY, {
-        reason = "Insufficient trust level",
-      }, { to = fromAddr })
-      net.send(fromAddr, deny)
+      deny("Insufficient trust level")
       return
     end
   end
 
-  local payload = packet.payload or {}
   local path = payload.path
 
   if not path or path == "" then
-    local deny = protocol.makePacket(protocol.TYPE.FILE_DENY, {
-      reason = "No file path specified",
-    }, { to = fromAddr })
-    net.send(fromAddr, deny)
+    deny("No file path specified")
     return
   end
 
@@ -306,10 +310,7 @@ function transfer.handleRequest(packet, fromAddr)
   local normalized = fs.normalize(path)
   if type(normalized) ~= "string"
      or (normalized:sub(1, 8) ~= "/public/" and normalized ~= "/public") then
-    local deny = protocol.makePacket(protocol.TYPE.FILE_DENY, {
-      reason = "Access restricted to /public/",
-    }, { to = fromAddr })
-    net.send(fromAddr, deny)
+    deny("Access restricted to /public/")
     return
   end
 
@@ -319,10 +320,7 @@ function transfer.handleRequest(packet, fromAddr)
       log.info("transfer", "FILE_REQ for missing file: " .. normalized ..
         " from " .. fromAddr:sub(1, 8))
     end
-    local deny = protocol.makePacket(protocol.TYPE.FILE_DENY, {
-      reason = "File not found: " .. normalized,
-    }, { to = fromAddr })
-    net.send(fromAddr, deny)
+    deny("File not found: " .. normalized)
     return
   end
 
@@ -334,21 +332,14 @@ function transfer.handleRequest(packet, fromAddr)
       log.info("transfer", "FILE_REQ denied (too large): " .. normalized ..
         " (" .. sz .. " bytes)")
     end
-    local deny = protocol.makePacket(protocol.TYPE.FILE_DENY, {
-      reason = "File too large for single transfer (" ..
-        sz .. " > " .. MAX_FILE_SIZE .. " bytes)",
-    }, { to = fromAddr })
-    net.send(fromAddr, deny)
+    deny(tooLarge(sz))
     return
   end
 
   -- Read the file
   local content = fs.readFile(normalized)
   if not content then
-    local deny = protocol.makePacket(protocol.TYPE.FILE_DENY, {
-      reason = "Cannot read file: " .. normalized,
-    }, { to = fromAddr })
-    net.send(fromAddr, deny)
+    deny("Cannot read file: " .. normalized)
     return
   end
 
@@ -359,11 +350,7 @@ function transfer.handleRequest(packet, fromAddr)
       log.info("transfer", "FILE_REQ denied post-read (too large): " ..
         normalized .. " (" .. #content .. " bytes)")
     end
-    local deny = protocol.makePacket(protocol.TYPE.FILE_DENY, {
-      reason = "File too large for single transfer (" ..
-        #content .. " > " .. MAX_FILE_SIZE .. " bytes)",
-    }, { to = fromAddr })
-    net.send(fromAddr, deny)
+    deny(tooLarge(#content))
     return
   end
 
@@ -373,15 +360,17 @@ function transfer.handleRequest(packet, fromAddr)
       " (" .. #content .. " bytes) to " .. fromAddr:sub(1, 8) .. "...")
   end
 
-  local res = protocol.makePacket(protocol.TYPE.FILE_RES, {
+  local ok, err = parts.send(net, fromAddr, protocol.TYPE.FILE_RES, {
     path = normalized,
     data = content,
     size = #content,
-  }, { to = fromAddr })
-
-  local ok, err = net.send(fromAddr, res)
-  if not ok and log then
-    log.warn("transfer", "Failed to send file response: " .. tostring(err))
+  }, "data", payload.req)
+  if not ok then
+    if log then log.warn("transfer", "Failed to send file response: " .. tostring(err)) end
+    -- Said to the peer too: it was left to wait out its 30 seconds.
+    deny(err == "Packet too large"
+      and "the file does not fit one packet, and your TOS takes only one: update it"
+      or "The file could not be sent: " .. tostring(err))
   end
 end
 

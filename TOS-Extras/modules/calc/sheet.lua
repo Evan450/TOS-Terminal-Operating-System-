@@ -469,14 +469,18 @@ end
 -- Evaluation
 -- ============================================================
 
+--! Always a FLOAT. "5000000000" typed in a cell is a Lua integer, and Lua's
+--! integers wrap round: 5000000000*4000000000 came out as 1553255926290448384
+--! and a big enough sum came out negative, with nothing to say so.
 local function toNum(v)
-  if type(v) == "number" then return v end
-  if type(v) == "boolean" then return v and 1 or 0 end
+  if type(v) == "number" then return v + 0.0 end
+  if type(v) == "boolean" then return v and 1.0 or 0.0 end
   if type(v) == "string" then
-    if v == "" then return 0 end
-    return tonumber(v)                            -- nil when not numeric
+    if v == "" then return 0.0 end
+    local n = tonumber(v)                         -- nil when not numeric
+    return n and n + 0.0
   end
-  if v == nil then return 0 end                   -- an empty cell is 0
+  if v == nil then return 0.0 end                 -- an empty cell is 0
   return nil
 end
 S.toNum = toNum
@@ -778,7 +782,7 @@ FUNCS.CHOOSE = function(ctx, args, evalNode)
   local i = toNum(evalNode(args[1]))
   if i == nil then return err(S.E_VALUE) end
   i = math.floor(i)
-  if i < 0 or i > #args - 2 then return err(S.E_VALUE) end
+  if not (i >= 0 and i <= #args - 2) then return err(S.E_VALUE) end   -- not a number is neither
   return evalNode(args[i + 2])
 end
 
@@ -797,7 +801,7 @@ local function lookup(vertical)
     off = math.floor(off)
     local count = vertical and (r2 - r1 + 1) or (c2 - c1 + 1)
     local span = vertical and (c2 - c1) or (r2 - r1)
-    if off < 0 or off > span then return err(S.E_REF) end
+    if not (off >= 0 and off <= span) then return err(S.E_REF) end
     local hit
     for i = 0, count - 1 do
       local kc, kr = vertical and c1 or (c1 + i), vertical and (r1 + i) or r1
@@ -832,6 +836,16 @@ local function num1(ctx, args, evalNode, i)
   if n == nil then return nil, err(S.E_VALUE) end
   return n
 end
+--! A position or a count. Lua's string functions THROW on a number that is
+--! no integer (1E300, or a square root of -1), and one such formula stopped
+--! calc with the worksheet unsaved, then stopped it again at every opening.
+--! Past the end of any text is as good as infinite.
+local function whole(ctx, args, evalNode, i)
+  local n, e = num1(ctx, args, evalNode, i)
+  if not n then return nil, e end
+  if n ~= n then return nil, err(S.E_VALUE) end
+  return math.floor(math.max(-1e6, math.min(1e6, n)))
+end
 FUNCS.LEN = function(ctx, args, evalNode)
   if #args ~= 1 then return err(S.E_VALUE) end
   local s, e = str1(ctx, args, evalNode, 1)
@@ -863,27 +877,25 @@ end
 FUNCS.LEFT = function(ctx, args, evalNode)
   if #args ~= 2 then return err(S.E_VALUE) end
   local s, e = str1(ctx, args, evalNode, 1); if not s then return e end
-  local n, e2 = num1(ctx, args, evalNode, 2); if not n then return e2 end
+  local n, e2 = whole(ctx, args, evalNode, 2); if not n then return e2 end
   if n < 0 then return err(S.E_VALUE) end
-  return s:sub(1, math.floor(n))
+  return s:sub(1, n)
 end
 FUNCS.RIGHT = function(ctx, args, evalNode)
   if #args ~= 2 then return err(S.E_VALUE) end
   local s, e = str1(ctx, args, evalNode, 1); if not s then return e end
-  local n, e2 = num1(ctx, args, evalNode, 2); if not n then return e2 end
+  local n, e2 = whole(ctx, args, evalNode, 2); if not n then return e2 end
   if n < 0 then return err(S.E_VALUE) end
-  n = math.floor(n)
   if n == 0 then return "" end
   return s:sub(-n)
 end
 FUNCS.MID = function(ctx, args, evalNode)
   if #args ~= 3 then return err(S.E_VALUE) end
   local s, e = str1(ctx, args, evalNode, 1); if not s then return e end
-  local st, e2 = num1(ctx, args, evalNode, 2); if not st then return e2 end
-  local n, e3 = num1(ctx, args, evalNode, 3); if not n then return e3 end
+  local st, e2 = whole(ctx, args, evalNode, 2); if not st then return e2 end
+  local n, e3 = whole(ctx, args, evalNode, 3); if not n then return e3 end
   if st < 0 or n < 0 then return err(S.E_VALUE) end
-  st = math.floor(st)
-  return s:sub(st + 1, st + math.floor(n))
+  return s:sub(st + 1, st + n)
 end
 FUNCS.FIND = function(ctx, args, evalNode)
   if #args < 2 or #args > 3 then return err(S.E_VALUE) end
@@ -891,8 +903,8 @@ FUNCS.FIND = function(ctx, args, evalNode)
   local hay, e2 = str1(ctx, args, evalNode, 2); if not hay then return e2 end
   local st = 0
   if args[3] then
-    local n, e3 = num1(ctx, args, evalNode, 3); if not n then return e3 end
-    st = math.floor(n)
+    local n, e3 = whole(ctx, args, evalNode, 3); if not n then return e3 end
+    st = n
   end
   local at = hay:find(needle, st + 1, true)
   if not at then return err(S.E_VALUE) end
@@ -907,9 +919,10 @@ end
 FUNCS.REPEAT = function(ctx, args, evalNode)
   if #args ~= 2 then return err(S.E_VALUE) end
   local s, e = str1(ctx, args, evalNode, 1); if not s then return e end
-  local n, e2 = num1(ctx, args, evalNode, 2); if not n then return e2 end
+  local n, e2 = whole(ctx, args, evalNode, 2); if not n then return e2 end
+  if s == "" then return "" end
   if n < 0 or #s * n > 512 then return err(S.E_VALUE) end
-  return s:rep(math.floor(n))
+  return s:rep(n)
 end
 FUNCS.STRING = function(ctx, args, evalNode)
   if #args ~= 2 then return err(S.E_VALUE) end
@@ -1124,6 +1137,7 @@ end
 local function fixed(v, places)
   local m = 10 ^ places
   local x = math.abs(v) * m
+  if x >= 2 ^ 53 then return string.format("%." .. places .. "f", v) end  -- no fraction left to round
   local rounded = math.floor(x + 0.5) / m
   if v < 0 then rounded = -rounded end
   return string.format("%." .. places .. "f", rounded)
@@ -1145,6 +1159,9 @@ function S.formatNumber(v, code, width)
   elseif kind == "P" then s = fixed(v * 100, places) .. "%"
   elseif kind == "+" then
     local n = math.floor(math.abs(v))
+    -- One sign more than the column holds is enough to read as too wide; a
+    -- sign per unit of a big total is more memory than the machine has.
+    n = math.min(n, (width or S.MAX_WIDTH) + 1)
     if n == 0 then s = "." else s = string.rep(v < 0 and "-" or "+", n) end
   else
     -- General: as many digits as fit.
@@ -1382,12 +1399,27 @@ end
 -- CSV export (a spreadsheet people can take elsewhere)
 -- ============================================================
 
+--! What the cell IS, not what the grid has room for. This was the display
+--! text, four digits: 1234.56 left as 1235 and 98765.43 as 9.877e+04, and
+--! the export said it had worked. Fifteen digits, as other spreadsheets
+--! write; a plain number leaves as it was typed (007, a 20-digit account).
+local function csvValue(sh, ctx, c, r)
+  local raw = S.raw(sh, c, r)
+  if S.classify(raw) == "number" and raw:find("^%-?%d[%d%.]*$") then return raw end
+  local v = ctx.get(c, r)
+  if type(v) == "number" and v == v and math.abs(v) ~= math.huge then
+    if v == math.floor(v) and math.abs(v) < 1e15 then return string.format("%d", v) end
+    return string.format("%.15g", v)
+  end
+  return S.display(sh, ctx, c, r)
+end
+
 function S.toCSV(sh, ctx)
   local rows = {}
   for r = 1, sh.rows do
     local cols = {}
     for c = 1, sh.cols do
-      local v = S.display(sh, ctx, c, r)
+      local v = csvValue(sh, ctx, c, r)
       -- Quote when the value contains a comma, quote or newline.
       if v:find('[,"\n]') then v = '"' .. v:gsub('"', '""') .. '"' end
       cols[#cols + 1] = v
@@ -1404,10 +1436,12 @@ end
 --- CSV import: each field lands as typed text, so a number reads as a
 --- number and text as a label — and a field that looks like a formula is
 --- given a ' and stays text. A CSV file is data; nothing in it becomes a
---- formula. Returns the number of cells set.
+--- formula, and a ' " ^ or \ in it is a character, not a label prefix.
+--- Returns the number of cells set, and how many had no place on the sheet.
 function S.fromCSV(sh, text, c0, r0)
   c0, r0 = c0 or 1, r0 or 1
-  local n = 0
+  text = text:gsub("^\239\187\191", "")   -- the mark some programs start a file with
+  local n, lost = 0, 0
   local r = r0
   local i, len = 1, #text
   local row, field, inQuotes = {}, {}, false
@@ -1419,8 +1453,10 @@ function S.fromCSV(sh, text, c0, r0)
     for j, v in ipairs(row) do
       if v ~= "" then
         local kind = S.classify(v)
-        if kind == "formula" or v:sub(1, 1) == "=" then v = "'" .. v end
-        S.set(sh, c0 + j - 1, r, v); n = n + 1
+        if kind == "formula" or PREFIX_ALIGN[v:sub(1, 1)] or v:find("^[%+%-]?0[xX]") then v = "'" .. v end
+        local c = c0 + j - 1
+        if c > S.MAX_COLS or r > S.MAX_ROWS then lost = lost + 1
+        else S.set(sh, c, r, v); n = n + 1 end
       end
     end
     row = {}
@@ -1440,7 +1476,7 @@ function S.fromCSV(sh, text, c0, r0)
     i = i + 1
   end
   if #field > 0 or #row > 0 then endRow() end
-  return n
+  return n, lost
 end
 
 return S

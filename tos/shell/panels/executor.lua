@@ -86,7 +86,8 @@ local function expandVars(cmdStr, read)
   return table.concat(out)
 end
 
-local function tokenize(cmdStr)
+--- `starts`, if given, is filled with where each word begins in cmdStr.
+local function tokenize(cmdStr, starts)
   local parts, curParts = {}, nil
   local i, n = 1, #cmdStr
   local function flush(from, to)
@@ -103,6 +104,7 @@ local function tokenize(cmdStr)
   end
   while i <= n do
     local c = cmdStr:sub(i, i)
+    if starts and not curParts and c ~= " " and c ~= "\t" then starts[#parts + 1] = i end
     if c == " " or c == "\t" then
       push(); i = i + 1
     elseif c == "'" then
@@ -161,6 +163,28 @@ end
 -- Test hook only: tokenize has no dependency on M.build's closure, so it
 -- is testable directly rather than through a full shell session.
 M._tokenize = tokenize
+
+--! A command says that it failed by printing in the error colour, and there
+--! are screens where that is no colour of its own: on Tier 1 the whole theme
+--! is white, and on Tier 2 plasma's red and its text snap to one. Every line
+--! was a complaint there: `echo hi > f` wrote nothing, a pipe was empty and
+--! `a && b` never ran b. So error, and dim (which is advice and no output),
+--! are moved a shade off any colour they share. It cannot be seen: Tier 1
+--! shows all but 0 as white, and Tier 2 snaps the shade back. Before every
+--! line, because a new theme or a screen put back sets them again.
+--! (test_one_colour_screen.lua)
+local OUTPUT_COLOURS = { "fg", "title", "highlight", "warning", "border", "dir_color", "file_lua" }
+local function tellApart(T)
+  for _, mine in ipairs({ "error", "dim" }) do
+    local base = T[mine]
+    for shade = 1, base and 7 or 0 do
+      local shared = mine == "error" and T.dim == T.error
+      for _, k in ipairs(OUTPUT_COLOURS) do shared = shared or T[k] == T[mine] end
+      if not shared then break end
+      T[mine] = base ~ shade
+    end
+  end
+end
 
 function M.build(S, deps)
   local F = S.F
@@ -293,15 +317,17 @@ function M.build(S, deps)
     return "Free some memory (close tabs, or reboot) and try again."
   end
 
+  -- $NAME in a line, from this process's environment (expandVars, above).
+  local function withVars(line)
+    local okE, envMod = pcall(require, "kernel.env")
+    local okP, P = pcall(require, "kernel.process")
+    if not (okE and type(envMod) == "table" and envMod.read) then return line end
+    local cur = okP and type(P) == "table" and P.current and P.current() or nil
+    return expandVars(line, function(name) return envMod.read(cur, name) end)
+  end
+
   local function execSingle(cmdStr, inputData, allowHandOff)
-    do
-      local okE, envMod = pcall(require, "kernel.env")
-      local okP, P = pcall(require, "kernel.process")
-      if okE and type(envMod) == "table" and envMod.read then
-        local cur = okP and type(P) == "table" and P.current and P.current() or nil
-        cmdStr = expandVars(cmdStr, function(name) return envMod.read(cur, name) end)
-      end
-    end
+    cmdStr = withVars(cmdStr)
     local parts = tokenize(cmdStr)
     if #parts == 0 then return "" end
     -- Per-user aliases, expanded before dispatch so the expansion meets the
@@ -364,8 +390,11 @@ function M.build(S, deps)
     end
 
     -- If there's piped input, make it available for stdin-consuming commands
-    if inputData and #inputData > 0 then
+    -- (Nothing at all is input too: `cat empty.txt | wc` is 0 lines, not a
+    -- usage message.)
+    if inputData then
       if name == "cat" and #args == 0 then
+        if inputData == "" then return buf end
         for line in (inputData .. "\n"):gmatch("(.-)\n") do o(line, T.fg) end
         return buf
       elseif name == "grep" and #args >= 1 and (not args[2] or (args[1] == "-i" and not args[3])) then
@@ -380,7 +409,7 @@ function M.build(S, deps)
         for _ in inputData:gmatch("\n") do lc = lc + 1 end
         -- A pipeline joins lines with no trailing newline, so the last line
         -- has none to count.
-        if inputData:sub(-1) ~= "\n" then lc = lc + 1 end
+        if inputData ~= "" and inputData:sub(-1) ~= "\n" then lc = lc + 1 end
         for _ in inputData:gmatch("%S+") do wc2 = wc2 + 1 end
         o(string.format(" %d lines  %d words  %d bytes", lc, wc2, bc), T.fg)
         return buf
@@ -392,6 +421,7 @@ function M.build(S, deps)
           elseif args[i - 1] ~= "-n" then file = true end
         end
         if not file then
+          if inputData == "" then return buf end
           local lines = {}
           for line in (inputData .. "\n"):gmatch("(.-)\n") do lines[#lines + 1] = line end
           local first = name == "head" and 1 or math.max(1, #lines - n + 1)
@@ -605,13 +635,20 @@ function M.build(S, deps)
           o(memoryAdvice(), T.dim)
         elseif known then
           o("'" .. name .. "' could not be loaded.  [E-802 ERR_CMD_UNLOADABLE]", T.error)
-          if S.lastOut and S.lastOut[1] then
-            o(S.lastOut[1], T.error)
-            S.lastOut = nil   -- said once, here; exec would append it again
+          --! `install.lua --profile minimal` leaves whole command files out.
+          --! No memory freed and no log read brings those back.
+          --! (test_module_load_errors.lua)
+          local file = "/tos/shell/panels/commands/" .. known.category .. ".lua"
+          local said = S.lastOut and S.lastOut[1]
+          S.lastOut = nil     -- said once, here; exec would append it again
+          if F and F.exists and not F.exists(file) then
+            o("It is not on this machine: " .. file .. " is not there.", T.dim)
+            o("The minimal system leaves it out. The full one needs a 2 MB drive.", T.dim)
           else
-            o("Its command group failed to load — check `log` for the reason.", T.dim)
+            if said then o(said, T.error)
+            else o("Its command group failed to load — check `log` for the reason.", T.dim) end
+            o(memoryAdvice(), T.dim)
           end
-          o(memoryAdvice(), T.dim)
         else
           o("Unknown command: " .. name .. "  [E-801 ERR_UNKNOWN_CMD]", T.error)
           o("Type 'help' for available commands.", T.dim)
@@ -750,6 +787,76 @@ function M.build(S, deps)
     return parts
   end
 
+  --! The file names after > >> and <, taken out of the line by the shell's
+  --! own rules for a word. kernel.pipe takes everything up to the first
+  --! space, so `> "my file.txt"` was refused and `> $OUT` wrote a file
+  --! called $OUT. Each name leaves a mark in the line, which pipe.parse
+  --! hands back as the path. Returns the line and the names, or nil and the
+  --! operator that has no name. (test_redirect_names.lua)
+  local function takeNames(input)
+    local out, names, i, q = {}, {}, 1, nil
+    while i <= #input do
+      local ch = input:sub(i, i)
+      if q then
+        if ch == q then q = nil end
+      elseif ch == '"' or ch == "'" then
+        q = ch
+      elseif ch == "\\" then
+        out[#out + 1] = ch
+        i = i + 1
+        ch = input:sub(i, i)
+      elseif ch == ">" or ch == "<" then
+        local op = input:match("^>>", i) or ch
+        local from = input:match("^%s*()", i + #op)
+        local at, inner = from, nil
+        while at <= #input do
+          local c = input:sub(at, at)
+          if inner then
+            if c == inner then inner = nil end
+          elseif c == '"' or c == "'" then inner = c
+          elseif c == "\\" then at = at + 1
+          elseif c:find("[%s|<>]") then break end
+          at = at + 1
+        end
+        local name = table.concat(tokenize(withVars(input:sub(from, at - 1))), " ")
+        if name == "" then return nil, op end
+        names[#names + 1] = name
+        ch = op .. " \1" .. #names .. "\1 "
+        i = at - 1
+      end
+      out[#out + 1] = ch
+      i = i + 1
+    end
+    return table.concat(out), names
+  end
+
+  --! What a command printed, sorted into what goes on (into a file or down a
+  --! pipe) and what the person has to see. `cat /nope > todo.txt` put "Cannot
+  --! read: /nope" in the file, over the list that was there, and said it had
+  --! written it. Nothing but red, or red and advice in dim, is a command that
+  --! failed and has no output at all. In the commands that hand on what is in
+  --! files a red line is always a complaint; elsewhere it can be part of a
+  --! report (`doctor`), so a report with red in it goes on whole.
+  local HANDS_ON = { cat = true, head = true, tail = true, grep = true,
+                     find = true, ls = true, wc = true, tree = true, du = true,
+                     type = true, dir = true }   -- cat and ls again
+  local function sortOutput(name, buf)
+    local T_ = S.T
+    local keep, seen, real = {}, {}, false
+    for _, e in ipairs(buf) do
+      if type(e) ~= "table" then e = { tostring(e), T_.fg } end
+      if e[2] == T_.error and name ~= "log" then seen[#seen + 1] = e
+      else
+        keep[#keep + 1] = e
+        if e[2] ~= T_.dim then real = true end
+      end
+    end
+    if #seen == 0 then return keep, seen, false end
+    if not real then return {}, buf, true end
+    if HANDS_ON[name] then return keep, seen, false end
+    return buf, {}, false
+  end
+
   --! One command line with no && or || in it: pipes, redirects, or a
   --! single command. Returns its output buffer and a label, or nil when a
   --! program took the seat (its output is its own). `plain` is the typed-
@@ -762,9 +869,21 @@ function M.build(S, deps)
     if hasPipe or hasRedirect then
       local ok2, pipeMod = pcall(require, "kernel.pipe")
       if ok2 then
-        local segments = pipeMod.parse(input)
+        local marked, names = takeNames(input)
+        if not marked then
+          S.lastOut = { "Cannot run that line: no file name after " .. names .. ".", T.error }
+          return {}, "output"
+        end
+        local segments = pipeMod.parse(marked)
+        for _, seg in ipairs(segments) do
+          for _, spec in ipairs({ seg.stdin or {}, seg.stdout or {} }) do
+            if spec.path then
+              spec.path = names[tonumber(spec.path:match("^\1(%d+)\1$"))] or spec.path
+            end
+          end
+        end
         local prevOutput = nil
-        local finalBuf = {}
+        local finalBuf, complaints = {}, {}
         for i, seg in ipairs(segments) do
           -- `cmd < file`: the file is what a pipe would have delivered. This
           -- was parsed and then dropped.
@@ -782,10 +901,28 @@ function M.build(S, deps)
             prevOutput = prevOutput:gsub("\n$", "")
           end
           local buf = execSingle(seg.cmd, prevOutput)
-          local textParts = {}
-          for _, e in ipairs(buf) do
-            textParts[#textParts + 1] = type(e) == "table" and e[1] or tostring(e)
+          if type(buf) ~= "table" then buf = {} end
+          if i == #segments and not seg.stdout then
+            if #complaints > 0 then
+              for _, e in ipairs(buf) do complaints[#complaints + 1] = e end
+              buf = complaints
+            end
+            finalBuf = buf
+            break
           end
+          local keep, seen, stopped = sortOutput(S.curCmd, withReport(buf))
+          for _, e in ipairs(seen) do complaints[#complaints + 1] = e end
+          if stopped then
+            for j = i, #segments do
+              local to = segments[j].stdout
+              if to and to.type == "file" then
+                complaints[#complaints + 1] = { "Nothing was written to " .. to.path .. ".", T.warning }
+              end
+            end
+            return complaints, "output"
+          end
+          local textParts = {}
+          for _, e in ipairs(keep) do textParts[#textParts + 1] = e[1] end
           prevOutput = table.concat(textParts, "\n")
 
           if seg.stdout and seg.stdout.type == "file" then
@@ -796,10 +933,11 @@ function M.build(S, deps)
               --! the protected-path guard, a full disk, a directory -- still
               --! reported "Output written" for a file that never changed.
               local okW, werr
+              local text = #keep > 0 and prevOutput .. "\n" or ""
               if seg.stdout.append then
-                okW, werr = F.appendFile(outPath, prevOutput .. "\n")
+                okW, werr = F.appendFile(outPath, text)
               else
-                okW, werr = F.writeFile(outPath, prevOutput .. "\n")
+                okW, werr = F.writeFile(outPath, text)
               end
               helpers.refreshBrowser(S)
               if okW then
@@ -808,10 +946,8 @@ function M.build(S, deps)
                 S.lastOut = { "Not written: " .. tostring(werr or seg.stdout.path), T.error }
               end
             end
-            return {}, "output"
+            return complaints, "output"
           end
-
-          if i == #segments then finalBuf = buf end
         end
         return finalBuf, "output"
       end
@@ -835,6 +971,7 @@ function M.build(S, deps)
 
   local function exec(input)
     S.lastOut = nil
+    tellApart(S.T)
     local parts, why = splitChain(input)
     if not parts then
       S.lastOut = { "Cannot run that line: " .. why .. ".", T.error }
@@ -878,6 +1015,24 @@ function M.build(S, deps)
     local term = package.loaded["compat.term"]
     if deps.repaint and term and term._screenTaken and term._screenTaken() then deps.repaint() end
     showOutput(helpers.expandBuf(S, all), label or "output")
+  end
+
+  --- Several lines one after another (a profile's startup commands), with
+  --- all their output shown together at the end: shown one at a time, each
+  --- would replace the last. The command line prints as it goes and has no
+  --- use for it.
+  function S.execLines(lines)
+    local show, all = showOutput, {}
+    showOutput = function(wrapped)
+      for _, e in ipairs(wrapped) do all[#all + 1] = e end
+    end
+    for _, line in ipairs(lines) do
+      local ok, err = pcall(exec, line)
+      if not ok then S.lastOut = { "Error: " .. tostring(err), T.error } end
+      withReport(all)
+    end
+    showOutput = show
+    showOutput(all, "login")
   end
 
   -- Expose the single-command runner so `sudo <cmd>` can run one command

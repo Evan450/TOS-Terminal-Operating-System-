@@ -135,8 +135,9 @@ end
 print("-- the defaults that matter --")
 test("Remove OpenOS leftovers defaults to no",
   install:find('confirm("Remove OpenOS leftovers for a clean install?", "n")', 1, true) ~= nil)
-test("Verbose boot defaults to no",
-  install:find('"Verbose boot? (shows debug messages)"), "n")', 1, true) ~= nil)
+test("Verbose boot defaults to no, or to what this TOS is set to",
+  install:find('"Verbose boot? (shows debug messages)"),\n    old.verbose == true and "y" or "n")',
+    1, true) ~= nil)
 test("bootstrap's and install's answerOf agree",
   install:match("local function answerOf.-\nend") == bootstrap:match("local function answerOf.-\nend"))
 

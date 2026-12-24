@@ -19,6 +19,7 @@ local fs = nil
 local log = nil
 local event = nil
 local timerID = nil
+local unreadable = nil  -- why the saved jobs could not be read, if they could not
 
 -- Caps granted to every cron job. Deliberately modest: a cron job that
 -- needs more than this (e.g. net) should be scheduled via a wrapping
@@ -78,15 +79,34 @@ function cron.init(modules)
   event = modules.event
 
   -- Load saved jobs
-  local saved = serialize.loadFile(fs, CRON_PATH)
+  local saved, loadErr = serialize.loadFile(fs, CRON_PATH)
+  unreadable = nil
   if saved then
     jobs = saved.jobs or {}
     nextID = saved.nextID or 1
+    --! lastRun counts in uptime, which starts again at every boot. A job
+    --! last run at 9000 s kept quiet until the machine had been up 9000 s
+    --! more. A file an older TOS wrote still holds one. (test_cron_restart.lua)
+    for _, job in pairs(jobs) do job.lastRun = 0 end
+  elseif fs and fs.exists(CRON_PATH) and loadErr ~= "empty input" then
+    unreadable = tostring(loadErr or "damaged")
+    if log then log.error("cron", "Cannot read " .. CRON_PATH .. ": " .. unreadable) end
   end
 
   -- Register a kernel interval timer to check jobs
+  --! Detached: the first `cron` command brings this module up when there
+  --! were no jobs at boot, and a timer made then belonged to that shell, so
+  --! every job stopped when it logged out. (test_cron_restart.lua)
   if event then
-    timerID = event.interval(10, function() cron.tick() end, "kernel:cron")
+    local function arm()
+      return event.interval(10, function() cron.tick() end, "kernel:cron")
+    end
+    local okP, procMod = pcall(require, "kernel.process")
+    if okP and type(procMod) == "table" and procMod.detached then
+      timerID = procMod.detached(arm)
+    else
+      timerID = arm()
+    end
   end
 
   if log then
@@ -98,8 +118,23 @@ function cron.init(modules)
   return true
 end
 
+--- Write the job table. True, or false and why.
 local function saveJobs()
-  serialize.saveFile(fs, CRON_PATH, { jobs = jobs, nextID = nextID })
+  -- Never over a file that could not be read: the jobs in it may be fine.
+  if unreadable then
+    return false, "the jobs saved in " .. CRON_PATH .. " could not be read ("
+      .. unreadable .. "), and saving would lose them. Correct that file, or "
+      .. "delete it to start again, and reboot"
+  end
+  local out = {}
+  for id, job in pairs(jobs) do
+    local copy = {}
+    for k, v in pairs(job) do if k ~= "lastRun" then copy[k] = v end end
+    out[id] = copy
+  end
+  local ok, err = serialize.saveFile(fs, CRON_PATH, { jobs = out, nextID = nextID })
+  if ok then return true end
+  return false, "could not save " .. CRON_PATH .. ": " .. tostring(err or "write failed")
 end
 
 --- Add a recurring job.
@@ -232,7 +267,13 @@ function cron.add(name, intervalSec, script, opts)
     enabled  = true,
     user     = actorUser,
   }
-  saveJobs()
+  --! A job that is only in memory runs until the reboot and is then gone,
+  --! so one that cannot be saved is not added.
+  local saved, saveErr = saveJobs()
+  if not saved then
+    jobs[id] = nil
+    return nil, "cron: job not added: " .. saveErr
+  end
   if log then
     log.info("cron", string.format("Added job: %s (every %ds, as %s)",
       name, intervalSec, tostring(actorUser or "?")))
@@ -243,18 +284,24 @@ end
 --- Remove a job.
 function cron.remove(id)
   if not jobs[id] then return false, "No such job" end
-  local name = jobs[id].name
+  local job = jobs[id]
   jobs[id] = nil
-  saveJobs()
-  if log then log.info("cron", "Removed job: " .. name) end
+  local saved, saveErr = saveJobs()
+  if not saved then
+    jobs[id] = job
+    return false, "job not removed: " .. saveErr
+  end
+  if log then log.info("cron", "Removed job: " .. tostring(job.name)) end
   return true
 end
 
 --- Enable/disable a job.
 function cron.setEnabled(id, enabled)
-  if not jobs[id] then return false end
+  if not jobs[id] then return false, "No such job" end
+  local was = jobs[id].enabled
   jobs[id].enabled = enabled
-  saveJobs()
+  local saved, saveErr = saveJobs()
+  if not saved then jobs[id].enabled = was; return false, saveErr end
   return true
 end
 

@@ -18,11 +18,11 @@ local function test(name, cond, detail)
   end
 end
 
-local h = assert(io.open("tos/shell/panels/commands/admin.lua", "rb"))
+local h = assert(io.open("tos/shell/panels/commands/pkg.lua", "rb"))
 local src = h:read("a"):gsub("\r\n", "\n"); h:close()
 local from = src:find("local function searchHit", 1, true)
 local to = from and src:find("\n    end\n", from, true)
-test("found searchHit in admin.lua", from ~= nil and to ~= nil)
+test("found searchHit in pkg.lua", from ~= nil and to ~= nil)
 if not (from and to) then
   print(string.format("Results: %d passed, %d failed", passed, failed))
   print("*** TESTS FAILED ***"); os.exit(1)

@@ -9,7 +9,8 @@ TOS machines into a small shared archive.
 
 - [`browser/`](browser/README.md), the `web` package: the pure
   HTML-to-text renderer and the browser. With no card of its own it uses
-  the TRUSTED proxy an admin named with `web proxy set` (1.1.0).
+  the proxy an admin named with `web proxy set` (1.1.0; since 1.2.0 a KNOWN
+  one too, for the pages it already keeps).
 - [`proxy/`](proxy/README.md), the `webproxy` package: `webproxyd`, which
   fetches from its own allowlist for TRUSTED peers and keeps what it
   fetched, and the `webproxy` command. Built 2026-11-07 on the §10

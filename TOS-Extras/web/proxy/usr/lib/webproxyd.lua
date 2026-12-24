@@ -128,7 +128,10 @@ end
 -- ============================================================
 
 local function reply(to, payload)
-  net.send(to, protocol.makePacket(protocol.TYPE.WEB_RES, payload, { to = to }))
+  local ok, sent, why = pcall(net.send, to,
+    protocol.makePacket(protocol.TYPE.WEB_RES, payload, { to = to }))
+  if ok and sent ~= false then return true end
+  return false, tostring(ok and why or sent)
 end
 
 --! The wire denial says "denied" and nothing else, whatever the reason
@@ -251,9 +254,20 @@ function OPS.chunk(p, from)
   local rec = cache.lookup(p.key)
   if not rec then return reply(from, { req_id = p.req_id, key = p.key, idx = idx,
     err = "not_cached: " .. p.key }) end
-  local data = cache.read(p.key, (idx - 1) * CHUNK, CHUNK) or ""
-  reply(from, { req_id = p.req_id, key = p.key, idx = idx, data = data,
+  local data, rerr = cache.read(p.key, (idx - 1) * CHUNK, CHUNK)
+  if not data then
+    log.error(LOG_TAG, "cannot read " .. p.key .. ": " .. tostring(rerr))
+    return reply(from, { req_id = p.req_id, key = p.key, idx = idx,
+      err = "read_failed: " .. tostring(rerr) })
+  end
+  local ok, why = reply(from, { req_id = p.req_id, key = p.key, idx = idx, data = data,
     eof = idx * CHUNK >= (rec.size or 0) })
+  if not ok and why:lower():find("too large", 1, true) then
+    -- Something that is mostly quotes or raw bytes doubles on the way out.
+    -- Say so: the reader would ask twice more and then call it a timeout.
+    reply(from, { req_id = p.req_id, key = p.key, idx = idx,
+      err = "too_big_to_send: this part of the page does not fit one packet" })
+  end
 end
 
 function OPS.cache_list(p, from)

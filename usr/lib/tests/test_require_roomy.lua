@@ -137,7 +137,12 @@ end
 do
   local admin = readSrc("tos/shell/panels/commands/admin.lua")
   local core = readSrc("tos/shell/panels/commands/core.lua")
-  for _, name in ipairs({ "kernel.pkg", "shell.kiosk", "kernel.diag", "kernel.srm",
+  local pkgCmd = readSrc("tos/shell/panels/commands/pkg.lua")
+  for _, name in ipairs({ "kernel.pkg", "kernel.rc" }) do
+    test("pkg: " .. name .. " makes room",
+      pkgCmd:find('helpers.requireRoomy(S, "' .. name .. '", "pkg")', 1, true) ~= nil)
+  end
+  for _, name in ipairs({ "shell.kiosk", "kernel.diag", "kernel.srm",
                           "kernel.netfs", "kernel.rc", "kernel.cron" }) do
     test("admin: " .. name .. " makes room",
       admin:find('helpers.requireRoomy(S, "' .. name .. '", "admin")', 1, true) ~= nil)
@@ -147,7 +152,7 @@ do
       core:find('helpers.requireRoomy(S, "' .. name .. '", "core")', 1, true) ~= nil)
   end
   test("pkg says it needs more RAM only when the machine has less",
-    admin:find("if total < PKG_MIN_KB then", 1, true) ~= nil)
+    pkgCmd:find("if total < PKG_MIN_KB then", 1, true) ~= nil)
 end
 
 print()

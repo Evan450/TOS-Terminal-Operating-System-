@@ -18,6 +18,7 @@ local L = {}
 local CW, CH = 6, 3                    -- screen cells a tile takes
 
 --- `env` is what the caller owns: U from tui, read(path), write(path, text),
+--- inHome(name), askSave(kit, title, ours, suggest) -> path or nil,
 --- and reportLines(bp) for the materials.
 function L.run(o, env, base, path)
   local U = env.U
@@ -220,8 +221,8 @@ function L.run(o, env, base, path)
   end
 
   local function save()
-    local name = kit.prompt("Save base", "File:", path or (base.name:gsub("%W+", "-"):lower() .. ".base"))
-    if not name or name == "" then return end
+    local name = env.askSave(kit, "Save base", path, base.name:gsub("%W+", "-"):lower() .. ".base")
+    if not name then return end
     local ok, err = env.write(name, Base.serialize(base))
     if ok then path, dirty = name, false; say("Saved " .. name .. ".")
     else say("NOT saved: " .. tostring(err), "warn") end
@@ -230,8 +231,8 @@ function L.run(o, env, base, path)
   local function exportBp()
     local bp, err = Base.compile(base, env.read)
     if not bp then say(tostring(err), "warn"); return end
-    local name = kit.prompt("Blueprint", "File:", (base.name:gsub("%W+", "-"):lower() .. ".bp"))
-    if not name or name == "" then return end
+    local name = env.askSave(kit, "Blueprint", nil, base.name:gsub("%W+", "-"):lower() .. ".bp")
+    if not name then return end
     local ok, wErr = env.write(name, B.serialize(bp))
     if ok then say("Wrote " .. name .. ".") else say("NOT saved: " .. tostring(wErr), "warn") end
   end
@@ -240,6 +241,7 @@ function L.run(o, env, base, path)
     if dirty and not kit.yesNo("Open another without saving this one?") then return end
     local name = kit.prompt("Open base", "File:", path or "")
     if not name or name == "" then return end
+    name = env.inHome(name)
     local text = env.read(name)
     if not text then say("no such file: " .. name, "warn"); return end
     local loaded, err = Base.parse(text)

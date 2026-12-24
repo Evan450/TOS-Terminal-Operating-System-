@@ -144,7 +144,7 @@ function securefs.list(path, session)
   if not ok then return {}, err end
   path = norm
 
-  local rawList = fs.list(norm)
+  local rawList, lerr = fs.list(norm)
   local sess = sessionOf(session)
   --! #SEC (pentest, Sep 2026) — matched on the folded key: "/HOME" lists
   --! /home on a case-insensitive disk, and skipped both filters below.
@@ -186,7 +186,7 @@ function securefs.list(path, session)
     end
   end
 
-  return rawList
+  return rawList, lerr
 end
 
 function securefs.readFile(path, session)
@@ -345,6 +345,7 @@ local WRITE_PROTECTED_EXEMPT = {
   ["/etc/cluster-storage.cfg"] = true,
   ["/etc/cluster.cfg"]         = true,  -- a Manager's shared_secret goes here
   ["/etc/webproxy.cfg"]        = true,  -- webproxy's allowlist and cache trust
+  ["/etc/logwall.cfg"]         = true,  -- whose log lines a log wall shows
   ["/etc/ai-exec.cfg"]         = true,  -- the operator agent's uplink and limits (Master)
   ["/etc/ai-uplink.cfg"]       = true,  -- its Master and model proxy (uplink box)
   ["/etc/web.cfg"]             = true,  -- the web browser's chosen proxy
@@ -582,15 +583,19 @@ end
 --! user only their own), the same write check on the destination.
 --! (test_securefs_session_bind.lua)
 local function copyTree(src, dst, session)
-  if isUnder(dst, src) then
+  if isUnder(dst, src) or (fs.isWithin and fs.isWithin(dst, src)) then
     return false, "Cannot copy a directory into itself"
   end
   if not fs.exists(dst) then
     local ok, err = fs.makeDirectory(dst)   -- dst already passed checkWrite
     if not ok then return false, "Cannot create directory: " .. tostring(err) end
   end
+  -- A folder that could not be read is not an empty one: `mv` deletes the
+  -- source after a copy that says it worked.
+  local items, lerr = securefs.list(src, session)
+  if lerr then return false, "Cannot list " .. src .. ": " .. tostring(lerr) end
   local copied, failed = 0, 0
-  for _, name in ipairs(securefs.list(src, session)) do
+  for _, name in ipairs(items) do
     coopYield()
     local clean = name:match("^(.-)/?$") or name
     if clean ~= "" then

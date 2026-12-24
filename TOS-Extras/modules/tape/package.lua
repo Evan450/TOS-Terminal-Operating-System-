@@ -1,5 +1,10 @@
 -- FEAT-7 native package manifest for tape.
 return {
+  -- 2.3.4 — nothing on a tape or a disk is written over unasked. `tape store`
+  -- took every tape without an archive at its start for an empty one, so it
+  -- replaced an encrypted archive, or a song. Two stored folders that each
+  -- had a notes.txt restored as one file, counted as two. (test_tape_keep.lua)
+  --
   -- 2.3.3 — `tape store` no longer puts a file it cannot read on the tape as
   -- an empty file. It did, under "Done", and `tape restore` then wrote the
   -- zero-byte stand-in over the real one. Such a file is left off and named
@@ -34,7 +39,7 @@ return {
   -- in-place reinstalls, and the old build's files live at the old
   -- install path.)
   name        = "tape",
-  version     = "2.3.3",
+  version     = "2.3.4",
   kind        = "command",
   category    = "storage",
   description = "General Computronics tape control: data archive/restore + audio playback + raw I/O + device state.",

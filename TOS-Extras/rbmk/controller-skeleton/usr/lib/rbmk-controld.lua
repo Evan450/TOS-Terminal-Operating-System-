@@ -61,6 +61,10 @@ local _grid, _nextMap, _packedCols
 -- GLOBAL, written into whatever environment the service happened to be
 -- loaded under. (test_rbmk.lua)
 local _seq, _lastGood, _scrammed, _lastLevel = 0, nil, false, nil
+-- A SCRAM that has been decided on: why, what stopped it (nil once it has
+-- worked), and when the log and the beeper last said so.
+local _scramWhy, _scramFail, _scramToldAt
+local SCRAM_NAG = 30     -- seconds between repeats of "SCRAM FAILED"
 
 -- ── Telemetry out ──────────────────────────────────────────────────
 -- #FIX — this used to go out as a TOS protocol MSG packet. That was
@@ -100,14 +104,22 @@ local function broadcast(frame)
   end
 end
 
-local function fireScram(why)
-  if _scrammed then return end
+--! Only a SCRAM that WORKED latches. This used to latch on the attempt, so
+--! a console that was unreachable for a few seconds left the reactor
+--! running with the controller sure it had shut it down. A failed one is
+--! tried again on every poll until something accepts it.
+local function fireScram(now)
   local fired, how = cmd.scram(_proxy, _binding, _cfg)
-  _scrammed = true
   if fired then
-    log.error(LOG, "SCRAM fired (" .. tostring(how) .. "): " .. tostring(why))
+    _scrammed, _scramFail = true, nil
+    log.error(LOG, "SCRAM fired (" .. tostring(how) .. "): " .. _scramWhy)
   else
-    log.error(LOG, "SCRAM REQUESTED BUT NO PATH WORKED: " .. tostring(why))
+    _scramFail = tostring(how)
+    -- Every poll tries; the log and the beeper repeat every SCRAM_NAG s.
+    if _scramToldAt and now - _scramToldAt < SCRAM_NAG then return end
+    _scramToldAt = now
+    log.error(LOG, "SCRAM FAILED, trying again every poll: " .. _scramFail
+      .. " (wanted because: " .. _scramWhy .. ")")
   end
   -- Audible: the operator may not be looking at a screen.
   if computer and computer.beep then
@@ -130,6 +142,21 @@ local function tick()
   local level, reasons = core.evaluate(snap, _limits, age)
   _seq = _seq + 1
 
+  --! Before the map and the broadcast, so the frame that goes out says how
+  --! the SCRAM went. Once wanted it stays wanted: readings that recover do
+  --! not cancel a shutdown that has not happened yet, for the same reason
+  --! one that did never un-latches.
+  if level == "scram" and not _scramWhy then
+    _scramWhy = table.concat(reasons, "; ")
+  end
+  if _scramWhy and not _scrammed then
+    fireScram(now)
+    if _scramFail then
+      level = "scram"
+      table.insert(reasons, 1, "SCRAM FAILED, trying again: " .. _scramFail)
+    end
+  end
+
   --! The core map is throttled independently of the safety poll. The
   --! safety loop must run as often as the operator asked; the map is a
   --! picture, and re-reading 225 channels four times a second spends
@@ -146,15 +173,13 @@ local function tick()
 
   broadcast(core.frame(snap, level, _seq, now, _cfg.name, _packedCols, reasons))
 
-  if level == "scram" then
-    fireScram(table.concat(reasons, "; "))
-  elseif level == "warn" then
+  if level == "warn" then
     -- Warn once per transition, not once per poll — a 1 Hz log flood
     -- would bury the entry that matters.
     if _lastLevel ~= "warn" then
       log.warn(LOG, "warning: " .. table.concat(reasons, "; "))
     end
-  elseif _scrammed and level == "ok" then
+  elseif _scrammed and level == "ok" and _lastLevel ~= "ok" then
     -- Latch cleared only by the operator restarting the service: an
     -- automatic un-SCRAM is never correct.
     log.info(LOG, "conditions normal (SCRAM latch still set — restart to clear)")
@@ -204,6 +229,7 @@ function D.start()
   end
   _proxy = proxy
   _seq, _scrammed, _lastGood, _lastLevel = 0, false, nil, nil
+  _scramWhy, _scramFail, _scramToldAt = nil, nil, nil
 
   local interval = tonumber(_cfg.pollInterval) or 1
   if interval < 0.25 then interval = 0.25 end
@@ -224,9 +250,13 @@ end
 
 function D.running() return _running end
 
---- Snapshot for `rbmk status` / diagnostics.
+--- Snapshot for `rbmk status` / diagnostics. `scrammed` is a SCRAM that a
+--- path accepted; `scramFailed` is one still being tried, and `scramError`
+--- what the last try said.
 function D.state()
   return { running = _running, seq = _seq, scrammed = _scrammed,
+           scramFailed = _scramFail ~= nil, scramError = _scramFail,
+           scramWhy = _scramWhy,
            level = _lastLevel, binding = _binding }
 end
 

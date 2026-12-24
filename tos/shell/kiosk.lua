@@ -27,9 +27,17 @@
 --       { label = "Building map",      cmd = "cat /public/map.txt" },
 --     },
 --
---     -- if true, idle timeout returns to the menu screen (default 60s)
+--     -- idle timeout, after which the menu screen comes back (default 60s)
 --     idleSeconds = 60,
+--
+--     -- optional: a command line to run when the kiosk opens, and again
+--     -- each time it has been idle for idleSeconds. Its command must be in
+--     -- `allowed`, like any other. For a machine whose job is one program,
+--     -- a wall display for example.
+--     start = "stock",
 --   }
+--
+-- `allowed` may name an installed add-on's command as well as a built-in.
 --
 -- Activation: kiosk mode is triggered when the logged-in user is the
 -- account named "kiosk". No such account ships: root makes it with
@@ -116,6 +124,10 @@ local function loadConfig(securefs, session)
   if type(parsed.idleSeconds) == "number"
      and parsed.idleSeconds >= 10 and parsed.idleSeconds <= 3600 then
     cfg.idleSeconds = parsed.idleSeconds
+  end
+  if type(parsed.start) == "string" and parsed.start ~= "" and #parsed.start <= 200
+     and not parsed.start:find("[\n\r]") then
+    cfg.start = parsed.start
   end
   return cfg
 end
@@ -248,6 +260,7 @@ function kiosk.run(kernel, token)
   }
   local CTable = commandsMod.build(S, deps)
 
+  --- Run one command line. True when it was `logout`.
   local function runOne(line)
     kioskOutputs = {}
     local parts = {}
@@ -258,7 +271,25 @@ function kiosk.run(kernel, token)
       outLine("Command not available in kiosk mode: " .. name, T.error or T.fg)
       return
     end
-    local fn = CTable[name]
+    if name == "logout" then return true end   -- the built-in one leaves a shell that is not here
+    local fn, addon = CTable[name], false
+    --! The registry's tier for a command, which both other shells enforce at
+    --! their one dispatch point (panels/executor.lua). This one calls the
+    --! table directly, so listing a command was the same as granting it.
+    --! (test_kiosk_input.lua)
+    local meta = fn and commandsMod.entry and commandsMod.entry(name)
+    local need = meta and tonumber(meta.tier) or 0
+    if need > 0 and (helpers.liveTier and helpers.liveTier(S) or 0) < need then
+      outLine("Permission denied: '" .. name .. "' needs "
+        .. (helpers.tierName and helpers.tierName(need) or ("tier " .. need)), T.error or T.fg)
+      return
+    end
+    if not fn and helpers.mayHavePackages and helpers.mayHavePackages() then
+      -- An add-on's command, sandboxed as it is everywhere, as this session.
+      local okP, pkgMod = pcall(require, "kernel.pkg")
+      fn = okP and pkgMod and pkgMod.getCommand and pkgMod.getCommand(name) or nil
+      addon = fn ~= nil
+    end
     if not fn then
       outLine("Command unavailable.", T.warning or T.fg)
       return
@@ -267,18 +298,36 @@ function kiosk.run(kernel, token)
     for i = 2, #parts do args[#args + 1] = parts[i] end
     local ok, err = pcall(fn, args, outLine)
     if not ok then outLine("Error: " .. tostring(err), T.error or T.fg) end
+    -- An add-on draws straight on the GPU, so what this shell believes is on
+    -- the screen no longer is (executor.lua does the same).
+    if addon and display.invalidate then pcall(display.invalidate) end
   end
 
   -- ── Input loop ──────────────────────────────────────
   local computer = require("computer")
+  local function logOut()
+    if usersmod.logout then usersmod.logout(token) end
+  end
+  if cfg.start and runOne(cfg.start) then return logOut() end
   while true do
     local nextRow = drawMenu(display, T, cfg.menu, cfg.banner)
 
     -- Render any output lines from the previous command underneath the menu.
-    for i, ln in ipairs(kioskOutputs) do
-      if nextRow + i > H - 2 then break end
-      display.set(2, nextRow + i - 1, ln[1]:sub(1, W - 3), ln[2] or T.fg, T.bg)
+    -- What does not fit is a PgDn away, and says so.
+    local rows, top = math.max(1, H - 2 - nextRow), 0
+    local function drawOutput()
+      display.fill(1, nextRow, W, rows + 1, " ", T.fg, T.bg)
+      for i = 1, rows do
+        local ln = kioskOutputs[top + i]
+        if not ln then break end
+        display.set(2, nextRow + i - 1, ln[1]:sub(1, W - 3), ln[2] or T.fg, T.bg)
+      end
+      if #kioskOutputs > rows then
+        display.set(2, nextRow + rows, string.format("-- lines %d-%d of %d: PgDn, PgUp",
+          top + 1, math.min(top + rows, #kioskOutputs), #kioskOutputs), T.dim or T.fg, T.bg)
+      end
     end
+    drawOutput()
 
     -- Prompt at the very bottom.
     local promptRow = H
@@ -298,9 +347,10 @@ function kiosk.run(kernel, token)
         elseif code == 14 then
           if #buf > 0 then buf = buf:sub(1, -2) end
         elseif char == 4 then
-          -- Ctrl+D: log out
-          if usersmod.logout then usersmod.logout(token) end
-          return
+          return logOut()   -- Ctrl+D
+        elseif (code == 209 or code == 201) and #kioskOutputs > rows then
+          top = math.max(0, math.min(#kioskOutputs - rows, top + (code == 209 and rows or -rows)))
+          drawOutput()
         elseif char and char >= 49 and char <= 57 and buf == "" and cfg.menu[char - 48] then
           -- Number key → menu item, on an empty line only. Anywhere else a
           -- digit is text: it used to be swallowed, so `cat map2.txt` read
@@ -313,13 +363,13 @@ function kiosk.run(kernel, token)
       else
         -- Idle timeout: bounce back to menu when user wanders off.
         if computer.uptime() - lastInputAt > cfg.idleSeconds then
-          buf = ""
+          buf = cfg.start or ""
           kioskOutputs = {}
           break
         end
       end
     end
-    if #buf > 0 then runOne(buf) end
+    if #buf > 0 and runOne(buf) then return logOut() end
   end
 end
 

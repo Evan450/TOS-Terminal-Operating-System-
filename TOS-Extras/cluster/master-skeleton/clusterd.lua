@@ -81,6 +81,8 @@ local _timer_state_snapshot   -- timer id: write /var/cluster/status.dat
 local _timer_store_repair     -- timer id: a storage pool's shared/ repair
 local _timer_scheduler_tick   -- timer id: run scheduler pass
 local _net_listeners = {}     -- net.on() ids to tear down on stop
+local _greeted = {}           -- [manager] = answered since this start
+local _toldToRegister = {}    -- [address] = when it was last told to
 
 -- ============================================================
 -- Configuration
@@ -173,6 +175,7 @@ function clusterd.start()
 
   cfg = loadConfig()
   clusterd._cfg = cfg
+  _greeted, _toldToRegister = {}, {}
 
   _ensureStateDir()
 
@@ -181,7 +184,12 @@ function clusterd.start()
   local ok, lerr = state.load(STATE_PATH)
   if not ok then
     log.error(LOG_TAG, "state load failed: " .. tostring(lerr))
-    -- Continue; state.load keeps the fresh in-memory state on failure.
+    -- A damaged file has been moved aside and the Master starts empty. One
+    -- that is still in place would be written over by the first save, so
+    -- with that there is no starting.
+    if state.blocked() then
+      return false, "cannot use " .. STATE_PATH .. ": " .. tostring(state.blocked())
+    end
   end
 
   -- Re-hydrate storage node from config if it wasn't in persisted state.
@@ -275,8 +283,10 @@ function clusterd.stop()
   netmod.unregister(_net_listeners)
   _net_listeners = {}
 
-  local ok, err = pcall(state.save, STATE_PATH)
-  if not ok then log.error(LOG_TAG, "final save failed: " .. tostring(err)) end
+  local ok, saved, err = pcall(state.save, STATE_PATH)
+  if not ok or saved == false then
+    log.error(LOG_TAG, "final save failed: " .. tostring(ok and err or saved))
+  end
 
   api.unbind()
   clusterd._cfg = nil
@@ -478,8 +488,12 @@ function clusterd._onRegister(packet, from)
 
   log.info(LOG_TAG, string.format("registered %s@%s as domain %d",
     reg.hostname or "?", tostring(from):sub(1, 8), domain_id))
+  clusterd._welcome(from, domain_id)
+end
 
-  netmod.sendRegisterAck(from, domain_id, true, nil, {
+function clusterd._welcome(addr, domain_id)
+  _greeted[addr] = true
+  netmod.sendRegisterAck(addr, domain_id, true, nil, {
     heartbeat_interval     = cfg and cfg.heartbeat_interval or 5,
     master_protocol        = cfg and cfg.cluster_protocol or "1.0",
     min_supported_protocol = cfg and cfg.min_supported_protocol or "1.0",
@@ -490,14 +504,24 @@ function clusterd._onHeartbeat(packet, from)
   local snap = packet.payload or {}
   local ok, err = state.updateManagerHeartbeat(from, snap)
   if not ok then
-    -- A heartbeat from a Manager we don't know about means they weren't
-    -- properly registered (or we restarted). Ignore; they'll time out
-    -- their CLUSTER_REGISTER and retry.
-    log.warn(LOG_TAG, "heartbeat from unknown " .. tostring(from) ..
-                      ": " .. tostring(err))
+    -- A Manager this Master has forgotten, or lost with its state file. It
+    -- believes it is registered and would heartbeat like this for ever, so
+    -- tell it; a refused registration is how (cluster-manager 1.4.2 answers
+    -- with a new one). Not on every beat.
+    local now = computer.uptime()
+    if now - (_toldToRegister[from] or -math.huge) >= 60 then
+      _toldToRegister[from] = now
+      log.warn(LOG_TAG, "heartbeat from unknown " .. tostring(from) .. ": "
+        .. tostring(err) .. "; asking it to register")
+      pcall(netmod.sendRegisterAck, from, nil, false, "register_again")
+    end
     return
   end
   local m = state.getManager(from)
+  -- First word from it since this Master started: say hello. It may be
+  -- holding results nobody was here to take, and this is its cue.
+  if m and not _greeted[from] then clusterd._welcome(from, m.domain_id) end
+  state.withLock(function() jobs.onHeartbeat(from, snap, state) end)
   if snap.state == "draining" and m and m.state ~= "draining" then
     -- A Manager drained by its own operator says so here. But one this
     -- Master has just undrained says it too until the undrain lands, and
@@ -529,17 +553,24 @@ function clusterd._onResult(packet, from)
     return
   end
   state.withLock(function()
-    jobs.onResult(p.assignment_id, p, state)
+    jobs.onResult(p.assignment_id, p, state, from)
   end)
+  -- Whatever became of it: a duplicate, or one nobody knows any more, is not
+  -- worth sending again either.
+  pcall(netmod.sendResultAck, from, p.assignment_id)
 end
 
 function clusterd._onResultChunk(packet, from)
   local p = packet.payload or {}
   if not p.assignment_id or not p.chunk_idx or not p.chunk_total then return end
-  state.withLock(function()
-    jobs.onResultChunk(p.assignment_id, p.chunk_idx, p.chunk_total,
-                       p.data, p.final_stats, state)
-  end)
+  local ok, why = true, nil
+  if jobs.wantsResult(p.assignment_id, state) then
+    ok, why = state.withLock(function()
+      return jobs.onResultChunk(p.assignment_id, p.chunk_idx, p.chunk_total,
+                                p.data, p.final_stats, state, p.whole, from, p.attempt)
+    end)
+  end
+  if ok or why ~= "incomplete" then pcall(netmod.sendResultAck, from, p.assignment_id) end
 end
 
 function clusterd._onAssignAck(packet, from)
@@ -549,18 +580,9 @@ function clusterd._onAssignAck(packet, from)
   -- different domain next tick.
   if p.accepted == false then
     log.warn(LOG_TAG, string.format(
-      "manager %s rejected asn %d: %s",
-      tostring(from):sub(1, 8), p.assignment_id, tostring(p.reason)))
-    -- Find the job_id the assignment belongs to.
-    for job_id, job in pairs(state._data.jobs) do
-      if job.assignments[p.assignment_id] then
-        state.setAssignmentState(job_id, p.assignment_id, "pending", {
-          assigned_to = state.CLEAR,
-          retry_reason = "manager_rejected",
-        })
-        break
-      end
-    end
+      "manager %s rejected asn %s: %s",
+      tostring(from):sub(1, 8), tostring(p.assignment_id), tostring(p.reason)))
+    state.withLock(function() jobs.onRefused(p.assignment_id, from, p.reason, state) end)
   end
 end
 

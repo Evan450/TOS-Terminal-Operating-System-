@@ -5,6 +5,12 @@
 local computer=require("computer")
 local X={}
 
+-- Save a setting that is already live, and say so when it did not land.
+local function keep(ctx, SC)
+  local ok, why = require("shell.panels.helpers").saveConfig(SC)
+  if not ok then ctx.o(why, 0xFFB000) end
+end
+
 -- Helper: get current username and tier from session token
 local function getActor(ctx)
   local U = ctx.U
@@ -36,7 +42,7 @@ function X.hostname(a,ctx)
       ctx.o("Hostname must be 1-32 printable characters.",0xFF0000)
       return
     end
-    SC.set("hostname",name) SC.save()
+    SC.set("hostname",name) keep(ctx, SC)
     -- net caches the name at boot; without this peers heard the old one
     -- until the next restart.
     local NM = ctx.K.getNet and ctx.K.getNet()
@@ -309,12 +315,25 @@ function X.net(a,ctx)
     elseif sub2 then
       -- Legacy: `net trust <peer>` or `net trust <peer> full` — elevate.
       local addr = resolvePeer(sub2)
+      local full = a[3] and a[3]:lower() == "full"
+      if a[3] and not full then
+        ctx.o("Usage: net trust <peer> [full]   Nothing was changed.",0xFFFF00)
+        return
+      end
+      --! This raises, as `man net` says. On a TRUSTED peer the short form
+      --! used to take it down to KNOWN and say "Trust updated", and its
+      --! messages, shares and rsh stopped. (test_net_trust_command.lua)
+      if not full and tm.getLevel(addr) == tm.LEVEL.TRUSTED then
+        ctx.o(fmtAddr(addr).." is already TRUSTED, which is more than KNOWN. Nothing was changed.",0xFFFF00)
+        ctx.o("To lower it: net revoke "..sub2..", then net trust "..sub2,0x888888)
+        return
+      end
       local ok2, err2
-      if a[3]=="full" then ok2, err2 = tm.trustFull(actor, addr, tier)
+      if full then ok2, err2 = tm.trustFull(actor, addr, tier)
       else ok2, err2 = tm.trustKnown(actor, addr, tier) end
       if ok2 then
         ctx.o("Trust updated for "..fmtAddr(addr)..".",0x00FF00)
-        if a[3] == "full" then
+        if full then
           ctx.o("A shared secret is agreed by itself once the peer trusts this machine too.",0x888888)
           ctx.o("No secret after that? 'net pair start' on the peer + 'net pair "..
                 fmtAddr(addr).." <code>' here.",0x888888)
@@ -519,13 +538,13 @@ function X.audio(a,ctx)
   if s=="on" then
     A.setEnabled(true)
     local SC=ctx.K.getConfig()
-    if SC then SC.set("audio",true) SC.save() end
+    if SC then SC.set("audio",true) keep(ctx, SC) end
     A.success()
     ctx.o("Audio enabled.",0x00FF00)
   elseif s=="off" then
     A.setEnabled(false)
     local SC=ctx.K.getConfig()
-    if SC then SC.set("audio",false) SC.save() end
+    if SC then SC.set("audio",false) keep(ctx, SC) end
     ctx.o("Audio disabled.",0xAAAAAA)
   elseif s=="volume" or s=="vol" then
     local v=tonumber(a[2])
@@ -533,7 +552,7 @@ function X.audio(a,ctx)
     v = math.max(0, math.min(100, v))
     A.setVolume(v/100)
     local SC=ctx.K.getConfig()
-    if SC then SC.set("audioVolume",v/100) SC.save() end
+    if SC then SC.set("audioVolume",v/100) keep(ctx, SC) end
     A.success()
     ctx.o("Volume: "..string.format("%.0f%%",A.getVolume()*100),0x00FF00)
   elseif s=="test" then

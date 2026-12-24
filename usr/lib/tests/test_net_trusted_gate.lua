@@ -113,6 +113,11 @@ do
   test("ai_res is allowed from a TRUSTED peer", trust.isAllowed(A_ADDR, P.TYPE.AI_RES))
   test("ai_req is refused from an UNKNOWN peer", not trust.isAllowed("unseen-peer", P.TYPE.AI_REQ))
   test("ai_res is refused from an UNKNOWN peer", not trust.isAllowed("unseen-peer", P.TYPE.AI_RES))
+  -- webproxyd: a KNOWN proxy's cache can be read, so its answer must land.
+  local K_ADDR = "cccc0000-0000-0000-0000-00000000000c"
+  assert(trust.setLevel("root", K_ADDR, trust.LEVEL.KNOWN, 3))
+  test("web_res is allowed from a KNOWN peer", trust.isAllowed(K_ADDR, P.TYPE.WEB_RES))
+  test("web_res is refused from an UNKNOWN peer", not trust.isAllowed("unseen-peer", P.TYPE.WEB_RES))
   -- A Manager trusts its Master before pairing, so the Master's confirm
   -- comes from a TRUSTED peer. It was allowed only at UNKNOWN, refused at
   -- the gate, and every wizard pairing reported failure (headless, 2026-10-10).

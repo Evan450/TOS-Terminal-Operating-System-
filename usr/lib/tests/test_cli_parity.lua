@@ -207,7 +207,7 @@ end
 -- *because* something was already wrong.
 do
   local needed = {}
-  for _, cat in ipairs({ "core", "admin", "extras" }) do
+  for _, cat in ipairs({ "core", "admin", "pkg", "extras" }) do
     local h = io.open("tos/shell/panels/commands/" .. cat .. ".lua", "rb")
     local src = h and h:read("*a") or ""
     if h then h:close() end

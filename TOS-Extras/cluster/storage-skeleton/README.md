@@ -100,6 +100,11 @@ space in its heartbeat.
   bare serialized table sent out of the modem that heard the question — kernel.net has no
   raw send, and there is no TOS packet to build. A frame that is not a well-formed `PUB`
   request is dropped in silence so the port is no error oracle.
+- **`<root>/.index` is the node.** Without it the payload files are orphans, so it is read back
+  at any size, and one that will not parse stops the service with the file's name in the log.
+  To start empty on purpose, move that file away. The times in it are uptime plus the moment it
+  was saved, and are moved on load: a key keeps the time it had left. When the machine has a
+  real clock, the time it spent off counts too.
 - **Eviction tier 2 needs the Master.** A node cannot know a job finished; the signal is the
   Master's `STORE_RELEASE` at finalize. Guessing by age here would delete live task lists.
 - **`STORE_LIST_RES.keys` carries rows** (`{ key, size, expires_at, version }`), not bare

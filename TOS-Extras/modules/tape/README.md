@@ -25,18 +25,24 @@ tape list                          what the archive holds
 tape restore [path]                restore it all, under your home unless you say where
 ```
 
-`store` adds to whatever the archive already holds; `--overwrite` starts the archive again from the beginning of the tape.
+`store` adds to whatever the archive already holds; `--overwrite` starts the archive again from the beginning of the tape. A tape that holds anything else, an encrypted archive or music, is left alone unless you give `--overwrite`. What does not end up on the tape, because it could not be read or did not fit, is listed at the end.
+
+A tape can hold two files of one name: a folder stored twice, or two folders that each have a `notes.txt`. `restore` gives the name to the one stored last and keeps the other beside it as `notes.txt.older` when they differ.
+
+Give full paths (`/home/alice/docs`) here and below: an add-on is not told which folder the shell is in.
 
 **Audio.** Computronics plays DFPWM, a compact audio format, straight off the tape.
 
 ```
-tape load <file.dfpwm>             rewind and write the audio file onto the tape
+tape load <file.dfpwm> [--overwrite]   rewind and write the audio file onto the tape
 tape play                          play from where the head is
 tape stop
 tape rewind                        stop, and go back to the start
 tape speed [0.25-2.0]              set the playback speed
 tape volume [0-1]                  set the volume
 ```
+
+`load` replaces the song that was there, but not an archive of files unless you give `--overwrite`.
 
 The drive can be told a speed and a volume but cannot be asked for them, so `tape speed`, `tape volume` and `tape state` report the last values set from this machine, and say so.
 
@@ -76,5 +82,6 @@ The keycard tapes that `tape-authenticator` writes are tapes like any other, and
 From `TOS-Extras/`, against a fake tape drive:
 
 - `lua modules/tape/test_tape_archive.lua`: the whole store-and-restore round trip, folders included
+- `lua modules/tape/test_tape_keep.lua`: what is already on a tape or a disk is not written over unasked, through the real sandbox and filesystem
 - `lua modules/tape/test_tape_speed_volume.lua`: speed and volume on a drive that cannot report either
 - `lua modules/tape/test_tape_vault.lua`: `tape decrypt` reads what `tape encrypt` wrote, and reads stay bounded rather than loading a whole tape into memory

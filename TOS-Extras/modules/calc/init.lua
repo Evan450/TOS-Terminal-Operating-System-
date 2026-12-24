@@ -461,11 +461,74 @@ local function run(args, o)
   --- true, or false and why. fs.writeFile refuses by RETURNING false and a
   --- reason, so the second value of a pcall of it is only that false, and
   --- the message read "Save failed: false".
-  local function writeOut(target, data)
+  local function writeAll(target, data)
     local ok, done, why = pcall(fs.writeFile, target, data)
     if not ok then return false, tostring(done) end
-    if done == false or done == nil then return false, tostring(why or "the write was refused") end
+    if done == false or done == nil then
+      return false, (tostring(why or "the write was refused"):gsub("^Write failed: ", ""))
+    end
+    --! A drive pool answers a write its disk had no room for as if it had been
+    --! done, so a write counts once the disk says it holds it all.
+    local got = fs.size and fs.exists(target) and tonumber((fs.size(target))) or #data
+    if got < #data then
+      return false, string.format("the disk holds only %d of its %d bytes", got, #data)
+    end
     return true
+  end
+  --- Write over the file at `target`, and put it back as it was if that fails.
+  local function overwrite(target, data)
+    local okR, old = pcall(fs.readFile, target)
+    local ok, why = writeAll(target, data)
+    if ok then return true end
+    if okR and type(old) == "string" and fs.readFile(target) ~= old and not writeAll(target, old) then
+      why = why .. "; the old file is damaged"
+    end
+    return false, why
+  end
+  --! A SAVE THAT FAILS NEVER COSTS THE OLD FILE. Writing a file empties it
+  --! first, so on a full disk a save left neither the old worksheet nor the
+  --! new one. With room for a second copy the new one is written beside it
+  --! and takes its name once it is whole; with room only once the old bytes
+  --! are free, or in a folder that takes no new file, it is written in
+  --! place; with no room nothing is touched. (The kernel's writeFileAtomic
+  --! is not given to sandboxed programs; write has these same steps.)
+  local function writeOut(target, data)
+    if not fs.exists(target) then
+      local ok, why = writeAll(target, data)
+      if not ok and fs.exists(target) then pcall(fs.remove, target) end   -- a cut-off new file
+      return ok, why
+    end
+    local free = fs.spaceFree and tonumber((fs.spaceFree(target))) or nil
+    --! No size at all is a share whose answer was lost, not a full disk.
+    if fs.spaceTotal and (tonumber((fs.spaceTotal(target))) or 0) <= 0 then free = nil end
+    if free == nil or free >= #data + 1024 then
+      local tmp = target .. ".new"
+      for i = 2, 99 do
+        if not fs.exists(tmp) then break end
+        tmp = target .. ".new" .. i                  -- somebody's own file
+      end
+      local ok, why = writeAll(tmp, data)
+      local there = fs.exists(tmp)
+      if ok and there then
+        pcall(fs.remove, target)
+        if fs.exists(target) then
+          pcall(fs.remove, tmp)
+          return false, "the old file could not be replaced"
+        end
+        local okR, moved, rWhy = pcall(fs.rename, tmp, target)
+        if okR and moved then return true end
+        return false, "it was written as " .. tmp .. " and could not be renamed: "
+          .. tostring(okR and rWhy or moved)
+      end
+      pcall(fs.remove, tmp)
+      if there or ok then return false, why or "the new copy could not be read back" end
+      return overwrite(target, data)                 -- this folder takes no new file
+    end
+    local old = fs.size and tonumber((fs.size(target))) or 0
+    if free + old < #data then
+      return false, string.format("not enough room: %d bytes short", #data - free - old)
+    end
+    return overwrite(target, data)
   end
   local function homeDir()
     if fs and fs.home then
@@ -492,14 +555,40 @@ local function run(args, o)
     return out
   end
 
+  --- An import that did not all fit. Short, so the number that matters is
+  --- not cut off by the edge of the screen.
+  local function sayLost(n, lost)
+    say(string.format("Imported %d cell(s); %d did not fit (%d rows by %d columns is the most).",
+      n, lost, S.MAX_ROWS, S.MAX_COLS), "err")
+  end
+  --- May the file at `target` be written over? Only a yes is a yes.
+  local choose
+  local function mayReplace(target)
+    if not fs.exists(target) then return true end
+    if fs.isDirectory(target) then
+      say("Not written: " .. target .. " is a folder.", "err")
+      return false
+    end
+    local i = choose({ { label = "Cancel", desc = "Leave the file on disk as it is" },
+                       { label = "Replace", desc = "Write over the file on disk" } }, target .. " exists.")
+    if i == 2 then return true end
+    say("Not written: " .. target .. " is as it was.", nil)
+    return false
+  end
+  --! `ours` is the file this worksheet was opened from or last saved to, the
+  --! only one a save may write over without asking. `calc data.csv` names
+  --! its worksheet data.calc, and ^S used to put the import straight over
+  --! the data.calc that was already there.
+  local ours
   local function doSave(target)
     if not haveFs() then say("No filesystem access.", "err"); return false end
     target = absPath(target or path)
     if not target then return false end
     if not target:match("[^/]+%.[^/]*$") then target = target .. DEFAULT_EXT end
+    if target ~= ours and not mayReplace(target) then return false end
     local okW, e = writeOut(target, S.serialize(sh))
     if okW then
-      path, dirty = target, false
+      path, dirty, ours = target, false, target
       say("Saved " .. target, "hi")
       return true
     end
@@ -518,7 +607,7 @@ local function run(args, o)
     sh = S.deserialize(data)
     ctx = S.evaluator(sh)
     calcDue = false
-    path, dirty = target, false
+    path, dirty, ours = target, false, target
     cur.c, cur.r, off.c, off.r = 1, 1, 1, 1
     titles.rows, titles.cols = 0, 0
     local note = "Retrieved " .. target
@@ -572,7 +661,10 @@ local function run(args, o)
         elseif ch and ch >= 32 and ch < 127 then
           buf = (fresh and "" or buf) .. string.char(ch)
         end
-        fresh = false
+        --! Shift, Ctrl and Alt are keys too: they come with no character. The
+        --! Shift of a capital letter counted as typing, so "Budget" was added
+        --! to the end of the name it should have replaced.
+        if ch and ch ~= 0 or code == 200 or code == 208 then fresh = false end
       end
     end
   end
@@ -708,7 +800,7 @@ local function run(args, o)
   --- Choose from a short list shown as a menu line (1-2-3 asked No/Yes
   --- this way), after `question` when there is one. Returns the index,
   --- or nil.
-  local function choose(items, question)
+  function choose(items, question)
     local sel = 1
     local saveMode = mode
     mode = "MENU"
@@ -946,6 +1038,7 @@ local function run(args, o)
       local t = promptText("Enter print file name:", suggest)
       if not t or t == "" then return end
       t = absPath(t)
+      if not mayReplace(t) then return end
       local okW, e = writeOut(t, P.toText(pages))
       if okW then say("Printed " .. #pages .. " page(s) to " .. t, "hi")
       else say("Not written: " .. tostring(e), "err") end
@@ -1133,7 +1226,7 @@ local function run(args, o)
   end
   CMD["col.reset"] = function() sh.colw[cur.c] = nil; changed() end
   CMD["ws.erase"] = function()
-    sh = S.new(); ctx = S.evaluator(sh); path = nil; dirty = false; calcDue = false
+    sh = S.new(); ctx = S.evaluator(sh); path, ours = nil, nil; dirty = false; calcDue = false
     cur.c, cur.r, off.c, off.r = 1, 1, 1, 1; titles.rows, titles.cols = 0, 0
   end
   CMD["titles"] = function(how)
@@ -1153,14 +1246,7 @@ local function run(args, o)
     local suggest = path or absPath("sheet" .. DEFAULT_EXT)
     local t = promptText("Enter name of file to save:", suggest)
     if not t or t == "" then return end
-    local target = absPath(t)
-    if not target:match("[^/]+%.[^/]*$") then target = target .. DEFAULT_EXT end
-    if target ~= path and fs.exists(target) then
-      local i = choose({ { label = "Cancel", desc = "Do not save" },
-                         { label = "Replace", desc = "Write over the file on disk" } }, target .. " exists.")
-      if i ~= 2 then return end
-    end
-    doSave(target)
+    doSave(t)
   end
   CMD["file.import"] = function()
     local list = filesIn(dir, ".csv")
@@ -1169,9 +1255,10 @@ local function run(args, o)
     local p = absPath(t)
     local okR, data = pcall(fs.readFile, p)
     if not okR or type(data) ~= "string" then say("Cannot read " .. p, "err"); return end
-    local n = S.fromCSV(sh, data, cur.c, cur.r)
+    local n, lost = S.fromCSV(sh, data, cur.c, cur.r)
     changed(); recalc()
-    say(string.format("Imported %d cell(s) from %s at %s.", n, p, S.refName(cur.c, cur.r)), "hi")
+    if lost > 0 then sayLost(n, lost)
+    else say(string.format("Imported %d cell(s) from %s at %s.", n, p, S.refName(cur.c, cur.r)), "hi") end
   end
   CMD["file.export"] = function()
     local suggest = (path and path:gsub("%.%w+$", "") or absPath("sheet")) .. ".csv"
@@ -1179,6 +1266,7 @@ local function run(args, o)
     if not t or t == "" then return end
     recalc(true)
     local p = absPath(t)
+    if not mayReplace(p) then return end
     local okW, e = writeOut(p, S.toCSV(sh, ctx))
     if okW then say("Exported " .. p, "hi") else say("Export failed: " .. tostring(e), "err") end
   end
@@ -1511,11 +1599,12 @@ local function run(args, o)
     local src = absPath(path)
     local okR, data = pcall(fs.readFile, src)
     if okR and type(data) == "string" then
-      local n = S.fromCSV(sh, data, 1, 1)
+      local n, lost = S.fromCSV(sh, data, 1, 1)
       recalc(true)
       path = src:gsub("%.[Cc][Ss][Vv]$", DEFAULT_EXT)
       dirty = true
-      say(string.format("Imported %d cell(s) from %s; ^S saves it as %s.", n, src, path:match("[^/]+$")), "hi")
+      if lost > 0 then sayLost(n, lost)
+      else say(string.format("Imported %d cell(s) from %s; ^S saves it as %s.", n, src, path:match("[^/]+$")), "hi") end
     else
       say("Cannot read " .. src, "err")
       path = nil

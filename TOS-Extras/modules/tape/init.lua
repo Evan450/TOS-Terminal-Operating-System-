@@ -221,17 +221,81 @@ local function relativeTo(basePath, full)
   return full
 end
 
---- Scan the archive on tape and return { used = bytes, files = N, dirs = N, dataBytes = N }
---- Leaves the drive rewound to position 0.
-local function scanArchive(drive)
+--- What the start of the tape says is on it: "archive", "empty" (an archive
+--- with nothing in it), "encrypted", "blank" or "other" -- music, or raw
+--- bytes, which have no mark of their own. Leaves the drive rewound.
+local function whatIsOn(drive)
   rewind(drive)
-  local info = { used = 0, files = 0, dirs = 0, dataBytes = 0 }
+  local head = tapeRead(drive, math.min(BLOCK, drive.getSize() or 0)) or ""
+  rewind(drive)
+  if head:sub(1, 4) == MAGIC then return "archive" end
+  if head:sub(1, 4) == EOA then return "empty" end
+  --! Match BOTH vault wire versions. kernel.vault writes V2 for every new
+  --! blob (vault.lua: `local MAGIC = MAGIC_V2`) while still reading V1, so
+  --! matching only V1 here made `tape decrypt` reject every tape that
+  --! `tape encrypt` had just written.
+  local m = head:sub(1, 8)
+  if m == VAULT_MAGIC_V1 or m == VAULT_MAGIC_V2 then return "encrypted" end
+  return head:find("[^%z]") and "other" or "blank"
+end
+
+--- Say why there is no archive to read here, unless there is one.
+local function noArchive(drive, o)
+  local kind = whatIsOn(drive)
+  if kind == "archive" or kind == "empty" then return false end
+  if kind == "encrypted" then
+    o("This tape is encrypted. Read it with: tape decrypt <passphrase>", 0xFF6600)
+  elseif kind == "blank" then
+    o("This tape is blank.", 0xAAAAAA)
+  else
+    o("This tape holds something that is not a TOS archive (music, or raw data).", 0xFF6600)
+    o("Use 'tape dump 0 64' to look at it.", 0xAAAAAA)
+  end
+  return true
+end
+
+--- An add-on is not told which folder the shell is in, so a bare name would
+--- mean one in /, whatever the prompt said.
+local function fullPath(path, o)
+  if path:sub(1, 1) == "/" then return true end
+  o("Give a full path (e.g. " .. (fs.home and fs.home() or "/home") .. "/" .. path .. ").", 0xFF0000)
+  return false
+end
+
+--- nil when `n` bytes fit at `path`, or by how much they do not. Writing a
+--- file empties it first, so this is asked before one is replaced.
+local function noRoom(path, n)
+  local free = fs.spaceFree and fs.spaceFree(path)
+  -- 0 is a share that did not answer, not a full one.
+  if type(free) ~= "number" or fs.spaceTotal(path) <= 0 then return nil end
+  local short = n - free - (fs.exists(path) and fs.size(path) or 0)
+  return short > 0 and ("not enough room, " .. fmtSize(short) .. " short") or nil
+end
+
+--- Write a whole file. A refusal leaves what was there, and no empty file.
+local function saveFile(path, data)
+  local short = noRoom(path, #data)
+  if short then return false, short end
+  local had = fs.exists(path)
+  local ok, why = fs.writeFile(path, data)
+  if ok then return true end
+  if not had and fs.exists(path) then fs.remove(path) end
+  return false, (tostring(why or "the write was refused"):gsub("^Write failed: ", ""))
+end
+
+--- Scan the archive on tape and return { used = bytes, files = N, dirs = N,
+--- dataBytes = N, ended = its end marker is there, clashes = how many files
+--- have a path that is in `names` }. Leaves the drive rewound to position 0.
+local function scanArchive(drive, names)
+  rewind(drive)
+  local info = { used = 0, files = 0, dirs = 0, dataBytes = 0, clashes = 0 }
 
   while true do
     local magic = tapeRead(drive, 4)
     if not magic or #magic < 4 then break end
     if magic == EOA then
       info.used = info.used + EOA_SIZE
+      info.ended = true
       break
     end
     if magic ~= MAGIC then break end
@@ -262,6 +326,7 @@ local function scanArchive(drive)
       info.used = info.used + overhead
     else
       info.files = info.files + 1
+      if names and names[relPath] then info.clashes = info.clashes + 1 end
       info.dataBytes = info.dataBytes + dataLen
       info.used = info.used + overhead + dataLen
     end
@@ -323,10 +388,8 @@ local function cmdInfo(args, o)
   o("  Bytes:    " .. size, 0xAAAAAA)
   o("  State:    " .. drive.getState(), 0xFFFFFF)
   -- Check if tape has a TOS archive and scan usage
-  rewind(drive)
-  local header = tapeRead(drive, 4)
-  rewind(drive)
-  if header == MAGIC then
+  local kind = whatIsOn(drive)
+  if kind == "archive" then
     o("  Format:   TOS archive", 0x00FF00)
     -- Scan to get usage stats
     local info = scanArchive(drive)
@@ -340,11 +403,14 @@ local function cmdInfo(args, o)
     o(string.format("    Used:     %s (%.1f%%)", fmtSize(info.used), pctUsed), 0xFFFFFF)
     o(string.format("    Free:     %s (%.1f%%)", fmtSize(free), 100 - pctUsed),
       free < size * 0.1 and 0xFF6600 or 0x00FF00)
-  elseif header == EOA then
+  elseif kind == "encrypted" then
+    o("  Format:   Encrypted TOS archive", 0x00FF00)
+    o("  Read it with: tape decrypt <passphrase>", 0xAAAAAA)
+  elseif kind == "empty" then
     o("  Format:   TOS archive (empty)", 0xAAAAAA)
     local free = size - EOA_SIZE
     o(string.format("  Free:     %s (entire tape)", fmtSize(free)), 0x00FF00)
-  elseif header then
+  elseif kind == "other" then
     o("  Format:   Unknown / raw data", 0xAAAAAA)
     o("  Use 'tape dump 0 64' to inspect contents.", 0xAAAAAA)
   else
@@ -399,6 +465,7 @@ local function cmdStore(args, o)
   if not path or path == "" then
     o("Usage: tape store <path> [--overwrite]", 0xAAAAAA); return
   end
+  if not fullPath(path, o) then return end
 
   local drive, err = findDrive(nil)
   if not drive then o(err, 0xFF0000); return end
@@ -416,11 +483,20 @@ local function cmdStore(args, o)
 
   local entries = {}  -- { path = string, isDir = bool }
   local basePath = path
+  --! What is NOT going onto the tape, and why. A file that could not be read
+  --! was stored as an empty one (`readFile(...) or ""`) under "Done", and a
+  --! restore then wrote that zero-byte stand-in over the real one. The
+  --! filesystem answers "" for an empty file, so nil is only ever a failed
+  --! read. kernel.backup had the same line. (test_tape_archive.lua)
+  local left = {}
+  local function leave(full, why)
+    left[#left + 1] = relativeTo(basePath, full) .. "  (" .. tostring(why or "cannot be read") .. ")"
+  end
 
   local function scan(dir)
     entries[#entries + 1] = { path = dir, isDir = true }
-    local list = fs.list(dir)
-    if not list then return end
+    local list, why = fs.list(dir)
+    if not list or why then leave(dir, why); return end   -- securefs answers {}, why
     for _, name in ipairs(list) do
       local full = fs.join(dir, name)
       if fs.isDirectory(full) then
@@ -446,22 +522,34 @@ local function cmdStore(args, o)
   local existingUsed = 0  -- bytes used by existing data (excluding old EOA)
 
   if not overwrite then
-    rewind(drive)
-    local headerCheck = tapeRead(drive, 4)
-    rewind(drive)
-    if headerCheck == MAGIC then
-      local info = scanArchive(drive)
-      if info.used > EOA_SIZE then
-        existingUsed = info.used - EOA_SIZE  -- bytes before the old EOA marker
-        appendPos = existingUsed
-        o(string.format("Existing archive: %d files, %d dirs (%s)",
-          info.files, info.dirs, fmtSize(info.used)), 0x00AAFF)
-        o("Appending after existing entries...", 0xAAAAAA)
+    local kind = whatIsOn(drive)
+    if kind == "archive" then
+      local names = {}
+      for _, entry in ipairs(entries) do
+        if not entry.isDir then names[relativeTo(basePath, entry.path)] = true end
       end
-    elseif headerCheck == EOA then
-      -- Empty archive, just overwrite the EOA marker at position 0
-      existingUsed = 0
-      appendPos = 0
+      local info = scanArchive(drive, names)
+      --! The end marker goes, and nothing else: a store that a power cut
+      --! stopped has none, and taking four bytes off regardless cut into the
+      --! last file on the tape.
+      existingUsed = info.used - (info.ended and EOA_SIZE or 0)
+      appendPos = existingUsed
+      o(string.format("Existing archive: %d files, %d dirs (%s)",
+        info.files, info.dirs, fmtSize(info.used)), 0x00AAFF)
+      o("Appending after existing entries...", 0xAAAAAA)
+      if info.clashes > 0 then
+        o(info.clashes .. " of these names are already on this tape. A restore gives the name to the newest"
+          .. " and keeps an older one that differs as <name>.older.", 0xFF6600)
+      end
+    elseif kind == "encrypted" or kind == "other" then
+      --! Only an archive was looked for, so anything else counted as an empty
+      --! tape, and an encrypted archive was written over under "Done".
+      o(kind == "encrypted" and "This tape is encrypted, so nothing was stored."
+        or "This tape holds something that is not a TOS archive (music, or raw data), so nothing was stored.",
+        0xFF0000)
+      if kind == "encrypted" then o("To add to it: tape decrypt <passphrase>", 0xAAAAAA) end
+      o("To replace what is on it: tape store " .. path .. " --overwrite", 0xAAAAAA)
+      return
     end
   end
 
@@ -511,12 +599,6 @@ local function cmdStore(args, o)
   seekTo(drive, appendPos)
   local totalBytes = 0
   local fileCount = 0
-  --! A FILE THAT CANNOT BE READ IS LEFT OFF THE TAPE AND NAMED. It was
-  --! stored as an empty file (`readFile(...) or ""`) under "Done", and a
-  --! restore then wrote that zero-byte stand-in over the real one. The
-  --! filesystem answers "" for an empty file, so nil is only ever a failed
-  --! read. kernel.backup had the same line. (test_tape_archive.lua)
-  local unread = {}
 
   for _, entry in ipairs(entries) do
     -- Make path relative to the base
@@ -529,7 +611,9 @@ local function cmdStore(args, o)
     end
 
     if data == nil then
-      unread[#unread + 1] = relPath .. "  (" .. tostring(why or "cannot be read") .. ")"
+      leave(entry.path, why)
+    elseif existingUsed + totalBytes + entryTapeSize(#relPath, #data) + EOA_SIZE > tapeSize then
+      leave(entry.path, "no room on the tape")
     else
       -- Build header
       local pathBytes = relPath
@@ -541,19 +625,12 @@ local function cmdStore(args, o)
         .. enc32(#data)
         .. enc32(checksum(data))
 
-      -- Check space (account for existing data + what we've written so far)
-      local needed = #header + #data
-      if existingUsed + totalBytes + needed + EOA_SIZE > tapeSize then
-        o("WARNING: Tape full after " .. fileCount .. " files.", 0xFF6600)
-        break
-      end
-
       tapeWrite(drive, header)
       if #data > 0 then
         tapeWrite(drive, data)
       end
-      totalBytes = totalBytes + needed
-      -- Counted once it is on the tape, so "full after N" is what fitted.
+      totalBytes = totalBytes + #header + #data
+      -- Counted once it is on the tape.
       if not entry.isDir then fileCount = fileCount + 1 end
 
       -- Yield periodically to avoid "too long without yielding"
@@ -571,11 +648,11 @@ local function cmdStore(args, o)
   local totalOnTape = existingUsed + totalBytes
   local freeAfter = tapeSize - totalOnTape
   o(string.format("Done: %d files, %s written", fileCount, fmtSize(totalBytes)),
-    #unread > 0 and 0xFF6600 or 0x00FF00)
-  if #unread > 0 then
-    o(string.format("%d file(s) NOT on the tape, because they could not be read:", #unread), 0xFF0000)
-    for i = 1, math.min(#unread, 10) do o("  " .. unread[i], 0xFF6600) end
-    if #unread > 10 then o(string.format("  ... and %d more", #unread - 10), 0xFF6600) end
+    #left > 0 and 0xFF6600 or 0x00FF00)
+  if #left > 0 then
+    o(string.format("%d file(s) NOT on the tape:", #left), 0xFF0000)
+    for i = 1, math.min(#left, 10) do o("  " .. left[i], 0xFF6600) end
+    if #left > 10 then o(string.format("  ... and %d more", #left - 10), 0xFF6600) end
   end
   o(string.format("Tape: %s free (%.1f%% used)",
     fmtSize(freeAfter), totalOnTape * 100 / tapeSize),
@@ -587,6 +664,7 @@ local function cmdRestore(args, o)
   --! Your own home, not /home: only root can write there, so this default was
   --! a restore that failed for everyone else.
   local destBase = args[2] or (fs.home and fs.home()) or "/home"
+  if not fullPath(destBase, o) then return end
   destBase = fs.normalize(destBase)
 
   local drive, err = findDrive(nil)
@@ -596,7 +674,7 @@ local function cmdRestore(args, o)
   end
 
   drive.stop()
-  rewind(drive)
+  if noArchive(drive, o) then return end
 
   o("Restoring from tape to " .. destBase .. " ...", 0x00AAFF)
 
@@ -604,6 +682,7 @@ local function cmdRestore(args, o)
   local dirCount = 0
   local totalBytes = 0
   local failed, firstErr, damaged = 0, nil, 0
+  local landed, older = {}, {}   -- path -> written by this restore; what was kept as <name>.older
 
   while true do
     -- Read magic
@@ -735,11 +814,27 @@ local function cmdRestore(args, o)
         fs.makeDirectory(parentDir)
       end
 
+      --! Two folders stored one after the other each have their own notes.txt,
+      --! and here both are "notes.txt": the second replaced the first, and the
+      --! report counted two. The name goes to the newer one, so a folder that
+      --! was stored again still restores as it last was, and the older one is
+      --! kept beside it. (test_tape_keep.lua)
+      local same, okW, werr = false, true, nil
+      if landed[target] then
+        same = fs.readFile(target) == data
+        if not same then
+          local to, n = target .. ".older", 1
+          while fs.exists(to) do n = n + 1; to = target .. ".older" .. n end
+          okW, werr = fs.rename(target, to)
+          if okW then older[#older + 1] = to end
+        end
+      end
       --! Counted only if it landed. This counted every file whatever writeFile
       --! said, so a restore nothing could be written by reported success.
-      local okW, werr = fs.writeFile(target, data)
+      if okW and not same then okW, werr = saveFile(target, data) end
       if okW then
-        fileCount = fileCount + 1
+        landed[target] = true
+        if not same then fileCount = fileCount + 1 end
       else
         failed = failed + 1
         firstErr = firstErr or werr
@@ -764,6 +859,11 @@ local function cmdRestore(args, o)
   if damaged > 0 then
     o(damaged .. " damaged on the tape, kept as <name>.damaged. Nothing was replaced by them.", 0xFF6600)
   end
+  if #older > 0 then
+    o(#older .. " on the tape twice, and not the same. The newer has the name; the older is", 0xFF6600)
+    for i = 1, math.min(#older, 10) do o("  " .. older[i], 0xFF6600) end
+    if #older > 10 then o(string.format("  ... and %d more", #older - 10), 0xFF6600) end
+  end
 end
 
 --- tape list — list files in a TOS tape archive
@@ -785,12 +885,7 @@ local function cmdList(args, o)
     rewind(drive)
     return
   end
-  if magic ~= MAGIC then
-    o("Tape does not contain a TOS archive.", 0xFF6600)
-    o("Use 'tape dump 0 64' to inspect raw data.", 0xAAAAAA)
-    rewind(drive)
-    return
-  end
+  if magic ~= MAGIC then noArchive(drive, o); return end
 
   -- Rewind and scan all entries
   rewind(drive)
@@ -996,6 +1091,7 @@ local function cmdRawRead(args, o)
     o("  Read raw bytes from tape and save to a file.", 0xAAAAAA)
     return
   end
+  if not fullPath(file, o) then return end
 
   local drive, err = findDrive(nil)
   if not drive then o(err, 0xFF0000); return end
@@ -1009,6 +1105,12 @@ local function cmdRawRead(args, o)
   o("Reading " .. fmtSize(length) .. " from tape at " .. offset .. " ...", 0x00AAFF)
 
   -- Read in chunks and write directly to file
+  local had, short = fs.exists(file), noRoom(file, math.min(length, drive.getSize() - offset))
+  if short then
+    o("Cannot write " .. file .. ": " .. short .. ".", 0xFF0000)
+    rewind(drive)
+    return
+  end
   local fh, ferr = fs.open(file, "w")
   if not fh then
     o("Cannot open file: " .. tostring(ferr), 0xFF0000)
@@ -1018,19 +1120,27 @@ local function cmdRawRead(args, o)
 
   local remaining = length
   local total = 0
+  local wrote, werr = true, nil
   while remaining > 0 do
     local chunk = drive.read(math.min(remaining, BLOCK))
     if not chunk or #chunk == 0 then
       o("Tape ended after " .. fmtSize(total), 0xFF6600)
       break
     end
-    fh:write(chunk)
+    wrote, werr = fh:write(chunk)
+    if not wrote then break end
     total = total + #chunk
     remaining = remaining - #chunk
     if total % (BLOCK * 8) == 0 then computer.pullSignal(0) end
   end
   fh:close()
   rewind(drive)
+  if not wrote then
+    if not had then fs.remove(file) end
+    o(string.format("%s NOT saved: %s", file, tostring(werr or "the write was refused")), 0xFF0000)
+    if had then o("It holds the first " .. fmtSize(total) .. " of the tape's bytes.", 0xFF6600) end
+    return
+  end
 
   o("Saved " .. fmtSize(total) .. " to " .. file, 0x00FF00)
 end
@@ -1046,6 +1156,7 @@ local function cmdRawWrite(args, o)
     o("  Write raw file contents to tape at the given offset.", 0xAAAAAA)
     return
   end
+  if not fullPath(file, o) then return end
 
   local drive, err = findDrive(nil)
   if not drive then o(err, 0xFF0000); return end
@@ -1060,6 +1171,11 @@ local function cmdRawWrite(args, o)
   local data = fs.readFile(file)
   if not data then
     o("Cannot read file: " .. file, 0xFF0000); return
+  end
+  if offset + #data > drive.getSize() then
+    o(string.format("It does not fit: %s from byte %d ends past the end of the tape (%s).",
+      fmtSize(#data), offset, fmtSize(drive.getSize())), 0xFF0000)
+    return
   end
 
   drive.stop()
@@ -1171,8 +1287,9 @@ end
 -- complement to `tape raw write` for the common "I want to put this
 -- audio clip on a tape and play it" workflow.
 local function cmdLoad(args, o)
-  local file = args[2]
-  if not file then o("Usage: tape load <file.dfpwm>", 0xAAAAAA); return end
+  local file, overwrite = args[2], args[3] == "--overwrite"
+  if not file then o("Usage: tape load <file.dfpwm> [--overwrite]", 0xAAAAAA); return end
+  if not fullPath(file, o) then return end
   if not fs or not fs.exists or not fs.exists(file) then
     o("Cannot read: " .. tostring(file), 0xFF0000); return
   end
@@ -1186,6 +1303,15 @@ local function cmdLoad(args, o)
   if #data > size then
     o(string.format("File too large for tape (%s > %s)",
       fmtSize(#data), fmtSize(size)), 0xFF0000); return
+  end
+
+  -- One song over another is what this is for; your files are not a song.
+  local kind = whatIsOn(drive)
+  if not overwrite and (kind == "archive" or kind == "encrypted") then
+    o("This tape holds " .. (kind == "encrypted" and "an encrypted archive" or "an archive of files")
+      .. ", so nothing was loaded.", 0xFF0000)
+    o("To replace it: tape load " .. file .. " --overwrite", 0xAAAAAA)
+    return
   end
 
   -- Rewind, then write in chunks. Tapes have a small per-call cap on
@@ -1338,6 +1464,13 @@ function mod.readVaultBlobFromDrive(drive)
 end
 
 local function writeWholeTape(drive, data)
+  --! The drive drops what runs past the end without a word, and this writes
+  --! over the only copy: a nearly full archive that grew by its encryption
+  --! header could never be read again.
+  if #data > (drive.getSize() or 0) then
+    return false, string.format("Nothing was changed: the result is %s, and the tape holds %s.",
+      fmtSize(#data), fmtSize(drive.getSize() or 0))
+  end
   drive.stop()
   drive.seek(-(drive.getSize() or 0))
   local written = 0
@@ -1365,25 +1498,6 @@ local function writeWholeTape(drive, data)
   return true
 end
 
---- Sniff the tape: does the data at the start look like an audio file?
--- DFPWM (the OC audio format) has no magic header, so we can't be
--- 100% sure — but we CAN detect our own archive (`TOS\x01...`) and
--- our own vault blob (`TVAULT1\0...`). Anything else, we refuse to
--- encrypt automatically since it might be audio.
-local function tapeFormatGuess(data)
-  if not data or #data < 8 then return "empty" end
-  if data:sub(1, 4) == MAGIC then return "tos-archive" end
-  --! Match BOTH vault wire versions. kernel.vault writes V2 for every new
-  --! blob (vault.lua: `local MAGIC = MAGIC_V2`) while still reading V1, so
-  --! matching only V1 here made `tape decrypt` reject every tape that
-  --! `tape encrypt` had just written — encrypt/decrypt never round-tripped.
-  --! The file-based `tape vault` path never had this bug because it asks
-  --! v.isEncrypted(), which accepts both.
-  local m = data:sub(1, 8)
-  if m == VAULT_MAGIC_V1 or m == VAULT_MAGIC_V2 then return "tos-vault" end
-  return "unknown"
-end
-
 local function cmdEncrypt(args, o)
   local passphrase = args[2]
   if not passphrase or #passphrase < 1 then
@@ -1400,15 +1514,11 @@ local function cmdEncrypt(args, o)
   if not drive then o(err, 0xFF0000); return end
   if not drive.isReady() then o("No tape inserted.", 0xFF6600); return end
 
-  -- Only the first 8 bytes decide the format — don't pull the whole
-  -- cartridge into RAM just to find that out.
-  rewind(drive)
-  local head = readExact(drive, math.min(8, drive.getSize() or 0)) or ""
-  local kind = tapeFormatGuess(head)
-  if kind == "tos-vault" then
+  local kind = whatIsOn(drive)
+  if kind == "encrypted" then
     o("Tape is already encrypted. Use 'tape decrypt' first.", 0xFF6600); return
   end
-  if kind ~= "tos-archive" then
+  if kind ~= "archive" then
     o("Tape does not start with a TOS data archive header.", 0xFF6600)
     o("Refusing to encrypt — audio tapes would become unplayable.", 0xFF6600)
     o("Use 'tape store' first, then encrypt.", 0xAAAAAA)
@@ -1476,6 +1586,7 @@ local function cmdVault(args, o)
   if not src or not dst or not passphrase then
     o("Need src, dst, and passphrase.", 0xFF0000); return
   end
+  if not fullPath(src, o) or not fullPath(dst, o) then return end
   local v = loadVault()
   if not v then o("vault module unavailable", 0xFF0000); return end
   if not fs.exists(src) then o("No such file: " .. src, 0xFF0000); return end
@@ -1486,7 +1597,7 @@ local function cmdVault(args, o)
   if sub == "encrypt" then
     local blob, info = v.encrypt(data, passphrase)
     if not blob then o("encrypt failed: " .. tostring(info), 0xFF0000); return end
-    local ok2, werr = fs.writeFile(dst, blob)
+    local ok2, werr = saveFile(dst, blob)
     if not ok2 then o("write failed: " .. tostring(werr), 0xFF0000); return end
     o(string.format("Encrypted %s -> %s (algo=%s).",
       fmtSize(#data), fmtSize(#blob), info.algo), 0x00FF00)
@@ -1496,7 +1607,7 @@ local function cmdVault(args, o)
     end
     local plaintext, dinfo = v.decrypt(data, passphrase)
     if not plaintext then o("Decrypt failed: " .. tostring(dinfo), 0xFF0000); return end
-    local ok2, werr = fs.writeFile(dst, plaintext)
+    local ok2, werr = saveFile(dst, plaintext)
     if not ok2 then o("write failed: " .. tostring(werr), 0xFF0000); return end
     o(string.format("Decrypted %s -> %s.",
       fmtSize(#data), fmtSize(#plaintext)), 0x00FF00)
@@ -1519,7 +1630,7 @@ local function tapeCmd(args, o)
     o("", 0xFFFFFF)
     o(" Archive Operations", 0x00FF00)
     o("  tape store <path>     Archive file/directory to tape", 0xFFFFFF)
-    o("  tape restore [path]   Restore archive to path (default /home)", 0xFFFFFF)
+    o("  tape restore [path]   Restore archive to path (default: your home)", 0xFFFFFF)
     o("  tape list             List entries in tape archive", 0xFFFFFF)
     o("", 0xFFFFFF)
     o(" Audio Playback (EXP-1)", 0x00FF00)

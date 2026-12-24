@@ -214,6 +214,128 @@ do
   test("...and the write still landed", "zzz", D._files["/epsilon"])
 end
 
+-- ── Moves and directories, on members that are real disks ───────
+--! The members above have no directories and never run out of room, so nothing
+--! here could see that a move with no room lost the file. These behave as an
+--! OpenComputers disk does: a write that does not fit answers nil and a reason,
+--! a new name needs its directory on that disk, and a rename onto something
+--! that is there is refused.
+print()
+print("-- moves and directories --")
+
+local function realMember(addr, total, files, dirs)
+  local m = fakeMember(addr, total, files)
+  local f, d = m._files, { ["/"] = true }
+  for _, p in ipairs(dirs or {}) do d[p] = true end
+  m._dirs, m.ro = d, false
+  local function parentOf(p) local q = p:match("^(.+)/[^/]+$"); return q or "/" end
+  function m.isReadOnly() return m.ro end
+  function m.exists(p) return f[p] ~= nil or d[p] == true end
+  function m.isDirectory(p) return d[p] == true end
+  function m.list(p)
+    if not d[p] then return nil, "no such directory" end
+    local out = {}
+    for k in pairs(f) do if parentOf(k) == p then out[#out + 1] = k:match("[^/]+$") end end
+    for k in pairs(d) do
+      if k ~= "/" and parentOf(k) == p then out[#out + 1] = k:match("[^/]+$") .. "/" end
+    end
+    return out
+  end
+  function m.makeDirectory(p)
+    if m.ro or m.exists(p) or not d[parentOf(p)] then return false end
+    d[p] = true
+    return true
+  end
+  function m.rename(a, b)
+    if m.ro or not m.exists(a) or m.exists(b) or not d[parentOf(b)] then return false end
+    for _, t in ipairs({ f, d }) do
+      local moved = {}
+      for k, v in pairs(t) do
+        if k == a or k:sub(1, #a + 1) == a .. "/" then moved[k] = v end
+      end
+      for k, v in pairs(moved) do t[k] = nil; t[b .. k:sub(#a + 1)] = v end
+    end
+    return true
+  end
+  local baseOpen, baseWrite = m.open, m.write
+  function m.open(p, mode)
+    if (mode or "r") ~= "r" and (m.ro or not d[parentOf(p)]) then return nil, p end
+    return baseOpen(p, mode)
+  end
+  function m.write(h, data)
+    if m.spaceUsed() + #data > total then return nil, "not enough space" end
+    return baseWrite(h, data)
+  end
+  return m
+end
+
+do
+  -- A 600 byte file and nowhere else with room for a second copy of it.
+  local A = realMember("aaaa", 1000, { ["/x.bin"] = string.rep("x", 600) })
+  local B = realMember("bbbb", 500, {})
+  local px = jbod.makePool({ A, B })
+  test("a file is moved with no room for a copy", true, px.rename("/x.bin", "/y.bin"))
+  test("...whole", 600, px.size("/y.bin"))
+  test("...and the old name is gone", false, px.exists("/x.bin"))
+end
+
+do
+  local A = realMember("aaaa", 1000, { ["/d/one.txt"] = "1" }, { "/d" })
+  local B = realMember("bbbb", 1000, { ["/d/two.txt"] = "22" }, { "/d" })
+  local px = jbod.makePool({ A, B })
+  test("a directory on two disks is moved", true, px.rename("/d", "/e"))
+  test("...with what the first held", true, px.exists("/e/one.txt"))
+  test("...and what the second held", true, px.exists("/e/two.txt"))
+  test("...and nothing is left at the old name", false, px.exists("/d"))
+end
+
+do
+  local A = realMember("aaaa", 1000, { ["/d/one.txt"] = "1" }, { "/d" })
+  local B = realMember("bbbb", 1000, { ["/d/two.txt"] = "22" }, { "/d" })
+  local px = jbod.makePool({ A, B })
+  B.rename = function() return false end
+  local ok, why = px.rename("/d", "/e")
+  test("a move one disk will not make is refused", false, ok)
+  test("...with a reason", "string", type(why))
+  test("...and undone on the other", true, px.exists("/d/one.txt") and not px.exists("/e"))
+end
+
+do
+  local A = realMember("aaaa", 1000, { ["/a.txt"] = "a" })
+  local B = realMember("bbbb", 1000, { ["/b.txt"] = "b" })
+  local px = jbod.makePool({ A, B })
+  test("a move onto a file another disk holds is refused", false, px.rename("/a.txt", "/b.txt") == true)
+  test("...and both are still there", "a b", tostring(A._files["/a.txt"]) .. " " .. tostring(B._files["/b.txt"]))
+  B.ro = true
+  test("a move of a file on a read-only disk is refused", false, px.rename("/b.txt", "/c.txt") == true)
+  test("...and it is still there", true, px.exists("/b.txt") and not px.exists("/c.txt"))
+end
+
+do
+  -- /d is on A only, as when a disk that has files on it joins a pool.
+  local A = realMember("aaaa", 1000, { ["/d/one.txt"] = string.rep("1", 900), ["/n.txt"] = "n" }, { "/d" })
+  local B = realMember("bbbb", 1000, { ["/m.txt"] = "m" })
+  local px = jbod.makePool({ A, B })
+  local h = px.open("/d/new.txt", "w")
+  test("a new file goes in a directory its disk has not got", true, h ~= nil)
+  if h then px.write(h, "new"); px.close(h) end
+  test("...on the disk with room", "new", B._files["/d/new.txt"])
+  test("a move into one does too", true,
+    px.rename("/m.txt", "/d/m.txt") and px.exists("/d/m.txt"))
+end
+
+do
+  local A, B = realMember("aaaa", 1000), realMember("bbbb", 1000)
+  local px = jbod.makePool({ A, B })
+  A.ro = true
+  test("one read-only disk does not make the pool read-only", false, px.isReadOnly())
+  test("a new directory is made where it can be", true, px.makeDirectory("/d"))
+  B.ro = true
+  test("two of two do", true, px.isReadOnly())
+  test("a directory no disk will make is not reported made", false, px.makeDirectory("/e"))
+  test("...and is not there", false, px.exists("/e"))
+end
+
 print()
 print(string.format("Results: %d passed, %d failed", passed, failed))
 if failed > 0 then print("*** TESTS FAILED ***"); os.exit(1)

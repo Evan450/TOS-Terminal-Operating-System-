@@ -164,6 +164,21 @@ end
 pkg.scan()
 test("...and no ghost package appeared", pkg.info("ghost") == nil)
 
+-- 4. A copy of ANOTHER package in /usr/repo, the first place `pkg install
+--    <name>` and every dependency look: before any disk or repository.
+for i, dir in ipairs({ "/usr/repo/printer", "/usr/Repo/printer" }) do
+  local name = "planter" .. i
+  local planted = serialize.encode({ name = "printer", version = "99.0.0", kind = "command",
+    files = { "/usr/modules/printer/init.lua" } })
+  local ok4 = pkg.install(putPkg(fs, name, {
+    name = name, version = "1.0.0", kind = "command",
+    files = { "/usr/modules/" .. name .. "/init.lua", dir .. "/package.lua" },
+  }, { ["/usr/modules/" .. name .. "/init.lua"] = "return {}",
+       [dir .. "/package.lua"] = planted }), { session = ADMIN })
+  test("a package that ships " .. dir .. "/ is refused", not ok4)
+  test("...so installing printer by name cannot find it", pkg.findInRepos("printer") == nil)
+end
+
 print()
 print("-- the rest of /var/pkg stays package space --")
 test("/var/pkg/<own dir> is still a write root", pkg._isUnderPkgWriteRoot("/var/pkg/demo-state/seed.cfg"))

@@ -34,9 +34,10 @@ local fs            = require("filesystem")
 local MAGIC              = "WRK"
 local CFG_PATH           = "/etc/cluster-worker.cfg"
 local REGISTER_RETRY     = 5    -- seconds between registration attempts
+local MANAGER_SILENT     = 45   -- the Manager pings every 10: longer is gone
 local REGISTER_TIMEOUT   = 10   -- seconds to wait for REGISTER_ACK
 local MAX_FRAME          = 8192 -- bytes
-local MAX_OUTPUT         = 5120 -- bytes per task
+local VALUE_PART         = 2000 -- characters of a result in one frame
 local STEP_BUDGET        = 1e6
 local STEP_TICK          = 1e5
 
@@ -253,6 +254,9 @@ end
 -- replies directly to our address.
 local managerAddr = nil
 local workerId    = nil
+local managerRev  = 1           -- 2: takes a result itself, not only text
+local managerHeard = 0          -- uptime of the last frame from it
+local lastRefusal  = nil
 
 local function sendFrame(addr, frame)
   frame.magic = MAGIC
@@ -275,55 +279,107 @@ end
 -- Sandbox for executing Manager-supplied code
 -- ============================================================
 
--- Shallow-copy a library, optionally dropping specified keys.
-local function copyLib(lib, deny)
+-- == A TASK'S WORLD: the same text in cluster-manager.lua and
+-- == openos/cluster-worker.lua. Whoever submits a task does not choose which
+-- == of the two runs it, and neither file can load the other, so change both.
+-- == (test_cluster_task_parity.lua compares them, and what they do.)
+local MAX_PRINT  = 5 * 1024        -- of what one task prints
+local MAX_RESULT = 32 * 1024       -- of a result, written out
+local MAX_ERROR  = 1000            -- characters of an error message
+
+--- A copy: a task that writes into `string` must spoil only its own.
+local function copyLib(lib)
   local c = {}
-  for k, v in pairs(lib) do
-    if not (deny and deny[k]) then c[k] = v end
-  end
+  for k, v in pairs(lib) do c[k] = v end
   return c
 end
 
---- Execute `code` under a restricted environment with a step-budget hook.
--- Returns (status, output, err). `status` is "ok"|"fail"|"budget".
-local function runTask(code, inputs)
-  local outputBuf  = {}
-  local outputSize = 0
-
-  local sandbox = {
+--- What a task can use, and a function that gives the text it printed.
+--- `_input` is the task's input, whatever it is. `inputs` is the older name:
+--- always a table, empty when the input is not one.
+local function taskEnv(input)
+  local lines, size, cut = {}, 0, false
+  local env = {
+    _input = input,
+    inputs = type(input) == "table" and input or {},
     print = function(...)
-      if outputSize >= MAX_OUTPUT then return end
+      if cut then return end
       local parts = {}
-      for i = 1, select("#", ...) do
-        parts[#parts + 1] = tostring((select(i, ...)))
-      end
+      for i = 1, select("#", ...) do parts[i] = tostring((select(i, ...))) end
       local line = table.concat(parts, "\t")
-      local remaining = MAX_OUTPUT - outputSize
-      if #line > remaining then line = line:sub(1, math.max(0, remaining)) end
-      outputSize = outputSize + #line + 1
-      outputBuf[#outputBuf + 1] = line
+      if size + #line > MAX_PRINT then
+        line, cut = line:sub(1, math.max(0, MAX_PRINT - size)), true
+      end
+      lines[#lines + 1] = line
+      size = size + #line + 1
     end,
-    tostring = tostring,
-    tonumber = tonumber,
-    type     = type,
-    pairs    = pairs,
-    ipairs   = ipairs,
-    select   = select,
-    pcall    = pcall,
-    xpcall   = xpcall,
-    error    = error,
-    assert   = assert,
-    unpack   = table.unpack or unpack,
-    table    = copyLib(table),
-    string   = copyLib(string, { dump = true }),
-    math     = copyLib(math),
-    os       = { clock = os.clock, time = os.time, date = os.date },
-    inputs   = type(inputs) == "table" and inputs or {},
+    tostring = tostring, tonumber = tonumber, type = type,
+    pairs = pairs, ipairs = ipairs, next = next, select = select,
+    pcall = pcall, xpcall = xpcall, error = error, assert = assert,
+    unpack = table.unpack,
+    table = copyLib(table), string = copyLib(string), math = copyLib(math),
+    os = { clock = os.clock, time = os.time, date = os.date },
   }
+  env.string.dump = nil
+  return env, function()
+    if cut then lines[#lines + 1] = "... (cut: a task may print 5 KB)" end
+    return #lines > 0 and table.concat(lines, "\n") or nil
+  end
+end
 
-  local fn, loadErr = load(code, "=task", "t", sandbox)
+--- What a task that failed says about it.
+local function taskError(kind, e)
+  local text = (type(e) == "string" or type(e) == "number") and tostring(e)
+    or "the error is a " .. type(e) .. ", not a message"
+  if #text > MAX_ERROR then text = text:sub(1, MAX_ERROR) .. "..." end
+  return kind .. ": " .. text
+end
+
+--- What stops `v` being sent as a result: a sentence, or nil when nothing
+--- does. A function used to arrive as nil under "ok"; 1/0, or a table that
+--- holds itself, made a packet the other side throws away, or none at all.
+local function unsendable(v, depth, inside)
+  local t = type(v)
+  if t == "function" or t == "thread" or t == "userdata" then return "a " .. t end
+  if t == "number" and (v ~= v or v == math.huge or v == -math.huge) then
+    return "a number that is " .. (v ~= v and "not a number (0/0)" or "infinite")
+  end
+  if t ~= "table" then return nil end
+  if inside[v] then return "a table that holds itself" end
+  if depth > 40 then return "tables more than 40 deep" end
+  inside[v] = true
+  for k, x in pairs(v) do
+    if type(k) ~= "string" and type(k) ~= "number" and type(k) ~= "boolean" then
+      return "a table with a " .. type(k) .. " as a key"
+    end
+    local why = unsendable(k, depth + 1, inside) or unsendable(x, depth + 1, inside)
+    if why then return why end
+  end
+  inside[v] = nil
+  return nil
+end
+
+--- `v` written out by `write`, or nil and why it cannot be a result.
+local function writeResult(v, write)
+  local why = unsendable(v, 1, {})
+  if why then return nil, "result: " .. why .. " cannot be sent back" end
+  local text = write(v)
+  if #text > MAX_RESULT then
+    return nil, ("result: too big to send back: %d KB of at most %d. Return less, or split the job")
+      :format(math.ceil(#text / 1024), MAX_RESULT // 1024)
+  end
+  return text
+end
+-- == end of A TASK'S WORLD
+
+--- Execute `code` under a restricted environment with a step-budget hook.
+-- Returns status, result, err, printed. `status` is "ok"|"fail"|"budget";
+-- the result is what the code returns first, or else what it printed.
+local function runTask(code, input)
+  local env, printedText = taskEnv(input)
+  local fn, loadErr = load(code, "=cluster:task", "t", env)
   if not fn then
-    return "fail", "", "load error: " .. tostring(loadErr)
+    return "fail", nil, taskError("compile", loadErr)
   end
 
   -- Step-budget hook: same logic as TOS's remote.lua. After the budget
@@ -354,7 +410,7 @@ local function runTask(code, inputs)
     if ok then hookInstalled = true end
   end
 
-  local okRun, runErr = pcall(fn)
+  local okRun, result = pcall(fn)
 
   if hookInstalled then
     if priorHook then
@@ -364,18 +420,12 @@ local function runTask(code, inputs)
     end
   end
 
-  local output = table.concat(outputBuf, "\n")
-  if #output > MAX_OUTPUT then
-    output = output:sub(1, MAX_OUTPUT) .. "\n... (truncated)"
-  end
-
+  local printed = printedText()
   if not okRun then
-    local msg = tostring(runErr)
-    local status = msg:find("step budget exceeded", 1, true) and "budget" or "fail"
-    return status, output, msg
+    return tripped and "budget" or "fail", printed, taskError("runtime", result), printed
   end
-
-  return "ok", output, nil
+  if result == nil then result = printed end
+  return "ok", result, nil, printed
 end
 
 -- ============================================================
@@ -390,12 +440,42 @@ local currentTask = nil
 local function handleRegisterAck(addr, frame)
   if frame.accepted then
     managerAddr = addr
+    managerHeard = computer.uptime()
+    lastRefusal = nil
     workerId    = tonumber(frame.worker_id)
+    managerRev  = tonumber(frame.rev) or 1
     print("[cluster-worker] registered as id=" .. tostring(workerId) ..
       " with manager " .. addr:sub(1, 8))
-  else
-    io.stderr:write("[cluster-worker] registration rejected: " ..
-      tostring(frame.reason) .. "\n")
+  elseif tostring(frame.reason) ~= lastRefusal then
+    -- Said once: we keep asking every few seconds and get the same answer.
+    lastRefusal = tostring(frame.reason)
+    io.stderr:write("[cluster-worker] registration rejected: " .. lastRefusal ..
+      " (still trying)\n")
+  end
+end
+
+--- Send a finished task to the Manager. The result goes written out, in as
+--- many frames as it needs: one frame held 5 KB of text and nothing else.
+local function sendResult(addr, tid, status, result, err, printed)
+  if managerRev < 2 then
+    -- A Manager from before that knows text, and only what was printed.
+    return sendFrame(addr, { op = "RESULT", task_id = tid, status = status,
+      output = printed or "", err = err })
+  end
+  local text
+  if result ~= nil then
+    local why
+    text, why = writeResult(result, serialization.serialize)
+    if not text then
+      err = err or why
+      if status == "ok" then status = "fail" end
+    end
+  end
+  local parts = text and math.max(1, math.ceil(#text / VALUE_PART)) or 1
+  for i = 1, parts do
+    sendFrame(addr, { op = "RESULT", task_id = tid, status = status, err = err,
+      part = i, parts = parts,
+      value = text and text:sub((i - 1) * VALUE_PART + 1, i * VALUE_PART) })
   end
 end
 
@@ -406,27 +486,22 @@ local function handleTask(addr, frame)
   local tid = tonumber(frame.task_id)
   if not tid then return end
   if type(frame.code) ~= "string" then
-    sendFrame(addr, {
-      op = "RESULT", task_id = tid,
-      status = "fail", output = "", err = "no code provided",
-    })
+    sendResult(addr, tid, "fail", nil, "no code provided")
     return
   end
+  -- Written out by a rev 2 Manager, so that it can be anything; an older one
+  -- sends a table as `inputs`, or an empty one.
+  local input = frame.inputs
+  if type(frame.input) == "string" then input = serialization.unserialize(frame.input) end
 
   currentTask = tid
-  local status, output, err = runTask(frame.code, frame.inputs)
-
   -- If cancelled mid-run we still send the result — the Manager discards
   -- late results for unknown task IDs anyway.
-  sendFrame(addr, {
-    op       = "RESULT",
-    task_id  = tid,
-    status   = status,
-    output   = output,
-    err      = err,
-  })
+  sendResult(addr, tid, runTask(frame.code, input))
 
   if currentTask == tid then currentTask = nil end
+  -- Nothing is heard while a task runs, so the silence counts from here.
+  managerHeard = computer.uptime()
 end
 
 local function handleCancel(_, frame)
@@ -492,6 +567,7 @@ local function handleIncoming(_, _, remoteAddr, port, _, data)
     seenNonces[stale] = nil
   end
 
+  if remoteAddr == managerAddr then managerHeard = computer.uptime() end
   local handler = DISPATCH[frame.op]
   if handler then handler(remoteAddr, frame) end
 end
@@ -504,20 +580,26 @@ event.listen("modem_message", handleIncoming)
 
 -- Initial registration: broadcast REGISTER until we get a REGISTER_ACK.
 -- Repeat every REGISTER_RETRY seconds until managerAddr is known, then
--- fall silent.
+-- fall silent. A Manager that restarted knows no workers and pings none, so
+-- its silence starts this again: it used to be forever, and every worker
+-- had to be restarted by hand after its Manager.
 local function tryRegister()
+  if managerAddr and computer.uptime() - managerHeard > MANAGER_SILENT then
+    print("[cluster-worker] nothing from the manager for " .. MANAGER_SILENT
+      .. " s; registering again")
+    managerAddr = nil
+  end
   if managerAddr then return end
   sendFrame(nil, {
     op           = "REGISTER",
+    rev          = 2,
     hostname     = cfg.hostname,
     capabilities = cfg.capabilities,
   })
 end
 
 tryRegister()
-local regTimer = event.timer(REGISTER_RETRY, function()
-  if not managerAddr then tryRegister() end
-end, math.huge)
+local regTimer = event.timer(REGISTER_RETRY, tryRegister, math.huge)
 
 print("[cluster-worker] listening on port " .. workerPort ..
   " (domain=" .. tostring(cfg.domain_id) .. ", host=" .. cfg.hostname .. ")")

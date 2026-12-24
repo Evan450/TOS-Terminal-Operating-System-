@@ -3,7 +3,7 @@
 -- ╔══════════════════════════════════════════════════════════════╗
 -- ║  web.render — HTML to text, the actual work (browser-spec-   ║
 -- ║  draft.md §6). Pure: no network, no screen, no filesystem.    ║
--- ║  render(html, width) -> { lines, links }. Step 1 of the       ║
+-- ║  render(html, width, url) -> { lines, links }. Step 1 of the  ║
 -- ║  spec's build order -- "it needs nothing else to exist".      ║
 -- ║                                                                ║
 -- ║  Deliberate non-goals (§6.1), listed so nobody treats them as  ║
@@ -59,11 +59,61 @@ function render.decodeEntities(s)
 end
 
 -- ============================================================
+-- Links: an href is relative to its page, and is HTML text
+-- ============================================================
+
+--- The address `href` means on the page at `page`, as a browser works it
+--- out (RFC 3986 §5.2). One that names its own scheme is already whole. Pure.
+function render.resolve(page, href)
+  if href:match("^%a[%w+.-]*:") then return href end
+  local scheme, host, dir, query = tostring(page):match("^(%a[%w+.-]*):(//[^/?#]*)([^?#]*)(%??[^#]*)")
+  if not scheme then return href end
+  if href:sub(1, 2) == "//" then return scheme .. ":" .. href end
+  local path, rest = href:match("^([^?#]*)(.*)$")
+  if path == "" then
+    return scheme .. ":" .. host .. (dir == "" and "/" or dir) .. (rest:sub(1, 1) == "?" and rest or query .. rest)
+  end
+  if path:sub(1, 1) ~= "/" then path = (dir:match("^.*/") or "/") .. path end
+  local out, last = {}, nil
+  for seg in path:gmatch("/([^/]*)") do
+    if seg == ".." then out[#out] = nil elseif seg ~= "." then out[#out + 1] = seg end
+    last = seg
+  end
+  if last == "." or last == ".." then out[#out + 1] = "" end
+  return scheme .. ":" .. host .. "/" .. table.concat(out, "/") .. rest
+end
+
+--- An href as the address it stands for: "&amp;" is one "&", and what an
+--- address may not hold (a space, a letter outside ASCII) goes as its bytes.
+--- An entity it does not know is left as it is: a "?" would change the page.
+local function hrefText(s)
+  s = s:gsub("^%s+", ""):gsub("%s+$", "")
+  s = s:gsub("&#([xX]?)(%x+);", function(x, d)
+    local n = tonumber(d, x ~= "" and 16 or 10)
+    return n and n < 0x110000 and utf8.char(n) or nil
+  end)
+  s = s:gsub("&(%a+);", { amp = "&", lt = "<", gt = ">", quot = "\"", apos = "'" })
+  return (s:gsub("[%c \128-\255]", function(c) return string.format("%%%02X", c:byte()) end))
+end
+
+--- Does an address name something other than a web page (a mail address)?
+function render.notWeb(url)
+  local scheme = url:match("^(%a[%w+.-]*):")
+  return scheme ~= nil and scheme:lower() ~= "http" and scheme:lower() ~= "https"
+end
+
+-- ============================================================
 -- Tokenizer: a forward scan into { type="text", text= } and
 -- { type="tag", name=, closing=, selfclose=, raw= } tokens. Not a DOM
 -- -- there is no tree, just a stream, which is enough for block/inline
 -- text extraction and keeps this whole module small.
 -- ============================================================
+
+--! What is inside these is not markup. `i<n` in a script opened a tag that ran
+--! to the next ">", which was the end of </script>: the script never closed
+--! and the rest of the page was missing. Patterns, because a tag's name is
+--! any case.
+local RAW_END = { script = "</[sS][cC][rR][iI][pP][tT]", style = "</[sS][tT][yY][lL][eE]" }
 
 local function tokenize(html)
   local tokens = {}
@@ -102,6 +152,8 @@ local function tokenize(html)
             closing = closing, selfclose = selfclose, raw = raw }
         end
         pos = gt + 1
+        local ends = name and not closing and RAW_END[name:lower()]
+        if ends then pos = html:find(ends, pos) or (n + 1) end
       end
     end
   end
@@ -210,6 +262,10 @@ end
 
 local function startTag(st, tok)
   local name = tok.name
+  -- In the head, which is otherwise skipped.
+  if name == "base" and not st.base then st.base = attrOf(tok.raw, "href") end
+  -- HTML lets a page leave </head> out; its body starts all the same.
+  if st.skip == "head" and name == "body" then st.skip = nil end
   if st.skip then
     if name == st.skip and not tok.selfclose then st.skipDepth = st.skipDepth + 1 end
     return
@@ -251,8 +307,8 @@ local function startTag(st, tok)
     return
   end
   if name == "a" then
-    local href = attrOf(tok.raw, "href")
-    if href and href ~= "" and not href:match("^#") and not href:match("^javascript:") then
+    local href = hrefText(attrOf(tok.raw, "href") or "")
+    if href ~= "" and not href:match("^#") and not href:lower():match("^javascript:") then
       st.curLinkUrl = href
       -- Mark where the anchor's OWN text starts in buf, so endTag can
       -- extract just that span -- not everything accumulated in this
@@ -325,8 +381,8 @@ local function addText(st, text)
   end
 end
 
---- Tokens -> blocks + links. Exposed mainly for tests; render() is the
---- real entry point.
+--- Tokens -> blocks + links + the page's <base>, or nil. Exposed mainly for
+--- tests; render() is the real entry point.
 function render.toBlocks(html)
   local st = newState()
   for _, tok in ipairs(tokenize(html)) do
@@ -339,7 +395,7 @@ function render.toBlocks(html)
     end
   end
   if st.inPre then flushPre(st) else flushInline(st) end
-  return st.blocks, st.links
+  return st.blocks, st.links, st.base and hrefText(st.base)
 end
 
 -- ============================================================
@@ -383,17 +439,26 @@ end
 -- The public entry point
 -- ============================================================
 
---- render(html, width) -> { lines, links }
+--- render(html, width, url) -> { lines, links }
 --- `lines` is ready to print, one per screen row, already wrapped to
 --- `width` minus the one-column gutter §6.2 asks for. `links` is the
 --- numbered list the inline [N] markers refer to, in reference order
---- (1-indexed, matching links[1] == the text's first [1]).
-function render.render(html, width)
+--- (1-indexed, matching links[1] == the text's first [1]). With `url`, the
+--- page's own address, every link in it is a whole one.
+function render.render(html, width, url)
   html = type(html) == "string" and html or ""
   width = math.max(10, math.floor(tonumber(width) or 80))
   local usable = width - 1   -- the gutter §6.2 asks for
 
-  local blocks, links = render.toBlocks(html)
+  local blocks, links, base = render.toBlocks(html)
+  if url then
+    base = base and render.resolve(url, base) or url
+    for _, l in ipairs(links) do
+      local bare = l.text == l.url
+      l.url = render.resolve(base, l.url)
+      if bare then l.text = l.url end
+    end
+  end
   local lines = {}
   local prevKind = nil
   for _, b in ipairs(blocks) do

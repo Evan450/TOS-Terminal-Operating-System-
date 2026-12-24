@@ -264,6 +264,11 @@ end
 
 function pkgfs.has(name) return archives[name] ~= nil end
 
+--- The bytes `name`'s archive takes on the disk.
+function pkgfs.size(name)
+  return archives[name] and tonumber(raw.size(archives[name])) or 0
+end
+
 function pkgfs.list()
   local out = {}
   for name in pairs(archives) do out[#out + 1] = name end

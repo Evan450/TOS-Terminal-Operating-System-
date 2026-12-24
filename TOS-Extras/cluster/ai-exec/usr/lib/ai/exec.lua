@@ -24,7 +24,7 @@
 
 local exec = {}
 
-exec.VERSION = "1.0.0"
+exec.VERSION = "1.0.1"
 
 local GUEST, USER, ADMIN, ROOT = 0, 1, 2, 3
 local TIER_NAME = { [0] = "GUEST", [1] = "USER", [2] = "ADMIN", [3] = "ROOT" }
@@ -176,6 +176,17 @@ local function eventRow(ev, now)
   return out
 end
 
+local LIST_MAX = 15       -- rows of a listing the model gets
+
+--- A listing as the model gets it: all of it when it is short, or else its
+--- newest rows and how many there are. A turn is one packet, and the digest
+--- has to fit in it too.
+local function listing(rows)
+  local n = #rows
+  if n <= LIST_MAX then return rows end
+  return { total = n, newest = table.move(rows, n - LIST_MAX + 1, n, 1, {}) }
+end
+
 VERBS.none = { kind = "none", args = {},
   doc = "do nothing; the right answer when the cluster is healthy" }
 
@@ -198,7 +209,7 @@ VERBS.managers = { kind = "read", args = { domain_id = { type = "int", min = 1, 
     end
     local out = {}
     for _, m in ipairs(api.listManagers() or {}) do out[#out + 1] = managerRow(m, now) end
-    return out
+    return listing(out)
   end }
 
 VERBS.jobs = { kind = "read", args = jobArg(false), doc = "list jobs, or one by job_id",
@@ -218,7 +229,7 @@ VERBS.jobs = { kind = "read", args = jobArg(false), doc = "list jobs, or one by 
     end
     local out = {}
     for _, j in ipairs(api.listJobs() or {}) do out[#out + 1] = jobRow(j, now) end
-    return out
+    return listing(out)
   end }
 
 VERBS.storage = { kind = "read", args = {}, doc = "the Public storage tier",
@@ -740,7 +751,9 @@ function exec.digest()
     return d
   end
   d.managers, d.jobs, d.events = {}, {}, {}
-  for _, m in ipairs(api.listManagers() or {}) do d.managers[#d.managers + 1] = managerRow(m, now) end
+  local managers = api.listManagers() or {}
+  for i = 1, math.min(#managers, LIST_MAX) do d.managers[i] = managerRow(managers[i], now) end
+  if #managers > LIST_MAX then d.managers_total = #managers end
   -- Jobs still in flight first, then the most recent of the rest.
   local live, done = {}, {}
   for _, j in ipairs(api.listJobs() or {}) do
@@ -775,6 +788,41 @@ local function sendUplink(payload)
   if not okS then return false, "send_failed: " .. tostring(sent) end
   if sent == false then return false, "send_failed: " .. tostring(why) end
   return true
+end
+
+--- Send a turn, leaving out what does not fit its one packet, the least
+--- needed first. Returns ok, err, and what was left out.
+--! An answer that did not fit used to be put back for the next turn, which
+--! then did not fit either: one `jobs` listing of 40 jobs stopped every turn
+--! until the service was restarted. (test_ai_exec_long_answers.lua)
+local function sendTurn(payload)
+  local d, left = payload.digest, {}
+  local smaller = {
+    function() if d.events and d.events[1] then d.events = {} return "events" end end,
+    function() if d.managers and d.managers[6] then d.managers_total = d.managers_total or #d.managers
+      d.managers = table.move(d.managers, 1, 5, 1, {}) return "managers" end end,
+    function()
+      local any
+      for _, r in ipairs(payload.results) do
+        if r.data ~= nil then
+          r.data, r.err, any = nil, "too long to send: ask for one id, or fewer", true
+        end
+      end
+      return any and "what it asked for last"
+    end,
+    function() if payload.templates[1] then payload.templates = {} return "templates" end end,
+  }
+  local okS, serr = sendUplink(payload)
+  for _, drop in ipairs(smaller) do
+    if okS or not tostring(serr):find("too large", 1, true) then break end
+    local what = drop()
+    if what then
+      left[#left + 1] = what
+      d.left_out = table.concat(left, ", ")
+      okS, serr = sendUplink(payload)
+    end
+  end
+  return okS, serr, d.left_out
 end
 
 local _ping = nil
@@ -852,12 +900,16 @@ function exec.say(caller, utterance)
   local payload = { op = "turn", turn_id = turn_id, nonce = nonce, epoch = _epoch,
     text = msg, digest = exec.digest(), results = results, templates = exec.templates() }
   _outstanding = { turn_id = turn_id, nonce = nonce, sent_at = computer.uptime(), by = who }
-  local okS, serr = sendUplink(payload)
+  local okS, serr, leftOut = sendTurn(payload)
   if not okS then
     _outstanding = nil
     _results = results
     lines[#lines + 1] = say("exec", "Could not reach the uplink: " .. tostring(serr))
     return { lines = lines, err = serr }
+  end
+  if leftOut then
+    lines[#lines + 1] = say("exec", "Too much for one message, so left out of what the agent sees: "
+      .. leftOut .. ".")
   end
   local o = _outstanding
   local answered = waitFor(function() return o.answer ~= nil end, _cfg.turn_timeout)

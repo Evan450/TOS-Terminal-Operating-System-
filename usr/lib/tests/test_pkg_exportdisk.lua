@@ -165,7 +165,7 @@ do
     end
     return ""
   end
-  local admin = slurp("tos/shell/panels/commands/admin.lua")
+  local admin = slurp("tos/shell/panels/commands/pkg.lua")
   local block = admin:match('sub == "make%-disk".-elseif sub == "enable"') or ""
   test("make-disk's advice names `pkg install`", true, block:find("pkg install", 1, true) ~= nil)
   test("...and no install.lua", nil, block:find('"/install.lua"', 1, true))

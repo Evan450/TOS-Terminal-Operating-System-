@@ -272,8 +272,8 @@ local function saveStatusbar(S, tab)
   end
   if S.SC and S.SC.set then
     S.SC.set("statusbar_widgets", result)
-    if S.SC.save then S.SC.save() end
-    tab.msg = { "Status bar updated", S.T.highlight }
+    local saved, why = require("shell.panels.helpers").saveConfig(S.SC)
+    tab.msg = saved and { "Status bar updated", S.T.highlight } or { why, S.T.warning }
   else
     tab.msg = { "Config unavailable", S.T.error }
   end

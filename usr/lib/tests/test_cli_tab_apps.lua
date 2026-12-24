@@ -52,9 +52,9 @@ local function machine(isCLI)
   local C = {}
   assert(loadfile("tos/shell/panels/commands/core.lua"))()(C, S, deps)
   assert(loadfile("tos/shell/panels/commands/extras.lua"))()(C, S, deps)
-  return function(name)
+  return function(name, ...)
     local out = {}
-    C[name]({}, function(line) out[#out + 1] = tostring(line) end)
+    C[name]({ ... }, function(line) out[#out + 1] = tostring(line) end)
     return table.concat(out, "\n")
   end
 end
@@ -74,8 +74,39 @@ local widest = 0
 for line in mon:gmatch("[^\n]+") do widest = math.max(widest, #line) end
 test("no line of it is wider than 80 columns", widest <= 80, widest)
 
+-- The two add-ons whose bare command is a tab have a text form, which the
+-- command line never got to: it opened the tab and printed nothing.
+package.loaded["intercomapp"] = { open = function() opened.intercom = true end }
+package.loaded["intercom"] = {
+  announce = function() end, CUES_PATH = "/etc/intercom.cues",
+  findDrive = function() return nil, "none attached" end,
+  loadCatalog = function() return {}, {} end, running = function() return false end,
+  loadCfg = function() return { popupLevel = "alert", popupCooldown = 60, minLevel = "info" } end,
+}
+package.loaded["mailapp"] = { open = function() opened.mail = true end }
+package.loaded["mail"] = {
+  send = function() end, available = function() return true end, tick = function() end,
+  running = function() return true end,
+  inbox = function() return {} end, pending = function() return 0 end,
+}
+opened = {}
+local ic = cli("intercom")
+test("intercom prints its status instead", ic:find("receiving", 1, true) ~= nil, ic)
+test("...and makes no tab nobody will see", not opened.intercom)
+local ml = cli("mail")
+test("mail lists the inbox instead", ml:find("inbox", 1, true) ~= nil, ml)
+test("...and makes no tab nobody will see", not opened.mail)
+local mu = cli("mail", "ui")
+test("mail ui, which asks for the tab, says it is a full-screen app",
+  mu:find("Type 'tui' for the full interface, then 'mail'", 1, true) ~= nil and not opened.mail, mu)
+
 print("=== in the full interface ===")
 local tui = machine(false)
+for _, name in ipairs({ "intercom", "mail" }) do
+  opened = {}
+  tui(name)
+  test(name .. " opens its tab", opened[name] == true)
+end
 for _, name in ipairs({ "monitor", "settings", "desktop", "chat" }) do
   opened = {}
   local out = tui(name)

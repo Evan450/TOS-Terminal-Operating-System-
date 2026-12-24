@@ -25,7 +25,7 @@ local function readAll(p)
   local s = h:read("a"); h:close(); return (s:gsub("\r\n", "\n"))
 end
 
-local admin = readAll("tos/shell/panels/commands/admin.lua")
+local admin = readAll("tos/shell/panels/commands/pkg.lua")
 local man = readAll("usr/man/pkg.man")
 test("admin.lua and pkg.man are readable", admin ~= nil and man ~= nil)
 if not (admin and man) then

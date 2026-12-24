@@ -171,9 +171,9 @@ local function world(requireSig)
 end
 
 -- ── The real shell command ───────────────────────────────────
-local okA, register = pcall(require, "shell.panels.commands.admin")
+local okA, register = pcall(require, "shell.panels.commands.pkg")
 if not okA or type(register) ~= "function" then
-  print("FAIL: could not load shell/panels/commands/admin.lua: " .. tostring(register))
+  print("FAIL: could not load shell/panels/commands/pkg.lua: " .. tostring(register))
   print("*** TESTS FAILED ***"); os.exit(1)
 end
 local S = {

@@ -16,7 +16,7 @@ It needs nothing else. Three packages make it better and are offered, never inst
 
 ## Opening files
 
-`calc budget.calc` opens a worksheet; `calc data.csv` imports the CSV into a new one named after it (`data.calc`), so saving never turns the CSV itself into a worksheet file. calc tells TOS that `.calc` is its own format and that it can open `.csv`, so `open budget.calc`, and Enter on either in the file browser, bring them here (`man open`).
+`calc budget.calc` opens a worksheet; `calc data.csv` imports the CSV into a new one named after it (`data.calc`), so saving never turns the CSV itself into a worksheet file. If there is a `data.calc` already, saving asks before it replaces it. What does not fit a sheet (512 rows, 78 columns) is left out, and calc says how many cells that was. calc tells TOS that `.calc` is its own format and that it can open `.csv`, so `open budget.calc`, and Enter on either in the file browser, bring them here (`man open`).
 
 ## The screen
 
@@ -80,11 +80,13 @@ An error spreads to every cell that depends on it: `#DIV/0!`, `#REF!`, `#NAME?`,
 | **Worksheet** | Global (format, label prefix, column width, recalculation), Insert and Delete columns or rows, Column width, Erase, Titles (freeze rows and columns), Status |
 | **Range** | Format, Label, Erase, Name (create, delete, reset, table), Value (freeze formulas into numbers) |
 | **Copy**, **Move** | ranges, with every reference adjusted the 1-2-3 way |
-| **File** | Retrieve, Save, Import (CSV), Export (CSV), List, Directory |
+| **File** | Retrieve, Save, Import (CSV), Export (CSV: values, to 15 figures), List, Directory |
 | **Print** | Printer (with the driver), File (.prn text), Document (with write); then Range, Options, Preview, Go |
 | **Graph** | Type (bar or line), the X labels and A/B/C data ranges, View, titles |
 | **Data** | Fill (start, step, stop), Sort (data range, primary and secondary keys) |
 | **Quit** | |
+
+Saving, exporting and printing to a file ask before they replace a file that this worksheet did not come from. A save that fails (a full disk, a folder you may not write to) says why, leaves the file on disk as it was, and leaves the worksheet open and marked unsaved.
 
 A range prompt starts anchored at the pointer, as in 1-2-3: the arrows stretch it, Backspace lets go of the anchor, `.` drops it again, and you can always type an address or a range name instead.
 
@@ -123,4 +125,4 @@ calc 2 is a bigger program than calc 1: on the headless test machine, a short se
 
 ## Tests
 
-From `TOS-Extras/`: `lua modules/calc/test_calc.lua` (the engine, including a canary that fails if any cell content can make code run), `lua modules/calc/test_calc_lotus.lua` (1-2-3's syntax, the new functions, formats, names, the v2 file and v1 compatibility, and every operation that rewrites formulas), `lua modules/calc/test_calc_ui.lua` (the real screen driven key by key through a fake GPU, keyboard, home, printer and write) and `lua modules/calc/test_calc_keybar.lua`. `python run_tests.py` in the TOS source runs them all with the OS's own.
+From `TOS-Extras/`: `lua modules/calc/test_calc.lua` (the engine, including a canary that fails if any cell content can make code run), `lua modules/calc/test_calc_lotus.lua` (1-2-3's syntax, the new functions, formats, names, the v2 file and v1 compatibility, and every operation that rewrites formulas), `lua modules/calc/test_calc_ui.lua` (the real screen driven key by key through a fake GPU, keyboard, home, printer and write), `lua modules/calc/test_calc_files.lua` (CSV in and out, saves on a full disk, and names that are taken) and `lua modules/calc/test_calc_keybar.lua`. `python run_tests.py` in the TOS source runs them all with the OS's own.

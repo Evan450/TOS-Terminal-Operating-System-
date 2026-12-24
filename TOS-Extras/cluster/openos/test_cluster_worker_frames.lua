@@ -212,6 +212,35 @@ for _, f in ipairs(sentFrames) do
   test(f[1] .. " canonicalizes the same on 5.2 and 5.3", archSafe(f[2]))
 end
 
+-- ── 4. A TASK's inputs, through the real serializer ──────────────
+-- The MAC is taken before the frame is written out and checked after it is
+-- read back, so a value that changes type on the way fails it, and the worker
+-- drops the task in silence. Numbers are the shape that could: these cross as
+-- they are, integral floats included, on the only CPUs either half runs on
+-- (Lua 5.3 and 5.4; a 5.2 one is refused by TOS's boot files and by
+-- cluster-worker-setup). So the canonical format needs no protocol bump.
+print()
+print("-- numbers in a task's inputs survive the wire --")
+do
+  local serialize = require("kernel.serialize")
+  -- What OpenOS's serialization.unserialize does (its own source, 1.8).
+  local function openosRead(s)
+    local fn = load("return " .. s, "=data", "t", { math = { huge = math.huge } })
+    return fn and fn()
+  end
+  local shapes = { ["an integer"] = 5, ["an integral float"] = 5.0, ["a fraction"] = 1 / 3,
+    ["0.1 + 0.2"] = 0.1 + 0.2, ["negative zero"] = -0.0, ["15 digits"] = 123456789012345,
+    ["2^53"] = 2 ^ 53, ["1e100"] = 1e100, ["the largest integer"] = math.maxinteger }
+  local names = {}
+  for k in pairs(shapes) do names[#names + 1] = k end
+  table.sort(names)
+  for _, k in ipairs(names) do
+    local frame = { op = "TASK", task_id = 1, inputs = { v = shapes[k], [2] = shapes[k] } }
+    local got = openosRead(serialize.compact(frame))
+    test(k .. " canonicalizes the same on both ends", got ~= nil and canonWRK(got) == canonTOS(frame))
+  end
+end
+
 -- The two source files must not go back to sending a raw uptime.
 for _, pair in ipairs({ { "the Manager side", TOS_SRC, 'op = "PING"' },
                         { "the OpenOS side",  WRK_SRC, 'op = "PONG"' } }) do

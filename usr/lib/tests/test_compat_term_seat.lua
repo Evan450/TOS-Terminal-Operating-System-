@@ -164,7 +164,7 @@ do
   local okR, line = coroutine.resume(co, "key_down", "k2", 13, 28, "player")
   local echoed = false
   for _, e in ipairs(GPU.g2.drawn) do if e.s == "b" then echoed = true end end
-  test("term.read on seat 2 echoes on seat 2", okR and line == "b" and echoed)
+  test("term.read on seat 2 echoes on seat 2", okR and line == "b\n" and echoed)
   test("...and not on seat 1", #sets == 0 and #GPU.g1.drawn == 0)
 
   seat = nil; clean()
@@ -200,7 +200,7 @@ do
   feed("key_down", "k1", string.byte("h"), 35, "player")
   feed("key_down", "k1", string.byte("i"), 23, "player")
   local okR, line = feed("key_down", "k1", 13, 28, "player")
-  test("the line arrives through the scheduler's resumes", okR and line == "hi")
+  test("the line arrives through the scheduler's resumes", okR and line == "hi\n")
   test("...and term.read never pulled a raw signal", rawPulls == 0)
   test("...and it moved to the next line (dobreak)", select(2, term.getCursor()) == 4)
   seat = nil
@@ -210,7 +210,7 @@ do
   rawPulls, rawPullArgs = 0, {}
   rawQueue = { {}, { "key_down", "k1", string.byte("x"), 45 }, { "key_down", "k1", 13, 28 } }
   local line = term.read(nil, false)
-  test("outside a process it still reads", line == "x")
+  test("outside a process it still reads", line == "x\n")
   local bounded = #rawPullArgs > 0
   for _, t in ipairs(rawPullArgs) do
     if type(t) ~= "number" or t > 1 then bounded = false end

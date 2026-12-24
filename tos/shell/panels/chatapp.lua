@@ -22,6 +22,7 @@ local computer = require("computer")
 local ui       = require("shell.panels.ui")
 local tabsMod  = require("shell.panels.tabs")
 local chatCore = require("shell.chat")   -- pure helpers only
+local helpers  = require("shell.panels.helpers")
 
 local M = {}
 
@@ -77,10 +78,19 @@ local function loadGroups()
   local fsMod, ser = groupIO()
   return chatCore.loadGroups(fsMod, ser)
 end
-local function saveGroups(groups)
+--! #SEC — saved as the person at this seat, through securefs: the file is
+--! the machine's, and only an admin may change it. It went through the
+--! kernel's fs, which asks nobody, so any account could add itself to a group
+--! everyone else sends to. (test_shell_raw_fs.lua)
+local function saveGroups(S, groups)
   local fsMod, ser = groupIO()
-  if not fsMod then return false, "filesystem unavailable" end
-  return chatCore.saveGroups(fsMod, ser, groups)
+  local sfs = S.F and S.F.forSession and S.F.forSession(helpers.sessionOf(S)) or S.F or fsMod
+  if not (sfs and ser) then return false, "filesystem unavailable" end
+  local ok, err = chatCore.saveGroups(sfs, ser, groups)
+  if not ok and tostring(err):find("denied", 1, true) then
+    err = "Only an admin can change this machine's groups."
+  end
+  return ok, err
 end
 
 -- ── Open / lifecycle ────────────────────────────────────────
@@ -286,7 +296,7 @@ local function doSend(S, tab)
         return out
       end
       local function persist(msg)
-        local ok, err = saveGroups(groups)
+        local ok, err = saveGroups(S, groups)
         if ok then M.addMessage(tab, msg, T.title)
         else M.addMessage(tab, "Could not save groups: " .. tostring(err), T.error) end
       end

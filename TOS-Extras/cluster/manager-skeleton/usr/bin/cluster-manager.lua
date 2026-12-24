@@ -69,10 +69,17 @@ elseif sub == "workers" then
     return
   end
   print(string.format(" %-12s %-4s %-12s %s", "address", "id", "state", "host"))
+  local older = false
   for _, w in ipairs(list) do
+    local old = (w.rev or 2) < 2
+    older = older or old
     print(string.format(" %-12s %-4s %-12s %s",
       tostring(w.addr):sub(1, 12), tostring(w.id),
-      tostring(w.state), tostring(w.hostname or "?")))
+      tostring(w.state), tostring(w.hostname or "?")) .. (old and " *" or ""))
+  end
+  if older then
+    print(" * runs an older cluster-worker.lua: a task there gives back what it")
+    print("   prints, never what it returns. Copy the new file to that machine.")
   end
 
 elseif sub == "drain" then

@@ -93,6 +93,20 @@ end
 -- Size + entry-count enforcement
 -- ============================================================
 
+-- What is in a folder, since the filesystem gives a folder's own size as 0.
+local function sizeOf(path, session, depth)
+  if not (securefs.isDirectory and securefs.isDirectory(path, session)) then
+    return securefs.size(path, session) or 0
+  end
+  local total = 0
+  if (depth or 0) >= 32 then return total end
+  local items = securefs.list(path, session)
+  for _, name in ipairs(type(items) == "table" and items or {}) do
+    total = total + sizeOf(path .. "/" .. name:gsub("/$", ""), session, (depth or 0) + 1)
+  end
+  return total
+end
+
 local function listTrashEntries(dir, session)
   local items = securefs.list(dir, session)
   if type(items) ~= "table" then return {} end
@@ -112,13 +126,19 @@ local function listTrashEntries(dir, session)
           end
         end
       end
-      entry.size = securefs.size(entry.path, session) or 0
+      -- put recorded it, folders included; ask the disk only when it did not.
+      entry.size = entry.meta and tonumber(entry.meta.size) or 0
+      if entry.size <= 0 then entry.size = sizeOf(entry.path, session) end
       entries[#entries + 1] = entry
     end
   end
   return entries
 end
 
+--- Make room for `needBytes` in `needSlots` more entries, oldest out first.
+--! Only what is over the limits goes. This counted needBytes down by what it
+--! removed and never looked at the room already there, so every `rm` threw
+--! the oldest entries away for good. (test_trash_purge.lua)
 local function purgeOldest(dir, session, needBytes, needSlots)
   local entries = listTrashEntries(dir, session)
   -- Sort by deletion time ascending (oldest first); fall back to name.
@@ -133,9 +153,8 @@ local function purgeOldest(dir, session, needBytes, needSlots)
   local count = #entries
 
   for _, e in ipairs(entries) do
-    if (needBytes <= 0 and needSlots <= 0)
-       and totalBytes <= MAX_TRASH_BYTES
-       and count <= MAX_TRASH_ITEMS then
+    if totalBytes + needBytes <= MAX_TRASH_BYTES
+       and count + needSlots <= MAX_TRASH_ITEMS then
       break
     end
     -- Remove the entry and its sidecar.
@@ -143,8 +162,6 @@ local function purgeOldest(dir, session, needBytes, needSlots)
     securefs.remove(e.path, session)
     totalBytes = totalBytes - e.size
     count = count - 1
-    needBytes = needBytes - e.size
-    needSlots = needSlots - 1
     if log then
       log.info("trash", "Auto-purged: " .. (e.meta and e.meta.origin or e.name))
     end
@@ -191,23 +208,38 @@ function trash.put(srcPath, session)
   end
 
   -- Pre-purge if we'd push past the caps. Read source size for budgeting.
-  local srcSize = securefs.size(norm, session) or 0
+  local srcSize = sizeOf(norm, session)
   if srcSize > MAX_TRASH_BYTES then
     -- A single file too big to fit. Refuse to trash; caller can hard-delete
     -- if they really want it gone.
-    return false, "file too large for trash (" .. srcSize .. " > " .. MAX_TRASH_BYTES .. ")"
+    return false, "too large for the trash (" .. srcSize .. " > " .. MAX_TRASH_BYTES .. ")"
   end
   purgeOldest(dir, session, srcSize, 1)
 
   -- Move via rename when possible (same FS), copy+remove otherwise.
   local ok, err = securefs.rename(norm, candidate, session)
+  local stayed = nil
   if not ok then
     -- rename across filesystems would fail; try copy+remove.
+    local isDir = securefs.isDirectory and securefs.isDirectory(norm, session)
     ok, err = securefs.copy(norm, candidate, session)
-    if ok then
-      securefs.remove(norm, session)
-    else
+    if not ok then
+      if securefs.exists(candidate, session) then securefs.remove(candidate, session) end
       return false, "trash move failed: " .. tostring(err)
+    end
+    --! The answer to this was not looked at: `rm` of a file on a floppy that
+    --! cannot be written said "Trashed" with the file still on the floppy.
+    --! A copy of one file is worth nothing while the file is there. A
+    --! directory that would not go may have lost some of itself in the try,
+    --! so that copy stays. (test_fs_copy_safe.lua)
+    local gone, why = securefs.remove(norm, session)
+    if not gone and securefs.exists(norm, session) then
+      why = tostring(why or "the disk refused; is it write-protected?")
+      if not isDir then
+        securefs.remove(candidate, session)
+        return false, "it could not be removed: " .. why
+      end
+      stayed = "it could not all be removed: " .. why .. " (a copy is in the trash)"
     end
   end
 
@@ -224,6 +256,7 @@ function trash.put(srcPath, session)
     log.warn("trash", "Couldn't write metadata for " .. candidate .. ": " ..
       tostring(mErr))
   end
+  if stayed then return false, stayed end
   if log then
     log.info("trash", "Trashed " .. norm .. " -> " .. candidate)
   end
@@ -313,7 +346,8 @@ function trash.restore(name, opts)
   origin = securefs.normalize(origin)
 
   -- Don't silently overwrite the live filesystem.
-  if securefs.exists(origin, session) and not opts.force then
+  local had = securefs.exists(origin, session)
+  if had and not opts.force then
     return false, "destination exists; pass force=true to overwrite: " .. origin
   end
 
@@ -321,13 +355,15 @@ function trash.restore(name, opts)
   local ok, err = securefs.rename(srcPath, origin, session)
   if not ok then
     ok, err = securefs.copy(srcPath, origin, session)
-    if ok then
-      securefs.remove(srcPath, session)
-    else
+    if not ok then
+      -- What is there is part of the entry, which is still whole in the trash.
+      if not had and securefs.exists(origin, session) then securefs.remove(origin, session) end
       return false, "restore failed: " .. tostring(err)
     end
+    securefs.remove(srcPath, session)
   end
-  securefs.remove(metaPath, session)
+  -- Its record goes with it: one that is still in the trash keeps its name.
+  if not securefs.exists(srcPath, session) then securefs.remove(metaPath, session) end
   if log then log.info("trash", "Restored " .. name .. " -> " .. origin) end
   return true, origin
 end

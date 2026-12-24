@@ -11,8 +11,12 @@
 -- nothing else, since a picture never sends anything back. No `load`: a
 -- picture is data and is never executed.
 return {
+  -- 1.0.2 — `pic convert` asks for the full path instead of taking a short name
+  -- for the top of the disk, and keeps the old picture when the new one does not
+  -- fit.
+  --
   name        = "pic",
-  version     = "1.0.1",
+  version     = "1.0.2",
   kind        = "command",
   category    = "productivity",
   description = "Picture viewer: MineOS .pic and PNG on any GPU, from disk or a URL, and PNG to .pic.",

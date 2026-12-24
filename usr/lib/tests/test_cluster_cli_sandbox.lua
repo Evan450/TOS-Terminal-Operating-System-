@@ -163,6 +163,22 @@ do
   test("cluster log runs", okL, errL)
 end
 
+print("=== one job, with what came back ===")
+do
+  state._data.jobs[7] = { job_id = 7, state = "failed", submitted_at = 50, assignments = {
+    [1] = { assignment_id = 1, state = "completed", attempts = 1,
+      result = { status = "partial", output_inline = { 42, nil, { 1 } }, errors = { [2] = "runtime: no such luck" } } },
+    [2] = { assignment_id = 2, state = "pending", attempts = 0, refused_reason = "draining" },
+    [3] = { assignment_id = 3, state = "lost", attempts = 1, reason = "manager_offline" } } }
+  local ok, out, stderr = cluster("ADMIN", "jobs", "7")
+  test("cluster jobs <id> runs", ok, stderr)
+  test("it shows a task's result", out:find("1.1: 42", 1, true) ~= nil, out)
+  test("...and a task's error", out:find("runtime: no such luck", 1, true) ~= nil, out)
+  test("...and why one is waiting", out:find("draining", 1, true) ~= nil, out)
+  test("...and why one was given up", out:find("manager_offline", 1, true) ~= nil, out)
+  state._data.jobs[7] = nil
+end
+
 print("=== the gate is the daemon's ===")
 do
   local ok, _, stderr = cluster("USER", "status")

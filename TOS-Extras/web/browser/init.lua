@@ -120,8 +120,9 @@ end
 -- ── Fetching ──────────────────────────────────────────────────────────
 
 -- ── The proxy (web 1.1.0; browser-spec §10 answer 1) ────────────────
--- A machine with no card can borrow a TRUSTED peer's through webproxyd.
--- The operator NAMES it (`web proxy set`): nothing here takes whichever
+-- A machine with no card can borrow a TRUSTED peer's through webproxyd, or
+-- read the pages a KNOWN peer already keeps (1.2.0; it is never asked to
+-- fetch, and its pages cross the air unsealed). The operator NAMES it (`web proxy set`): nothing here takes whichever
 -- peer answers first, because whoever answers first must never become
 -- the gateway. /etc/web.cfg holds the choice for the machine.
 local WEB_CFG = "/etc/web.cfg"
@@ -170,6 +171,7 @@ local function fetchPage(url)
   local note = "via " .. proxy:sub(1, 8)
   if meta and meta.cached then
     note = note .. ", cached " .. ago(meta.age) .. (meta.stale and " (stale)" or "")
+    if meta.cache_only then note = note .. ", not sealed" end
   end
   return body, note
 end
@@ -182,7 +184,9 @@ end
 local function normalizeUrl(u)
   u = tostring(u or ""):gsub("^%s+", ""):gsub("%s+$", "")
   if u == "" then return u end
-  if not u:match("^%a+://") then u = "http://" .. u end
+  if u:match("^%a+://") then return u end
+  -- "nas:8096/x" is a host and its port; "mailto:rex@a.test" is not a host.
+  if u:match("^[%w.-]+:%d+$") or u:match("^[%w.-]+:%d+/") or not render.notWeb(u) then u = "http://" .. u end
   return u
 end
 
@@ -200,9 +204,15 @@ local function run(initialUrl, o)
 
   local contentTop, contentBot = 2, D.H - 1
 
+  --- True once `url` is on the screen. When it cannot be read the page that
+  --- was there stays, under the reason.
   local function load(url, pushHistory)
     url = normalizeUrl(url)
     if url == "" then return end
+    if render.notWeb(url) then
+      state.status, state.statusColor = "That is not a web page: " .. url, T.warn
+      return
+    end
     state.status = "Loading " .. url .. " ..."
     state.statusColor = T.dim
     -- Paint the status line immediately -- a fetch can take real
@@ -210,10 +220,9 @@ local function run(initialUrl, o)
     -- that looks frozen is worse than one that is merely slow.
     D.fill(1, D.H, D.W, 1, " ", T.fg, T.bg)
     D.set(2, D.H, pad(state.status, D.W - 2), state.statusColor, T.bg)
-    local body, err = fetchPage(url)
+    local body, err = fetchPage((url:gsub("#.*$", "")))   -- "#part" is never sent
     local note = body and err or nil
     if not body then
-      state.lines, state.links = {}, {}
       state.status = "Failed: " .. tostring(err)
       state.statusColor = T.warn
       return
@@ -222,11 +231,12 @@ local function run(initialUrl, o)
       state.history[#state.history + 1] = state.url
     end
     state.url = url
-    local out = render.render(body, D.W)
+    local out = render.render(body, D.W, url)
     state.lines, state.links = out.lines, out.links
     state.scroll, state.hscroll = 0, 0
     state.status = note and (url .. "  [" .. note .. "]") or url
     state.statusColor = (note and note:find("stale", 1, true)) and T.warn or T.dim
+    return true
   end
 
   local function draw()
@@ -304,8 +314,8 @@ local function run(initialUrl, o)
       if u and u ~= "" then load(u, true) end
       D.clear(); draw()
     elseif ch == 98 or ch == 66 then                        -- b / B: back
-      local prev = table.remove(state.history)
-      if prev then load(prev, false) end
+      local prev = state.history[#state.history]
+      if prev and load(prev, false) then state.history[#state.history] = nil end
       D.clear(); draw()
     elseif ch and ch >= 48 and ch <= 57 then                -- 0-9: follow link N
       local digits = string.char(ch)
@@ -346,16 +356,17 @@ local function proxyCmd(args, o)
     o("This TOS has no proxy support in kernel.internet; update TOS.", 0xFF5555); return
   end
   if sub == "list" then
-    o("Asking every TRUSTED peer whether it runs webproxyd ...", 0xAAAAAA)
+    o("Asking every TRUSTED and KNOWN peer whether it runs webproxyd ...", 0xAAAAAA)
     local list, err = internet.proxies()
     if not list then o("Cannot list: " .. tostring(err), 0xFF5555); return end
     if #list == 0 then
-      o("No TRUSTED peer answered as a proxy.", 0xAAAAAA); return
+      o("No peer answered as a proxy.", 0xAAAAAA); return
     end
     for _, p in ipairs(list) do
       o(string.format("  %s  %-12s %s, %d host(s), %d cached%s", p.address:sub(1, 8),
         tostring(p.hostname or "?"), p.has_card and "card" or "NO CARD",
-        p.allow_count or 0, p.cache_entries or 0, p.public and ", PUBLIC CACHE" or ""), 0xFFFFFF)
+        p.allow_count or 0, p.cache_entries or 0, (p.public and ", PUBLIC CACHE" or "")
+          .. (p.cache_only and "  (KNOWN: its cache only)" or "")), 0xFFFFFF)
     end
     o("Choose one with: web proxy set <address or name>", 0xAAAAAA)
   elseif sub == "set" then
@@ -370,13 +381,20 @@ local function proxyCmd(args, o)
       end
     end
     if not pick then
-      o("No TRUSTED peer answering as a proxy matches '" .. want .. "' (web proxy list).", 0xFF5555)
+      o("No peer answering as a proxy matches '" .. want .. "' (web proxy list).", 0xFF5555)
       return
     end
     local okW, why = fs.writeFile(WEB_CFG, "-- web: the proxy this machine borrows a card from\n"
       .. '{ proxy = "' .. pick.address .. '" }\n')
     if not okW then o("Cannot write " .. WEB_CFG .. ": " .. tostring(why) .. " (admin only).", 0xFF5555); return end
-    o("Pages now come through " .. pick.address:sub(1, 8) .. " when this machine has no card.", 0x55FF55)
+    if pick.cache_only then
+      o("With no card here, this machine now reads the pages " .. pick.address:sub(1, 8)
+        .. " already keeps.", 0x55FF55)
+      o("It is KNOWN, not TRUSTED: it is not asked to fetch, and its pages cross the air unsealed.",
+        0xAAAAAA)
+    else
+      o("Pages now come through " .. pick.address:sub(1, 8) .. " when this machine has no card.", 0x55FF55)
+    end
   elseif sub == "clear" then
     if fs.exists(WEB_CFG) then
       local okR, why = fs.remove(WEB_CFG)
@@ -396,7 +414,7 @@ local function webCmd(args, o)
   if not url or url == "help" then
     o("web -- a text-mode browser", 0xFFFF55)
     o("  web <url>        Fetch and read a page", 0xFFFFFF)
-    o("  web proxy list   TRUSTED peers that will fetch for this machine", 0xFFFFFF)
+    o("  web proxy list   Peers that run a proxy: TRUSTED ones fetch, KNOWN ones share a cache", 0xFFFFFF)
     o("  web proxy set <peer> | clear   Use one when there is no card here", 0xFFFFFF)
     o("", 0xFFFFFF)
     o("Uses this machine's internet card, or the proxy you set.", 0xAAAAAA)

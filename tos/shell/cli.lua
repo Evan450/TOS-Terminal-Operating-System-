@@ -58,6 +58,7 @@ local function newState(ctx)
   S.tier = S.D.getGpuTier()
   S.cwd = ctx.cwd or "/"
   S.who = ctx.who or "root"
+  S.prompt = ctx.login and ctx.login.prompt    -- `profile set prompt`
 
   -- #SEC — default to GUEST and promote only from a confirmed session,
   -- carried over verbatim from the old cliLoop. A missing or invalid
@@ -208,7 +209,9 @@ function M.run(ctx)
   --- Read one line, with history, cursor movement and tab completion.
   -- @param prompt  string
   -- @param mask    true to echo asterisks (passwords)
-  local function readLine(prompt, mask, maxLen)
+  -- @param idle    called while nothing is typed; true means it printed
+  -- @param endIf   the question is off once this says true
+  local function readLine(prompt, mask, maxLen, idle, endIf)
     --! ONE ROW IS ALL A PROMPT GETS, so a prompt with newlines in it is
     --! printed above the input line and only its last line is kept as the
     --! prompt. `confirm` and `promptInput` hand their whole message here,
@@ -220,7 +223,9 @@ function M.run(ctx)
     local lead
     lead, prompt = splitPrompt(prompt)
     for _, l in ipairs(lead) do o(l) end
-    maxLen = maxLen or 256
+    -- Only a question that asked for a limit has one: the command line's own
+    -- 256 dropped the rest of a longer line without a word.
+    maxLen = maxLen or math.huge
     local buf, cur = "", 1
     local histIdx = #S.cmdHistory + 1
     local row = math.min(cy, H - 1)
@@ -230,8 +235,8 @@ function M.run(ctx)
       row = math.min(cy, H - 1)
       local shown = mask and string.rep("*", #buf) or buf
       local line = prompt .. shown
-      local off = 0
-      if #line >= W then off = #line - W + 1 end
+      -- Scrolled so that the cursor is on screen, wherever it is in the line.
+      local off = helpers.cmdScroll(#line, #prompt + cur, W)
       D.fill(1, row, W, 1, " ", D.c("fg"), D.c("bg"))
       D.set(1, row, line:sub(off + 1, off + W), D.c("fg"), D.c("bg"))
       -- Cursor as an inverted cell: OC has no hardware caret.
@@ -243,15 +248,28 @@ function M.run(ctx)
       end
     end
 
+    --- Leave the line as it stands in the scrollback, whole.
+    local function leave()
+      cy = row
+      o(prompt .. (mask and string.rep("*", #buf) or buf), D.c("dim"))
+    end
+
+    local function insert(text)
+      if #buf + #text > maxLen then text = text:sub(1, math.max(0, maxLen - #buf)) end
+      buf = buf:sub(1, cur - 1) .. text .. buf:sub(cur)
+      cur = cur + #text
+    end
+
     paint()
     while true do
       local sig, _, ch, code = pullSignal()
-      if sig == "key_down" then
+      if endIf and endIf() then leave(); return nil end
+      if not sig and idle then
+        cy = row                       -- what it prints goes over the line,
+        if idle() then paint() end     -- and the line is painted again below
+      elseif sig == "key_down" then
         if code == 28 then                              -- Enter
-          D.fill(1, row, W, 1, " ", D.c("fg"), D.c("bg"))
-          D.set(1, row, (prompt .. (mask and string.rep("*", #buf) or buf)):sub(1, W),
-            D.c("dim"), D.c("bg"))
-          cy = row + 1
+          leave()
           return buf
         elseif code == 1 or require("shell.quitkey").is(ch, code, true) then  -- ^Q / Esc
           -- #FIX (real Minecraft, 2026-08-11) — ^Q, because Esc closes
@@ -285,14 +303,23 @@ function M.run(ctx)
           -- name list — so completion knows about every command the CLI
           -- can now actually run, including the ones in categories that
           -- have not been loaded yet (commandNames() is static).
-          local cmdsMod = require("shell.panels.commands")
-          local completed = helpers.completeCmdline(buf, cmdsMod.commandNames(),
-            function(dir) return F.list(dir) end)
-          if completed and completed ~= buf then buf = completed; cur = #buf + 1 end
-        elseif ch and ch >= 32 and ch < 127 and #buf < maxLen then
-          buf = buf:sub(1, cur - 1) .. string.char(ch) .. buf:sub(cur)
-          cur = cur + 1
+          local completed, matches = helpers.completeCmdlineIn(S, buf)
+          if #matches > 1 then
+            leave()
+            o(#matches .. " matches: " .. table.concat(matches, "  "), D.c("dim"))
+          end
+          if completed ~= buf then buf = completed; cur = #buf + 1 end
+        elseif ch and ch >= 32 and ch < 127 then
+          insert(string.char(ch))
         end
+        paint()
+      elseif sig == "clipboard" and type(ch) == "string" then
+        -- The player's paste, on one line as the full interface puts it. A
+        -- line copied whole brings its line break along: a space there is
+        -- one more character of a password, and nobody can see it.
+        local text = ch:gsub("[\r\n]+$", "")
+        text = mask and text:gsub("[^\32-\126]", "") or text:gsub("[\r\n]+", " ")
+        insert(text)
         paint()
       elseif sig == "tos_focus" then
         -- The seat is ours again: a full-screen program (calc, tetris,
@@ -305,7 +332,10 @@ function M.run(ctx)
         redraw()
         if refocused then refocused() end
         paint()
-      elseif sig == "interrupted" then
+      elseif sig == "tos_interrupt" then
+        -- ^C, by the kernel's name for it. The prompt waited for OpenOS's,
+        -- "interrupted", which never comes.
+        leave()
         return nil
       end
     end
@@ -409,7 +439,7 @@ function M.run(ctx)
       local buttons = opts.buttons
       if type(buttons) == "table" and #buttons > 0 then
         for i, label in ipairs(buttons) do o("  " .. i .. ". " .. tostring(label)) end
-        local pick = tonumber(readLine("Choice: ", false, 4) or "")
+        local pick = tonumber(readLine("Choice: ", false, 4, nil, opts.closeIf) or "")
         return (pick and buttons[pick]) and pick or #buttons
       end
       local a = readLine((opts.prompt or "OK?") .. " [y/N]: ", false, 4)
@@ -431,6 +461,34 @@ function M.run(ctx)
     drawAll        = function() redraw(); replayCommand() end,
     drawOutRow     = function(text, color) if text then o(text, color) end end,
   }
+
+  --! Notices (kernel.notify) are questions here, as the dialogs are, and the
+  --! same rules hold as in the full interface's idle loop (events.lua): one
+  --! at a time, a quiet gap after each, never over a program that has the
+  --! screen. Only the command prompt asks, so never inside another question.
+  --! Nothing is loaded for it: nobody has posted while the module is not in
+  --! memory. `notify` said "Raised on every seat" and this seat showed
+  --! nothing. (test_cli_notices.lua)
+  local function noticeMod() return package.loaded["kernel.notify"] end
+  S._noticeSeen = noticeMod() and noticeMod().highWater() or 0
+  local function showNotice()
+    local now = computer.uptime()
+    if now - (S._lastNotice or 0) < 1 then return false end
+    S._lastNotice = now
+    local nf, k = noticeMod(), _G._TOS and _G._TOS.kernel
+    if not nf or (k and k.isForeground and not k.isForeground()) then return false end
+    nf.sweep()
+    local n = nf.nextToShow(nf.pending(S._noticeSeen), S._noticeShownAt)
+    if not n then return false end
+    S._noticeSeen = n.seq
+    local function settled() return nf.result(n.id) ~= nil end
+    local pick = deps.dialog({ title = "*** " .. n.title .. " ***", buttons = n.buttons,
+      message = n.message .. "\nFrom: " .. n.from, closeIf = settled })
+    if settled() then o("(Answered at another seat.)", D.c("dim"))
+    else nf.settle(n.id, pick) end
+    S._noticeShownAt = computer.uptime()
+    return true
+  end
 
   local C = commandsMod.build(S, deps)
   deps.C = C
@@ -522,16 +580,21 @@ function M.run(ctx)
   end
 
   -- ── Loop ───────────────────────────────────────────────────────
+  local login = ctx.login or {}
+  for _, note in ipairs(login.notes or {}) do o(note, D.c("warning")) end
+  login.notes = nil
   while true do
     -- `[sudo]` in the prompt for an elevated shell, matching the TUI's
     -- command row (draw.lua ~336). S._sudo is the flag `sudo -s` sets;
     -- an elevated shell that does not LOOK elevated is how someone runs
     -- the wrong thing.
-    local prompt = (S._sudo and "[sudo] " or "")
-      .. S.who .. ":" .. S.cwd .. "$ "
-    local line = readLine(prompt, false)
+    local prompt = helpers.promptText(S, S.SC and S.SC.get("hostname") or "tos",
+      (S._sudo and "[sudo] " or "") .. S.who .. ":" .. S.cwd .. "$ ")
+    -- The profile's startup commands go first, as if they had been typed.
+    local line = login.startup and table.remove(login.startup, 1)
+    if line then o(prompt .. line, D.c("dim")) else line = readLine(prompt, false, nil, showNotice) end
     if line == nil then
-      -- Interrupted (Ctrl+Alt+C / a kernel interrupt). Treat as a blank
+      -- Interrupted (^C). Treat as a blank
       -- line rather than an exit: an accidental interrupt should not log
       -- an operator out of a recovery shell.
       line = ""
@@ -586,6 +649,7 @@ function M.run(ctx)
       -- process, so a swapped principal would otherwise follow the
       -- operator across the handoff.
       if S.sudoDrop then pcall(S.sudoDrop) end
+      login.cwd = S.cwd                          -- `tui` opens in this folder
       D.clear(D.c("bg"))
       return leaving
     end

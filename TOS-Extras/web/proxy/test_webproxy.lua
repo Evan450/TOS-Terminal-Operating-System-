@@ -73,12 +73,24 @@ local function memfs()
   function fs.remove(p) files[p] = nil; return true end
   function fs.rename(a, b) if files[a] == nil then return false end files[b] = files[a]; files[a] = nil; return true end
   function fs.size(p) return files[p] and #files[p] or 0 end
+  function fs.list(p)
+    local out = {}
+    for f in pairs(files) do
+      local dir, name = f:match("^(.*)/([^/]+)$")
+      if dir == p then out[#out + 1] = name end
+    end
+    return out
+  end
+  --! One read returns at most 2048 bytes, whatever was asked for, as a real
+  --! disk does. This returned all of it, which is why every page a proxy
+  --! served had holes in it and this file said it was fine.
   function fs.open(p, mode)
     if files[p] == nil then return nil end
     local pos = 0
     return {
-      read = function(self, n) if pos >= #files[p] then return nil end
-        local s = files[p]:sub(pos + 1, pos + n); pos = pos + #s; return s end,
+      read = function(self, n) if fs.unreadable then return nil, "device error" end
+        if pos >= #files[p] then return nil end
+        local s = files[p]:sub(pos + 1, pos + math.min(n, 2048)); pos = pos + #s; return s end,
       seek = function(self, whence, off) pos = off; return pos end,
       close = function() end,
     }
@@ -133,6 +145,40 @@ do
     reloaded.put == nil and reloaded.store == nil and reloaded.write == nil)
 end
 
+print()
+print("=== a cache of many small pages ===")
+do
+  local fs = memfs()
+  local cache = freshCache()
+  local opts = { fs = fs, serialize = serialize, computer = clock, root = "/c",
+                 max_bytes = 524288, bootNumber = function() return 1 end }
+  cache.init(opts)
+  for i = 1, 600 do
+    fs.writeFile("/tmp", "page " .. i)
+    cache.adopt("http://example.com/some/longish/path/page-" .. i, "/tmp",
+      { host = "example.com", mime = "text/html; charset=utf-8" })
+  end
+  test("(its index is over 64 KB)", #fs.files["/c/.index"] > 65536, #fs.files["/c/.index"])
+  local again = freshCache()
+  again.init(opts)
+  eq("every page is still there after a restart", 600, again.stats().entries)
+  eq("...and reads back", "page 7", again.read("http://example.com/some/longish/path/page-7", 0, 3072))
+
+  -- Cut between the two halves of swapping the index in.
+  fs.files["/c/.index.tmp"], fs.files["/c/.index"] = fs.files["/c/.index"], nil
+  local cut = freshCache()
+  cut.init(opts)
+  eq("a cut in the middle of saving the index loses nothing", 600, cut.stats().entries)
+
+  -- An index nothing can be made of: its pages cannot be found again, so
+  -- they must not go on filling the disk, or be mistaken for new ones.
+  fs.files["/c/.index"] = "{ torn"
+  local torn = freshCache()
+  torn.init(opts)
+  eq("a torn index starts an empty cache", 0, torn.stats().entries)
+  eq("...and frees the pages nothing points at", 0, #fs.list("/c") - 1)
+end
+
 -- ══════════════════════════════════════════════════════════════════
 -- The daemon, on a fake network
 -- ══════════════════════════════════════════════════════════════════
@@ -153,11 +199,15 @@ local function rig(cfgText, levels)
   if cfgText then fs.files["/etc/webproxy.cfg"] = cfgText end
   local sent, handler = {}, nil
   local verified = {}
+  local R
   local net = {
     getProtocol = function() return protocol end,
     on = function(t, fn) handler = fn; return 7 end,
     off = function() handler = nil end,
-    send = function(to, pkt) sent[#sent + 1] = { to = to, p = pkt.payload, type = pkt.type }; return true end,
+    send = function(to, pkt)
+      if R and R.refuse and pkt.payload.data then return false, R.refuse end
+      sent[#sent + 1] = { to = to, p = pkt.payload, type = pkt.type }; return true
+    end,
     verifyPeer = function(a) return verified[a] ~= false end,
   }
   local trust = { LEVEL = LEVEL, getLevel = function(a) return levels[a] or LEVEL.UNKNOWN end }
@@ -167,7 +217,10 @@ local function rig(cfgText, levels)
     download = function(u, dest, o)
       fetches[#fetches + 1] = { url = u, maxBytes = o and o.maxBytes }
       if not card then return false, "no internet card installed" end
-      local page = "<html>" .. string.rep("x", 7000) .. "</html>"
+      -- Every byte is told apart by where it is, so a hole shows.
+      local body = {}
+      for i = 1, 1400 do body[i] = string.format("%04d ", i) end
+      local page = "<html>" .. table.concat(body) .. "</html>"
       if o and o.maxBytes and #page > o.maxBytes then return false, "response exceeds the limit" end
       fs.files[dest] = page
       return true, nil, { status = 200, headers = { ["Content-Type"] = { "text/html" } } }
@@ -182,7 +235,7 @@ local function rig(cfgText, levels)
   local ok, err = d.start({ fs = fs, serialize = serialize, net = net, trust = trust,
     internet = internet, url = url, cache = freshCache(), protocol = protocol,
     log = { info = function() end, warn = function() end, error = function() end } })
-  local R = { d = d, fs = fs, sent = sent, fetches = fetches, verified = verified,
+  R = { d = d, fs = fs, sent = sent, fetches = fetches, verified = verified,
     ok = ok, err = err }
   function R.ask(from, payload)
     local before = #sent
@@ -246,7 +299,25 @@ do
     parts[i] = c and c.data or ""
     if i == 3 then test("the last chunk says eof", c and c.eof == true) end
   end
-  eq("chunks reassemble the page", "<html>" .. string.rep("x", 7000) .. "</html>", table.concat(parts))
+  local whole = R.fs.files["/var/webcache/p00001"]
+  test("chunks reassemble the page, all of it", #whole == 7013 and table.concat(parts) == whole,
+    #table.concat(parts) .. " of " .. #whole .. " bytes")
+  R.fs.unreadable = true
+  local bad = R.ask(KN, { op = "chunk", key = r.key, idx = 1, req_id = 14 })
+  test("a page the disk will not give up is an error, not an empty piece",
+    bad and bad.data == nil and has(bad.err, "read_failed"), bad and (bad.err or "#" .. #bad.data))
+  R.fs.unreadable = nil
+  R.fs.files["/var/webcache/p00001"] = whole:sub(1, 5000)
+  local cut = R.ask(TR, { op = "fetch", url = "http://example.com/page", req_id = 16 })
+  test("a page cut short on the disk is fetched again, not served",
+    cut and cut.err == nil and cut.cached == false and #R.fetches == 2, cut and (cut.err or #R.fetches))
+  table.remove(R.fetches)
+  R.refuse = "Packet too large"
+  local _, tries = R.ask(KN, { op = "chunk", key = r.key, idx = 1, req_id = 15 })
+  local last = R.sent[#R.sent]
+  test("a piece that fits no packet says so, instead of leaving the reader to wait",
+    tries == 1 and has(last.p.err, "too_big_to_send"), last.p.err)
+  R.refuse = nil
 
   local again = R.ask(TR, { op = "fetch", url = "http://example.com/page", req_id = 20 })
   test("a second fetch inside the TTL is the cached copy", again and again.cached == true)

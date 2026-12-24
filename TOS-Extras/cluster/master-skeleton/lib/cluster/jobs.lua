@@ -52,6 +52,9 @@ local MAX_TASKS_PER_ASSIGNMENT = 40 -- per §9 / §4.3 (fits < ~5 KB typical)
 -- so anything bigger is refused at submit (jobs.oversizedTask).
 local STORED_TASK_BUDGET = 5120
 
+-- Pieces in one result. A Manager stops at 64 KB in pieces of 2000 bytes.
+local MAX_RESULT_CHUNKS = 64
+
 -- Retry budgets by policy. "safe" gets multiple attempts because the
 -- work is idempotent by declaration; "once" gets exactly one retry;
 -- "none" gets zero retries beyond the initial dispatch.
@@ -356,7 +359,13 @@ local function _resolveAssignment(stateRef, assignment_id)
   return nil
 end
 
-function jobs.onResult(assignment_id, payload, stateRef)
+--- Is this result still of use: an assignment this Master has, not settled.
+function jobs.wantsResult(assignment_id, stateRef)
+  local _, a = _resolveAssignment(stateRef or require("cluster.state"), assignment_id)
+  return a ~= nil and not TERMINAL_ASSIGNMENT_STATES[a.state]
+end
+
+function jobs.onResult(assignment_id, payload, stateRef, from)
   stateRef = stateRef or require("cluster.state")
   local job_id, a, job = _resolveAssignment(stateRef, assignment_id)
   if not a then
@@ -381,6 +390,17 @@ function jobs.onResult(assignment_id, payload, stateRef)
     })
     return false, "duplicate_result"
   end
+  -- Work that got done counts whoever did it. A failure or a "cancelled"
+  -- counts only from the Manager that has the assignment now, about the try
+  -- it has now: a deadline cancels one try and queues the next, and the
+  -- answer to that cancel used to cancel the next one.
+  if payload.status and payload.status ~= "ok" and payload.status ~= "partial"
+     and ((from and a.assigned_to ~= from)
+       or (payload.attempt and payload.attempt ~= a.attempts)) then
+    log.info(LOG_TAG, string.format("asn %d: %s from an earlier try, ignored",
+      assignment_id, tostring(payload.status)))
+    return false, "stale_result"
+  end
   if a.state ~= "running" then
     -- Requeued but not yet re-dispatched, and the original assignee's
     -- result finally arrived. Accept it: that is work recovered, and the
@@ -404,6 +424,7 @@ function jobs.onResult(assignment_id, payload, stateRef)
 
   local extra = {
     completed_at = computer.uptime(),
+    assigned_to  = from,
     result = {
       status        = status,
       output_inline = payload.output_inline,
@@ -419,7 +440,8 @@ function jobs.onResult(assignment_id, payload, stateRef)
   })
 
   -- Retry failed assignments if policy allows and we haven't burned attempts.
-  if newState == "failed" and job and job.retry_policy ~= "none" then
+  -- `final`: running it again would end the same way (a result too big).
+  if newState == "failed" and job and job.retry_policy ~= "none" and not payload.final then
     if (a.attempts or 0) < attemptsFor(job.retry_policy) then
       stateRef.setAssignmentState(job_id, assignment_id, "pending",
         { assigned_to = stateRef.CLEAR, retry_reason = "failed_result" })
@@ -461,11 +483,24 @@ local function _gcChunkBuffer()
   end
 end
 
-function jobs.onResultChunk(assignment_id, chunk_idx, chunk_total, data, final_stats, stateRef)
+--! `whole`: the pieces are the entire result payload, serialized -- status,
+--! errors and all -- which is what cluster-manager 1.4.2 sends. Without it
+--! they are the output alone, and a failure in them could not be told from a
+--! success. Nothing sent either before that: a result too big for one packet
+--! was never delivered at all.
+function jobs.onResultChunk(assignment_id, chunk_idx, chunk_total, data, final_stats, stateRef, whole, from, attempt)
   _gcChunkBuffer()
+  chunk_idx, chunk_total = tonumber(chunk_idx), tonumber(chunk_total)
+  if type(data) ~= "string" or not chunk_idx or not chunk_total
+     or chunk_total < 1 or chunk_total > MAX_RESULT_CHUNKS then
+    return false, "malformed_chunk"
+  end
   local entry = _resultChunkBuffer[assignment_id]
-  if not entry then
-    entry = { chunks = {}, expected = chunk_total, last_touch = computer.uptime() }
+  -- Another cut of the same result (a second attempt at running it) is a
+  -- different set of pieces: never join the two.
+  if not entry or entry.expected ~= chunk_total or entry.from ~= from or entry.attempt ~= attempt then
+    entry = { chunks = {}, expected = chunk_total, from = from, attempt = attempt,
+              last_touch = computer.uptime() }
     _resultChunkBuffer[assignment_id] = entry
   end
   entry.chunks[chunk_idx] = data
@@ -485,11 +520,44 @@ function jobs.onResultChunk(assignment_id, chunk_idx, chunk_total, data, final_s
   local blob = table.concat(parts)
   _resultChunkBuffer[assignment_id] = nil
 
+  if whole then
+    local ser = serializeRef or require("kernel.serialize")
+    local payload, derr = ser.decode(blob, { maxBytes = #blob })
+    if type(payload) ~= "table" then
+      -- Every piece is here and this is what they make, so asking for them
+      -- again would change nothing: the task ran and its result is lost.
+      payload = { status = "failed", final = true, attempt = attempt,
+        errors = { "the result arrived but could not be read: " .. tostring(derr) } }
+    end
+    return jobs.onResult(assignment_id, payload, stateRef, from)
+  end
+
   return jobs.onResult(assignment_id, {
     status = "ok",
     output_inline = blob,
     stats = entry.stats,
-  }, stateRef)
+  }, stateRef, from)
+end
+
+--- A Manager said no. Not an attempt at the work, so it is not charged as
+--- one; and that Manager is not asked about this assignment again for a
+--- while, or it would be asked every second while another stood idle.
+function jobs.onRefused(assignment_id, from, reason, stateRef)
+  stateRef = stateRef or require("cluster.state")
+  local job_id, a = _resolveAssignment(stateRef, assignment_id)
+  if not a then return false, "no_such_assignment" end
+  -- Only the Manager it is out with may hand it back.
+  if a.state ~= "running" or a.assigned_to ~= from then return false, "wrong_state: not running there" end
+  local refused = a.refused or {}
+  refused[from] = computer.uptime()
+  stateRef.setAssignmentState(job_id, assignment_id, "pending", {
+    assigned_to    = stateRef.CLEAR,
+    attempts       = math.max(0, (a.attempts or 1) - 1),
+    refused        = refused,
+    refused_reason = tostring(reason or "no reason given"):sub(1, 120),
+    retry_reason   = "manager_rejected",
+  })
+  return true
 end
 
 function jobs.onAssignmentTimeout(assignment_id, stateRef, netRef)
@@ -501,7 +569,7 @@ function jobs.onAssignmentTimeout(assignment_id, stateRef, netRef)
 
   -- Best-effort cancel the Manager-side work.
   if a.assigned_to then
-    pcall(netRef.sendCancel, a.assigned_to, assignment_id)
+    pcall(netRef.sendCancel, a.assigned_to, assignment_id, a.attempts)
   end
 
   stateRef.pushEvent("assignment_timeout", {
@@ -532,6 +600,64 @@ function jobs.onAssignmentTimeout(assignment_id, stateRef, netRef)
   return true
 end
 
+-- An assignment its Manager no longer has: queue it again, or call it lost
+-- when its policy or its attempts say that was the last try.
+local function _giveBack(stateRef, job_id, aid, a, job, reason)
+  local policy = job.retry_policy or "safe"
+  if policy ~= "none" and (a.attempts or 0) < attemptsFor(policy) then
+    stateRef.setAssignmentState(job_id, aid, "pending", {
+      assigned_to = stateRef.CLEAR, retry_reason = reason,
+    })
+  else
+    stateRef.setAssignmentState(job_id, aid, "lost", {
+      reason = reason, completed_at = computer.uptime(),
+    })
+  end
+end
+
+--! "Running" is this Master's belief, and nothing ever checked it: a Manager
+--! that restarted inside the 30 s before it is called offline, or a result
+--! sent while the Master was down, left the job running for ever. Every
+--! heartbeat now says which assignments the Manager has in hand, counting a
+--! result it has not been able to deliver. One it does not name twice running
+--! is not there. A Manager from before 1.4.2 names none; it can still say it
+--! is doing nothing at all, which counts after a minute, because reading its
+--! tasks from a Storage Node does not show as busy.
+--! (test_cluster_stuck_jobs.lua)
+function jobs.onHeartbeat(addr, snap, stateRef)
+  stateRef = stateRef or require("cluster.state")
+  local held, grace = nil, 10
+  if type(snap.assignments_running) == "table" then
+    held = {}
+    for _, id in pairs(snap.assignments_running) do held[id] = true end
+  elseif snap.workers_busy == 0 then
+    held, grace = {}, 60
+  else
+    return 0
+  end
+  local now, gone = computer.uptime(), {}
+  for job_id, job in pairs(stateRef._data.jobs) do
+    for aid, a in pairs(job.assignments) do
+      if a.state == "running" and a.assigned_to == addr then
+        if held[aid] or now - (a.dispatched_at or 0) < grace then a.missing = nil
+        else
+          a.missing = (a.missing or 0) + 1
+          if a.missing >= 2 then gone[#gone + 1] = { job_id, aid, a, job } end
+        end
+      end
+    end
+  end
+  for _, g in ipairs(gone) do
+    local job_id, aid, a, job = table.unpack(g)
+    a.missing = nil
+    log.warn(LOG_TAG, string.format("asn %d is not on %s any more", aid, tostring(addr):sub(1, 8)))
+    _giveBack(stateRef, job_id, aid, a, job, "manager_lost_it")
+    stateRef.pushEvent("assignment_missing", { job_id = job_id, assignment_id = aid, manager = addr })
+    if _allAssignmentsTerminal(job) then jobs.finalizeJob(job_id, stateRef) end
+  end
+  return #gone
+end
+
 function jobs.onManagerOffline(domain_id, stateRef)
   stateRef = stateRef or require("cluster.state")
   local mgr = stateRef.getManagerByDomainId(domain_id)
@@ -544,19 +670,7 @@ function jobs.onManagerOffline(domain_id, stateRef)
   for job_id, job in pairs(stateRef._data.jobs) do
     for aid, a in pairs(job.assignments) do
       if a.state == "running" and a.assigned_to == addr then
-        local policy = job.retry_policy or "safe"
-        local budget = attemptsFor(policy)
-        if policy ~= "none" and (a.attempts or 0) < budget then
-          stateRef.setAssignmentState(job_id, aid, "pending", {
-            assigned_to = stateRef.CLEAR,
-            retry_reason = "manager_offline",
-          })
-        else
-          stateRef.setAssignmentState(job_id, aid, "lost", {
-            reason = "manager_offline",
-            completed_at = computer.uptime(),
-          })
-        end
+        _giveBack(stateRef, job_id, aid, a, job, "manager_offline")
         touched = touched + 1
       end
     end

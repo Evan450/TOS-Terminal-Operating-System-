@@ -287,6 +287,9 @@ for _, p in ipairs({
   "/etc/trust.dat", "/etc/elevate.dat", "/etc/entropy", "/etc/cluster-manager.cfg",
   "/var/log/kernel.log", "/var/crash/crash-1.txt", "/var/swap/k1",
   "/var/pkg/secrets/mail", "/etc/users.dat.tos-tmp", "/etc/trust.dat.tos-tmp",
+  -- Where pkg puts edited settings on an uninstall, and a new default.
+  "/etc/cluster-manager.cfg.old", "/etc/cluster-manager.cfg.old2",
+  "/etc/cluster-manager.cfg.new", "/etc/cluster-manager.cfg.old.tos-tmp",
 }) do
   test("USER cannot read " .. p, not users.canAccessAs(aliceS, p, "r"))
   test("GUEST cannot read " .. p, not users.canAccessAs(guestS, p, "r"))
@@ -294,7 +297,7 @@ for _, p in ipairs({
 end
 test("end to end: cat /etc/trust.dat as alice", envR.fs.readFile("/etc/trust.dat") == nil)
 test("end to end: cat the kernel log as alice", envR.fs.readFile("/var/log/kernel.log") == nil)
-for _, p in ipairs({ "/etc/motd", "/etc/tos.cfg", "/etc/hostname", "/etc/keys.cfg",
+for _, p in ipairs({ "/etc/motd", "/etc/tos.cfg", "/etc/proxy.cfg.old", "/etc/hostname", "/etc/keys.cfg",
     "/tos/kernel/init.lua", "/var/pkg/installed/mail/package.lua", "/usr/man/ls.man" }) do
   test("USER still reads " .. p, (users.canAccessAs(aliceS, p, "r")))
 end

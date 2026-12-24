@@ -299,7 +299,7 @@ test("one lookup asks at most 8 repos nobody configured", ok == false and idxAsk
 
 -- ── What the operator sees ─────────────────────────────────────────
 do
-  local f = io.open("tos/shell/panels/commands/admin.lua", "rb")
+  local f = io.open("tos/shell/panels/commands/pkg.lua", "rb")
   local admin = f and f:read("*a"):gsub("\r\n", "\n") or ""
   if f then f:close() end
   test("`pkg trust discovered` exists", admin:find('act == "discovered"', 1, true) ~= nil)

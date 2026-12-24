@@ -11,6 +11,7 @@
 -- ║                (help, ls, cat, mem, ps, env, ...)        ║
 -- ║    admin.lua   the privileged sysadmin commands          ║
 -- ║                (flash, theme, useradd, mount, ...)       ║
+-- ║    pkg.lua     the package manager's three names         ║
 -- ║    extras.lua  the rarely-used / heavy commands          ║
 -- ║                (lua, disk, deploy, redstone, chat, ...)  ║
 -- ║                                                          ║
@@ -172,9 +173,9 @@ local REGISTRY = {
   verify   = { category = "admin", tier = 2, slow = true, help = "File integrity vs the manifest (vs 'doctor' = runtime health)" },
   doctor   = { category = "admin", tier = 1, slow = true, help = "Runtime health: memory/disk/services/power/security ('verify' = files)" },
   backup   = { category = "admin", tier = 2, slow = true, help = "Snapshot/inspect/restore a directory tree" },
-  pkg      = { category = "admin", tier = 1, slow = true, help = "Package manager: list/search/install/upgrade/outdated/uninstall/enable/disable/make-disk" },
-  install  = { category = "admin", tier = 2, help = "Install a package (shortcut for 'pkg install')", alias = "pkg" },
-  uninstall = { category = "admin", tier = 2, help = "Remove a package (shortcut for 'pkg uninstall')", alias = "pkg" },
+  pkg      = { category = "pkg", tier = 1, slow = true, help = "Package manager: list/search/install/upgrade/outdated/uninstall/enable/disable/make-disk" },
+  install  = { category = "pkg", tier = 2, help = "Install a package (shortcut for 'pkg install')", alias = "pkg" },
+  uninstall = { category = "pkg", tier = 2, help = "Remove a package (shortcut for 'pkg uninstall')", alias = "pkg" },
   diag     = { category = "admin", tier = 1, help = "Runtime health", alias = "doctor" },
   optimize = { category = "admin", tier = 1, help = "Optimizations: power profile, display buffer, disk swap" },
   --! `swap` came BACK as a command after v1.4.0, when an operator used the
@@ -212,7 +213,7 @@ local REGISTRY = {
   netfs    = { category = "admin", tier = 2, help = "Remote shares: mount a directory exported by another TOS machine" },
   theme    = { category = "admin", tier = 1, help = "Pick a preset theme for yourself (custom colours admin-only)" },
   colors   = { category = "admin", tier = 1, help = "Pick a theme", alias = "theme" },
-  service  = { category = "admin", tier = 1, help = "Start/stop/list rc.d services" },
+  service  = { category = "admin", tier = 1, help = "Start/stop/restart/list rc.d services" },
   cron     = { category = "admin", tier = 2, help = "Manage cron jobs" },  -- #SEC M-9 — matches in-body adminOnly gate (was 1)
 
   -- ── extras: rare / heavy commands + aliases ──────────────
@@ -371,7 +372,8 @@ function M.helpList(viewerTier)
         table.sort(aliasesOf[name])
         disp = name .. " (" .. table.concat(aliasesOf[name], ", ") .. ")"
       end
-      local g = groups[meta.category] or groups.extras
+      -- pkg.lua is a file of its own to load, and an admin command to read.
+      local g = groups[meta.category == "pkg" and "admin" or meta.category] or groups.extras
       g[#g + 1] = { name = disp, help = meta.help, manual = meta.manual }
     end
   end

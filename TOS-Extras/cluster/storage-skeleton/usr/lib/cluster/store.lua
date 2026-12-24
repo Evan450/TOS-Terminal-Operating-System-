@@ -40,6 +40,7 @@ local _leaseFn                  -- injectable so tests are deterministic
 -- difference between a sweep that fits in a tick and one that does not.
 local _index = {}
 local _used  = 0
+local _dirty = false            -- the index on disk is behind the one above
 
 function store.init(opts)
   opts       = opts or {}
@@ -51,9 +52,14 @@ function store.init(opts)
   _root      = (opts.root or "/var/cluster-store"):gsub("/+$", "")
   _capacity  = opts.capacity or 0        -- 0 = "ask the filesystem"
   _leaseFn   = opts.leaseFn
-  _index, _used, _leaseSeq = {}, 0, 0
+  _index, _used, _leaseSeq, _dirty = {}, 0, 0, false
   if fs.makeDirectory then pcall(fs.makeDirectory, _root) end
-  store.loadIndex()
+  -- An index that would not load is still on the disk, and the first write
+  -- would replace it: no index, no node.
+  local ok, why = store.loadIndex()
+  if not ok then
+    return false, why .. " (" .. store.indexPath() .. "; to start empty, move that file away)"
+  end
   return true
 end
 
@@ -103,19 +109,54 @@ end
 
 function store.indexPath() return _root .. "/" .. INDEX_NAME end
 
+--! The times in the index are uptime, and uptime starts again at 0 with the
+--! machine: saved as they stood, a key with an hour to live was still held
+--! three days after a restart. So the index says when it was saved, by that
+--! clock and by the real one (kernel.fs.hostTime, when there is one), and
+--! loading it moves every time by what has passed since.
+local function realTime()
+  if not (fs and fs.hostTime) then return nil end
+  local ok, t = pcall(fs.hostTime)
+  return ok and tonumber(t) or nil
+end
+
+local function rebase(saved_at, saved_real)
+  local real = realTime()
+  -- Off for how long? Unknown without a clock: count none of it, so a key
+  -- can only live longer than it should and never shorter.
+  local off = (real and saved_real) and math.max(0, real - saved_real) or 0
+  if not saved_at then
+    -- Written before this was noted. The newest time in it is close enough.
+    saved_at = 0
+    for _, rec in pairs(_index) do
+      saved_at = math.max(saved_at, tonumber(rec.last_access) or 0, tonumber(rec.created) or 0)
+    end
+  end
+  local shift = now() - off - saved_at
+  for _, rec in pairs(_index) do
+    for _, k in ipairs({ "expires_at", "created", "last_access" }) do
+      if tonumber(rec[k]) then rec[k] = rec[k] + shift end
+    end
+  end
+end
+
 function store.saveIndex()
   if not (fs and serialize) then return false, "not_initialized" end
-  local blob = serialize.encode({ index = _index, used = _used })
+  local blob = serialize.encode({ index = _index, used = _used,
+    saved_at = now(), saved_real = realTime() })
   local path, tmp = store.indexPath(), store.indexPath() .. ".tmp"
   -- Atomic: write the temp file, verify, rename over. Truncating the
   -- live index in place and then failing would lose the record of every
   -- key on the disk while the payloads sat there unreferenced.
-  local ok
-  if fs.writeFile then ok = fs.writeFile(tmp, blob) else
+  local ok, werr
+  if fs.writeFile then ok, werr = fs.writeFile(tmp, blob) else
     local h = fs.open(tmp, "w")
     if h then h:write(blob); h:close(); ok = true end
   end
-  if not ok then return false, "write_failed: index" end
+  if not ok then
+    if fs.remove then pcall(fs.remove, tmp) end
+    return false, "write_failed: index: " .. tostring(werr)
+  end
   if fs.exists and fs.exists(path) and fs.remove then pcall(fs.remove, path) end
   if fs.rename then
     local rok, rerr = fs.rename(tmp, path)
@@ -126,19 +167,36 @@ end
 
 function store.loadIndex()
   _index, _used = {}, 0
-  if not (fs and fs.exists and fs.exists(store.indexPath())) then return true, "cold_start" end
-  local blob = fs.readFile and fs.readFile(store.indexPath())
-  if not blob or blob == "" then return true, "cold_start" end
-  local ok, decoded = pcall(serialize.decode, blob, { maxBytes = 65536 })
+  local path = store.indexPath()
+  if not (fs and fs.exists) then return true, "cold_start" end
+  -- A cut in the middle of saveIndex can leave only the new copy.
+  if fs.rename and not fs.exists(path) and fs.exists(path .. ".tmp") then
+    pcall(fs.rename, path .. ".tmp", path)
+  end
+  if not fs.exists(path) then return true, "cold_start" end
+  local blob, rerr
+  if fs.readFile then blob, rerr = fs.readFile(path) end
+  if not blob then
+    log.error("cluster.store", "cannot read " .. path .. ": " .. tostring(rerr))
+    return false, "read_failed: index: " .. tostring(rerr)
+  end
+  if blob == "" then return true, "cold_start" end
+  --! Any size: this node wrote it. It stopped at 64 KB once, which is under
+  --! 400 keys, and past that the node came back empty with every file still
+  --! on its disk, and its next write replaced the index.
+  --! (test_cluster_state_size.lua)
+  local ok, decoded, derr = pcall(serialize.decode, blob, { maxBytes = #blob })
   if not ok or type(decoded) ~= "table" or type(decoded.index) ~= "table" then
     -- A corrupt index must not delete anything. The payload files are
     -- still on disk; refusing to start with an empty index is better
     -- than silently presenting the node as empty and then overwriting.
-    log.error("cluster.store", "index unreadable; refusing to run with an empty one")
+    log.error("cluster.store", "index unreadable; refusing to run with an empty one: "
+      .. tostring(ok and derr or decoded))
     return false, "decode_failed: index"
   end
   _index = decoded.index
   _used = tonumber(decoded.used) or 0
+  rebase(tonumber(decoded.saved_at), tonumber(decoded.saved_real))
   return true, "loaded"
 end
 
@@ -240,7 +298,7 @@ function store.sweep()
       if store._delete(key) then n = n + 1 end
     end
   end
-  if n > 0 then store.saveIndex() end
+  if n > 0 or _dirty then _dirty = not store.saveIndex() end
   return n
 end
 
@@ -320,6 +378,8 @@ function store.put(key, data, opts)
     -- Try to make room before refusing. Expired keys go first, so a
     -- node that is merely holding stale data recovers on its own.
     store.evict(delta - store.free())
+    -- The oldest key thrown out may have been this one's own old copy.
+    if existing and not _index[key] then existing, delta = nil, size end
     if delta > store.free() then
       return nil, "out_of_space: need " .. delta .. ", free " .. store.free()
     end
@@ -331,12 +391,15 @@ function store.put(key, data, opts)
   -- Write via temp+rename so a failure mid-write cannot leave a
   -- half-written payload indexed as complete.
   local tmp = path .. ".tmp"
-  local wok
-  if fs.writeFile then wok = fs.writeFile(tmp, data) else
+  local wok, werr
+  if fs.writeFile then wok, werr = fs.writeFile(tmp, data) else
     local h = fs.open(tmp, "w")
     if h then h:write(data); h:close(); wok = true end
   end
-  if not wok then return nil, "write_failed: " .. key end
+  if not wok then
+    if fs.remove then pcall(fs.remove, tmp) end
+    return nil, "write_failed: " .. key .. ": " .. tostring(werr)
+  end
   if fs.exists and fs.exists(path) and fs.remove then pcall(fs.remove, path) end
   if fs.rename then
     local rok, rerr = fs.rename(tmp, path)
@@ -354,7 +417,15 @@ function store.put(key, data, opts)
     version     = version,
   }
   _used = _used + delta
-  store.saveIndex()
+  -- Without a record a key is gone at the next restart and its file is never
+  -- found again, so this write did not happen. (An overwrite's old copy is
+  -- already replaced; the sweep tries the index again.)
+  local sok, serr = store.saveIndex()
+  if not sok then
+    _dirty = true
+    if not existing then store._delete(key) end
+    return nil, serr
+  end
   return {
     key = key, lease_id = lease,
     expires_at = _index[key].expires_at, size_bytes = size,

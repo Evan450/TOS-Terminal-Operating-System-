@@ -31,14 +31,30 @@ local function disk(files, dirs, label)
   function px.isDirectory(p) return isDir(p) end
   function px.size(p) return files[p] and #files[p] or 0 end
   function px.lastModified() return 1000 end
-  function px.spaceTotal() return 1000000 end
-  function px.spaceUsed() return 0 end
-  function px.makeDirectory(p) px.dirs[p] = true; px.writes = px.writes + 1; return true end
+  --! With px.cap set the disk is that big, and says no as OC's does: a write
+  --! that does not fit answers nil and a reason, and a new file costs FILE.
+  local FILE = 16
+  function px.spaceTotal() return px.cap or 1000000 end
+  function px.spaceUsed()
+    local n = 0
+    for _, d in pairs(files) do n = n + #d + FILE end
+    return n
+  end
+  function px.makeDirectory(p)
+    if px.exists(p) or (px.cap and px.spaceUsed() + FILE > px.cap) then return false end
+    px.dirs[p] = true; px.writes = px.writes + 1; return true
+  end
+  -- With everything in it, as OC does.
   function px.remove(p)
     px.writes = px.writes + 1
     if files[p] then files[p] = nil; return true end
-    if isDir(p) then px.dirs[p] = nil; return true end
-    return false
+    if not isDir(p) then return false end
+    for _, t in ipairs({ files, px.dirs }) do
+      local gone = {}
+      for k in pairs(t) do if k == p or k:sub(1, #p + 1) == p .. "/" then gone[#gone + 1] = k end end
+      for _, k in ipairs(gone) do t[k] = nil end
+    end
+    return true
   end
   function px.rename(a, b)
     if px.exists(b) or not files[a] then return false end
@@ -65,6 +81,9 @@ local function disk(files, dirs, label)
   function px.open(p, mode)
     if mode == "r" and not files[p] then return nil, p end
     if mode ~= "r" then
+      if px.cap and not files[p] and px.spaceUsed() + FILE > px.cap then
+        return nil, "not enough space"
+      end
       px.writes = px.writes + 1
       if mode == "w" or not files[p] then files[p] = "" end
     end
@@ -83,6 +102,7 @@ local function disk(files, dirs, label)
   end
   function px.write(id, d)
     local st = handles[id]
+    if px.cap and px.spaceUsed() + #d > px.cap then return nil, "not enough space" end
     files[st.p] = files[st.p] .. d
     return true
   end
@@ -171,10 +191,60 @@ do
   test("writing it again brings it back", read(ov, "/base.txt") == "again")
   test("and the whiteout is gone", upper.files["/" .. cowfs.WHITEOUT .. "base.txt"] == nil)
 
-  test("a directory with files in it is refused", ov.remove("/lib") ~= true)
-  ov.remove("/lib/a.lua"); ov.remove("/lib/b.lua")
-  test("emptied, it goes", ov.remove("/lib") == true and not ov.exists("/lib"))
+  --! A disk removes a directory with everything in it, and `rm -r` and the
+  --! trash count on that. This refused, so `rm -r` said "Trashed" and the
+  --! directory stayed.
+  write(ov, "/lib/c.lua", "C")
+  test("a directory goes with everything in it, as on a disk",
+    ov.remove("/lib") == true and not ov.exists("/lib"))
   test("and hides what was under it", not ov.exists("/lib/a.lua") and lower.files["/lib/a.lua"] == "A")
+  test("and takes what the layer had there", not ov.exists("/lib/c.lua") and upper.files["/lib/c.lua"] == nil)
+
+  test("a directory of the same name can be made again", ov.makeDirectory("/lib") == true)
+  test("and is empty", ov.isDirectory("/lib") and #ov.list("/lib") == 0, table.concat(ov.list("/lib"), " "))
+  test("the old files do not come back", not ov.exists("/lib/a.lua") and read(ov, "/lib/b.lua") == nil)
+  write(ov, "/lib/a.lua", "new")
+  test("it holds what is put in it", read(ov, "/lib/a.lua") == "new" and #ov.list("/lib") == 1)
+  test("and goes again", ov.remove("/lib") == true and not ov.exists("/lib"))
+end
+do
+  local lower, upper, ov = fresh()
+  ov.remove("/lib")
+  write(ov, "/lib/sub/x.lua", "x")
+  test("writing under a removed directory does not bring its files back",
+    read(ov, "/lib/sub/x.lua") == "x" and not ov.exists("/lib/a.lua"))
+  ov.remove("/lib")
+  write(ov, "/lib", "a file now")
+  test("nor does a file in its place", read(ov, "/lib") == "a file now" and not ov.exists("/lib/a.lua"))
+end
+
+print()
+print("=== a layer with no room ===")
+print()
+do
+  local lower, upper, ov = fresh()
+  lower.files["/big.log"] = ("line\n"):rep(200)
+  write(ov, "/fill", ("f"):rep(500))
+  upper.cap = 1000
+  local h, why = ov.open("/big.log", "a")
+  test("an append that cannot bring the file up is refused", h == nil and why ~= nil, why)
+  test("the file is whole", #(read(ov, "/big.log") or "") == 1000, #(read(ov, "/big.log") or ""))
+  test("and no part of it is on the layer", upper.files["/big.log"] == nil)
+  local ok = ov.rename("/big.log", "/old.log")
+  test("nor is a rename made", ok ~= true and #(read(ov, "/big.log") or "") == 1000
+    and not ov.exists("/old.log"))
+
+  -- Full to the last byte: there is no room even to note a removal.
+  write(ov, "/base.txt", "mine")
+  upper.cap = upper.spaceUsed()
+  test("a removal that cannot be noted is refused", ov.remove("/lib/a.lua") ~= true)
+  test("and the file is still there", read(ov, "/lib/a.lua") == "A")
+  test("a file the layer changed makes its own room", ov.remove("/base.txt") == true
+    and not ov.exists("/base.txt"), tostring(read(ov, "/base.txt")))
+  upper.cap = upper.spaceUsed()
+  test("a directory that cannot be made does not bring back the file it would replace",
+    ov.makeDirectory("/base.txt") ~= true and not ov.exists("/base.txt"))
+  test("nor does a file under it", ov.open("/base.txt/x", "w") == nil and not ov.exists("/base.txt"))
 end
 
 print()
@@ -208,6 +278,8 @@ do
   test("and not at the old", not ov.exists("/base.txt"))
   test("lower did not change", lower.files["/base.txt"] == "from lower")
   test("onto something that exists is refused, as OC does", ov.rename("/moved.txt", "/lib/a.lua") ~= true)
+  test("onto itself is nothing to do", ov.rename("/moved.txt", "/moved.txt") == true
+    and read(ov, "/moved.txt") == "from lower")
   test("a lower directory is refused with a reason",
     select(2, ov.rename("/lib", "/lib2")) ~= nil)
 end
@@ -342,6 +414,61 @@ do
   test("a new file, directory and all", lower.files["/lib/new.lua"] == "fresh")
   test("and a removal", lower.files["/tos/kernel/k.lua"] == nil)
   test("no temp file", lower.files["/base.txt.tmp"] == nil)
+end
+do
+  local lower, scratch, proxyOf = machine("disk=bbbbbbbb-2222\n")
+  lower.files["/base.txt.tmp"] = "somebody's own"
+  local root, st = cowfs.boot(lower, nil, proxyOf)
+  root.makeDirectory("/empty")
+  root.makeDirectory("/a")
+  root.makeDirectory("/a/b")
+  root.remove("/tos/kernel")
+  root.makeDirectory("/tos/kernel")
+  write(root, "/tos/kernel/k2.lua", "new kernel")
+  write(root, "/base.txt", "changed")
+  write(root, "/log", "one ")
+  local log = root.open("/log", "a")
+
+  local listed = {}
+  for _, c in ipairs(root.changes()) do listed[c.path .. (c.removed and " -" or "")] = true end
+  test("a new empty directory is a change", listed["/empty"] and listed["/a/b"])
+  local n, err = cowfs.merge(st)
+  test("the merge finishes", n ~= nil, err)
+  test("an empty directory is merged", lower.isDirectory("/empty") and lower.isDirectory("/a/b"))
+  test("a directory made in place of an old one replaces it",
+    lower.files["/tos/kernel/k2.lua"] == "new kernel" and lower.files["/tos/kernel/k.lua"] == nil)
+  test("a file that ends in .tmp is not the merge's to write over",
+    lower.files["/base.txt.tmp"] == "somebody's own")
+  test("a file in the layer that is still open stays in it",
+    scratch.files["/tos-overlay/aaaaaaaa/log"] == "one ")
+  --! `overlay merge` asks for a drop when it is done, which used to empty the
+  --! layer at the next boot along with everything written since.
+  test("a drop after a merge has nothing to forget", cowfs.drop(st) == true)
+  root.write(log, "two")
+  root.close(log)
+  test("and takes what is written after", read(root, "/log") == "one two", read(root, "/log"))
+  test("the rest has left the layer", scratch.files["/tos-overlay/aaaaaaaa/base.txt"] == nil
+    and read(root, "/base.txt") == "changed")
+
+  local again = cowfs.boot(lower, nil, proxyOf)
+  test("and is there after a reboot", read(again, "/log") == "one two", read(again, "/log"))
+end
+do
+  local lower, _, proxyOf = machine("disk=bbbbbbbb-2222\n")
+  local root, st = cowfs.boot(lower, nil, proxyOf)
+  write(root, "/base.txt", "changed")
+  cowfs.merge(st)
+  cowfs.drop(st)
+  write(root, "/after.txt", "later")
+  local again, st2 = cowfs.boot(lower, nil, proxyOf)
+  test("so what is written before the reboot is kept", read(again, "/after.txt") == "later")
+  test("and what was merged is still there", read(again, "/base.txt") == "changed")
+  cowfs.merge(st2)
+  write(again, "/more.txt", "x")
+  cowfs.drop(st2)
+  local third = cowfs.boot(lower, nil, proxyOf)
+  test("a drop once there is something to forget still forgets it",
+    not third.exists("/more.txt") and read(third, "/after.txt") == "later")
 end
 do
   local lower, _, proxyOf = machine("disk=bbbbbbbb-2222\n")

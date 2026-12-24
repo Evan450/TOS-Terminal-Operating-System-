@@ -27,19 +27,41 @@ local repair = require("kernel.repair")
 print("=== kernel.repair Tests ===")
 print()
 
--- In-memory fake fs: files = { [path] = content }; dirs implied.
+-- The real kernel.fs over an in-memory disk: files = { [path] = content },
+-- directories implied. It was a stand-in for kernel.fs itself, whose
+-- recoverAtomic did nothing, so what repair did to an interrupted save was
+-- never run here.
 local function fakeFS(files)
-  local F = { files = files }
-  function F.exists(p) return files[p] ~= nil end
-  function F.readFile(p) return files[p] end
-  function F.writeFile(p, d) files[p] = d; return true end
-  F.writeFileAtomic = F.writeFile
-  function F.remove(p)
+  local D = { address = "mem" }
+  local handles, nextH = {}, 1
+  function D.isDirectory(p)
+    if p == "/" then return true end
+    for f in pairs(files) do if f:sub(1, #p + 1) == p .. "/" then return true end end
+    return false
+  end
+  function D.exists(p) return files[p] ~= nil or D.isDirectory(p) end
+  function D.makeDirectory() return true end
+  function D.rename(a, b)
+    if files[a] == nil or files[b] ~= nil then return false end
+    files[b], files[a] = files[a], nil
+    return true
+  end
+  function D.open(p, mode)
+    if mode == "r" and not files[p] then return nil, p end
+    if mode == "w" then files[p] = "" end
+    local h = nextH; nextH = nextH + 1
+    handles[h] = { p = p, data = files[p] }
+    return h
+  end
+  function D.read(h) local d = handles[h].data; handles[h].data = nil; return d ~= "" and d or nil end
+  function D.write(h, d) files[handles[h].p] = files[handles[h].p] .. d; return true end
+  function D.close(h) handles[h] = nil end
+  function D.remove(p)
     if files[p] == nil then return false end
     files[p] = nil; return true
   end
-  function F.size(p) return files[p] and #files[p] or 0 end
-  function F.list(dir)
+  function D.size(p) return files[p] and #files[p] or 0 end
+  function D.list(dir)
     local out, seen = {}, {}
     local prefix = dir:sub(-1) == "/" and dir or (dir .. "/")
     for p in pairs(files) do
@@ -52,8 +74,13 @@ local function fakeFS(files)
     end
     return out
   end
-  F.recoverAtomicCalls = 0
-  function F.recoverAtomic() F.recoverAtomicCalls = F.recoverAtomicCalls + 1; return 0 end
+  package.loaded["kernel.fs"] = nil
+  local F = require("kernel.fs")
+  F.init(D)
+  F.files = files
+  local sweep = F.sweepAtomic
+  F.sweeps = 0
+  F.sweepAtomic = function(...) F.sweeps = F.sweeps + 1; return sweep(...) end
   return F
 end
 
@@ -70,7 +97,7 @@ do
   local rep = repair.run({ fs = fs, serialize = serialize })
   eq("healthy: nothing fixed", 0, rep.fixed)
   eq("healthy: nothing warned", 0, rep.warned)
-  test("healthy: atomic sweep ran", fs.recoverAtomicCalls == 1)
+  test("healthy: atomic sweep ran", fs.sweeps == 1)
   test("healthy: pwrstate kept", fs.files["/var/run/pwrstate"] ~= nil)
 end
 
@@ -85,7 +112,9 @@ do
     ["/init.lua"] = "-- present",
     -- /tos/kernel/init.lua deliberately MISSING
     ["/etc/users.dat.tos-tmp"] = "orphan temp",
-    ["/var/pkg/half.tos-tmp"] = "orphan temp",
+    ["/var/pkg/half.tos-tmp"] = "the only copy",
+    ["/etc/cron.dat.tos-tmp"] = serialize.encode({ jobs = {}, nextID = 7 }),
+    ["/home/bob/notes/a.txt.tos-tmp"] = "bob's",
     ["/var/run/pwrstate"] = "R\n1\n0",
     ["/var/run/session"] = "stale-token",
     ["/var/run/old.pid"] = "42",
@@ -100,7 +129,13 @@ do
   eq("...normalized to the default profile", "normal", newCfg and newCfg.profile)
   -- orphan temps removed
   test("orphan temp under /etc removed", fs.files["/etc/users.dat.tos-tmp"] == nil)
-  test("orphan temp under /var/pkg removed", fs.files["/var/pkg/half.tos-tmp"] == nil)
+  --! This used to pin "orphan temp under /var/pkg removed". A temp whose file
+  --! is gone was cut off at the rename, and is the only copy there is.
+  test("a temp whose file is gone is put back, not deleted",
+    fs.files["/var/pkg/half"] == "the only copy" and fs.files["/var/pkg/half.tos-tmp"] == nil)
+  test("so an interrupted cron save keeps its jobs",
+    (serialize.decode(fs.files["/etc/cron.dat"] or "{}") or {}).nextID == 7)
+  test("and a file somebody was saving", fs.files["/home/bob/notes/a.txt"] == "bob's")
   -- /var/run cleared except pwrstate
   test("stale session file removed", fs.files["/var/run/session"] == nil)
   test("stale pid file removed", fs.files["/var/run/old.pid"] == nil)
@@ -112,6 +147,8 @@ do
   test("trim is marked", log:find("trimmed by self%-repair") ~= nil)
   -- report-only warnings
   local warns = table.concat(rep.lines, "\n")
+  test("the report says what was put back and what was cleared",
+    warns:find("finished 3 interrupted") ~= nil and warns:find("removed 1 orphaned") ~= nil)
   test("corrupt users.dat WARNED, not touched",
     warns:find("/etc/users%.dat does not parse") ~= nil
     and fs.files["/etc/users.dat"] == "ALSO corrupt %%%")

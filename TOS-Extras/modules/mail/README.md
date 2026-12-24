@@ -46,7 +46,9 @@ A recipient is a peer's address prefix, its hostname, `user@peer`, or `*` for ev
 
 - **Share a secret first.** Sending to a peer you share no secret with is refused, not quietly sent in the clear. Trusting each other from both machines (`net trust <peer> full`) agrees one by itself; `net pair` does it with a code.
 - **`*` is a bulletin**, and bulletins are plaintext by definition. The screens label them as such.
-- **Limits:** a subject is cut at 120 characters and a body at 4096, which keeps a sealed message under the mesh's size cap. An inbox keeps its newest 200 messages.
+- **Limits:** a subject is cut at 120 characters and a body at 4096, which keeps a sealed message under the mesh's size cap. An inbox keeps its newest 200 messages, or the newest 200 KB if they are long (about 46 mails of the full length).
+- **A full disk refuses mail** instead of losing it: the mails already there stay, the sender's machine is not told the mail arrived, and it offers it again for up to an hour. Delete a few mails or make room.
+- **An inbox file that is damaged is kept.** Opening it says so, and the next mail starts a new inbox and leaves the old file beside it as `inbox.dat.damaged`.
 
 The base image has a `mail` command whether or not this package is installed. Without the package it prints how to install it.
 
@@ -73,4 +75,4 @@ Receiving happens in the boot service rather than in the inbox screen so that st
 
 ## Tests
 
-From `TOS-Extras/`: `lua modules/mail/test_mail.lua` covers the mailbox (adding, de-duplicating, pruning, read and delete), the delivery handler, and the owner-or-admin rule on reading an inbox. The transport has its own tests in the base OS, `usr/lib/tests/test_meshctl.lua`. `python run_tests.py` in the TOS source runs both.
+From `TOS-Extras/`: `lua modules/mail/test_mail.lua` covers the mailbox (adding, de-duplicating, pruning, read and delete), the delivery handler, and the owner-or-admin rule on reading an inbox. The transport has its own tests in the base OS, `usr/lib/tests/test_meshctl.lua`; beside it, `test_mail_box_limits.lua` drives this package over a real mesh with a long inbox, a damaged one and a full disk. `python run_tests.py` in the TOS source runs both.

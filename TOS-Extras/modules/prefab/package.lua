@@ -15,7 +15,7 @@
 -- A blueprint is data: it is parsed by hand and never executed.
 return {
   name        = "prefab",
-  version     = "0.7.0",
+  version     = "0.7.1",
   kind        = "command",
   category    = "control",
   description = "Base designer: assemble bases from hallways and rooms, or draw blueprints in slices, and have a robot build them.",

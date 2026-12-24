@@ -93,7 +93,12 @@ do
   end
   if size > 0 then
     local cost = size + 512 * #floorList
-    test("a built floor fits a 1 MB drive (" .. (cost // 1024) .. " KB)", cost < 1024 * 1024, cost)
+    --! What a 1 MB drive has free with OpenOS 1.8.9 on it: 550.3 KB (headless
+    --! machine, 2026-12-23). The limit here was the whole drive, and the floor
+    --! had grown from 519 KB to 563 before anyone installed it again. The
+    --! directories cost 512 bytes each too, and the first boot writes its files.
+    test("a built floor fits a 1 MB drive beside OpenOS (" .. (cost // 1024) .. " KB)",
+      cost < 540 * 1024, cost)
   end
 end
 

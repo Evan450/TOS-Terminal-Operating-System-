@@ -407,8 +407,8 @@ local function preInstallSafetyCheck(forceWipe, root)
       local content = h:read("*a"); h:close()
       if content and #content > 0 then
         warn("Existing TOS install detected (/etc/users.dat is populated).")
-        warn("Re-installing will overwrite users, configuration, and the")
-        warn("system tree but will NOT delete user data under /home or /tmp.")
+        warn("Re-installing replaces the system files. Accounts, passwords and")
+        warn("what is under /home stay; the settings it asks about can change.")
         color(0xFFFF00); io.write("Type FORCE-WIPE to confirm: "); color(0xFFFFFF)
         local typed = io.read() or ""
         if typed ~= "FORCE-WIPE" then
@@ -426,10 +426,16 @@ end
 -- 192 KB machines where a large module + a partial copy of itself
 -- can OOM the install. Mirrors the same pattern init.lua's
 -- in-bootloader copier already uses (line 143).
+--! "rb", never "r": OpenOS counts read(n) on a text file in characters, and
+--! one lying across the end of a disk block could come back as two U+FFFD,
+--! with as many bytes of what follows gone. A dash in core.lua turned the
+--! `elseif` after it into `enseif`: a file of the right size that did not
+--! compile, "verified", and a TOS without its basic commands.
+--! (test_install_copy_bytes.lua)
 local function copyFileChunked(src, dst)
-  local ih = io.open(src, "r")
+  local ih = io.open(src, "rb")
   if not ih then return false, "open source" end
-  local oh = io.open(dst, "w")
+  local oh = io.open(dst, "wb")
   if not oh then ih:close(); return false, "open dest" end
   while true do
     local chunk = ih:read(4096)
@@ -459,10 +465,24 @@ local function copyFileChunked(src, dst)
   return true
 end
 
+--- Do two files hold the same bytes? false, too, when one will not open.
+local function sameBytes(a, b)
+  local ha, hb = io.open(a, "rb"), io.open(b, "rb")
+  local same = ha ~= nil and hb ~= nil
+  while same do
+    local ca, cb = ha:read(4096), hb:read(4096)
+    if ca ~= cb then same = false end
+    if not ca then break end
+  end
+  if ha then ha:close() end
+  if hb then hb:close() end
+  return same
+end
+
 -- Post-copy verification: every file declared in the manifest must
--- exist on the target with size matching the source. A truncated
--- write (out-of-space, partial buffer) makes the file present but
--- short; without this check, the BIOS flash would proceed onto a
+-- exist on the target with the source's size and the source's bytes. A
+-- truncated write (out-of-space, partial buffer) makes the file present
+-- but short; without this check, the BIOS flash would proceed onto a
 -- silently broken install and brick the box on next boot.
 local function verifyCopy(srcDisk, manifest, root, sizes)
   root = root or ""
@@ -477,6 +497,8 @@ local function verifyCopy(srcDisk, manifest, root, sizes)
       local dstSize = fs.size(target) or 0
       if srcSize ~= dstSize then
         sized[#sized + 1] = string.format("%s (src=%d dst=%d)", target, srcSize, dstSize)
+      elseif not (sizes and sizes[entry.path]) and not sameBytes(srcDisk .. entry.path, target) then
+        sized[#sized + 1] = target .. " (not the same as on the disk)"
       end
     end
   end
@@ -894,8 +916,8 @@ local function copyFromDisk(srcDisk, root, preloaded)
   end
   print()
 
-  -- Post-copy size verification. Catches truncated writes that
-  -- copyFileChunked thought succeeded.
+  -- Post-copy verification. Catches truncated writes that
+  -- copyFileChunked thought succeeded, and anything that changed on the way.
   if failed == 0 then
     color(0x00AAFF); print(t("install.verifying", "--- Verifying copy ---")); color(0xFFFFFF)
     local missing, sized = verifyCopy(srcDisk, manifest, root, sizes)
@@ -908,7 +930,7 @@ local function copyFromDisk(srcDisk, root, preloaded)
         failed = failed + #missing
       end
       if #sized > 0 then
-        fail(#sized .. " files have WRONG SIZE after copy:")
+        fail(#sized .. " files are DAMAGED after copy:")
         for i = 1, math.min(5, #sized) do warn("  " .. sized[i]) end
         failed = failed + #sized
       end
@@ -1183,8 +1205,11 @@ end
 -- Questionnaire
 -- ============================================================
 
-local function runQuestionnaire(hw)
+--- Ask the setup questions. `old` is what this drive's TOS is set to now:
+--- each question offers that as its default, so Enter changes nothing.
+local function runQuestionnaire(hw, old)
   local cfg = {}
+  local known = next(old) ~= nil
 
   color(0x00AAFF)
   print(t("install.device", "--- Device Setup ---"))
@@ -1196,17 +1221,32 @@ local function runQuestionnaire(hw)
   print(t("install.device_2", "  2. Tablet    (portable, battery-powered)"))
   print(t("install.device_3", "  3. Server    (rack blade, typically headless)"))
   color(0xFFFFFF)
-  local dc = ask(t("install.choice", "Choice"), {"1", "2", "3"}, "1")
-  if dc == "2" then
+  local dc = ask(t("install.choice", "Choice"), {"1", "2", "3"},
+    old.device == "tablet" and "2" or old.device == "server" and "3" or "1")
+  --! What follows from the kind of device is set only when the kind changes:
+  --! someone may since have set headless or showBattery otherwise.
+  if old.device == (dc == "2" and "tablet" or dc == "3" and "server" or "computer") then
+    cfg.device = old.device
+    ok("Device type unchanged: " .. cfg.device)
+  elseif dc == "2" then
     cfg.device = "tablet"
     cfg.showBattery = true
     cfg.powerSave = true
+    if known then cfg.headless = false end
     ok("Tablet mode (battery monitoring on)")
   elseif dc == "3" then
     cfg.device = "server"
     cfg.headless = true
     cfg.autoServices = true
     ok("Server mode (headless boot, services auto-start)")
+  else
+    cfg.device = "computer"
+    cfg.showBattery = false
+    cfg.powerSave = false
+    if known then cfg.headless = false end
+    ok("Computer mode")
+  end
+  if cfg.device == "server" then
     -- Rack user-error checks
     print()
     color(0xFFFF00)
@@ -1225,16 +1265,13 @@ local function runQuestionnaire(hw)
       warn("Remove them to free rack slots, or choose Computer mode.")
     end
     color(0xFFFFFF)
-  else
-    cfg.device = "computer"
-    cfg.showBattery = false
-    cfg.powerSave = false
-    ok("Computer mode")
   end
   print()
 
   math.randomseed(math.floor(computer.uptime() * 1000) + computer.freeMemory())
-  cfg.hostname = ask(t("install.hostname", "Hostname"), nil, "tos-" .. string.format("%04x", math.random(0, 0xFFFF)))
+  cfg.hostname = ask(t("install.hostname", "Hostname"), nil,
+    type(old.hostname) == "string" and old.hostname
+      or "tos-" .. string.format("%04x", math.random(0, 0xFFFF)))
   ok("Hostname: " .. cfg.hostname)
   print()
 
@@ -1249,8 +1286,12 @@ local function runQuestionnaire(hw)
   print(t("install.security_2", "  2. Relaxed   (login, no lockout)"))
   print(t("install.security_3", "  3. Open      (allows guest access)"))
   color(0xFFFFFF)
-  local sc = ask(t("install.choice", "Choice"), {"1", "2", "3"}, "1")
-  if sc == "3" then
+  local was = known and (old.guestAccess == true and "3" or old.autoLockout == false and "2" or "1")
+  local sc = ask(t("install.choice", "Choice"), {"1", "2", "3"}, was or "1")
+  if sc == was then
+    cfg.guestAccess, cfg.autoLockout = old.guestAccess == true, old.autoLockout ~= false
+    ok("Security level unchanged")
+  elseif sc == "3" then
     cfg.guestAccess = true; cfg.autoLockout = false; cfg.maxAttempts = 999
     ok("Security: Open")
   elseif sc == "2" then
@@ -1269,7 +1310,8 @@ local function runQuestionnaire(hw)
   print(t("install.accounts_1", "  1. Root only"))
   print(t("install.accounts_2", "  2. Root, and admins for ordinary accounts"))
   color(0xFFFFFF)
-  cfg.accountAdmins = ask(t("install.choice", "Choice"), {"1", "2"}, "1") == "2"
+  cfg.accountAdmins = ask(t("install.choice", "Choice"), {"1", "2"},
+    old.accountAdmins == true and "2" or "1") == "2"
   ok(cfg.accountAdmins and "Accounts: root, and admins for ordinary accounts"
     or "Accounts: root only")
   print()
@@ -1288,15 +1330,17 @@ local function runQuestionnaire(hw)
     print(t("install.network", "--- Network ---"))
     color(0xFFFFFF)
     print()
-    cfg.encryptComms = confirm(t("install.encrypt", "Encrypt network communications?"))
+    cfg.encryptComms = confirm(t("install.encrypt", "Encrypt network communications?"),
+      old.encryptComms == false and "n" or "y")
     ok("Encryption: " .. (cfg.encryptComms and "on" or "off"))
-    local port = ask(t("install.port", "Listen port"), nil, "42")
-    cfg.listenPort = tonumber(port) or 42
+    local oldPort = tonumber(old.listenPort) or 42
+    local port = ask(t("install.port", "Listen port"), nil, tostring(oldPort))
+    cfg.listenPort = tonumber(port) or oldPort
     ok("Port: " .. cfg.listenPort)
     print()
   else
-    cfg.encryptComms = true
-    cfg.listenPort = 42
+    cfg.encryptComms = old.encryptComms ~= false
+    cfg.listenPort = tonumber(old.listenPort) or 42
   end
 
   -- Tablet extras
@@ -1305,39 +1349,76 @@ local function runQuestionnaire(hw)
     print("--- Tablet Options ---")
     color(0xFFFFFF)
     print()
-    cfg.lowBatWarn = tonumber(ask("Low battery warning %", nil, "15")) or 15
-    cfg.critBatWarn = tonumber(ask("Critical battery warning %", nil, "5")) or 5
+    local low, crit = tonumber(old.lowBatWarn) or 15, tonumber(old.critBatWarn) or 5
+    cfg.lowBatWarn = tonumber(ask("Low battery warning %", nil, tostring(low))) or low
+    cfg.critBatWarn = tonumber(ask("Critical battery warning %", nil, tostring(crit))) or crit
     ok("Battery warnings: " .. cfg.lowBatWarn .. "% / " .. cfg.critBatWarn .. "%")
     print()
   end
 
-  cfg.verbose = confirm(t("install.verbose", "Verbose boot? (shows debug messages)"), "n")
+  cfg.verbose = confirm(t("install.verbose", "Verbose boot? (shows debug messages)"),
+    old.verbose == true and "y" or "n")
   print()
 
   return cfg
 end
 
 -- ============================================================
--- Write config
+-- Read and write config
 -- ============================================================
 
-local function writeConfig(cfg, root)
-  local lines = { "return {" }
-  local keys = {}
-  for k in pairs(cfg) do keys[#keys + 1] = k end
-  table.sort(keys)
-  for _, k in ipairs(keys) do
-    local v = cfg[k]
-    if type(v) == "string" then
-      lines[#lines + 1] = string.format('  [%q] = %q,', k, v)
-    else
-      lines[#lines + 1] = string.format('  [%q] = %s,', k, tostring(v))
-    end
+local function readText(path)
+  local f = io.open(path, "r")
+  if not f then return nil end
+  local text = f:read("*a")
+  f:close()
+  return text
+end
+
+--- What the TOS on this drive is set to: {} when it has no settings yet, nil
+--- when they are there and will not read.
+local function readConfig(root)
+  local path = root .. "/etc/tos.cfg"
+  if not (fs and fs.exists(path)) then return {} end
+  local text = readText(path)
+  local fn = text and load(text, "=tos.cfg", "t", {})
+  if not fn then return nil end
+  local okRun, data = pcall(fn)
+  if okRun and type(data) == "table" then return data end
+  return nil
+end
+
+local function literal(v, pad)
+  if type(v) ~= "table" then
+    return type(v) == "string" and string.format("%q", v) or tostring(v)
   end
-  lines[#lines + 1] = "}"
-  local f = io.open((root or "") .. "/etc/tos.cfg", "w")
-  if f then f:write(table.concat(lines, "\n")); f:close(); return true end
-  return false
+  local keys, lines = {}, { "{" }
+  for k in pairs(v) do keys[#keys + 1] = k end
+  table.sort(keys, function(a, b) return tostring(a) < tostring(b) end)
+  for _, k in ipairs(keys) do
+    lines[#lines + 1] = pad .. "  [" .. literal(k) .. "] = " .. literal(v[k], pad .. "  ") .. ","
+  end
+  lines[#lines + 1] = pad .. "}"
+  return table.concat(lines, "\n")
+end
+
+--! Beside the old file and then over it: opened for writing, the old one is
+--! empty at once, and on a drive with no room the settings would be gone
+--! rather than unchanged. The name is the one the kernel's own saves use, so
+--! TOS finishes one that a power cut left half done.
+local function writeConfig(cfg, root)
+  local path = root .. "/etc/tos.cfg"
+  local text, tmp = "return " .. literal(cfg, ""), path .. ".tos-tmp"
+  local f = io.open(tmp, "w")
+  if not (f and fs) then return false end
+  pcall(f.write, f, text)
+  pcall(f.close, f)
+  if readText(tmp) ~= text then
+    fs.remove(tmp)
+    return false
+  end
+  if fs.exists(path) then fs.remove(path) end
+  return fs.rename(tmp, path) and true or false
 end
 
 -- ============================================================
@@ -1438,10 +1519,8 @@ if diskMode and fs.exists(srcDisk .. "/usr/lang") then
     print()
     for i, l in ipairs(langs) do print("  " .. i .. ". " .. l.name) end
     local pick = langs[tonumber(ask("Language", nil, "1")) or 1] or langs[1]
-    if pick.strings then
-      catalog = pick.strings
-      language = pick.code
-    end
+    if pick.strings then catalog = pick.strings end
+    language = pick.code
     print()
   end
 end
@@ -1478,7 +1557,7 @@ if diskMode then
     print()
     color(0x00AAFF); print("--- A smaller install ---"); color(0xFFFFFF)
     print("The minimal system is the command line and the core of TOS, with")
-    print("no panels, and takes about 520 KB.")
+    print("no panels, and takes about 530 KB.")
     if confirm(t("install.minimal_q", "Try the minimal system instead?")) then
       profile = "minimal"
       preloadedManifest = forProfile(wholeManifest, profile)
@@ -1605,7 +1684,18 @@ end
 -- questionnaire was left with the BIOS pointing at an unconfigured
 -- install and no /etc/tos.cfg. Reordered so the point-of-no-return
 -- (BIOS flash) is the very last action.
-local cfg = runQuestionnaire(hw)
+--! --configure, and an install over a TOS, wrote only what is asked below:
+--! the language, internet = false, the session timeout, the timezone and all
+--! the rest were gone from /etc/tos.cfg. (test_install_configure.lua)
+local old = readConfig(TARGET)
+local unreadable = old == nil
+if unreadable then
+  old = {}
+  warn("The settings in " .. TARGET .. "/etc/tos.cfg cannot be read. They will be")
+  warn("kept as tos.cfg.bad, and new ones written.")
+  print()
+end
+local cfg = runQuestionnaire(hw, old)
 cfg.language = language
 
 -- Summary
@@ -1647,10 +1737,18 @@ end
 -- Not a tos.cfg setting: it goes in the trust store, as `pkg trust add` would.
 local trustOfficial = cfg.trustOfficial
 cfg.trustOfficial = nil
-if writeConfig(cfg, TARGET) then
+if unreadable then
+  fs.remove(TARGET .. "/etc/tos.cfg.bad")
+  fs.rename(TARGET .. "/etc/tos.cfg", TARGET .. "/etc/tos.cfg.bad")
+end
+for k, v in pairs(cfg) do old[k] = v end
+if writeConfig(old, TARGET) then
   ok("Configuration saved to " .. TARGET .. "/etc/tos.cfg")
 else
-  warn("Could not save config (defaults will be used)")
+  local had = fs and fs.exists(TARGET .. "/etc/tos.cfg")
+  warn("Could not save the configuration: is the drive full?")
+  warn(had and "The settings it had are unchanged." or "TOS will start with its defaults.")
+  if not diskMode then return end
 end
 if trustOfficial then
   local path = TARGET .. "/etc/pkg_trust.cfg"

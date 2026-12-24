@@ -49,6 +49,27 @@ local function getProc()
   return procModCache
 end
 
+-- #SEC H31 — capture the registering process so the firing context
+-- matches proc.signal/proc.kill expectations: event.on and the timers.
+-- #SEC M-11 — return BOTH the registering PID and its spawn generation
+-- so the dispatcher can detect PID reuse before re-entering the callback.
+--! proc.caller, not proc.current: inside a callback no process is current,
+--! so a timer set from a timer belonged to nobody. It outlived its program
+--! and its user's logout. (test_compat_event_owner.lua)
+local function captureRegPid()
+  local procMod = getProc()
+  if not procMod then return nil, nil end
+  local pid
+  if procMod.caller then
+    pid = procMod.caller()
+  else
+    local cur = procMod.current and procMod.current()
+    pid = cur and cur.pid
+  end
+  if not pid then return nil, nil end
+  return pid, procMod.genOf and procMod.genOf(pid) or nil
+end
+
 -- ============================================================
 -- Listener management
 -- ============================================================
@@ -65,16 +86,7 @@ function event.on(signal, callback, source)
   -- #SEC H13 — record the registering process's PID so the dispatcher
   -- can re-enter the callback with the right caller context (proc.kill,
   -- proc.signal will see the registering PID, not nil-kernel).
-  local regPid = nil
-  local regGen = nil
-  local procMod = getProc()
-  if procMod and procMod.current then
-    local cur = procMod.current()
-    if cur then
-      regPid = cur.pid
-      regGen = procMod.genOf and procMod.genOf(cur.pid) or nil  -- #SEC M-11
-    end
-  end
+  local regPid, regGen = captureRegPid()  -- #SEC M-11
   local entry = {
     callback = callback,
     source   = source or "unknown",
@@ -148,21 +160,6 @@ end
 -- Timer support
 -- ============================================================
 
--- #SEC H31 — capture the registering process so the firing context
--- matches proc.signal/proc.kill expectations. Same idea as event.on.
--- #SEC M-11 — return BOTH the registering PID and its spawn generation
--- so the dispatcher can detect PID reuse before re-entering the callback.
-local function captureRegPid()
-  local procMod = getProc()
-  if procMod and procMod.current then
-    local cur = procMod.current()
-    if cur then
-      local gen = procMod.genOf and procMod.genOf(cur.pid) or nil
-      return cur.pid, gen
-    end
-  end
-  return nil, nil
-end
 
 --- Schedule a callback after `delay` seconds
 -- @return number: Timer ID
@@ -197,6 +194,32 @@ function event.interval(delay, callback, source)
     regGen   = regGen,
   }
   return id
+end
+
+--! #SEC — the ids are 1, 2, 3 ... for everybody, so a program must not be
+--! able to name one that is not its own: compat.event.cancel took any, and
+--! a guest could count through them and stop cron, the services and every
+--! other user's programs. (test_compat_event_owner.lua)
+--- Cancel the caller's own timer or listener by id, one registered under a
+--- source that starts with `source`. False for anything else.
+function event.cancelOwn(id, source)
+  local pid = captureRegPid()
+  local function take(list)
+    for i, entry in ipairs(list) do
+      if entry.id == id then
+        if entry.regPid ~= pid or entry.source:sub(1, #source) ~= source then return false end
+        table.remove(list, i)
+        return true
+      end
+    end
+  end
+  local done = take(timers)
+  if done ~= nil then return done end
+  for _, list in pairs(listeners) do
+    done = take(list)
+    if done ~= nil then return done end
+  end
+  return false
 end
 
 --- Cancel a timer

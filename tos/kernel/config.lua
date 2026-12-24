@@ -99,7 +99,10 @@ function config.init(fsModule)
   end
 
   -- Load saved config if exists
-  local saved = serialize.loadFile(fsModule, CONFIG_PATH)
+  local saved, why = serialize.loadFile(fsModule, CONFIG_PATH)
+  if saved ~= nil and type(saved) ~= "table" then saved, why = nil, "it is not a table" end
+  --- Why /etc/tos.cfg could not be read, and these are defaults; else nil.
+  config.damaged = not saved and why and tostring(why) or nil
   if saved then
     for k, v in pairs(saved) do
       active[k] = v
@@ -155,8 +158,21 @@ function config.init(fsModule)
   return true
 end
 
+--! One mistake typed into /etc/tos.cfg and the machine runs on defaults: the
+--! next command that saved a setting then wrote those over all the others,
+--! and over the mistake that could have been put right. What would not read
+--! is kept beside the new file. (test_damaged_state.lua)
 function config.save()
-  return serialize.saveFile(config._fs, CONFIG_PATH, active)
+  local fs = config._fs
+  if config.damaged and fs and fs.setAside and fs.exists(CONFIG_PATH) then
+    local kept, why = fs.setAside(CONFIG_PATH)
+    if not kept then
+      return false, CONFIG_PATH .. " cannot be read and could not be kept: " .. tostring(why)
+    end
+  end
+  local ok, err = serialize.saveFile(fs, CONFIG_PATH, active)
+  if ok then config.damaged = nil end
+  return ok, err
 end
 
 -- ============================================================

@@ -32,6 +32,9 @@ package.loaded["kernel.net.protocol"] = {
   makePacket = function(t, p, o) return { type = t, payload = p, to = o and o.to } end,
 }
 package.loaded["log"] = { info = function() end, warn = function() end, error = function() end }
+-- The real one: a result is written out to see whether it can be sent.
+package.loaded["kernel.serialize"] = dofile((io.open("tos/kernel/serialize.lua") and "" or "TOS-Dev/")
+  .. "tos/kernel/serialize.lua")
 
 local mgr
 for _, p in ipairs({

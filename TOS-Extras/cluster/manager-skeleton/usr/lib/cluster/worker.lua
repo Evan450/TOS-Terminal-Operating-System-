@@ -14,18 +14,23 @@
 -- and decode this with its stock serialization.serialize):
 --
 --   Worker → Manager:
---     { magic="WRK", op="REGISTER",   hostname=<s>, capabilities=<t> }
---     { magic="WRK", op="RESULT",     task_id=<n>, status=<s>,
---                                     output=<s>, err=<s|nil> }
+--     { magic="WRK", op="REGISTER",   rev=2, hostname=<s>, capabilities=<t> }
+--     { magic="WRK", op="RESULT",     task_id=<n>, status=<s>, err=<s|nil>,
+--                                     value=<s|nil>, part=<n>, parts=<n> }
 --     { magic="WRK", op="PROGRESS",   task_id=<n>, progress=<0..1>, msg=<s> }
 --     { magic="WRK", op="PONG",       time=<n> }
 --
 --   Manager → Worker:
---     { magic="WRK", op="REGISTER_ACK", worker_id=<n>, accepted=<b>, reason=<s|nil> }
---     { magic="WRK", op="TASK",         task_id=<n>, code=<s>, inputs=<t>,
+--     { magic="WRK", op="REGISTER_ACK", rev=2, worker_id=<n>, accepted=<b>,
+--                                       reason=<s|nil> }
+--     { magic="WRK", op="TASK",         task_id=<n>, code=<s>, input=<s|nil>,
 --                                       timeout=<n> }
 --     { magic="WRK", op="CANCEL",       task_id=<n> }
 --     { magic="WRK", op="PING",         time=<n> }
+--
+-- `value` and `input` are serialized text of their own, so they can be
+-- anything and be cut into parts. A side that does not say rev=2 (before
+-- cluster-manager 1.4.2) sends and gets RESULT output=<s> and TASK inputs=<t>.
 --
 -- Trust model: per spec §1.2, Workers are identified by modem address.
 -- TOS trust levels do NOT apply — workers are OpenOS, outside the trust
@@ -59,6 +64,7 @@ local nextTaskId   = 1
 --   state           = "idle"|"busy"|"unresponsive",
 --   hostname        = <s>,
 --   capabilities    = <t>,
+--   rev             = <n>,       -- 2: sends results themselves, not only text
 --   last_seen       = <uptime>,
 --   pings_missed    = <n>,
 --   current_task    = <task_id|nil>,
@@ -72,6 +78,7 @@ local workers = {}
 --   timeout     = <n>,
 --   code        = <s>,  -- kept for re-dispatch if needed
 --   on_result   = <fn|nil>,  -- per-task callback
+--   parts       = <t|nil>,   -- of a result that came in several frames
 -- }
 local tasks = {}
 
@@ -189,12 +196,13 @@ local function sendFrame(address, frame)
     end
   end
   local data = serialize.compact(frame)
-  local anyOk = false
+  local anyOk, why = false, nil
   for _, m in ipairs(modems) do
-    local ok = pcall(m.send, address, workerPort, data)
+    local ok, err = pcall(m.send, address, workerPort, data)
     anyOk = anyOk or ok
+    if not ok then why = err end
   end
-  if not anyOk then return false, "send failed on all NICs" end
+  if not anyOk then return false, "send failed on all NICs: " .. tostring(why) end
   return true
 end
 
@@ -227,6 +235,16 @@ end
 -- Incoming frame handlers
 -- ============================================================
 
+--- Take the worker's word for what it speaks, and say so when it is old: its
+--- tasks answer with what they print, and never with what they return.
+local function noteRev(addr, w, frame)
+  w.rev = tonumber(frame.rev) or 1
+  if w.rev < 2 then
+    logf("warn", "Worker %s (%s) runs an older cluster-worker.lua: tasks there cannot "
+      .. "return a value. Copy the new file to it", addr:sub(1, 8), tostring(w.hostname))
+  end
+end
+
 local function handleRegister(addr, frame)
   local existing = workers[addr]
 
@@ -256,9 +274,11 @@ local function handleRegister(addr, frame)
     }
     sendFrame(addr, {
       op        = "REGISTER_ACK",
+      rev       = 2,
       accepted  = true,
       worker_id = wid,
     })
+    noteRev(addr, workers[addr], frame)
     logf("info", "Registered worker %d (%s) at %s",
       wid, workers[addr].hostname, addr:sub(1, 8))
     return
@@ -295,18 +315,30 @@ local function handleRegister(addr, frame)
   end
   sendFrame(addr, {
     op        = "REGISTER_ACK",
+    rev       = 2,
     accepted  = true,
     worker_id = existing.id,
   })
+  noteRev(addr, existing, frame)
   logf("info", "Re-registered worker %d at %s", existing.id, addr:sub(1, 8))
+end
+
+--- Anything from a worker says it is there, and listening: a worker runs one
+--- task at a time and answers nothing meanwhile, so one that was given up on
+--- is usable again from its first word, not before.
+local function heard(addr, w)
+  w.last_seen = computer.uptime()
+  w.pings_missed = 0
+  if w.state == "unresponsive" then
+    w.state = w.current_task and "busy" or "idle"
+    logf("info", "Worker %s recovered", addr:sub(1, 8))
+  end
 end
 
 local function handleResult(addr, frame)
   local w = workers[addr]
   if not w then return end
-
-  w.last_seen = computer.uptime()
-  w.pings_missed = 0
+  heard(addr, w)
 
   local tid = tonumber(frame.task_id)
   if not tid then return end
@@ -317,18 +349,34 @@ local function handleResult(addr, frame)
     return
   end
 
+  local result = {
+    task_id = tid,
+    status  = tostring(frame.status or "ok"),
+    err     = type(frame.err) == "string" and frame.err or nil,
+  }
+  if w.rev < 2 then
+    result.output = type(frame.output) == "string" and frame.output or ""
+  elseif frame.value ~= nil then
+    -- The result itself, in as many frames as it needed.
+    local parts = task.parts or {}
+    task.parts, task.sent_at = parts, computer.uptime()
+    parts[tonumber(frame.part) or 1] = tostring(frame.value)
+    for i = 1, tonumber(frame.parts) or 1 do
+      if not parts[i] then return end
+    end
+    local value, why = serialize.decode(table.concat(parts), { maxBytes = 64 * 1024 })
+    result.output = value
+    if value == nil then
+      result.status = "fail"
+      result.err = "the worker's result could not be read: " .. tostring(why)
+    end
+  end
+
   -- Clear worker task binding and mark idle.
   if w.current_task == tid then
     w.current_task = nil
     w.state = "idle"
   end
-
-  local result = {
-    task_id = tid,
-    status  = tostring(frame.status or "ok"),
-    output  = type(frame.output) == "string" and frame.output or "",
-    err     = type(frame.err) == "string" and frame.err or nil,
-  }
 
   local cb = task.on_result
   tasks[tid] = nil
@@ -340,8 +388,7 @@ end
 local function handleProgress(addr, frame)
   local w = workers[addr]
   if not w then return end
-  w.last_seen = computer.uptime()
-  w.pings_missed = 0
+  heard(addr, w)
   -- Progress is informational; we don't surface it by default. Logging
   -- at debug keeps the signal available without spamming the console.
   logf("debug", "Worker %s task %s: progress=%s %s",
@@ -351,13 +398,7 @@ end
 
 local function handlePong(addr, frame)
   local w = workers[addr]
-  if not w then return end
-  w.last_seen = computer.uptime()
-  w.pings_missed = 0
-  if w.state == "unresponsive" then
-    w.state = w.current_task and "busy" or "idle"
-    logf("info", "Worker %s recovered", addr:sub(1, 8))
-  end
+  if w then heard(addr, w) end
 end
 
 local DISPATCH = {
@@ -437,8 +478,9 @@ local function pingTick()
 
   for addr, w in pairs(workers) do
     -- Idle-only ping per spec §6.2. Busy workers prove liveness via task
-    -- results + progress messages.
-    if w.state == "idle" then
+    -- results + progress messages. One that went quiet is still asked: the
+    -- answer is what brings it back, and nothing else would.
+    if w.state == "idle" or w.state == "unresponsive" then
       -- Send a ping if we haven't pinged recently.
       if not w.last_ping_sent or (now - w.last_ping_sent) >= pingInterval then
         --! INTEGER, not the raw float -- see the matching note in
@@ -467,13 +509,21 @@ end
 
 local function timeoutTick()
   local now = computer.uptime()
+  local late = {}
   for tid, t in pairs(tasks) do
-    if (now - t.sent_at) > t.timeout then
+    if (now - t.sent_at) > t.timeout then late[#late + 1] = tid end
+  end
+  for _, tid in ipairs(late) do
+    local t = tasks[tid]
+    if t then
       -- Synthesize a timeout result and hand it to the caller.
       local w = workers[t.worker_addr]
       if w and w.current_task == tid then
         w.current_task = nil
-        w.state = "idle"
+        --! Not idle: as far as anyone knows it is still in that task, and
+        --! OpenComputers gives it no way out. Called idle it was handed the
+        --! next one, which then timed out in its queue as well.
+        w.state = "unresponsive"
       end
       local cb = t.on_result
       tasks[tid] = nil
@@ -581,6 +631,7 @@ function cworker.list()
       id           = w.id,
       state        = w.state,
       hostname     = w.hostname,
+      rev          = w.rev,
       last_seen    = w.last_seen,
       current_task = w.current_task,
     }
@@ -594,7 +645,7 @@ function cworker.workerPort() return workerPort end
 --- Dispatch a Lua task to a specific worker.
 -- @param addr string: worker modem address
 -- @param code string: Lua source to execute on the worker
--- @param opts table|nil: { inputs=<t>, timeout=<s>, on_result=<fn> }
+-- @param opts table|nil: { input=<any>, timeout=<s>, on_result=<fn> }
 -- @return number task_id on success; nil,err on failure.
 function cworker.dispatch(addr, code, opts)
   if type(addr) ~= "string" then return nil, "addr required" end
@@ -615,7 +666,8 @@ function cworker.dispatch(addr, code, opts)
     op       = "TASK",
     task_id  = tid,
     code     = code,
-    inputs   = type(opts.inputs) == "table" and opts.inputs or {},
+    input    = w.rev >= 2 and opts.input ~= nil and serialize.compact(opts.input) or nil,
+    inputs   = w.rev < 2 and (type(opts.input) == "table" and opts.input or {}) or nil,
     timeout  = timeout,
   })
   if not ok then return nil, err end
@@ -641,7 +693,7 @@ function cworker.cancel(tid)
   local w = workers[t.worker_addr]
   if w and w.current_task == tid then
     w.current_task = nil
-    w.state = "idle"
+    w.state = "unresponsive"      -- until it says something: see timeoutTick
   end
   tasks[tid] = nil
   return true

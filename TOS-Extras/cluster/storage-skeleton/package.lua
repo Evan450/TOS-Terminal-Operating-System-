@@ -10,6 +10,10 @@
 -- on the node: with none configured, or one that is full or unreachable,
 -- jobs fall back to inline payloads.
 --
+-- 1.1.1 — the index is read back at any size (past 64 KB the node came up
+--   empty over it) and a damaged one stops the node, naming the file; a key
+--   expires when it should across a restart; a write a full disk refuses is
+--   refused, not acknowledged; a long LIST is cut to one packet.
 -- 1.1.0 — a pool's shared/ keys carry a version (counter, writer): an
 --   older one is refused as stale_version, the same one again is a
 --   repeat, and PUB GET and STORE_LIST say which version a node holds.
@@ -29,7 +33,7 @@
 -- A Tier-1 wireless card holds one, and the daemon says so at start.
 return {
   name        = "cluster-storage",
-  version     = "1.1.0",
+  version     = "1.1.1",
   kind        = "service",
   category    = "network",
   description = "Cluster Storage Node: scratch store for oversized task lists, writes on 2101, reads on 2100.",

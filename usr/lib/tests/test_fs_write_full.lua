@@ -178,6 +178,56 @@ test("an unremovable target is reported as such (" .. tostring(serr) .. ")",
 test("...the target is untouched", store["/pinned.dat"] == "KEEP")
 test("...and no temp is left behind", store["/pinned.dat.tos-tmp"] == nil)
 
+-- ── 8. A file that cannot fit is refused before the old one is emptied ──
+-- open(path, "w") throws the old contents away, so "not enough space" said
+-- afterwards comes too late for every plain save there is: a blueprint, a
+-- stock list, a high-score table. This disk has a size, as a real one does.
+local small, room = {}, 1000
+for k, v in pairs(disk) do small[k] = v end
+small.address = "d3"
+local files, opened = {}, 0
+local function used() local n = 0; for _, d in pairs(files) do n = n + #d end; return n end
+small.exists = function(p) return files[p] ~= nil or p == "/" end
+small.isDirectory = function(p) return p == "/" end
+small.size = function(p) return #(files[p] or "") end
+small.spaceTotal = function() return room end
+small.spaceUsed = used
+small.open = function(p, mode)
+  opened = opened + 1
+  if mode == "w" then files[p] = "" end
+  return p
+end
+small.write = function(p, data)
+  if used() + #data > room then
+    files[p] = files[p] .. data:sub(1, room - used())   -- what fitted stays
+    return nil, "not enough space"
+  end
+  files[p] = files[p] .. data
+  return true
+end
+small.close = function() return true end
+fs.mount("/small", small)
+files["/other"] = string.rep("o", 700)
+files["/plan"] = string.rep("p", 200)
+local ok8, err8 = fs.writeFile("/small/plan", string.rep("n", 301))
+test("one byte too many is refused (" .. tostring(err8) .. ")",
+  ok8 == false and tostring(err8):find("not enough space", 1, true) ~= nil)
+test("...and the old file is whole", files["/plan"] == string.rep("p", 200))
+test("...never opened", opened == 0)
+test("the room the old contents free counts",
+  fs.writeFile("/small/plan", string.rep("n", 300)) == true and files["/plan"] == string.rep("n", 300))
+test("a full disk still takes a smaller file",
+  fs.writeFile("/small/plan", "short") == true and files["/plan"] == "short")
+test("a new file is left to the disk to judge",
+  fs.writeFile("/small/new", string.rep("x", 900)) == false)
+files["/new"] = nil
+-- Unlimited, or a proxy that cannot say: the write is tried, as before.
+room = math.huge
+test("an unlimited disk is not asked twice", fs.writeFile("/small/plan", string.rep("u", 5000)) == true)
+small.spaceTotal = function() error("no idea") end
+test("nor one that cannot say", fs.writeFile("/small/plan", string.rep("v", 6000)) == true
+  and #files["/plan"] == 6000)
+
 print()
 print(string.format("Results: %d passed, %d failed", passed, failed))
 if failed > 0 then print("*** TESTS FAILED ***"); os.exit(1)

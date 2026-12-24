@@ -12,8 +12,8 @@ The operator commands are `cluster` on the Master and `cluster-manager` on a Man
 |---|---|
 | `master-skeleton/` | the `cluster-master` package: the `clusterd` service for the one control machine, and the `cluster` command |
 | `manager-skeleton/` | the `cluster-manager` package: the service for each compute machine, and the `cluster-manager` command |
-| `storage-skeleton/` | the `cluster-storage` package (1.1.0): one Storage Node over its own disk, the scratch tier the Master spills oversized task lists into, alone or as one member of a pool (built 2026-11-07, with cluster-master 1.2.0) the Master spreads keys across. See its [README](storage-skeleton/README.md). |
-| `ai-exec/` | the `ai-exec` package (1.0.0): the operator agent's gate on the Master, and the `ai` command. See its [README](ai-exec/README.md). |
+| `storage-skeleton/` | the `cluster-storage` package (1.1.1): one Storage Node over its own disk, the scratch tier the Master spills oversized task lists into, alone or as one member of a pool (built 2026-11-07, with cluster-master 1.2.0) the Master spreads keys across. See its [README](storage-skeleton/README.md). |
+| `ai-exec/` | the `ai-exec` package (1.0.1): the operator agent's gate on the Master, and the `ai` command. See its [README](ai-exec/README.md). |
 | `ai-uplink/` | the `ai-uplink` package (1.0.0): the agent's link to its model, on a separate box with an internet card. See its [README](ai-uplink/README.md). |
 | `ai-proxy/` | the model proxy, a Python program for a real computer (not a TOS package). See its [README](ai-proxy/README.md). |
 | `openos/` | the OpenOS worker, `cluster-worker.lua`, and its setup wizard, `cluster-worker-setup.lua`. These are copied onto OpenOS machines by hand, since TOS's package manager does not reach OpenOS. A worker needs a CPU on the Lua 5.3 or 5.4 architecture, as TOS does; the setup wizard refuses a 5.2 one. |

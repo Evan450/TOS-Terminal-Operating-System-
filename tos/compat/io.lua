@@ -71,11 +71,7 @@ end
 
 local function makeTermInput()
   local stream = {}
-  function stream:read()
-    local line = term.read()
-    if line then return line .. "\n" end
-    return nil
-  end
+  function stream:read() return term.read() end   -- its newline comes with it
   function stream:close() end
   return buffer.new("r", stream)
 end
@@ -196,11 +192,13 @@ function io.write(...)
 end
 
 ---------------------------------------------------------------------------
--- io.lines(path) - iterate lines of a file, or default input
+-- io.lines(path, ...) - iterate a file by the formats given (lines without
+-- any), or the default input by lines
 ---------------------------------------------------------------------------
-function io.lines(path)
+function io.lines(path, ...)
   local D = defaults()
   if path then
+    local want = table.pack(...)
     local f, err = io.open(path, "r")
     if not f then error(err, 2) end
     local closed = false
@@ -218,13 +216,16 @@ function io.lines(path)
       -- leaving an errored handle to the non-deterministic __gc finalizer
       -- (the fragile path). The guard's __gc remains a backstop for the
       -- early-break case (program leaves the for-loop before EOF).
-      local ok, line = pcall(f.read, f, "*l")
-      if not ok or line == nil then
+      local r = table.pack(pcall(f.read, f, table.unpack(want, 1, want.n)))
+      if not r[1] or r[2] == nil then
         pcall(function() f:close() end)
         closed = true
+        -- A file that could not be read is not one that ended.
+        if not r[1] then error(r[2], 3) end
+        if r[3] ~= nil then error(r[3], 3) end
         return nil
       end
-      return line
+      return table.unpack(r, 2, r.n)
     end
     -- Keep `guard` alive as long as `iter` is reachable.
     local refKeeper = { iter = iter, guard = guard }

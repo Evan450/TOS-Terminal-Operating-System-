@@ -59,7 +59,7 @@ def test_the_panels_floor_is_bootcfgs():
 
 
 def test_the_package_manager_floor_is_the_one_pkg_reports():
-    src = (DEV / "tos" / "shell" / "panels" / "commands" / "admin.lua").read_text(encoding="utf-8")
+    src = (DEV / "tos" / "shell" / "panels" / "commands" / "pkg.lua").read_text(encoding="utf-8")
     pkg_min = int(re.search(r"local PKG_MIN_KB = (\d+)", src).group(1))
     checked = [c.kb for c in fc.CASES
                if not c.net and any("No packages installed" in s for s in c.script)]

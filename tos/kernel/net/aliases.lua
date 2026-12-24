@@ -237,8 +237,9 @@ end
 --- Accepts EITHER:
 ---   * a known alias (case-insensitive) → returns the bound address
 ---   * a full UUID (36 chars with dashes) → returns it verbatim
----   * a partial UUID prefix that uniquely matches ONE known alias
----     address — returns the canonical full address
+---   * a partial UUID prefix that matches ONE aliased address, or else
+---     (four letters or more) ONE peer this machine knows
+---     → returns the canonical full address
 --- Returns (nil, reason) when ambiguous or unresolved.
 function aliases.resolve(s)
   if type(s) ~= "string" or s == "" then
@@ -261,7 +262,19 @@ function aliases.resolve(s)
   end
   if #matches == 1 then return matches[1] end
   if #matches > 1 then return nil, "ambiguous prefix matches multiple aliases" end
-  -- 4. No idea.
+  --! 4. The other peers this machine knows. They were left out, so eight
+  --! letters of a trusted peer's address were passed on as they were typed,
+  --! to a machine that does not exist. Four letters at least: a bare "3" is a
+  --! line of `net scan`. (test_net_peer_prefix.lua)
+  local trust = package.loaded["kernel.net.trust"]
+  if type(trust) == "table" and trust.listPeers and s:match("^%x%x%x%x[%x%-]*$") then
+    for _, p in ipairs(trust.listPeers()) do
+      if p.address:sub(1, #s) == s then matches[#matches + 1] = p.address end
+    end
+    if #matches == 1 then return matches[1] end
+    if #matches > 1 then return nil, "more than one known peer begins with '" .. s .. "'" end
+  end
+  -- 5. No idea.
   return nil, "no alias and no known peer matches '" .. s .. "'"
 end
 

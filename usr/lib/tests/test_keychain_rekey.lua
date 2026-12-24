@@ -226,6 +226,40 @@ do
   end)())
 end
 
+--! Every save writes the whole vault from the copy this session holds, so a
+--! copy that is not all of it loses what it is missing.
+print()
+print("-- no save loses a slot it has not got --")
+do
+  local one, two = users.sessionFor("bob"), users.sessionFor("bob")
+  assert(keychain.unlock("bobpass2", one))
+  assert(keychain.unlock("bobpass2", two))
+  assert(keychain.set("from-one", "1", one))
+  assert(keychain.set("from-two", "2", two))
+  test("a slot set on one screen is there on the other", keychain.get("from-one", two) == "1")
+  assert(keychain.remove("from-one", two))
+  assert(keychain.set("again", "3", one))
+  local p = users.sessionFor("bob")
+  assert(keychain.unlock("bobpass2", p))
+  test("both screens' slots are in the vault", keychain.get("from-two", p) == "2"
+    and keychain.get("again", p) == "3" and keychain.get("tape", p) == "s3cret")
+  test("and one removed on the other does not come back", keychain.get("from-one", p) == nil)
+  for _, s in ipairs({ one, two, p }) do keychain.lock(s) end
+
+  -- A vault that is there and cannot be read: a machine short of memory
+  -- answers this for a file that is perfectly good.
+  local before = files[VAULT]
+  local realRead = disk.read
+  disk.read = function() error("not enough memory for buffer allocation", 0) end
+  local q = users.sessionFor("bob")
+  local okU, why = keychain.unlock("bobpass2", q)
+  disk.read = realRead
+  test("one that cannot be read does not open as an empty one", okU == false)
+  test("...and it says why", tostring(why):find("not enough memory", 1, true) ~= nil)
+  pcall(keychain.set, "late", "v", q)
+  test("...and the vault still has every slot", files[VAULT] == before)
+end
+
 print("=== logging out locks the keychain ===")
 do
   -- The unlocked map holds the login password. keychain.lua's header said a

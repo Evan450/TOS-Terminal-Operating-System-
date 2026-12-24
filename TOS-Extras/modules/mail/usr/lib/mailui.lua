@@ -73,9 +73,9 @@ function M.run(opts)
     return
   end
 
-  local box = mailLib.inboxBox(me)
+  local box, boxErr = mailLib.inboxBox(me)
   if not box then
-    waitKey("Cannot open this inbox (owner or admin only).", T.error)
+    waitKey("Cannot open this inbox: " .. tostring(boxErr), T.error)
     return
   end
   local function list() return (box and box.list and box:list()) or {} end

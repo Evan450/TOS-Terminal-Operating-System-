@@ -586,6 +586,29 @@ do
 end
 
 do
+  -- Where a converted picture goes, through the real sandbox and disk.
+  local m = dofile("build/rig.lua")("./").machine({ cap = 1024 * 1024 })
+  m.install("modules/pic")
+  m.proc.session = m.alice
+  assert(m.fs.writeFile("/home/alice/a.png", FIX.big))
+  local out = m.run("pic", "convert", "/home/alice/a.png", "a.pic")
+  test("convert asks for a full path to write", has(out, "full path, like /home/alice/a.pic"), out)
+  out = m.run("pic", "a.png")
+  test("...and pic for one to read", has(out, "full path, like /home/alice/a.png"), out)
+  assert(m.fs.writeFile("/home/alice/a.pic", "the old one"))
+  m.disk.cap = m.disk.used() + 5
+  out = m.run("pic", "convert", "/home/alice/a.png", "/home/alice/a.pic")
+  test("a picture that does not fit says so", has(out, "Not saved: not enough room"), out)
+  test("...and leaves the old one whole", m.raw("/home/alice/a.pic") == "the old one", #m.raw("/home/alice/a.pic"))
+  -- A share whose answer was lost says 0 for its size, and is not full.
+  m.disk.cap = 1024 * 1024
+  m.disk.spaceTotal = setmetatable({}, { __call = function() return 0 end })
+  m.disk.spaceUsed = m.disk.spaceTotal
+  out = m.run("pic", "convert", "/home/alice/a.png", "/home/alice/a.pic")
+  test("a disk that cannot say how big it is still takes a picture", has(out, "Wrote /home/alice/a.pic"), out)
+end
+
+do
   -- A URL, through the sandbox's internet global.
   local asked
   local fx = machine({ keys = { key.QUIT }, internet = { get = function(url, o)

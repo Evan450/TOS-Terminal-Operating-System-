@@ -51,14 +51,14 @@ end
 
 local function box(S, tab)
   -- Own inbox only (principal-enforced in the lib).
-  return (mailLib.inboxBox(S.who or "user"))
+  return mailLib.inboxBox(S.who or "user")
 end
 
 --- Re-pump the mesh (retries + arrivals) and refresh the badge.
 function M.refresh(S, tab)
   mailLib.tick()
-  local b = box(S, tab)
-  tab._box = b
+  local b, err = box(S, tab)
+  tab._box, tab._err = b, err
   local unread = (b and b.unread and b:unread()) or 0
   tab.unread = unread
   if S.tabs[S.activeTab] == tab then
@@ -227,7 +227,9 @@ function M.draw(S, tab)
       nil, T.statusbar_fg or T.bar_fg, T.statusbar_bg or T.bar_bg)
   else
     if #list == 0 then
-      D.set(2, LIST_TOP, "(inbox empty)", T.dim, T.bg)
+      local why = not b and tab._err
+      D.set(2, LIST_TOP, why and tostring(why):sub(1, W - 2) or "(inbox empty)",
+        why and T.error or T.dim, T.bg)
     else
       if tab.sel > #list then tab.sel = #list end
       if tab.sel < 1 then tab.sel = 1 end

@@ -32,8 +32,13 @@
 -- graph.lua) are pure and unit-tested off-box; test_calc_ui.lua drives
 -- the real screen.
 return {
+  -- 2.0.3 — a CSV carries the real numbers, not the four digits the grid had
+  -- room for. A failed save keeps the old file and the open worksheet, a save
+  -- asks before it replaces a file it did not open, an import that does not all
+  -- fit says so, and large whole numbers no longer wrap round.
+  --
   name        = "calc",
-  version     = "2.0.2",
+  version     = "2.0.3",
   kind        = "command",
   category    = "productivity",
   description = "Spreadsheet, the Lotus 1-2-3 way: / menus, pointing, @functions, formats, copy/move, sort, graphs, print.",

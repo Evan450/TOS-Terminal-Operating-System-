@@ -82,6 +82,8 @@ function M.new(ctx)
 
   -- User state
   S.cwd      = ctx.cwd or "/"
+  S.login    = ctx.login                         -- the profile's part (shell/init.lua)
+  S.prompt   = ctx.login and ctx.login.prompt
   S.who      = ctx.who or "root"
   S.userTier = 3  -- default ROOT; updated from session
   if S.U and S.st then

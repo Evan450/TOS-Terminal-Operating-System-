@@ -13,7 +13,7 @@
 -- are the only names it takes from the core.
 return function(pkg, C)
 local PKG_ROOT, adminGate, findProvider = C.PKG_ROOT, C.adminGate, C.findProvider
-local serviceInstallGate, targetKey = C.serviceInstallGate, C.targetKey
+local users, targetKey = C.users, C.targetKey
 local validRepoHint, validateManifest = C.validRepoHint, C.validateManifest
 local fs, log, serialize, installed = C.fs, C.log, C.serialize, C.installed
 -- Forward-declared: defined with the remote helpers below, and called
@@ -244,6 +244,7 @@ local function loadAnyManifest(srcDir)
       --! possible forgery. They are computed at install time from an
       --! actual verification and are stripped from every on-disk form.
       m._sigState, m._sigKey, m._sigLabel = nil, nil, nil
+      m._configNew = nil     -- names files an uninstall deletes
     end
     return m, kind, path, bytes   -- bytes: see readManifestFile
   end
@@ -472,6 +473,132 @@ local KERNEL_CONTEXT_LIBS = {   -- module (first segment) -> packages that may s
   ["rbmk-cmd"] = { ["rbmk-control"] = true },
 }
 local KERNEL_LIB_ROOTS = { "/usr/lib/", "/usr/modules/" }
+-- The module a target would answer require() for, or nil.
+local function kernelModuleOf(target)
+  local key = targetKey(target)
+  for _, root in ipairs(KERNEL_LIB_ROOTS) do
+    if key:sub(1, #root) == root then
+      return ((key:sub(#root + 1):match("^([^/]+)") or ""):gsub("%.lua$", ""))
+    end
+  end
+end
+
+--- Why a package runs outside the capability sandbox, or nil when it runs
+--- inside it with only the capabilities it declares.
+--! #SEC The KIND does not answer this alone. Three things run with the
+--! machine's own authority:
+--!   * a service: rc.d runs it as the principal it declares and as ROOT when
+--!     it declares none, through the KERNEL loader (allowUserLibs);
+--!   * a boot SELF-TEST CHECK: kernel/selftest.lua runs every check in
+--!     /usr/lib/selftest/ inside the kernel whenever the machine is armed;
+--!   * a library the SHELL loads by name (KERNEL_CONTEXT_LIBS): it runs in
+--!     the shell's process, in the kernel's _G. mouse is a "command" and
+--!     blockfs a "lib", so a package of either name passed for a sandboxed
+--!     one: an ADMIN could install it, and `pkg fetch` offered it on a
+--!     stranger's key.
+--! Compared case-folded (targetKey), as every target is.
+local SELFTEST_ROOT = "/usr/lib/selftest/"
+function pkg.outsideSandbox(m)
+  if type(m) ~= "table" then return nil end
+  if m.kind == "service" then
+    return "a service, whose code runs as root at boot"
+  end
+  for _, t in ipairs(type(m.files) == "table" and m.files or {}) do
+    if targetKey(t):sub(1, #SELFTEST_ROOT) == SELFTEST_ROOT then
+      return "a boot self-test check, which runs inside the kernel when the battery is armed"
+    end
+    local mod = kernelModuleOf(t)
+    if mod and KERNEL_CONTEXT_LIBS[mod] then
+      return "the '" .. mod .. "' library, which the shell runs with full system authority"
+    end
+  end
+  return nil
+end
+
+--! #SEC (pentest, Sep 2026) — installing any of those is a ROOT act, not
+--! merely ADMIN. An ADMIN who could install one could run code as root,
+--! which made every ROOT-only line elsewhere (the shadow file's write, root
+--! accounts, `protect off`, mounting over a protected path) a courtesy an
+--! ADMIN could walk around. Everything else stays ADMIN: it runs sandboxed
+--! with only its declared capabilities, and a `driver` reaches raw hardware
+--! but only the component types its caps name, still inside the sandbox. A
+--! kernel/boot session (the installer) is exempt; the login principal,
+--! which adminGate lets through, is NOT -- it is guest-tier and has no
+--! business installing anything. (test_pkg_service_root.lua)
+local ROOT_TIER = 3
+local function serviceInstallGate(m, opts)
+  local why = pkg.outsideSandbox(m)
+  if not why or not users then return true end
+  local session = (type(opts) == "table" and opts.session) or nil
+  if not session and users.currentSession then session = users.currentSession() end
+  if session and session.isKernel then return true end
+  if session and type(session.tier) == "number" and session.tier >= ROOT_TIER then return true end
+  return false, "only root may install " .. why .. " (outside the package sandbox)"
+end
+pkg._serviceInstallGate = serviceInstallGate   -- test hook
+
+--- Is the file at `target` exactly what `m` ships there? Only its recorded
+--- hash can say, so a manifest without one answers no.
+local function isShipped(m, target)
+  local want = type(m.hashes) == "table" and m.hashes[target]
+  local okC, c = pcall(require, "kernel.crypto")
+  if type(want) ~= "string" or not okC or type(c) ~= "table" or not c.hash then return false end
+  local data = fs.readFile(target)
+  return data ~= nil and c.hash(data) == want
+end
+
+-- ============================================================
+-- The operator's settings
+-- ============================================================
+--! /etc/<name>.cfg is the one file a package ships for its user to EDIT, and
+--! an upgrade put the shipped one over it without a word: webproxy's allow
+--! list came back empty. So: a file that is still exactly what the installed
+--! version shipped is the package's, and follows it; anything else is the
+--! operator's. An upgrade leaves that where it is and puts a CHANGED default
+--! beside it as <name>.cfg.new; whatever takes the package away moves it to
+--! <name>.cfg.old, because left under its own name, owned by nobody, it would
+--! refuse the next install. (test_pkg_config_kept.lua)
+local function isSettings(target)
+  return type(target) == "string" and target:match("^/etc/[^/]+%.cfg$") ~= nil
+end
+--- Has the operator changed `target` since `m` put it there? With no hash on
+--- record nobody can say, and that counts as changed.
+local function isEdited(m, target)
+  return isSettings(target) and fs.exists(target) and not isShipped(m, target)
+end
+--- `path`, or the first of path2, path3 ... that nothing has yet.
+local function freeName(path)
+  if not fs.exists(path) then return path end
+  for i = 2, 99 do
+    if not fs.exists(path .. i) then return path .. i end
+  end
+  return nil
+end
+--- Move edited settings out of the way. Returns where they are now.
+local function setAside(target)
+  local to = freeName(target .. ".old")
+  if to then
+    local ok, moved = pcall(fs.rename, target, to)
+    if ok and moved then return to end
+  end
+  return target
+end
+
+--- Write `dest` so that it has its name only once it is whole.
+--! Under /etc a file nobody owns stops the next install, so a power cut must
+--! not leave a part of one there. Not fs.writeFileAtomic: boot takes what
+--! that was writing for whole, and gives it the name if no file has it.
+local function writeStaged(dest, data)
+  local tmp = dest .. ".pkg-tmp"
+  local ok, why = fs.writeFile(tmp, data)
+  if ok and fs.exists(dest) then
+    pcall(fs.remove, dest)
+    if fs.exists(dest) then ok, why = false, "the file there could not be replaced" end
+  end
+  if ok then ok, why = fs.rename(tmp, dest) end
+  if not ok then pcall(fs.remove, tmp) end
+  return ok, why
+end
 
 --- nil, or why `m` may not write one of its targets. `prior` is the file
 --- list of the version being upgraded, which it may of course replace.
@@ -494,25 +621,27 @@ local function protectedTargetRefusal(m, prior)
   for _, target in ipairs(m.files) do
     local key = targetKey(target)
     if sys[key] then return tostring(target) .. " is a TOS system file" end
-    for _, root in ipairs(KERNEL_LIB_ROOTS) do
-      if key:sub(1, #root) == root then
-        local mod = (key:sub(#root + 1):match("^([^/]+)") or ""):gsub("%.lua$", "")
-        if RESERVED_LIB_NAMESPACES[mod] then
-          return tostring(target) .. " would be loaded by the kernel as its own '"
-            .. mod .. "' module"
-        end
-        local owners = KERNEL_CONTEXT_LIBS[mod]
-        if owners and not owners[m.name] then
-          local names = {}
-          for n in pairs(owners) do names[#names + 1] = n end
-          table.sort(names)
-          return tostring(target) .. " is the '" .. mod .. "' library, which the shell "
-            .. "runs with full system authority; only " .. table.concat(names, " / ")
-            .. " may provide it"
-        end
+    local mod = kernelModuleOf(target)
+    if mod then
+      if RESERVED_LIB_NAMESPACES[mod] then
+        return tostring(target) .. " would be loaded by the kernel as its own '"
+          .. mod .. "' module"
+      end
+      local owners = KERNEL_CONTEXT_LIBS[mod]
+      if owners and not owners[m.name] then
+        local names = {}
+        for n in pairs(owners) do names[#names + 1] = n end
+        table.sort(names)
+        return tostring(target) .. " is the '" .. mod .. "' library, which the shell "
+          .. "runs with full system authority; only " .. table.concat(names, " / ")
+          .. " may provide it"
       end
     end
-    if key:sub(1, 5) == "/etc/" and not owned[key] and fs.exists(target) then
+    --! Unless it is, byte for byte, the file this package would put there:
+    --! what an install that a power cut stopped leaves behind, which nothing
+    --! owned and which then refused every install after it, --force included.
+    if key:sub(1, 5) == "/etc/" and not owned[key] and fs.exists(target)
+       and not isShipped(m, target) then
       return tostring(target) .. " already exists and no installed package owns it"
     end
   end
@@ -749,6 +878,7 @@ function pkg.expand(name, opts)
   return pkgfs.expand(name)
 end
 
+local upgradeRefusal   -- below, beside the reader install() shares with it
 --- Upgrade one installed package to the newest version on offer.
 --- opts.force            proceed past conflicts / allow a downgrade
 --- opts.allowUnverified  same meaning as install's
@@ -801,8 +931,8 @@ function pkg.upgrade(name, opts)
   --! operator the working version it was meant to replace.
   local vmOk, vmErr = validateManifest(m)
   if not vmOk then return false, "invalid manifest: " .. tostring(vmErr) end
-  -- #SEC (pentest, Sep 2026) — upgrading INTO a service needs ROOT too, so an
-  -- ADMIN cannot turn a command package they may upgrade into a root service.
+  -- #SEC (pentest, Sep 2026) — upgrading INTO one needs ROOT too, so an ADMIN
+  -- cannot turn a command package they may upgrade into a root service.
   local svcOk, svcErr = serviceInstallGate(m, opts)
   if not svcOk then return false, "refusing to upgrade '" .. name .. "': " .. svcErr end
   local prot = protectedTargetRefusal(m)
@@ -912,9 +1042,26 @@ function pkg.upgrade(name, opts)
     if not keep[f] then orphaned[#orphaned + 1] = f end
   end
 
+  -- Settings the operator has edited: target -> { was = the hash of the
+  -- default they have seen }. install() adds `new`, where it put this
+  -- version's default. One still beside them from the last upgrade counts as
+  -- not seen, so it is put back.
+  local keep = {}
+  for _, t in ipairs(m.files or {}) do
+    if isEdited(cur, t) then
+      local beside = type(cur._configNew) == "table" and cur._configNew[t]
+      local unseen = beside and fs.exists(beside)
+      keep[t] = { was = not unseen and type(cur.hashes) == "table" and cur.hashes[t] or nil }
+    end
+  end
+
+  local cannot = upgradeRefusal(cur, m, pkgDir, manifestPath, keep)
+  if cannot then return false, "refusing to upgrade '" .. name .. "': " .. cannot end
+
   local upOk, upErr = pkg.uninstall(name, { session = opts.session,
-                                            _internalUpgrade = true })
+                                            _internalUpgrade = true, _keep = keep })
   if not upOk then return false, "could not remove the old version: " .. tostring(upErr) end
+  local movedAway = upErr.settings
 
   local inOk, inErr = pkg.install(pkgDir, {
     session = opts.session, upgrading = true, force = opts.force,
@@ -922,10 +1069,19 @@ function pkg.upgrade(name, opts)
     allowUnsigned = opts.allowUnsigned,  -- the gate above let it through on this
     expectKey = expectKey,
     _priorFiles = cur.files,   -- its own files, should their removal have failed
+    _keep = keep,
   })
   if not inOk then
+    for t in pairs(keep) do movedAway[#movedAway + 1] = { path = t, now = setAside(t) } end
+    local where = {}
+    for _, s in ipairs(movedAway) do where[#where + 1] = s.now end
     return false, "upgrade FAILED after removing " .. name .. ": " .. tostring(inErr)
       .. " — reinstall it from the disk"
+      .. (#where > 0 and ". Your settings are in " .. table.concat(where, ", ") or "")
+  end
+  local kept = {}
+  for _, t in ipairs(m.files) do
+    if keep[t] then kept[#kept + 1] = { path = t, new = keep[t].new } end
   end
 
   -- Restore the operator's choices.
@@ -941,7 +1097,8 @@ function pkg.upgrade(name, opts)
       name, tostring(cur.version), tostring(m.version), #orphaned))
   end
   return true, { name = name, from = cur.version, to = m.version,
-                 dropped = orphaned, origin = source, enabled = wasEnabled }
+                 dropped = orphaned, origin = source, enabled = wasEnabled,
+                 kept = kept, settings = movedAway }
 end
 
 --- Drop from the module cache every module the kernel loader read from
@@ -1111,6 +1268,137 @@ function pkg._verificationGate(m, allowUnverified)
     .. "' (" .. why .. "). Re-run with --allow-unverified to override." .. "  [E-607 ERR_PKG_UNVERIFIED]", false
 end
 
+--! #MEM — a file read builds its string in a Lua buffer, and a buffer
+--! allocation fails on a full heap without the collection an ordinary
+--! allocation gets first (hal.reclaim says why). Loading this module and
+--! checking the package leaves plenty of garbage, and on a 2 MB machine a
+--! 12 KB read then failed one install in five. So: collect before copying
+--! when the heap reads low (a reading counts garbage as used, so a high
+--! one costs nothing), and collect once more and retry a read that runs
+--! out of memory. A failure that survives the retry is a real one.
+local function reclaim()
+  local okH, halMod = pcall(require, "kernel.hal")
+  return okH and type(halMod) == "table" and halMod.reclaim and halMod.reclaim() or false
+end
+local function reclaimIfLow()
+  local okCm, compMod = pcall(require, "computer")
+  if okCm and compMod and compMod.freeMemory and compMod.freeMemory() < 256 * 1024 then reclaim() end
+end
+
+--- The content of one of `m`'s files as `srcDir` has it, checked against its
+--- declared hash; or nil and why, with the error code.
+local function readSource(m, srcDir, target, cryptoMod)
+  -- Cooperative slice between files (#REV multi-seat freeze): each
+  -- file's read→hash-verify→write stays atomic within its resume;
+  -- other seats get a turn between files (hashing is the slow part
+  -- on software-crypto boxes). No-op outside a yieldable process.
+  local okP, procMod = pcall(require, "kernel.process")
+  if okP and procMod and procMod.yieldCooperative then procMod.yieldCooperative() end
+  -- Source path. Native packages lay their files out AT their install
+  -- paths, so source and target are the same and this is `srcDir .. target`
+  -- exactly as it always was. A translated OPPM manifest carries a
+  -- fileMap (target → repo-relative source) and, for a repo index, the
+  -- _srcBase those sources are relative to; both are produced by
+  -- loadAnyManifest and validated by the installer.
+  local mapped = m.fileMap and m.fileMap[target]
+  local src
+  if mapped then
+    src = fs.normalize((m._srcBase or srcDir) .. "/" .. mapped)
+    --! An OPPM key's first segment is the BRANCH ("master/gui/gui.lua"):
+    --! OPPM appends the key to a raw URL, where that is right, and `pkg
+    --! fetch` stages files the same way, so the literal path is tried
+    --! first and still wins when it exists. A git CHECKOUT of that branch
+    --! has no such directory -- the file is gui/gui.lua -- so a cloned
+    --! OPPM repo on a floppy read as "missing source file". Only for a
+    --! translated programs.cfg (_srcBase), and the hash check below
+    --! applies to whichever copy is read. (test_oppm_index.lua)
+    if m._srcBase and not fs.exists(src) then
+      local rest = mapped:match("^[^/]+/(.+)$")
+      if rest then
+        local alt = fs.normalize(m._srcBase .. "/" .. rest)
+        if fs.exists(alt) then src = alt end
+      end
+    end
+  else
+    -- Unchanged from before fileMap existed: a native package's files
+    -- sit at their install paths under the package directory. Kept as
+    -- the literal old expression so the common path cannot regress.
+    src = fs.normalize(srcDir .. target)
+  end
+  local data, readErr = fs.readFile(src)
+  if not data and tostring(readErr):find("not enough memory", 1, true) and reclaim() then
+    data, readErr = fs.readFile(src)
+    if log then
+      log.info("pkg", "reading " .. tostring(target) .. " ran out of memory; collected and "
+        .. (data and "read it" or "it failed again"))
+    end
+  end
+  if not data then
+    -- readFile says WHY, and "missing" is only one answer. At 1 MB the
+    -- read of a 14 KB file on the floppy ran out of memory, and the
+    -- install said "missing source file" for a file that was there --
+    -- which sends a player looking for a damaged disk.
+    -- (test_pkg_read_reason.lua)
+    if fs.exists(src) then
+      return nil, "cannot read source file " .. src .. ": " .. tostring(readErr or "read failed")
+        .. "  [E-605 ERR_PKG_FILE_UNREADABLE]"
+    end
+    return nil, "missing source file: " .. src .. "  [E-604 ERR_PKG_FILE_MISSING]"
+  end
+  -- #SEC CR-4 — verify when a hash is declared for this file.
+  local expected = cryptoMod and m.hashes[target]
+  if expected and not cryptoMod.ctEquals(cryptoMod.hash(data), expected) then
+    return nil, "hash mismatch on " .. target .. "  [E-608 ERR_PKG_HASH_MISMATCH]"
+  end
+  return data
+end
+
+--- kernel.crypto when `m` declares hashes; nil when it does not; false and
+--- why when it does and there is nothing to check them with.
+local function hashChecker(m)
+  if type(m.hashes) ~= "table" then return nil end
+  local okC, c = pcall(require, "kernel.crypto")
+  if not okC or not c or not c.hash or not c.ctEquals then
+    return false, "crypto unavailable; cannot verify install hashes"
+  end
+  return c
+end
+
+--! What an upgrade can find out about the new files BEFORE the old ones go:
+--! that each is there, readable and undamaged, and that they fit. It used to
+--! remove the working version first and meet a bad floppy or a full disk
+--! after, which left neither. Every file is read twice for this; that is a
+--! second or two on a big package. (test_pkg_half_done.lua)
+--- nil when `cur` can give way to `m` from `srcDir`, or why not.
+function upgradeRefusal(cur, m, srcDir, manifestPath, keep)
+  local cryptoMod, cErr = hashChecker(m)
+  if cErr then return cErr end
+  reclaimIfLow()
+  local function size(p) return fs.size and tonumber((fs.size(p))) or 0 end
+  local need = size(manifestPath) + 1024
+  for _, target in ipairs(m.files) do
+    local data, why = readSource(m, srcDir, target, cryptoMod)
+    if not data then return why end
+    need = need + #data + 512          -- OC charges a file 512 bytes besides
+  end
+  local okF, free = pcall(fs.spaceFree or error, "/usr")
+  if not okF or type(free) ~= "number" or not fs.size then return nil end
+  local P = package.loaded["kernel.pkgfs"]
+  local compact = P and P.has(cur.name)
+  if compact then free = free + P.size(cur.name) + 512 end
+  free = free + size(fs.join(PKG_ROOT, cur.name, "package.lua")) + 1024
+  for _, t in ipairs(cur.files or {}) do
+    if fs.exists(t) and not keep[t] and not (compact and t:sub(1, 5) == "/usr/") then
+      free = free + size(t) + 512
+    end
+  end
+  if need > free then
+    return string.format("not enough room: it needs %d bytes, and %d are free once the "
+      .. "installed version is out of the way", need, math.max(0, free))
+  end
+  return nil
+end
+
 --- @tier admin
 function pkg.install(srcDir, opts)
   opts = opts or {}
@@ -1151,8 +1439,8 @@ function pkg.install(srcDir, opts)
   local ok, vErr = validateManifest(m)
   if not ok then return false, "invalid manifest: " .. vErr end
 
-  -- #SEC (pentest, Sep 2026) — a service package needs ROOT, not just ADMIN
-  -- (see serviceInstallGate). Checked after the manifest is known and before
+  -- #SEC (pentest, Sep 2026) — a package that runs outside the sandbox needs
+  -- ROOT, not just ADMIN (see serviceInstallGate). Checked after the manifest is known and before
   -- any file is written; a dependency that is a service hits this too, via
   -- the nested pkg.install installWithDeps makes.
   local svcOk, svcErr = serviceInstallGate(m, opts)
@@ -1255,109 +1543,52 @@ function pkg.install(srcDir, opts)
   -- file is verified against m.hashes[target] with a constant-time compare
   -- BEFORE it is written. A mismatch (tamper or transport corruption)
   -- aborts the whole install. Mirrors the kernel.modules C3 path.
-  local cryptoMod = nil
-  if type(m.hashes) == "table" then
-    local okC, c = pcall(require, "kernel.crypto")
-    if not okC or not c or not c.hash or not c.ctEquals then
-      return false, "crypto unavailable; cannot verify install hashes"
-    end
-    cryptoMod = c
-  end
-
-  --! #MEM — a file read builds its string in a Lua buffer, and a buffer
-  --! allocation fails on a full heap without the collection an ordinary
-  --! allocation gets first (hal.reclaim says why). Loading this module and
-  --! checking the package leaves plenty of garbage, and on a 2 MB machine a
-  --! 12 KB read then failed one install in five. So: collect before copying
-  --! when the heap reads low (a reading counts garbage as used, so a high
-  --! one costs nothing), and collect once more and retry a read that runs
-  --! out of memory. A failure that survives the retry is a real one.
-  local okH, halMod = pcall(require, "kernel.hal")
-  local function reclaim()
-    return okH and type(halMod) == "table" and halMod.reclaim and halMod.reclaim() or false
-  end
-  local okCm, compMod = pcall(require, "computer")
-  if okCm and compMod and compMod.freeMemory and compMod.freeMemory() < 256 * 1024 then reclaim() end
+  local cryptoMod, cErr = hashChecker(m)
+  if cErr then return false, cErr end
+  reclaimIfLow()
 
   local copied = {}
+  --! The file being written counts too. It is on the disk from the moment it
+  --! is opened, and one left under /etc made every later install refuse:
+  --! nobody owned it. (test_pkg_half_done.lua)
+  local function rollBack(partial)
+    if partial then pcall(fs.remove, partial) end
+    for _, p in ipairs(copied) do pcall(fs.remove, p) end
+  end
   for _, target in ipairs(m.files) do
-    -- Cooperative slice between files (#REV multi-seat freeze): each
-    -- file's read→hash-verify→write stays atomic within its resume;
-    -- other seats get a turn between files (hashing is the slow part
-    -- on software-crypto boxes). No-op outside a yieldable process.
-    do
-      local okP, procMod = pcall(require, "kernel.process")
-      if okP and procMod and procMod.yieldCooperative then procMod.yieldCooperative() end
-    end
-    -- Source path. Native packages lay their files out AT their install
-    -- paths, so source and target are the same and this is `srcDir .. target`
-    -- exactly as it always was. A translated OPPM manifest carries a
-    -- fileMap (target → repo-relative source) and, for a repo index, the
-    -- _srcBase those sources are relative to; both are produced by
-    -- loadAnyManifest and validated above.
-    local mapped = m.fileMap and m.fileMap[target]
-    local src
-    if mapped then
-      src = fs.normalize((m._srcBase or srcDir) .. "/" .. mapped)
-      --! An OPPM key's first segment is the BRANCH ("master/gui/gui.lua"):
-      --! OPPM appends the key to a raw URL, where that is right, and `pkg
-      --! fetch` stages files the same way, so the literal path is tried
-      --! first and still wins when it exists. A git CHECKOUT of that branch
-      --! has no such directory -- the file is gui/gui.lua -- so a cloned
-      --! OPPM repo on a floppy read as "missing source file". Only for a
-      --! translated programs.cfg (_srcBase), and the hash check below
-      --! applies to whichever copy is read. (test_oppm_index.lua)
-      if m._srcBase and not fs.exists(src) then
-        local rest = mapped:match("^[^/]+/(.+)$")
-        if rest then
-          local alt = fs.normalize(m._srcBase .. "/" .. rest)
-          if fs.exists(alt) then src = alt end
-        end
-      end
-    else
-      -- Unchanged from before fileMap existed: a native package's files
-      -- sit at their install paths under the package directory. Kept as
-      -- the literal old expression so the common path cannot regress.
-      src = fs.normalize(srcDir .. target)
-    end
-    local data, readErr = fs.readFile(src)
-    if not data and tostring(readErr):find("not enough memory", 1, true) and reclaim() then
-      data, readErr = fs.readFile(src)
-      if log then
-        log.info("pkg", "reading " .. tostring(target) .. " ran out of memory; collected and "
-          .. (data and "read it" or "it failed again"))
-      end
-    end
+    local data, why = readSource(m, srcDir, target, cryptoMod)
     if not data then
-      -- Roll back: remove what we already wrote.
-      for _, p in ipairs(copied) do pcall(fs.remove, p) end
-      -- readFile says WHY, and "missing" is only one answer. At 1 MB the
-      -- read of a 14 KB file on the floppy ran out of memory, and the
-      -- install said "missing source file" for a file that was there --
-      -- which sends a player looking for a damaged disk.
-      -- (test_pkg_read_reason.lua)
-      if fs.exists(src) then
-        return false, "cannot read source file " .. src .. ": " .. tostring(readErr or "read failed")
-          .. "  [E-605 ERR_PKG_FILE_UNREADABLE]"
-      end
-      return false, "missing source file: " .. src .. "  [E-604 ERR_PKG_FILE_MISSING]"
+      rollBack()
+      return false, why
     end
-    -- #SEC CR-4 — verify before write when a hash is declared for this file.
-    if cryptoMod then
-      local expected = m.hashes[target]
-      if expected then
-        if not cryptoMod.ctEquals(cryptoMod.hash(data), expected) then
-          for _, p in ipairs(copied) do pcall(fs.remove, p) end
-          return false, "hash mismatch on " .. target .. "  [E-608 ERR_PKG_HASH_MISMATCH]"
-        end
+    -- Settings being kept: this version's default goes beside them, unless
+    -- it is the one they were made from, or what they already say.
+    local dest, mine = target, opts._keep and opts._keep[target]
+    if mine then
+      local same = (mine.was and type(m.hashes) == "table" and m.hashes[target] == mine.was)
+        or data == fs.readFile(target)
+      dest = not same and freeName(target .. ".new") or nil
+      if dest then
+        mine.new = dest
+        m._configNew = m._configNew or {}
+        m._configNew[target] = dest
       end
     end
-    local writeOk, writeErr = fs.writeFile(target, data)
+    local writeOk, writeErr = true, nil
+    local was = dest and fs.size and fs.exists(dest) and fs.size(dest) or nil
+    if dest and dest:sub(1, 5) == "/etc/" and fs.rename then
+      writeOk, writeErr = writeStaged(dest, data)
+    elseif dest then
+      writeOk, writeErr = fs.writeFile(dest, data)
+    end
     if not writeOk then
-      for _, p in ipairs(copied) do pcall(fs.remove, p) end
-      return false, "write failed for " .. target .. ": " .. tostring(writeErr)
+      --! With --force it may be another package's file, and a write that was
+      --! refused before it began has left that one whole.
+      rollBack(not (was and fs.size(dest) == was) and dest or nil)
+      return false, "write failed for " .. dest .. ": "
+        .. (tostring(writeErr):gsub("^Write failed: ", ""))
     end
-    copied[#copied + 1] = target
+    if dest then copied[#copied + 1] = dest end
   end
 
   -- Write the metadata directory.
@@ -1390,9 +1621,8 @@ function pkg.install(srcDir, opts)
 
   local saveOk, saveErr = serialize.saveFile(fs, fs.join(destDir, "package.lua"), m)
   if not saveOk then
-    -- Roll back the file copies. The metadata dir stays — it's empty
-    -- and pkg.scan ignores names with no readable manifest.
-    for _, p in ipairs(copied) do pcall(fs.remove, p) end
+    -- Roll back the file copies, and the metadata dir with them.
+    rollBack(destDir)
     return false, "manifest write failed: " .. tostring(saveErr)
   end
 
@@ -1899,9 +2129,11 @@ function pkg.installWithDeps(repoDir, targetName, opts)
         allowUnverified = opts.allowUnverified, allowUnsigned = opts.allowUnsigned,
         force = opts.force, expectKey = plan.expectKey[name] })
       if not ok then
-        -- Roll back: uninstall what we installed in this transaction.
-        for _, prev in ipairs(installedList) do
-          pcall(pkg.uninstall, prev, { session = opts.session })
+        --! Roll back: uninstall what we installed in this transaction, the
+        --! last one first. In the order they went in, every one but the last
+        --! is still required by the next and its uninstall is refused.
+        for i = #installedList, 1, -1 do
+          pcall(pkg.uninstall, installedList[i], { session = opts.session })
         end
         return false, "install of " .. name .. " failed: " .. tostring(err)
       end
@@ -1920,7 +2152,8 @@ end
 -- left to phase 2). Refuses unconditionally for tos-core — that's
 -- the only package whose removal can brick the boot path.
 --
--- @return ok, info
+-- @return true, { running = services that would not stop, settings = edited
+--         config that was moved, { path =, now = } each } | false, err
 --- @tier admin
 function pkg.uninstall(name, opts)
   local g, gErr = adminGate(opts)  -- #SEC CR-5
@@ -1941,13 +2174,33 @@ function pkg.uninstall(name, opts)
   -- has already verified the replacement (hashes, licence, conflicts)
   -- before it removed anything.
   if not opts or not opts._internalUpgrade then
+    --! Both shapes of a requirement. Only the table one was looked at, and
+    --! our own packages write the other ("printer"), so uninstalling printer
+    --! took the driver from under write. findProvider answers for a package
+    --! that only `provides` the name. (test_pkg_half_done.lua)
     for otherName, other in pairs(installed) do
       if otherName ~= name and type(other.requires) == "table" then
         for _, req in ipairs(other.requires) do
-          if type(req) == "table" and req.name == name and not req.optional then
-            return false, "required by " .. otherName
-          end
+          local dep, _, optional = parseRequire(req)
+          local by = dep and not optional and findProvider(dep)
+          if by and by.name == name then return false, "required by " .. otherName end
         end
+      end
+    end
+  end
+
+  --! A service goes on running after its files are gone, and `service list`
+  --! went on showing it. An upgrade leaves it running, because the operator
+  --! restarts it when it suits. (test_pkg_half_done.lua)
+  local stillRunning = {}
+  local stems = pkg.serviceStems(name)
+  local rc = package.loaded["kernel.rc"]
+  local known = {}                -- the services rc has, by their full names
+  if rc and rc.list and not (opts and opts._internalUpgrade) then
+    for _, s in ipairs(rc.list()) do known[s.name] = s end
+    for _, stem in ipairs(stems) do
+      if known[stem] and known[stem].running and not rc.stop(stem) then
+        stillRunning[#stillRunning + 1] = stem
       end
     end
   end
@@ -1962,10 +2215,33 @@ function pkg.uninstall(name, opts)
   -- logged but don't abort the uninstall, because the manifest is
   -- removed at the end and a half-removed package is still better
   -- than a manifest pointing at files we can't delete.
+  local keep = opts and opts._keep or {}
+  local settings = {}       -- edited settings that had to move: { path=, now= }
   for _, target in ipairs(m.files or {}) do
-    local rmOk, rmErr = pcall(fs.remove, target)
-    if not rmOk and log then
-      log.warn("pkg", "Could not remove " .. target .. ": " .. tostring(rmErr))
+    if keep[target] then
+      -- An upgrade: they stay where they are.
+    elseif isEdited(m, target) then
+      settings[#settings + 1] = { path = target, now = setAside(target) }
+    else
+      local rmOk, rmErr = pcall(fs.remove, target)
+      if not rmOk and log then
+        log.warn("pkg", "Could not remove " .. target .. ": " .. tostring(rmErr))
+      end
+    end
+  end
+  for target, new in pairs(type(m._configNew) == "table" and m._configNew or {}) do
+    if isSettings(target) and tostring(new):sub(1, #target + 4) == target .. ".new" then
+      pcall(fs.remove, new)
+    end
+  end
+  for _, stem in ipairs(stems) do
+    pcall(fs.remove, "/etc/rc.d/" .. stem .. ".disabled")     -- the installer's own marker
+    --! Starting a service whose file is gone is how rc is told to forget it.
+    --! Only one it has by this very name: rc takes "rshd" for "20-rshd", and
+    --! would start that.
+    if known[stem] and #stillRunning == 0
+       and not fs.exists("/etc/rc.d/" .. stem .. ".lua") then
+      pcall(rc.start, stem)
     end
   end
   -- The directories they emptied, which cost what a file does. Two levels
@@ -2006,7 +2282,7 @@ function pkg.uninstall(name, opts)
   pkg.syncCriticalBackup()
 
   if log then log.info("pkg", "Uninstalled " .. name) end
-  return true
+  return true, { running = stillRunning, settings = settings }
 end
 
 -- ============================================================
@@ -2501,6 +2777,32 @@ function pkg.exportDisk(targetDir, opts)
   end
 
   local exported, fileCount, problems = {}, 0, {}
+  local okC, crypto = pcall(require, "kernel.crypto")
+  local hashOf = okC and type(crypto) == "table" and crypto.hash or nil
+  --! The manifest that goes on the disk. The installed one says where each
+  --! file came FROM (`fileMap`, a programs.cfg repo's own layout), and on this
+  --! disk the files sit at their install paths, so a disk with it could not be
+  --! installed from: "missing source file". What the installer noted about
+  --! this machine (the `_` fields) stays here too. (test_pkg_half_done.lua)
+  --! Settings go as the operator has them, with a hash to match: with the
+  --! shipped one's the disk refused to install.
+  local function forDisk(name, m)
+    local out, asIs = {}, true
+    for k, v in pairs(m) do
+      if k == "fileMap" or (type(k) == "string" and k:sub(1, 1) == "_") then asIs = false
+      else out[k] = v end
+    end
+    for _, t in ipairs(hashOf and type(m.hashes) == "table" and m.files or {}) do
+      if m.hashes[t] and isEdited(m, t) then
+        local hashes = {}
+        for k, v in pairs(out.hashes) do hashes[k] = v end
+        hashes[t] = hashOf(fs.readFile(t) or "")
+        out.hashes, asIs = hashes, false
+        problems[#problems + 1] = name .. ": " .. t .. " goes as you have it, not as it was shipped"
+      end
+    end
+    return asIs and m or out
+  end
   -- Deterministic order so the build output is stable across runs.
   local names = {}
   for name in pairs(installed) do names[#names + 1] = name end
@@ -2510,7 +2812,8 @@ function pkg.exportDisk(targetDir, opts)
     local m = installed[name]
     if not SELF_PKG[name] and (not only or only[name]) then
       local pkgDir = fs.join(targetDir, name)
-      local okM, mErr = serialize.saveFile(fs, fs.join(pkgDir, "package.lua"), m)
+      local onDisk = forDisk(name, m)
+      local okM, mErr = serialize.saveFile(fs, fs.join(pkgDir, "package.lua"), onDisk)
       if not okM then
         problems[#problems + 1] = name .. ": manifest write failed (" .. tostring(mErr) .. ")"
       else
@@ -2529,7 +2832,13 @@ function pkg.exportDisk(targetDir, opts)
             -- slash so the file lands at its absolute path under the pkg
             -- dir — exactly where pkg.install(srcDir) reads it from.
             local wOk, wErr = fs.writeFile(fs.join(pkgDir, target), data)
-            if not wOk then
+            local want = hashOf and type(onDisk.hashes) == "table" and onDisk.hashes[target]
+            if wOk and want and hashOf(data) ~= want then
+              problems[#problems + 1] = name .. ": " .. target .. " has been changed since it was "
+                .. "installed, so the copy on this disk will be refused (upgrade it with --force "
+                .. "to get the shipped one back)"
+              clean = false
+            elseif not wOk then
               problems[#problems + 1] = name .. ": write " .. target .. " (" .. tostring(wErr) .. ")"
               clean = false
             else
@@ -2870,7 +3179,7 @@ function pkg.installRemote(name, opts)
   --! checked on the staged bytes before anything installs: a key trusted
   --! here installs; an unknown key only under `tofu`, when the admin names
   --! the publisher there and then (that is pkg trust add), and never for a
-  --! service or driver; unsigned or invalid never, whatever --allow-* says.
+  --! driver or anything pkg.outsideSandbox names; unsigned or invalid never, whatever --allow-* says.
   --! pkg.install then verifies again, on the bytes IT reads.
   local TAG = "  [E-606 ERR_PKG_UNTRUSTED_SOURCE]"
   local function floor(n, man, mpath, mbytes, url, by)
@@ -2888,8 +3197,10 @@ function pkg.installRemote(name, opts)
         .. "repo an admin added (pkg repo add)" .. TAG
     end
     local add = "pkg trust add <name> " .. tostring(v.key)
-    if man.kind == "service" or man.kind == "driver" then
-      return false, where .. ". It is a " .. man.kind .. ", which runs outside the sandbox, and "
+    local outside = pkg.outsideSandbox(man)
+      or (man.kind == "driver" and "a driver, which reaches raw hardware") or nil
+    if outside then
+      return false, where .. ". It runs outside the sandbox (" .. outside .. "), and "
         .. "its key (" .. tostring(v.fingerprint) .. ") is not trusted here: trust it first, "
         .. "with  " .. add .. TAG
     end

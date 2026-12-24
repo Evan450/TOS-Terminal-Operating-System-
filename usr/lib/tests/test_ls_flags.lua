@@ -34,6 +34,7 @@ local dirs = { ["/"] = { "etc/", "init.lua", ".profile.cfg", "notes.txt" },
                ["/huge"] = { HUGE } }
 local F = {
   exists = function(p) return dirs[p] ~= nil or p == "/init.lua" or p == "/notes.txt" or p == "/.profile.cfg" end,
+  isDirectory = function(p) return dirs[p] ~= nil end,
   list = function(p) return dirs[p] or {} end,
   size = function() return 2048 end,
   join = function(a, b) return (a:sub(-1) == "/" and a or a .. "/") .. b end,

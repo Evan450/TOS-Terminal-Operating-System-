@@ -28,7 +28,9 @@ write tells TOS that `.wri` is its own format, and that a `.txt`, `.doc` or `.te
 | F6 | start a new page here |
 | F7 | centre from this line on; again to undo it |
 | Ctrl+B | send it to the background; Ctrl+T brings it back |
-| Ctrl+Q | quit, asking to save first if there are changes |
+| Ctrl+Q | quit, asking to save first if there are changes (Ctrl+Q again goes back) |
+
+A save that cannot be made (a full disk, a file this account may not write) leaves the old document as it was on the disk and the new one open on the screen, and says why. F2 again then asks for another name. `write` does not close on a save that failed.
 
 The page view is a read-only proof: PgUp and PgDn turn the sheets.
 
@@ -70,4 +72,4 @@ It asks for `fs.read` and `fs.write` for documents, `component` for the screen a
 
 ## Tests
 
-From `TOS-Extras/`: `lua modules/write/test_write.lua`. Most of it pins the mapping from a line of the source to its page, because when that goes wrong the ruler drifts silently.
+From `TOS-Extras/`: `lua modules/write/test_write.lua` for the document model and `lua modules/write/test_write_ui.lua` for the program, installed and typed at. Most of the first pins the mapping from a line of the source to its page, because when that goes wrong the ruler drifts silently.

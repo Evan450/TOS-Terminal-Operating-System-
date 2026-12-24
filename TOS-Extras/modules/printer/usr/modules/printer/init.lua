@@ -52,6 +52,14 @@ end
 
 local function haveFs() return fs and fs.readFile and fs.exists end
 
+--- An add-on is not told which folder the shell is in, so a bare name would
+--- mean one in /, whatever the prompt said.
+local function fullPath(path, o)
+  if path:sub(1, 1) == "/" then return true end
+  o("Give a full path (e.g. " .. (fs and fs.home and fs.home() or "/home") .. "/" .. path .. ").", C_ERR)
+  return false
+end
+
 -- ── Status ────────────────────────────────────────────────────────────
 local function cmdStatus(o)
   local st, err = P.status()
@@ -98,6 +106,7 @@ local function readDoc(path, o)
   if not haveFs() then
     o("No filesystem access.", C_ERR); return nil
   end
+  if not fullPath(path, o) then return nil end
   if not fs.exists(path) then
     o("No such file: " .. path, C_ERR); return nil
   end
@@ -267,6 +276,7 @@ end
 
 -- ── printer scan ──────────────────────────────────────────────────────
 local function cmdScan(pos, o)
+  if pos[2] and not fullPath(pos[2], o) then return end
   local lines, err = P.scan()
   if not lines then o("Scan failed: " .. tostring(err), C_ERR); return end
   if type(lines) ~= "table" then
@@ -276,6 +286,15 @@ local function cmdScan(pos, o)
   if out then
     if not (fs and fs.writeFile) then o("No filesystem access.", C_ERR); return end
     local body = table.concat(lines, "\n")
+    --! Writing a file empties it first, so one that will not fit is not begun:
+    --! it cost the scan that was already there.
+    local free = fs.spaceFree and fs.spaceFree(out)
+    local old = fs.exists(out) and fs.size and fs.size(out) or 0
+    -- 0 is a share that did not answer, not a full one.
+    if type(free) == "number" and fs.spaceTotal(out) > 0 and free + old < #body then
+      o(string.format("Cannot write %s: not enough room, %d bytes short.", out, #body - free - old), C_ERR)
+      return
+    end
     -- A refusal is a return of false and a reason, not an error.
     local ok, wErr, why = pcall(fs.writeFile, out, body)
     if not ok or wErr == false or wErr == nil then

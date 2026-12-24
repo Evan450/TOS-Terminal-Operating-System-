@@ -181,9 +181,48 @@ do
       local body = read("../TOS-Release" .. path)
       test(path .. "'s digest is pinned", body and built:find(sha256hex(body), 1, true) ~= nil)
     end
+    --! The BIOS is not in the manifest, so the signature never covered it,
+    --! and a network install offers to flash it. Its digest rides in the
+    --! pins instead, over the minified bytes the release ships.
+    local bios = read("../TOS-Release/bios.lua")
+    test("the release BIOS's digest is pinned under /bios.lua",
+      bios and built:find('["/bios.lua"]="' .. sha256hex(bios) .. '"', 1, true) ~= nil)
   else
     print("  (no TOS-Release here: skipped)")
   end
+end
+
+print()
+print("=== the BIOS is checked when the release is signed ===")
+print()
+do
+  -- Folded: a Windows checkout has CRLF working copies.
+  local flat = src:gsub("\r\n", "\n")
+  local loop = flat:match("local want = verifyOn and hashes%[path%] or nil(.-)\n  if body then") or ""
+  test("the download loop takes the pinned digest for /bios.lua",
+    loop:find('VERIFIER_PINS["/bios.lua"]', 1, true) ~= nil)
+  test("...only when the release's signature verified", loop:find("releaseSigned", 1, true) ~= nil)
+  local s = flat:find("releaseSigned = true", 1, true)
+  local v = flat:find('print("valid")', 1, true)
+  test("releaseSigned is set on a valid signature and nowhere else",
+    s and v and s < v and select(2, flat:gsub("releaseSigned = true", "")) == 1)
+  local stage = flat:find("local staged = stagingDir .. path", 1, true)
+  local check = flat:find('want = VERIFIER_PINS["/bios.lua"]', 1, true)
+  test("...and the check comes before anything is staged", check and stage and check < stage)
+end
+
+print()
+print("=== the installed manifest is the one that was checked ===")
+print()
+do
+  local flat = src:gsub("\r\n", "\n")
+  local dl = flat:find('print("--- Downloading "', 1, true)
+  local reuse = flat:find('if path == "/tos/system_manifest.lua" and manifestSrc then', dl or 1, true)
+  local fetch = reuse and flat:find("body, err = httpGet(card, url)", reuse, true)
+  test("the download loop stages the verified manifest bytes", dl and reuse and reuse > dl)
+  test("...and fetches every other file", fetch ~= nil and fetch > reuse)
+  local sig = flat:find("verifyRelease(manifestSrc,", 1, true)
+  test("...the same manifestSrc the signature check was given", sig ~= nil and sig < dl)
 end
 
 print()

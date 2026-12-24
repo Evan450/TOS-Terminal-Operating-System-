@@ -16,7 +16,7 @@ The first line only needs doing once on each machine. (TOS manual, §7.9.)
 
 **From a floppy:** insert the Optional Utilities disk and run `pkg install`. It opens a checkbox picker grouped by category: tick what you want and it installs the lot in one pass. `pkg install <name>` installs one add-on by name. To make a disk, build one as described under [Building the pack](#building-the-pack), or run `pkg make-disk <mount>` on a machine that already has the add-ons.
 
-Every add-on marked **Root** below needs root, not just admin: the services (`mail`, `intercom`, `rbmk-control`, the three cluster packages, `webproxy`, `ai-exec` and `ai-uplink`) run at boot outside the package sandbox, and a `selftest` check runs inside the kernel.
+Every add-on marked **Root** below needs root, not just admin: the services (`mail`, `intercom`, `rbmk-control`, the three cluster packages, `webproxy`, `logwall`, `ai-exec` and `ai-uplink`) run at boot outside the package sandbox, and a `selftest` check runs inside the kernel.
 
 The signed pack is published on the repository's `optional-utilities` branch. This directory is the source, and the pack can trail it until its next signing; the picker shows the version of each package it offers.
 
@@ -46,6 +46,7 @@ Grouped as the picker groups them, in its order. Each name links to that add-on'
 |---|---|---|
 | [mail](modules/mail/README.md) | `mail` | Store-and-forward email between TOS machines, sealed end to end, with no server. Root. |
 | [intercom](modules/intercom/README.md) | `intercom` | Facility announcements: a recorded message plays from tape, and the same words go out over the network. Root. |
+| [logwall](modules/logwall/README.md) | service, `logwall` | A wall display: scrolls this machine's log, and the lines trusted machines send it, over the whole screen. Root. |
 | [cluster-master](cluster/README.md) | service, `cluster` | The cluster's one control machine: registers Managers, schedules jobs, keeps the persistent state. Root. |
 | [cluster-manager](cluster/README.md) | service, `cluster-manager` | A compute machine: takes the Master's assignments and runs them, itself or on OpenOS workers beside it. Root. |
 | [cluster-storage](cluster/storage-skeleton/README.md) | service | A Storage Node: the scratch tier the cluster Master spills oversized task lists into, alone or as one member of a pool the Master spreads keys across. Root. |
@@ -106,14 +107,14 @@ You don't usually install the cluster packages by name: `cluster-setup`, which i
 | Path | What it is |
 |---|---|
 | [pane-ui/](pane-ui/README.md) | PaneUI, the TOS look and file manager for OpenOS machines. One file, copied by hand rather than installed with `pkg`. |
-| [prefab](modules/prefab/README.md) | A base designer: lay out a base from hallways and rooms, or draw blueprints in slices along X, Y and Z, count what a build takes, read a real site with a geolyzer, and write a program for a robot to build it. Works with `stock`, `printer` and `calc`. 0.7.0, held back until a robot has built one in a real world. |
+| [prefab](modules/prefab/README.md) | A base designer: lay out a base from hallways and rooms, or draw blueprints in slices along X, Y and Z, count what a build takes, read a real site with a geolyzer, and write a program for a robot to build it. Works with `stock`, `printer` and `calc`. 0.7.1, held back until a robot has built one in a real world. |
 | [robot/](robot/README.md) | The program on the robot's own chip for `rc-pilot`. The rc-pilot package ships it ready to burn. |
 | [cluster/openos/](cluster/README.md) | The cluster's OpenOS worker and its setup wizard, copied onto OpenOS machines by hand. |
 | [cluster/ai-proxy/](cluster/ai-proxy/README.md) | The model proxy `ai-uplink` talks to: a Python program for a real computer, not a TOS package. `ai-exec` and `ai-uplink` do nothing without it. |
 | [rbmk/openos/](rbmk/README.md) | `rbmk-display.lua`, a reactor display for an OpenOS machine, copied by hand. |
 | [web/](web/README.md) | The design behind `web` and `webproxy`. Its build steps 1-4 are those two packages; step 5, a cluster back end for the page cache, is design only. |
 
-A package below version 1.0.0 is not finished, so it stays off the pack: the builder goes by the version number and prints each one it skips, and why. Today that is prefab (0.7.0) alone; every other package is 1.0.0 or later.
+A package below version 1.0.0 is not finished, so it stays off the pack: the builder goes by the version number and prints each one it skips, and why. Today that is prefab (0.7.1) alone; every other package is 1.0.0 or later.
 
 ## Building the pack
 

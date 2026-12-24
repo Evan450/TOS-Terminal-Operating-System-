@@ -515,6 +515,131 @@ do
   console.pressAZ5 = saved
 end
 
+-- ══════════════════════════════════════════════════════════════
+print()
+print("-- a SCRAM that did not happen is tried again, and shown as failed --")
+-- ══════════════════════════════════════════════════════════════
+do
+  local L = package.loaded["kernel.log"]
+  local errors = {}
+  local quiet = L.error
+  L.error = function(_, m) errors[#errors + 1] = tostring(m) end
+  local function frameOf()
+    local s = sent[#sent]
+    return s and core.decodeWire(table.unpack(s.args, 1, s.args.n))
+  end
+  local function poll(n)
+    for _ = 1, n or 1 do clock = clock + 1; ticker() end
+  end
+
+  --! The console goes away with the reactor running: every method raises,
+  --! as a component that has left the network does.
+  local gone = false
+  local get, press = console.getColumnData, console.pressAZ5
+  console.getColumnData = function(x, y)
+    if gone then error("no such component") end; return get(x, y)
+  end
+  console.pressAZ5 = function(...)
+    if gone then error("no such component") end; return press(...)
+  end
+
+  reactor.core, reactor.az5, reactor.az5Result = newCore(), 0, nil
+  controld.start()
+  poll()
+  eq("healthy to begin with", "ok", controld.state().level)
+  gone = true
+  poll(8)
+  eq("an unreachable console is a SCRAM level", "scram", controld.state().level)
+  eq("...but nothing was pressed", 0, reactor.az5)
+  eq("...so the controller does not call itself scrammed", false, controld.state().scrammed)
+  eq("...it says the SCRAM failed", true, controld.state().scramFailed == true)
+  local f = frameOf()
+  test("the displays are told it failed, first thing",
+    f and f.why and has(f.why[1], "SCRAM FAILED"))
+  test("...and why", f and f.why and has(f.why[1], "no such component"))
+  test("the log says it too", has(table.concat(errors, "\n"), "SCRAM FAILED"))
+  test("...without a line for every poll", #errors <= 2)
+
+  -- The console is back and the core is over its limit.
+  gone = false
+  reactor.core["8,6"] = fuel(1400, 1990, 2000, 0.6, 120)
+  poll()
+  eq("the first poll that can press AZ-5 does", 1, reactor.az5)
+  eq("...and that is a SCRAM", true, controld.state().scrammed)
+  eq("...no longer a failed one", false, controld.state().scramFailed == true)
+  f = frameOf()
+  test("...and the displays stop saying it failed",
+    f and f.level == "scram" and not has(table.concat(f.why or {}, "|"), "SCRAM FAILED"))
+  poll(30)
+  eq("a SCRAM that worked is still pressed only once", 1, reactor.az5)
+  controld.stop()
+
+  --! "No control rods found" is a refusal, and rods can be fitted or a
+  --! redstone line wired while the controller keeps trying.
+  reactor.core, reactor.az5, reactor.az5Result = newCore(), 0, "No control rods found"
+  controld.start()
+  poll()
+  reactor.core["8,6"] = fuel(500, 1900, 2000, 0.6, 120)
+  poll(5)
+  eq("a refused AZ-5 is pressed again on every poll", 5, reactor.az5)
+  test("...and the reason is what the console said",
+    has(((frameOf() or {}).why or {})[1], "No control rods found"))
+
+  --! The demand stands when the readings recover: "an automatic un-SCRAM is
+  --! never correct" has to hold for one that has not been carried out yet.
+  reactor.core = newCore()
+  poll()
+  eq("the readings are normal again, and it is still being tried", 6, reactor.az5)
+  eq("...the displays still show a SCRAM", "scram", (frameOf() or {}).level)
+  reactor.az5Result = nil
+  poll()
+  eq("...until it works", true, controld.state().scrammed)
+  poll(3)
+  eq("...and then stops", 7, reactor.az5)
+
+  -- What the operator is told at the console.
+  do
+    controld.stop(); controld.start()
+    reactor.az5Result = "No control rods found"
+    reactor.core["8,6"] = fuel(500, 1900, 2000, 0.6, 120)
+    poll()
+    reactor.core = newCore()
+    local st = require("rbmk-skala").localSource(cmd.loadCfg()).poll(clock)
+    eq("the panel on the controller itself shows the failed SCRAM", "scram", st.level)
+    test("...and says so", has(st.why and st.why[1], "SCRAM FAILED"))
+    reactor.az5Result = nil
+    poll()
+  end
+  local lines = {}
+  local function out(s) lines[#lines + 1] = tostring(s) end
+  cmd.run({ "status" }, out)
+  test("status says the service has scrammed the reactor",
+    has(table.concat(lines, "\n"), "SCRAM fired"))
+  controld.stop()
+
+  controld.start()
+  reactor.az5Result = "No control rods found"
+  reactor.core["8,6"] = fuel(500, 1900, 2000, 0.6, 120)
+  poll()
+  lines = {}
+  cmd.run({ "status" }, out)
+  test("status says when a SCRAM has failed and is being retried",
+    has(table.concat(lines, "\n"), "SCRAM FAILED"))
+  lines = {}
+  cmd.run({ "scram" }, out)
+  test("a manual SCRAM that is refused says what the console said",
+    has(table.concat(lines, "\n"), "No control rods found"))
+  controld.stop()
+  lines = {}
+  cmd.run({ "status" }, out)
+  test("status says when nothing is supervising",
+    has(table.concat(lines, "\n"), "not running"))
+
+  reactor.core, reactor.az5Result = newCore(), nil
+  console.getColumnData, console.pressAZ5 = get, press
+  L.error = quiet
+end
+
 print()
 print(string.format("Results: %d passed, %d failed", passed, failed))
 if failed > 0 then print("*** TESTS FAILED ***"); os.exit(1)

@@ -9,7 +9,7 @@ It is one of three pieces: this package on the Master, [ai-uplink](../ai-uplink/
 | Kind | Verbs | What happens |
 |---|---|---|
 | Nothing | `none` | The usual answer for a healthy cluster. |
-| Look | `status`, `managers`, `jobs`, `storage`, `log`, `config_show` | Runs; the answer goes back to the model on its next turn, as ids, numbers and short codes. |
+| Look | `status`, `managers`, `jobs`, `storage`, `log`, `config_show` | Runs; the answer goes back to the model on its next turn, as ids, numbers and short codes. Of a long listing it gets the newest 15 rows and how many there are. |
 | Change | `drain`, `undrain`, `cancel`, `retry` | Runs at once, at most 6 in a minute, and a job at most twice in 10 minutes. |
 | Change, with a person | `forget`, `submit` | Waits. `ai` prints a token; `ai confirm <token>` runs it, `ai deny <token>` drops it. 60 seconds, then it lapses. |
 

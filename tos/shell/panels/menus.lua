@@ -242,11 +242,12 @@ function M.execute(S, action, deps)
           for _, wname in ipairs(available) do
             if enabled[wname] then result[#result + 1] = wname end
           end
+          S.lastOut = { "Status bar updated", T.highlight }
           if SC and SC.set then
             SC.set("statusbar_widgets", result)
-            if SC.save then SC.save() end
+            local saved, why = helpers.saveConfig(SC)
+            if not saved then S.lastOut = { why, T.warning } end
           end
-          S.lastOut = { "Status bar updated", T.highlight }
           break
         end
       end

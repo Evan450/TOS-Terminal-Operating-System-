@@ -148,6 +148,59 @@ eq("a comment is removed entirely", "before after",
 eq("a DOCTYPE declaration is removed", "text",
   text("<!DOCTYPE html><p>text</p>"))
 
+-- ── A script is not markup ───────────────────────────────────────────
+-- "i<n" opened a tag that ran to the next ">", which was the one in
+-- </script>, so the script never ended and the rest of the page was gone.
+eq("a '<' inside a script does not swallow the page", "before\nafter",
+  text("<p>before</p><script>for(var i=0;i<n;i++){go(i)}</script><p>after</p>"))
+eq("nor one in a style, whatever case the tags are in", "before\nafter",
+  text("<p>before</p><STYLE>a::before{content:'<b'}</Style><p>after</p>"))
+eq("a tag named in a script does not end it", "after",
+  text("<script>document.write('<p>no</p></scr' + 'ipt>')</script><p>after</p>"))
+eq("a script that never ends takes the rest, as in a browser", "before",
+  text("<p>before</p><script>if (a<b) {"))
+eq("a head that is never closed ends where the body starts", "shown",
+  text("<html><head><title>T</title><body><p>shown</p></body></html>"))
+
+-- ── Where a link goes ────────────────────────────────────────────────
+do
+  local PAGE = "http://example.com/dir/page.html?x=1#here"
+  for _, c in ipairs({
+    { "other.html", "http://example.com/dir/other.html" },
+    { "/top.html", "http://example.com/top.html" },
+    { "../up.html", "http://example.com/up.html" },
+    { "../../../up.html", "http://example.com/up.html" },
+    { "./sub/./a/../b.html", "http://example.com/dir/sub/b.html" },
+    { "sub/", "http://example.com/dir/sub/" },
+    { "..", "http://example.com/" },
+    { "?q=2", "http://example.com/dir/page.html?q=2" },
+    { "a.html?back=/x/../y", "http://example.com/dir/a.html?back=/x/../y" },
+    { "//cdn.test/lib", "http://cdn.test/lib" },
+    { "https://other.test/a", "https://other.test/a" },
+    { "mailto:a@b.test", "mailto:a@b.test" },
+  }) do
+    eq(c[1] .. " goes where a browser would take it", c[2], render.resolve(PAGE, c[1]))
+  end
+  eq("a page with no path of its own", "http://example.com/a.html",
+    render.resolve("http://example.com", "a.html"))
+  eq("a port is kept", "http://example.com:8080/a.html",
+    render.resolve("http://example.com:8080/x/y", "/a.html"))
+
+  local out = render.render('<p><a href="next.html">next</a></p>', 80, PAGE)
+  eq("a page's links are whole addresses", "http://example.com/dir/next.html", out.links[1].url)
+  test("...in its list of references too",
+    table.concat(out.lines, " "):find("http://example.com/dir/next.html", 1, true) ~= nil)
+  out = render.render('<head><base href="/docs/"></head><p><a href="a.html">a</a></p>', 80, PAGE)
+  eq("<base> moves them", "http://example.com/docs/a.html", out.links[1].url)
+  local function href(h) return render.render('<a href="' .. h .. '">x</a>', 80, PAGE).links[1].url end
+  eq("&amp; in a link is one &", "http://example.com/q?a=1&b=2", href("/q?a=1&amp;b=2"))
+  eq("...by number too", "http://example.com/q?a=1&b=2", href("/q?a=1&#38;b=2"))
+  eq("a name that only looks like an entity is left", "http://example.com/q?a=1&copy=2", href("/q?a=1&copy=2"))
+  eq("a space is sent as one", "http://example.com/my%20page.html", href(" /my page.html "))
+  eq("a letter outside ASCII goes as its bytes", "http://example.com/caf%C3%A9", href("/caf\195\169"))
+  eq("...by number too", "http://example.com/caf%C3%A9", href("/caf&#233;"))
+end
+
 -- ── Safety on degenerate input ───────────────────────────────────────
 do
   local ok1, out1 = pcall(render.render, "", 80)

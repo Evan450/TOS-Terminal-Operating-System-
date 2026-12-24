@@ -81,19 +81,23 @@ local event = require("compat.event")
 print("=== compat.event listen/ignore Tests ===")
 print()
 
-local function f() end
-local function g() end
+-- Which one the kernel calls, asked by calling it: what it holds is a wrapper
+-- that takes the listener off when it returns false, as OpenOS does.
+local ran
+local function f() ran = "f" end
+local function g() ran = "g" end
+local function calls(rec, name) ran = nil; rec.callback(rec.signal); return ran == name end
 
 -- ── One callback, several signals ──────────────────────────────────
 print("-- one handler, several signals --")
-eq("listen(touch, f) registers", true, event.listen("touch", f))
-eq("listen(drag, f) ALSO registers", true, event.listen("drag", f))
-eq("listen(drop, f) too", true, event.listen("drop", f))
+eq("listen(touch, f) registers", "number", type(event.listen("touch", f)))
+eq("listen(drag, f) ALSO registers", "number", type(event.listen("drag", f)))
+eq("listen(drop, f) too", "number", type(event.listen("drop", f)))
 
 do
   local signals = {}
   for _, rec in pairs(live) do
-    if rec.callback == f then signals[rec.signal] = true end
+    if calls(rec, "f") then signals[rec.signal] = true end
   end
   test("the kernel really holds all three", signals.touch and signals.drag and signals.drop)
 end
@@ -105,11 +109,11 @@ eq("listen(touch, f) again is refused", false, event.listen("touch", f))
 do
   local n = 0
   for _, rec in pairs(live) do
-    if rec.callback == f and rec.signal == "touch" then n = n + 1 end
+    if calls(rec, "f") and rec.signal == "touch" then n = n + 1 end
   end
   eq("...and did not double-register", 1, n)
 end
-eq("a DIFFERENT callback on the same signal registers", true, event.listen("touch", g))
+eq("a DIFFERENT callback on the same signal registers", "number", type(event.listen("touch", g)))
 
 -- ── ignore removes only the pair it was given ──────────────────────
 print()
@@ -118,7 +122,7 @@ eq("ignore(touch, f) reports success", true, event.ignore("touch", f))
 do
   local signals = {}
   for _, rec in pairs(live) do
-    if rec.callback == f then signals[rec.signal] = true end
+    if calls(rec, "f") then signals[rec.signal] = true end
   end
   test("touch is gone", not signals.touch)
   test("drag SURVIVED", signals.drag == true)
@@ -127,7 +131,7 @@ end
 do
   local gStill = false
   for _, rec in pairs(live) do
-    if rec.callback == g and rec.signal == "touch" then gStill = true end
+    if calls(rec, "g") and rec.signal == "touch" then gStill = true end
   end
   test("the other callback on touch is untouched", gStill)
 end
@@ -147,7 +151,7 @@ eq("ignoring a never-seen callback reports false", false,
 
 -- Re-listening after ignore works (the map entry was cleaned up, not left
 -- behind to block it).
-eq("touch can be re-registered after ignore", true, event.listen("touch", f))
+eq("touch can be re-registered after ignore", "number", type(event.listen("touch", f)))
 
 -- ── Remaining signals can each be dropped in turn ──────────────────
 eq("ignore(drag, f)", true, event.ignore("drag", f))
@@ -155,7 +159,7 @@ eq("ignore(drop, f)", true, event.ignore("drop", f))
 eq("ignore(touch, f)", true, event.ignore("touch", f))
 do
   local any = false
-  for _, rec in pairs(live) do if rec.callback == f then any = true end end
+  for _, rec in pairs(live) do if calls(rec, "f") then any = true end end
   test("nothing of f is left registered", not any)
 end
 
@@ -177,8 +181,8 @@ print("-- pointer events: listenable, not injectable --")
 eq("key_down cannot be pushed (already sensitive)", false, (event.push("key_down")))
 for _, sig in ipairs({ "touch", "drag", "drop", "scroll" }) do
   eq("push('" .. sig .. "') is refused (no input injection)", false, (event.push(sig)))
-  eq("listen('" .. sig .. "') still works (GUI compat)", true,
-    (event.listen(sig, function() end)))
+  eq("listen('" .. sig .. "') still works (GUI compat)", "number",
+    type(event.listen(sig, function() end)))
 end
 
 -- ── Bad arguments are refused, not crashed on ──────────────────────

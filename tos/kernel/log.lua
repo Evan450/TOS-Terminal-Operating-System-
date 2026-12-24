@@ -137,6 +137,36 @@ local function canViewSource(sess, source)
   return true
 end
 
+--- Is this a source only ADMIN and up may read? A service that shows the log
+--- to anyone (a wall display) has to know which entries it may not.
+function log.adminOnly(source) return ADMIN_ONLY_SOURCES[source] == true end
+
+local taps, tapSeq, inTap = {}, 0, false
+
+--- Call `fn(entry)` for every entry the log keeps, as it is written. The
+--- entry { time, level, source, msg } is the subscriber's own copy. `fn`
+--- must not yield. Returns an id for untap. Kernel side only: a program
+--- reads the log through log.recent and its session.
+--! Not for reading the log late: that is what the ring and the file are for.
+--! `recent` resets the count of entries lost since the last look, so a
+--! service polling it would hide that from the operator. An error in a
+--! subscriber is swallowed, and entries written while one runs reach no
+--! subscriber, so one that logs cannot loop. (test_log_tap.lua)
+function log.tap(fn)
+  if type(fn) ~= "function" then return nil, "a tap must be a function" end
+  if inTap then return nil, "not from inside a tap" end   -- it would join the walk below
+  tapSeq = tapSeq + 1
+  taps[tapSeq] = fn
+  return tapSeq
+end
+
+--- End a subscription. False when there was none.
+function log.untap(id)
+  if id == nil or taps[id] == nil then return false end
+  taps[id] = nil
+  return true
+end
+
 -- #SEC M15 — sanitize newlines + control characters in log messages.
 -- Without this an attacker who can influence a log line (peer hostname,
 -- chat message, filename) can fabricate a fake log entry by embedding
@@ -201,6 +231,13 @@ local function writeEntry(level, source, msg)
   -- simplifying them away. Guarded so a bad callback can't break logging.
   if _bootProgress and level >= LOG_LEVELS.INFO then
     pcall(_bootProgress, entry.msg, level)
+  end
+  if not inTap and next(taps) ~= nil then
+    inTap = true
+    for _, fn in pairs(taps) do
+      pcall(fn, { time = entry.time, level = level, source = entry.source, msg = entry.msg })
+    end
+    inTap = false
   end
 end
 

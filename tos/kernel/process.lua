@@ -179,6 +179,22 @@ function proc.withListener(pid, fn, ...)
   return a, b, c, d
 end
 
+--! For work that must outlive whoever asked for it. Whatever is registered
+--! or spawned while `currentPID` is set belongs to that process and goes
+--! with it, so a service started from a shell died at logout. Kernel-side
+--! code only: it takes on the kernel's standing, as at boot.
+--- Run fn(...) outside every process, as boot runs things: the timers,
+--- listeners and children it makes belong to nobody and outlive the caller.
+--- Returns what fn returns; an error in fn is raised here.
+function proc.detached(fn, ...)
+  local pid, lpid = currentPID, listenerPID
+  currentPID, listenerPID = nil, nil
+  local r = table.pack(pcall(fn, ...))
+  currentPID, listenerPID = pid, lpid
+  if not r[1] then error(r[2], 0) end
+  return table.unpack(r, 2, r.n)
+end
+
 -- #SEC M-11 — current spawn-generation token for `pid`, or nil if no
 -- process currently holds that PID. The event dispatcher captures this at
 -- listener-registration time and re-checks it before re-entering the
@@ -196,6 +212,10 @@ local function effectiveCallerPID()
   if listenerPID then return listenerPID end
   return nil
 end
+
+--- The PID the current call is charged to: the running process, or the one
+--- whose timer or listener is being called. Nil for the kernel itself.
+function proc.caller() return effectiveCallerPID() end
 
 local function rebuildRunnable()
   local pids = {}
@@ -373,9 +393,17 @@ local function canYield()
   return co ~= nil
 end
 
+--! Outside a process there is nothing to slice and nobody to keep the
+--! signal queue: a yield there is the host's, and it hands back a queued
+--! signal nothing dispatches (see proc.inProcess). So this stays a no-op
+--! unless whoever runs long work there has said how to pause and keep what
+--! arrives. Only the boot battery does (kernel.selftest).
+local kernelSlice = nil
+function proc.setKernelSlice(fn) kernelSlice = fn end
+
 function proc.yieldCooperative()
   local p = currentPID and processes[currentPID]
-  if not p then return false end   -- kernel context: nothing to slice
+  if not p then return kernelSlice ~= nil and canYield() and kernelSlice() or false end
   if not canYield() then return false end
   if computer.uptime() - (p._resumeStart or 0) < COOP_SLICE then return false end
   p._coopYield = true

@@ -12,7 +12,8 @@ return {
   name        = "selftest",
   -- 1.0.0 -- the battery as it stood on 2026-10-02: sixteen checks, 10-boot
   -- through 97-inprocess, and the `selftest` command.
-  version     = "1.0.1",
+  -- 1.0.2 -- 92-term takes the newline term.read answers with now.
+  version     = "1.0.2",
   kind        = "command",
   category    = "dev",
   -- One string literal, not "a" .. "b": pkg reads this file with the

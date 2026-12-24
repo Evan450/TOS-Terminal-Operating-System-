@@ -185,9 +185,9 @@ do
       if h then local x = h:read("*a"); h:close(); return x end
     end
   end
-  local admin  = slurp("tos/shell/panels/commands/admin.lua")
+  local admin  = slurp("tos/shell/panels/commands/pkg.lua")
   local picker = slurp("tos/shell/pkgpicker.lua")
-  test("admin.lua readable", admin ~= nil)
+  test("pkg.lua readable", admin ~= nil)
   test("pkgpicker.lua readable", picker ~= nil)
 
   if admin then

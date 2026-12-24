@@ -51,8 +51,9 @@ local function cmdStatus(o)
   o(string.format("  internet card   %s", st.has_card and "yes" or "NO: serving the cache only"), 0xFFFFFF)
   o(string.format("  allowed hosts   %d%s", st.allow_count or 0,
     (st.allow_count or 0) == 0 and "  (no fetch is served: edit " .. CFG .. ")" or ""), 0xFFFFFF)
+  -- Rounded UP: floored, a cache holding a 577-byte page read "0 of 512 KB".
   o(string.format("  cache           %d page(s), %d of %d KB", st.cache_entries or 0,
-    math.floor((st.cache_used or 0) / 1024), math.floor((st.cache_max or 0) / 1024)), 0xFFFFFF)
+    math.ceil((st.cache_used or 0) / 1024), math.floor((st.cache_max or 0) / 1024)), 0xFFFFFF)
   if st.public then
     o("  cache readable  by ANYONE IN RANGE: PUBLIC CACHE", 0xFF5555)
   else

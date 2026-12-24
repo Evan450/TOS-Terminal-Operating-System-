@@ -103,8 +103,9 @@ task_execution = "refuse",   -- run none; reject assignments that carry task cod
   is not there.
 - **`bridge`** keeps task code off this machine entirely. A runaway takes out
   the OpenOS worker, which is a machine whose only job is running tasks.
-  Needs `worker_bridge_enabled` and at least one worker; an assignment
-  arriving with no idle worker is *rejected*, never quietly run here.
+  Needs `worker_bridge_enabled` and at least one worker. An assignment
+  arriving with no worker registered is *rejected*; while every worker is
+  busy, tasks wait their turn. Nothing is quietly run here.
 - **`refuse`** is the strictest, and the right answer for a Manager that
   exists to contribute storage or presence rather than compute. Assignments
   carrying task code are rejected at ACK time with a reason, so the Master's
@@ -153,7 +154,12 @@ the worker does not load on 5.2, and `cluster-worker-setup.lua` refuses one.
    minimum and rejects secrets containing spaces, because it is an HMAC key
    rather than a password and a stray space is invisible in a config file. A
    worker that goes silent yields a `timeout` result, so an assignment never
-   hangs.
+   hangs. When the Manager restarts, its workers register again by themselves
+   within a minute.
+
+   **After updating `cluster-manager`, copy the new `cluster-worker.lua` to
+   every worker.** `cluster-manager workers` marks the ones that still run an
+   older one: a task there gives back what it prints, never what it returns.
 
    **Run it on the OpenOS box, not on TOS.** If you run it on a TOS machine it
    will tell you so, explain how it can tell, and point you at `cluster-setup`

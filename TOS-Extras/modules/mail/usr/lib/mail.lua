@@ -31,7 +31,7 @@
 
 local M = {}
 
-M._VERSION = "1.0.1"
+M._VERSION = "1.0.2"
 
 -- Boot-order-proof requires (cluster lesson): rc.d loads this BEFORE the
 -- OpenOS compat aliases exist — use the kernel modules directly.
@@ -48,6 +48,7 @@ end
 M.MAX_BODY    = 4096    -- chars; keeps a sealed payload under the mesh cap
 M.MAX_SUBJECT = 120
 M.MAX_BOX     = 200     -- inbox entries retained (oldest pruned)
+M.MAX_BOX_BYTES = 200 * 1024   -- and as a file: it is loaded whole, into RAM
 
 -- ============================================================
 -- Pure helpers (shared by the CLI TUI and the panels tab)
@@ -108,7 +109,8 @@ end
 -- ============================================================
 -- Mailbox (persisted inbox behind an injected store)
 -- ============================================================
--- store = { read(path)->str|nil, write(path,str)->ok[,err], exists(path)->bool }
+-- store = { read(path)->str|nil[,err], write(path,str)->ok[,err],
+--           exists(path)->bool, setAside(path)->newpath|nil }
 
 local Mailbox = {}
 Mailbox.__index = Mailbox
@@ -117,36 +119,74 @@ function M.newMailbox(store, path)
   return setmetatable({ store = store, path = path, _cache = nil }, Mailbox)
 end
 
+--! A box that is there and does not load is not an empty box. It used to come
+--! back as {}, and the next delivery saved that over everything in it: 58 long
+--! mails passed the decoder's 256 KB and took each other with them. Any size
+--! is read now (save() keeps it down), and what still will not load is said.
+--! (test_mail_box_limits.lua)
+--- The messages, or {}, why, damaged when the file is there and will not load.
 function Mailbox:load()
   if self._cache then return self._cache end
   local list = {}
   if self.store.exists(self.path) then
-    local data = self.store.read(self.path)
-    if data and #data > 0 then
-      local ok, parsed = pcall(serialize.decode, data, { maxBytes = 256 * 1024 })
-      if ok and type(parsed) == "table" then list = parsed end
+    local data, rerr = self.store.read(self.path)
+    if not data then
+      return {}, "the inbox file cannot be read: " .. tostring(rerr or "no reason given"), false
+    end
+    if #data > 0 then
+      local ok, parsed, derr = pcall(serialize.decode, data, { maxBytes = #data })
+      if not ok then parsed, derr = nil, parsed end
+      if type(parsed) ~= "table" then
+        derr = tostring(derr)
+        return {}, "the inbox file is damaged: " .. derr, not derr:find("not enough memory", 1, true)
+      end
+      list = parsed
     end
   end
   self._cache = list
   return list
 end
 
+-- Dropping the oldest until it is small enough to load again. A save that
+-- failed forgets the list in memory, so what is shown is what is on the disk.
 function Mailbox:save()
-  local data = serialize.encode(self._cache or {})
-  return self.store.write(self.path, data)
+  local list = self._cache or {}
+  local data = serialize.encode(list)
+  while #data > M.MAX_BOX_BYTES and #list > 1 do
+    local over = #data - M.MAX_BOX_BYTES
+    data = nil
+    while over > 0 and #list > 1 do
+      over = over - #serialize.encode(table.remove(list, 1))
+    end
+    data = serialize.encode(list)
+  end
+  local ok, err = self.store.write(self.path, data)
+  if not ok then
+    self._cache = nil
+    return false, tostring(err or "write refused")
+  end
+  return true
 end
 
 -- Append a received message. De-dups by id (a re-flood of an already
 -- delivered message must not pile up duplicate inbox entries). Prunes to
--- MAX_BOX, dropping the oldest. Returns true if it was newly added.
+-- MAX_BOX, dropping the oldest. Returns true if it was newly added, false if
+-- it was here already, and false and a reason if it could not be kept.
 function Mailbox:add(msg)
-  local list = self:load()
+  local list, lerr, damaged = self:load()
+  if lerr then
+    -- Damaged: keep the file for whoever can mend it and start a new box, or
+    -- no mail would ever arrive again. Any other failure may pass.
+    local kept = damaged and self.store.setAside and self.store.setAside(self.path)
+    if not kept then return false, lerr end
+    log.warn("mail", lerr .. "; kept it as " .. tostring(kept) .. " and started a new inbox")
+    self._cache = list
+  end
   for _, m in ipairs(list) do if m.id == msg.id then return false end end
   msg.read = false
   list[#list + 1] = msg
   while #list > M.MAX_BOX do table.remove(list, 1) end
-  self:save()
-  return true
+  return self:save()
 end
 
 function Mailbox:list() return self:load() end
@@ -161,17 +201,16 @@ end
 function Mailbox:markRead(i)
   local m = self:get(i)
   if not m then return false end
+  if m.read then return true end
   m.read = true
-  self:save()
-  return true
+  return self:save()
 end
 
 function Mailbox:delete(i)
   local list = self:load()
   if not list[i] then return false end
   table.remove(list, i)
-  self:save()
-  return true
+  return self:save()
 end
 
 -- ============================================================
@@ -187,11 +226,28 @@ local function mailboxFor(user)
   user = user:gsub("[^%w%._%-]", "_")
   local dir = "/var/mail/" .. user
   return M.newMailbox({
-    exists = function(p) return fs.exists(p) end,
+    exists = function(p)
+      -- A cut in the middle of a save can leave only the new copy.
+      if not fs.exists(p) then fs.recoverAtomic({ p }) end
+      return fs.exists(p)
+    end,
     read   = function(p) return fs.readFile(p) end,
+    --! Through a temporary file, so a disk with no room leaves the box as it
+    --! was: opening inbox.dat to write empties it first. A box that is no
+    --! bigger than the one it replaces always fits in place, and that is how
+    --! mail can still be deleted on a disk with no room for a second copy.
     write  = function(p, d)
       if not fs.exists(dir) then pcall(fs.makeDirectory, dir) end
-      return fs.writeFile(p, d)
+      local ok, err = fs.writeFileAtomic(p, d)
+      if not ok and fs.exists(p) and #d <= (tonumber(fs.size(p)) or 0) then
+        ok, err = fs.writeFile(p, d)
+      end
+      return ok, err
+    end,
+    setAside = function(p)
+      local to, n = p .. ".damaged", 1
+      while fs.exists(to) do n = n + 1; to = p .. ".damaged" .. n end
+      return fs.rename(p, to) and to or nil
     end,
   }, dir .. "/inbox.dat")
 end
@@ -268,7 +324,7 @@ function Merged:delete(i)
 end
 
 --- The Mailbox object for `user` (list/markRead/delete/unread), or
---- (nil, reason). Owner or ADMIN+ only — enforced against the calling
+--- (nil, reason), also when its file will not load. Owner or ADMIN+ only — enforced against the calling
 --- process's principal, so a sandboxed program that require()s this lib
 --- can't read someone else's inbox by claiming a name. Opening your OWN
 --- inbox also shows the machine's mail you may see (Merged, above); an
@@ -281,6 +337,8 @@ function M.inboxBox(user)
       .. "' is owner-or-admin only (you are " .. tostring(caller or "nobody") .. ")"
   end
   local own = mailboxFor(user)
+  local _, lerr = own:load()
+  if lerr then return nil, lerr end
   if user == "_node" or caller ~= user then return own end
   local merged = setmetatable({ own = own, machine = mailboxFor("_node"),
     all = isKernel or tier >= 2 }, Merged)
@@ -339,7 +397,8 @@ end
 local _running = false
 
 -- Mesh delivery -> inbox record. Returning true ACKs the delivery back
--- to the sender; false (storage refused / duplicate) leaves it unACKed.
+-- to the sender; false (storage refused / duplicate) leaves it unACKed, and
+-- the sender's machine offers it again until it is taken or an hour is up.
 local function onMeshMail(msg)
   local p = msg.payload
   local record = {
@@ -350,10 +409,14 @@ local function onMeshMail(msg)
     ts = msg.ts, sealed = msg.sealed, readable = msg.readable, how = msg.how,
   }
   local box = mailboxFor(msg.user)
-  local added = box and box:add(record)
+  local added, why = box:add(record)
   if added then
     log.info("mail", "Mail delivered to " .. tostring(msg.user or "_node")
       .. " from " .. tostring(msg.from):sub(1, 8))
+  elseif why then
+    log.warn("mail", "Mail for " .. tostring(msg.user or "_node") .. " from "
+      .. tostring(msg.from):sub(1, 8) .. " could not be kept: " .. why
+      .. ". It will be offered again for a while.")
   end
   return added and true or false
 end

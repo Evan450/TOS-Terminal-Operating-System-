@@ -23,9 +23,9 @@ local function has(s, sub) return type(s) == "string" and s:find(sub, 1, true) ~
 
 package.path = "tos/?.lua;tos/?/init.lua;" .. package.path
 
-local function readShim()
-  for _, p in ipairs({ "../TOS-Extras/cluster/storage-skeleton/etc/rc.d/cluster-storaged.lua",
-                       "TOS-Extras/cluster/storage-skeleton/etc/rc.d/cluster-storaged.lua" }) do
+local function readShim(rel)
+  rel = rel or "storage-skeleton/etc/rc.d/cluster-storaged.lua"
+  for _, p in ipairs({ "../TOS-Extras/cluster/" .. rel, "TOS-Extras/cluster/" .. rel }) do
     local h = io.open(p, "rb")
     if h then local s = h:read("*a"); h:close(); return s end
   end
@@ -127,6 +127,24 @@ do
   local svc = boot(src, true)
   test("a daemon that fails to load is NOT reported as a running service",
     svc == nil or svc.running ~= true)
+end
+
+-- rc learns that a start failed only from a raise, and these daemons answer
+-- `false, why`: a Master that refuses to start on a state file it cannot
+-- read was listed as running, doing nothing (2026-12-22).
+for _, rel in ipairs({ "storage-skeleton/etc/rc.d/cluster-storaged.lua",
+    "master-skeleton/etc/rc.d/clusterd.lua", "manager-skeleton/etc/rc.d/cluster-manager.lua" }) do
+  package.loaded["kernel.sandbox"] = { build = function()
+    return { error = error, tostring = tostring, require = function()
+      return { start = function() return false, "the disk is on fire" end, stop = function() end }
+    end }
+  end }
+  local svc, warnings = boot(readShim(rel), true)
+  test("a daemon that says no is not running: " .. rel:match("[^/]+$"),
+    svc ~= nil and svc.running ~= true)
+  local said
+  for _, w in ipairs(warnings) do said = said or has(w, "the disk is on fire") end
+  test("...and rc says why", said)
 end
 
 print()

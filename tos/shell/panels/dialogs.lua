@@ -574,6 +574,7 @@ function M.confirm(S, message, opts)
   return pick == 2
 end
 
+-- Returns what to look for; backing out leaves the term as it was, and true.
 function M.promptSearch(S, currentTerm)
   local D, T, W, H = S.D, S.T, S.W, S.H
   local buf = currentTerm or ""
@@ -584,7 +585,7 @@ function M.promptSearch(S, currentTerm)
     local sig, _, ch2, co2 = pullSignal()
     if sig == "key_down" then
       if co2 == 28 then return #buf > 0 and buf or nil
-      elseif isQuit(ch2, co2) then return currentTerm
+      elseif isQuit(ch2, co2) then return currentTerm, true
       elseif co2 == 14 then if #buf > 0 then buf = buf:sub(1, -2) end
       elseif ch2 and ch2 >= 32 and ch2 < 127 then buf = buf .. string.char(ch2)
       end

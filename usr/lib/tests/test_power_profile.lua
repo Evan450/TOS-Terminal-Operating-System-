@@ -193,6 +193,69 @@ do
   eq("unknown knob refused", nil, power.setKnob("brightness", 5))
 end
 
+-- ── What is tuned by hand is still so after a restart ──────────────
+--! The manual says a change "persists in /etc/tos.cfg", and the command said
+--! the profile was now custom. Only the live values were set: the next boot
+--! put the profile's own back, and `show` went on naming that profile. Two
+--! real modules here, kernel.config and kernel.power, over a disk; `boot`
+--! is the lines the kernel runs (kernel/init.lua, stage 8).
+do
+  package.path = "tos/?.lua;TOS-Dev/tos/?.lua;" .. package.path
+  package.loaded["component"] = { list = function(kind)
+    return function() return kind == "gpu" and "g" or nil end end }
+  local file, full = nil, false
+  local fsd = {
+    exists = function() return file ~= nil end, readFile = function() return file end,
+    writeFileAtomic = function(_, d)
+      if full then return false, "not enough space" end
+      file = d
+      return true
+    end,
+  }
+  local cfg, pw
+  local function boot()
+    _G._TOS = {}
+    cfg, pw = loadMod("tos/kernel/config.lua"), loadMod("tos/kernel/power.lua")
+    cfg.init(fsd)
+    pw.init({ config = cfg })
+    pw.applyProfile(cfg.get("powerProfile") or "balanced",
+      { idle = cfg.get("powerIdleSec"), blank = cfg.get("screenBlankSec") })
+  end
+  boot()
+  eq("a machine with nothing saved runs balanced", "balanced", pw.profile())
+  eq("blank 300 is set", 300, pw.setKnob("blank", 300))
+  pw.setKnob("idle", 7)
+  eq("...and it is no longer that profile", "custom", pw.profile())
+  boot()
+  eq("after a restart the blank time is still 300", 300, pw.blankSeconds())
+  eq("...and the idle time 7", 7, pw.idleSeconds())
+  eq("...and it still says custom", "custom", pw.profile())
+  pw.setKnob("blank", 0)
+  boot()
+  eq("blanking turned off stays off", 0, pw.blankSeconds())
+  -- `optimize power save`: apply, then save, as the command does.
+  pw.applyProfile("save"); cfg.set("powerProfile", "save"); cfg.save()
+  eq("a named profile resets both", power.PROFILES.save.blankSec, pw.blankSeconds())
+  boot()
+  eq("...after a restart too", power.PROFILES.save.blankSec, pw.blankSeconds())
+  eq("...", power.PROFILES.save.idleSec, pw.idleSeconds())
+  eq("...and is what it is called", "save", pw.profile())
+  full = true
+  local ok, why = pw.setKnob("blank", 500)
+  eq("one that cannot be saved is refused", nil, ok)
+  test("...saying why", type(why) == "string" and why:find("not enough space", 1, true) ~= nil)
+  eq("...and nothing has changed", power.PROFILES.save.blankSec, pw.blankSeconds())
+  full = false
+  cfg.save()
+  boot()
+  eq("...nor comes with the next save", power.PROFILES.save.blankSec, pw.blankSeconds())
+  cfg.set("screenBlankSec", 2); cfg.save()
+  boot()
+  eq("a hand-edited value nobody could read behind is not used",
+    power.PROFILES.save.blankSec, pw.blankSeconds())
+  _G._TOS = {}
+end
+
 -- ── WIRING: the consumers really are wired to this module ──────────
 --! Source assertions, and named as such: they prove the call sites exist,
 --! not that they behave. The behaviour above is worthless if the loop
@@ -213,6 +276,10 @@ do
   test("[wiring] the kernel applies the saved profile at boot",
     isrc:find("applyProfile", 1, true) ~= nil
     and isrc:find("powerProfile", 1, true) ~= nil)
+  test("[wiring] ...with the times that were tuned by hand",
+    isrc:find('sysconfig.get("powerIdleSec")', 1, true) ~= nil
+    and isrc:find('sysconfig.get("screenBlankSec")', 1, true) ~= nil)
+  test("[wiring] ...and its display buffer", isrc:find(".buffer)", 1, true) ~= nil)
 
   --! The two dead knobs this replaced must not come back. They claimed
   --! to do this job and were read by nothing, which is the failure mode

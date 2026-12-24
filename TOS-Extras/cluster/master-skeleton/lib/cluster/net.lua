@@ -145,13 +145,25 @@ function netmod.sendAssignment(managerAddr, assignment)
     inputs_ref      = assignment.inputs_ref,
     result_sink     = assignment.result_sink or "inline",
     result_prefix   = assignment.result_prefix,
+    attempt         = assignment.attempts,      -- echoed in the result
   }
   return _sendToManager(managerAddr, TYPE.CLUSTER_ASSIGN, payload)
 end
 
-function netmod.sendCancel(managerAddr, assignment_id)
+function netmod.sendCancel(managerAddr, assignment_id, attempt)
   return _sendToManager(managerAddr, TYPE.CLUSTER_CANCEL, {
     assignment_id = assignment_id,
+    attempt       = attempt,
+  })
+end
+
+--- "I have it": the Manager keeps a result and sends it again until it hears
+--- this. An assignment's own ACK type going the other way, since a new wire
+--- type would need a kernel that knows it. A Manager before 1.4.2 ignores it.
+function netmod.sendResultAck(managerAddr, assignment_id)
+  return _sendToManager(managerAddr, TYPE.CLUSTER_ASSIGN_ACK, {
+    assignment_id = assignment_id,
+    result        = true,
   })
 end
 
@@ -179,6 +191,7 @@ function netmod.sendRegisterAck(managerAddr, domain_id, accepted, reason, extra)
     heartbeat_interval     = extra.heartbeat_interval or 5,
     master_protocol        = extra.master_protocol or "1.0",
     min_supported_protocol = extra.min_supported_protocol or "1.0",
+    result_acks            = true,   -- sendResultAck, and results in parts
   }
   -- Register replies are sent directly; the Manager's relay path is
   -- not yet known when it first registers (or, if the register was

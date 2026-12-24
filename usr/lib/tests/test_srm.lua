@@ -179,6 +179,11 @@ local function fakeFS()
     F.remove(p)
     return F.rename(tmp, p)
   end
+  -- The sweep repair calls is kernel.fs's own, with this as its disk.
+  package.loaded["component"] = package.loaded["component"] or {}
+  local real = loadMod("fs.lua")
+  real.init(F)
+  F.recoverAtomic, F.sweepAtomic = real.recoverAtomic, real.sweepAtomic
   return F
 end
 
@@ -537,11 +542,14 @@ print("-- repair --")
 
 do
   local fs, deps = seeded()
-  -- An orphaned atomic temp is exactly what kernel.repair sweeps.
+  -- An orphaned atomic temp, its file intact beside it, is exactly what
+  -- kernel.repair sweeps.
+  fs.writeFile("/etc/leftover", "whole")
   fs.writeFile("/etc/leftover.tos-tmp", "junk")
   local rep = srm.repair(deps)
   test("repair produced findings", #rep.findings > 0)
   eq("orphaned temp was swept", nil, fs._files["/etc/leftover.tos-tmp"])
+  eq("and its file left alone", "whole", fs._files["/etc/leftover"])
   test("repair counted a fix", rep.fixed >= 1)
   eq("repair alone is not an error", 0, rep.counts.err)
 end
@@ -552,6 +560,7 @@ do
   local good = fs._files["/tos/kernel/init.lua"]
   srm.baseline(deps, { paths = CRIT, content = true })
   fs.writeFile("/tos/kernel/init.lua", "-- TAMPERED\n")
+  fs.writeFile("/etc/leftover", "whole")
   fs.writeFile("/etc/leftover.tos-tmp", "junk")
   local rep = srm.repair(deps, { restore = true })
   eq("temp swept AND file restored", good, fs._files["/tos/kernel/init.lua"])

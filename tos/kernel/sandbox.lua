@@ -343,6 +343,8 @@ end
 
 -- Exposed for the regression test (drives the yield path in a coroutine).
 sandbox._safePullSignal = safePullSignal
+-- compat.event asks it whether a packet is the calling program's own.
+sandbox._hearsPort = hearsPort
 
 -- ============================================================
 -- Filtered component API — hides dangerous component types
@@ -815,6 +817,8 @@ local HIDDEN_MODULE_KEYS = {
   --! goes through securefs with the caller's ACLs — but an unmasked hook on
   --! a compat module is how H-01 happened, so the rule stays uniform.
   ["compat.process"] = { _forProgram = true },
+  -- Takes caps as an argument, so it is exactly H-01's shape.
+  ["compat.shell_api"] = { _forProgram = true },
 }
 
 --! #SEC (pentest, Sep 2026) — what the `net` capability means for a
@@ -1148,15 +1152,44 @@ local function makeSafeRequire(opts, prebound, envRef)
          and type(real._gpuForCaps) == "function" then
         local sbCaps = opts and opts.caps
         mod.gpu = function() return real._gpuForCaps(sbCaps) end
-        -- See flushForRead in sandbox.build.
+        --! Whose screen is it? A program that has cleared it, or put the
+        --! cursor somewhere, is drawing there: a question it writes is
+        --! answered beside the question, and sending the typing to the
+        --! shell's input row put it, and all that was written next,
+        --! somewhere else. One that has done neither is a plain program, and
+        --! its term.write is output like its print: written to the glass it
+        --! landed on the top row, over the shell. `runner` tells one run
+        --! from the next, since a package's env is kept between them.
+        --! (test_compat_streams.lua)
         local realRead = real.read
+        local takenIn = nil
+        local function runner()       -- see flushForRead in sandbox.build
+          if opts and opts.flushForRead then return opts.flushForRead end
+          -- A package command: its shell set this for the call.
+          local p = callerProcess()
+          local ask = p and p.beforeRead
+          return ask or nil, ask and "" or nil
+        end
+        local function drawing()
+          return takenIn ~= nil and takenIn == runner()
+        end
+        for _, name2 in ipairs({ "clear", "setCursor", "clearLine" }) do
+          mod[name2] = function(...)
+            takenIn = runner()
+            return real[name2](...)
+          end
+        end
+        mod.write = function(text, wrap)
+          if opts and opts.emit and not drawing() then
+            opts.emit(tostring(text))
+            return
+          end
+          return real.write(text, wrap)
+        end
         mod.read = function(...)
-          if opts and opts.flushForRead then
-            opts.flushForRead()
-          else
-            -- A package command: its shell set this for the call.
-            local p = callerProcess()
-            if p and p.beforeRead then p.beforeRead("") end
+          if not drawing() then
+            local ask, partial = runner()
+            if ask then ask(partial) end
           end
           return realRead(...)
         end
@@ -1175,6 +1208,19 @@ local function makeSafeRequire(opts, prebound, envRef)
           mod.info    = bound.info
           mod.running = bound.running
         end
+      end
+      -- require("io") is the io this program already has: its own streams,
+      -- its own output, and paths from its own directory.
+      local own = envRef and envRef.env and envRef.env.io
+      if name == "compat.io" and opts and opts.place and type(own) == "table"
+         and not opts.caps.legacy then
+        mod = own
+      end
+      -- And compat.shell_api to where this program was run, and to what it
+      -- may do: its working directory and aliases are its own.
+      if name == "compat.shell_api" and type(real) == "table"
+         and type(real._forProgram) == "function" and opts and opts.place then
+        for k, v in pairs(real._forProgram(opts.place)) do mod[k] = v end
       end
       cache[name] = mod
       return mod
@@ -1473,8 +1519,28 @@ function sandbox.build(opts)
 
   -- compat.io cap: expose io + trimmed os + filesystem compat module.
   if caps["compat.io"] then
+    -- Where the program is, for require("shell") and for every relative path
+    -- it gives io (as on OpenOS; `filesystem` counts from the root there too).
+    local place = { cwd = type(opts.cwd) == "string" and opts.cwd or "/",
+                    caps = caps, session = session }
+    opts.place = place
     local ok, compatIo = pcall(require, "compat.io")
-    if ok then env.io = isolatedModule(compatIo) end
+    if ok then
+      env.io = isolatedModule(compatIo)
+      local function here(path)
+        if type(path) ~= "string" or path:sub(1, 1) == "/" then return path end
+        return place.cwd .. "/" .. path
+      end
+      for name, at in pairs({ open = 1, lines = 1, input = 1, output = 1 }) do
+        if type(compatIo) == "table" and type(compatIo[name]) == "function" then
+          env.io[name] = function(...)
+            local a = table.pack(...)
+            a[at] = here(a[at])
+            return compatIo[name](table.unpack(a, 1, a.n))
+          end
+        end
+      end
+    end
     env.os = makeSafeOs()
     local okFs, compatFs = pcall(require, "compat.filesystem")
     if okFs then env.filesystem = isolatedModule(compatFs) end
@@ -1584,6 +1650,17 @@ function sandbox.build(opts)
         end,
       }, { __index = real, __metatable = false })
       printSink = function(line) emit(line .. "\n") end
+      opts.emit = emit   -- term.write's way in, above
+      -- A program this one runs prints here, and asks through here.
+      opts.place.child = function()
+        return {
+          stdout = function(line) emit(line .. "\n") end,
+          beforeRead = function(partial)
+            if partial and partial ~= "" then emit(partial) end
+            opts.flushForRead()
+          end,
+        }
+      end
       --! A program that asks a question has written it with no newline, so
       --! it sat in `pending` while the read waited: on the shell's screen,
       --! nothing at all, and the machine looked hung. Before a read the
@@ -1691,8 +1768,8 @@ function sandbox.build(opts)
     end
   end
 
-  -- ipc:<name> caps: call that one service's endpoint, as this program's
-  -- own session. Plain data only, copied both ways (kernel/ipc.lua).
+  -- ipc:<name> caps: call that one service's endpoint, as the session this
+  -- program runs under. Plain data only, copied both ways (kernel/ipc.lua).
   do
     local reach = nil
     for k in pairs(caps) do
@@ -1707,7 +1784,16 @@ function sandbox.build(opts)
           if not reach[name] then
             return nil, "this program may not reach '" .. tostring(name) .. "'"
           end
-          return kipc.call(name, session, ...)
+          --! A package command's env has no session of its own: it is built
+          --! once and shared by everyone who runs it (kernel/pkg.lua). The
+          --! caller is then whoever the running process belongs to, as
+          --! securefs has it. Asking nobody made every such call tier 0.
+          local who = session
+          if who == nil then
+            local okP, procMod = pcall(require, "kernel.process")
+            who = okP and procMod and procMod.currentSession and procMod.currentSession() or nil
+          end
+          return kipc.call(name, who, ...)
         end,
       }
     end

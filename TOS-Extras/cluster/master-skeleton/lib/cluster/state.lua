@@ -62,6 +62,7 @@ local function freshData()
     shared_store = {},
 
     jobs = {},                         -- [job_id] = { ... }
+    finished_counter = 0,              -- numbers jobs in the order they ended
     job_id_counter = 1,
     assignment_id_counter = 1,
 
@@ -117,10 +118,34 @@ end
 -- ============================================================
 
 local _statePath  -- set by init()
+local _keepOff    -- why the file on disk must not be written over, or nil
 
 function state.init(statePath)
-  _statePath = statePath
+  _statePath, _keepOff = statePath, nil
 end
+
+--! The file is this Master's whole memory, so what it holds decides what may
+--! be done with it, never the reverse. It used to be saved at any size and
+--! read only up to 256 KB: a Master that had outgrown that came up empty and
+--! its next save wrote "nothing" over every Manager and job it had.
+--! (test_cluster_state_size.lua)
+--! Moves an unreadable file aside, so a fresh start cannot destroy it. If it
+--! will not move, nothing is saved at all until someone deals with it.
+local function setAside(path, why)
+  local to, n = path .. ".damaged", 1
+  while fs.exists(to) do n = n + 1; to = path .. ".damaged" .. n end
+  local ok, moved = pcall(fs.rename, path, to)
+  if ok and moved then
+    log.error(LOG_TAG, why .. "; kept it as " .. to .. " and starting empty")
+  else
+    _keepOff = why
+    log.error(LOG_TAG, why .. "; it could not be moved out of the way, so nothing will be saved")
+  end
+end
+
+--- Why nothing may be saved (the file on disk could not be read or moved
+--- out of the way), or nil. clusterd refuses to start on it.
+function state.blocked() return _keepOff end
 
 --- Validate enough of the persisted shape that downstream code doesn't
 -- have to defensively nil-check every field. Returns (ok, reason).
@@ -137,6 +162,7 @@ local function validateShape(d)
   if type(d.domain_id_counter) ~= "number" then return false, "domain_id_counter not a number" end
   if type(d.job_id_counter) ~= "number" then return false, "job_id_counter not a number" end
   if type(d.assignment_id_counter) ~= "number" then return false, "assignment_id_counter not a number" end
+  if d.saved_at ~= nil and type(d.saved_at) ~= "number" then return false, "saved_at not a number" end
   if d.storage_node ~= nil and type(d.storage_node) ~= "table" then
     return false, "storage_node not a table"
   end
@@ -149,6 +175,10 @@ end
 function state.load(path)
   path = path or _statePath
   if not path then return false, "no_state_path" end
+  -- A cut in the middle of a save can leave only the new copy.
+  if fs.exists and fs.rename and not fs.exists(path) and fs.exists(path .. ".tmp") then
+    pcall(fs.rename, path .. ".tmp", path)
+  end
   if not fs.exists or not fs.exists(path) then
     log.info(LOG_TAG, "no persisted state at " .. path .. "; starting fresh")
     -- Success, but the caller needs to tell a first boot from a restore:
@@ -159,7 +189,13 @@ function state.load(path)
 
   local data
   if fs.readFile then
-    data = fs.readFile(path)
+    local rerr
+    data, rerr = fs.readFile(path)
+    if not data then
+      _keepOff = "read_failed: " .. tostring(rerr)
+      log.error(LOG_TAG, "cannot read " .. path .. ": " .. tostring(rerr))
+      return false, _keepOff
+    end
   else
     local h, err = fs.open(path, "r")
     if not h then
@@ -183,16 +219,25 @@ function state.load(path)
     return true, "cold_start"
   end
 
-  local decoded, err = serialize.decode(data)
+  local decoded, err = serialize.decode(data, { maxBytes = #data })
+  data = nil
   if not decoded then
-    log.error(LOG_TAG, "deserialize failed: " .. tostring(err))
-    return false, "decode_failed: " .. tostring(err)
+    err = "decode_failed: " .. tostring(err)
+    if err:find("not enough memory", 1, true) then
+      -- Nothing is wrong with the file. Leave it where it is.
+      _keepOff = err
+      log.error(LOG_TAG, "no memory to load " .. path .. ": " .. err)
+    else
+      setAside(path, path .. " cannot be read (" .. err .. ")")
+    end
+    return false, err
   end
 
   local ok, reason = validateShape(decoded)
   if not ok then
-    log.error(LOG_TAG, "bad state shape: " .. reason .. "; REFUSING to overwrite in-memory state")
-    return false, "bad_state_shape: " .. reason
+    reason = "bad_state_shape: " .. reason
+    setAside(path, path .. " is damaged (" .. reason .. ")")
+    return false, reason
   end
 
   -- Merge persisted fields; leave _runtime untouched.
@@ -203,6 +248,23 @@ function state.load(path)
   state._data.assignment_id_counter  = decoded.assignment_id_counter
   state._data.storage_node           = decoded.storage_node
   state._data.shared_store           = decoded.shared_store or {}
+  state._data.finished_counter       = tonumber(decoded.finished_counter) or 0
+
+  -- Every time in the file is uptime, and uptime starts again at 0 with the
+  -- machine. Move them so "five minutes ago" and "due in ten seconds" still
+  -- are. A file from before `saved_at` cannot say when it was written.
+  local shift = decoded.saved_at and computer.uptime() - decoded.saved_at or 0
+  local function moved(t) return tonumber(t) and t + shift or t end
+  for _, j in pairs(state._data.jobs) do
+    j.submitted_at, j.completed_at = moved(j.submitted_at), moved(j.completed_at)
+    for _, a in pairs(type(j.assignments) == "table" and j.assignments or {}) do
+      a.completed_at = moved(a.completed_at)
+      if a.deadline and a.deadline > 0 then a.deadline = moved(a.deadline) end
+      a.dispatched_at = a.state == "running" and computer.uptime() or moved(a.dispatched_at)
+      a.refused, a.missing = nil, nil
+    end
+  end
+  state.pruneJobs()
 
   -- Mark every loaded Manager as "unknown heartbeat" until one arrives.
   -- This prevents the sweep from immediately declaring everyone offline
@@ -223,6 +285,7 @@ end
 function state.save(path)
   path = path or _statePath
   if not path then return false, "no_state_path" end
+  if _keepOff and path == _statePath then return false, _keepOff end
 
   -- Build a shallow copy of _data without _runtime. We copy top-level
   -- keys only; the nested tables are referenced (serialize will walk them).
@@ -230,6 +293,7 @@ function state.save(path)
   for k, v in pairs(state._data) do
     if k ~= "_runtime" then out[k] = v end
   end
+  out.saved_at = computer.uptime()
 
   local blob = serialize.encode(out)
   local tmp = path .. ".tmp"
@@ -251,7 +315,7 @@ function state.save(path)
     end
   end
   if not ok then
-    log.error(LOG_TAG, "write tmp failed: " .. tostring(err))
+    if fs.remove then pcall(fs.remove, tmp) end
     return false, "write_failed: " .. tostring(err)
   end
 
@@ -283,13 +347,15 @@ end
 -- a 2 MB Master at 90% used, on every save with a job in it. The last save of
 -- a job is the one that says it finished, and nothing follows it, so a failed
 -- one is remembered and retried from the scheduler tick (state.flush): OC
--- collects every ten resumes, so a second later there is room.
+-- collects every ten resumes, so a second later there is room. A full disk
+-- says so with `false, why` rather than a raise, and that counts too.
 local _unsaved = false
 local function persist()
   if not _statePath then return end
-  local ok, err = pcall(state.save, _statePath)
-  if not ok and not _unsaved then log.warn(LOG_TAG, "save deferred: " .. tostring(err)) end
-  _unsaved = not ok
+  local ok, saved, why = pcall(state.save, _statePath)
+  if not ok then saved, why = false, saved end
+  if not saved and not _unsaved then log.warn(LOG_TAG, "save deferred: " .. tostring(why)) end
+  _unsaved = not saved
 end
 
 --- Retry a save that failed. Cheap when there is nothing to do.
@@ -652,12 +718,51 @@ function state.setAssignmentState(job_id, assignment_id, newState, extra)
   return true
 end
 
+--! What the Master remembers of jobs that have ended. Every save writes the
+--! whole state, results included, so without a limit it only grows: past what
+--! a save has memory for, and past what `cluster jobs` can show.
+local KEEP_JOBS, KEEP_BYTES = 100, 128 * 1024
+
+local ENDED = { done = true, failed = true, cancelled = true }
+
+-- Forget the oldest ended jobs beyond that, and always keep the last one.
+function state.pruneJobs()
+  local ended = {}
+  for id, j in pairs(state._data.jobs) do
+    if ENDED[j.state] then ended[#ended + 1] = { id = id, no = j.finished_no or 0 } end
+  end
+  table.sort(ended, function(a, b)
+    if a.no ~= b.no then return a.no > b.no end
+    return a.id > b.id
+  end)
+  local rt = state._data._runtime
+  rt.sizes = rt.sizes or {}
+  local total, dropped = 0, 0
+  for i, e in ipairs(ended) do
+    if not rt.sizes[e.id] then
+      local ok, blob = pcall(serialize.encode, state._data.jobs[e.id])
+      rt.sizes[e.id] = ok and #blob or 1024
+    end
+    total = total + rt.sizes[e.id]
+    if i > 1 and (i > KEEP_JOBS or total > KEEP_BYTES) then
+      state.dropJobSpec(e.id)
+      state._data.jobs[e.id], rt.sizes[e.id] = nil, nil
+      dropped = dropped + 1
+    end
+  end
+  return dropped
+end
+
 function state.setJobState(job_id, newState)
   local j = state._data.jobs[job_id]
   if not j then return false, "no_such_job" end
   j.state = newState
-  if newState == "done" or newState == "failed" or newState == "cancelled" then
+  if ENDED[newState] then
     j.completed_at = computer.uptime()
+    state._data.finished_counter = (state._data.finished_counter or 0) + 1
+    j.finished_no = state._data.finished_counter
+    if state._data._runtime.sizes then state._data._runtime.sizes[job_id] = nil end
+    state.pruneJobs()
   end
   persist()
   state.pushEvent("job_state_change", { job_id = job_id, to = newState })

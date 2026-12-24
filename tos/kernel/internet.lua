@@ -412,13 +412,20 @@ end
 --! caller's alone, matched by proxy address and request id, and what the
 --! program gets back is the page it asked for.
 --!
---! The proxy must be TRUSTED (§10 answer 1): a proxy decides what this
---! machine is shown, so whoever answers first must never become it. And
---! nothing here discovers one: `proxies()` lists the TRUSTED peers that
---! answer, and the caller chooses.
+--! The proxy is one an admin NAMED (§10 answer 1): a proxy decides what this
+--! machine is shown, so whoever answers first must never become it. Nothing
+--! here discovers one: `proxies()` lists the peers that answer, and the
+--! caller chooses. Fetching takes a TRUSTED proxy. A KNOWN one may be read
+--! for the pages it already keeps, and is never asked to fetch: that is what
+--! its cache_read_trust setting offers a neighbour (answer 2), and it was out
+--! of reach while this side took only TRUSTED proxies, because a TRUSTED
+--! peer's unsealed reply is dropped (kernel/net/init.lua) and a proxy cannot
+--! seal one to a machine it holds below TRUSTED. Such a page crosses the air
+--! in the clear, and its meta says cache_only so the caller can say so.
 local PROXY_TIMEOUT  = 15     -- seconds for one reply
 local PROXY_RETRIES  = 2      -- per chunk: chunks are idempotent by (key, idx)
 local PROXY_MAX_CHUNKS = 192  -- 576 KB at 3 KB a chunk, above HARD_MAX_BYTES
+local PROXY_LIST_SECS = 20    -- proxies() stops asking KNOWN peers after this
 
 local _proxyReq = 0
 
@@ -471,22 +478,31 @@ function internet.proxyStatus(proxy, timeout)
   local r, err = proxyAsk(net, P, proxy, { op = "status" }, nil, timeout or PROXY_TIMEOUT)
   if not r then return nil, err end
   if r.err then return nil, proxyErr(proxy, r.err) end
-  r.trusted = tm.getLevel(proxy) >= tm.LEVEL.TRUSTED     -- answer 1: only these are used
+  r.trusted = tm.getLevel(proxy) >= tm.LEVEL.TRUSTED     -- answer 1: only these fetch
   return r
 end
 
---- TRUSTED peers that answer `status`. Lists; never chooses.
+--- Peers that answer `status`: the TRUSTED ones, then the KNOWN ones, which
+--- are marked cache_only. Lists; never chooses.
 function internet.proxies(timeout)
   local net, P, tm = proxyNet()
   if not net then return nil, P end
-  local out = {}
-  for _, peer in ipairs(tm.listPeers and tm.listPeers() or {}) do
-    if (tonumber(peer.level) or -1) >= tm.LEVEL.TRUSTED then
-      local st = internet.proxyStatus(peer.address, timeout or 2)
-      if st then
-        out[#out + 1] = { address = peer.address, hostname = peer.hostname,
-          has_card = st.has_card, allow_count = st.allow_count,
-          cache_entries = st.cache_entries, public = st.public }
+  local out, peers = {}, tm.listPeers and tm.listPeers() or {}
+  local up = require("computer").uptime
+  local started = up()
+  for _, trusted in ipairs({ true, false }) do
+    for _, peer in ipairs(peers) do
+      local lv = tonumber(peer.level) or -1
+      -- A silent peer costs its whole timeout, and a base can know many.
+      if (lv >= tm.LEVEL.TRUSTED) == trusted and lv >= tm.LEVEL.KNOWN
+         and (trusted or up() - started < PROXY_LIST_SECS) then
+        local st = internet.proxyStatus(peer.address, timeout or 2)
+        if st then
+          out[#out + 1] = { address = peer.address, hostname = peer.hostname,
+            has_card = st.has_card, allow_count = st.allow_count,
+            cache_entries = st.cache_entries, public = st.public,
+            cache_only = not trusted or nil }
+        end
       end
     end
   end
@@ -496,18 +512,30 @@ end
 --- Fetch `url` through `proxy`. Returns body, err, meta as get() does;
 --- meta adds { proxy, cached, stale, age (seconds), mime, fetch_err }.
 --- A fetch the proxy cannot make (no card, rate limit, far host down) is
---- answered from its cache when it has the page, marked stale (§7).
+--- answered from its cache when it has the page, marked stale (§7). A proxy
+--- held at KNOWN is read for its cache alone, and meta.cache_only says so.
 function internet.viaProxy(proxy, url, opts)
   if type(proxy) ~= "string" or proxy == "" then return nil, "no proxy given" end
   local net, P, tm = proxyNet()
   if not net then return nil, P end
-  if tm.getLevel(proxy) < tm.LEVEL.TRUSTED then
-    return nil, "proxy " .. short(proxy) .. " is not TRUSTED here (net trust it first)"
+  local level = tm.getLevel(proxy)
+  if level < tm.LEVEL.KNOWN then
+    return nil, "proxy " .. short(proxy) .. " is not known here (net trust it first)"
   end
+  local cacheOnly = level < tm.LEVEL.TRUSTED
   local limit = maxBytesLimit(opts)
 
-  local r, err = proxyAsk(net, P, proxy, { op = "fetch", url = url })
-  if r and r.err and not tostring(r.err):find("^host_not_allowed")
+  local r, err = proxyAsk(net, P, proxy, { op = cacheOnly and "cache_get" or "fetch", url = url })
+  if cacheOnly then
+    if not r then
+      -- It may have answered: a machine that TRUSTS this one seals its
+      -- replies, and a sealed packet from a KNOWN peer is not opened.
+      err = tostring(err) .. " (if it trusts this machine, trust it back)"
+    elseif r.err and tostring(r.err):find("^not_cached") then
+      return nil, "proxy " .. short(proxy) .. " keeps no copy of that page, and only a TRUSTED "
+        .. "proxy is asked to fetch one"
+    end
+  elseif r and r.err and not tostring(r.err):find("^host_not_allowed")
      and tostring(r.err) ~= "denied" and not tostring(r.err):find("^bad_url")
      and not tostring(r.err):find("^scheme_not_allowed") then
     local c = proxyAsk(net, P, proxy, { op = "cache_get", url = url })
@@ -540,7 +568,7 @@ function internet.viaProxy(proxy, url, opts)
   return table.concat(parts), nil, {
     status = 200, bytes = have, proxy = proxy, cached = r.cached == true,
     stale = r.stale == true, age = tonumber(r.age) or 0, mime = r.mime,
-    fetch_err = r.fetch_err,
+    fetch_err = r.fetch_err, cache_only = cacheOnly or nil,
   }
 end
 

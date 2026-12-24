@@ -53,7 +53,6 @@ local installed = {}
 -- users.currentSession() for process-bound callers. When no users module
 -- is wired (early boot / standalone tests) the gate is inert.
 local ADMIN_TIER = 2
-local ROOT_TIER  = 3
 local POLICY = require("kernel.policyload")("pkg")
 
 local function adminGate(opts)
@@ -76,55 +75,8 @@ local function rootGate(opts)
   return false, "Insufficient privileges: root required"
 end
 
---! #SEC (pentest, Sep 2026) — a service package is trusted with the whole
---! machine, and installing one is a ROOT act, not merely ADMIN. rc.d runs a
---! service as the principal it declares and as ROOT when it declares none,
---! through the KERNEL loader (allowUserLibs), OUTSIDE the capability sandbox
---! that confines a command package (MANUAL §15). So an ADMIN who could
---! install a service could run code as root at the next boot -- which made
---! every ROOT-only line elsewhere (the shadow file's write, root accounts,
---! `protect off`, mounting over a protected path) a courtesy an ADMIN could
---! walk around. The other kinds stay ADMIN: command/app/lib/runtime/theme run
---! sandboxed with only their declared capabilities, and a `driver` reaches
---! raw hardware but only the component types its caps name, still inside the
---! sandbox. A kernel/boot session (the installer) is exempt; the login
---! principal, which adminGate lets through, is NOT -- it is guest-tier and has
---! no business installing anything. (test_pkg_service_root.lua)
---! #SEC — and so does a package that installs a boot SELF-TEST CHECK.
---! kernel/selftest.lua runs every check in /usr/lib/selftest/ inside the
---! kernel whenever the machine is armed, and arming is ROOT-only because
---! that is more than an admin holds. But /usr/lib/selftest/ was ordinary
---! package space: an ADMIN install could leave a check there, and the next
---! time root armed the battery, for any reason, it ran as the kernel.
---! Compared case-folded (targetKey), as every target is.
---! (test_pkg_service_root.lua)
-local SELFTEST_ROOT = "/usr/lib/selftest/"
-local function installsSelftestCheck(m)
-  if type(m) ~= "table" or type(m.files) ~= "table" then return false end
-  for _, t in ipairs(m.files) do
-    -- targetKey's fold, inline: targetKey is defined further down.
-    if type(t) == "string" and t:lower():sub(1, #SELFTEST_ROOT) == SELFTEST_ROOT then
-      return true
-    end
-  end
-  return false
-end
-local function serviceInstallGate(m, opts)
-  local selftestCheck = installsSelftestCheck(m)
-  if type(m) ~= "table" or (m.kind ~= "service" and not selftestCheck) then return true end
-  if not users then return true end
-  local session = (type(opts) == "table" and opts.session) or nil
-  if not session and users.currentSession then session = users.currentSession() end
-  if session and session.isKernel then return true end
-  if session and type(session.tier) == "number" and session.tier >= ROOT_TIER then return true end
-  if m.kind ~= "service" then
-    return false, "this package installs a boot self-test check, which runs inside the "
-      .. "kernel when the battery is armed; only root may install one"
-  end
-  return false, "installing a service package runs its code as root at boot; "
-    .. "only root may install a service (this one runs outside the package sandbox)"
-end
-pkg._serviceInstallGate = serviceInstallGate   -- test hook
+-- Who may install a package that runs outside the capability sandbox is
+-- decided in kernel.pkgops (serviceInstallGate): only installs ask.
 
 -- ============================================================
 -- Validation
@@ -208,9 +160,14 @@ local PKG_WRITE_ROOTS = { "/usr/", "/var/pkg/" }
 --!   /var/pkg/secrets/<name>     each package's crypto.secret(), read back
 --!       raw: plant or overwrite one and that package's key is the writer's.
 --!   /var/pkg/remote/            the remote-fetch staging area.
+--! And /usr/repo, the first root an install by name and every dependency
+--! is looked up in, ahead of any disk or repository. It is for an ADMIN who
+--! copies a repo there. A package that shipped /usr/repo/<other>/ would
+--! decide what a later `pkg install <other>` installs.
 --! Refused case-folded, like every other target comparison (targetKey).
 --! (test_pkg_reserved_targets.lua)
-local PKG_RESERVED_ROOTS = { "/var/pkg/installed", "/var/pkg/secrets", "/var/pkg/remote" }
+local PKG_RESERVED_ROOTS = { "/var/pkg/installed", "/var/pkg/secrets", "/var/pkg/remote",
+                             "/usr/repo" }
 local function isReservedTarget(p)
   local key = targetKey(p)
   for _, r in ipairs(PKG_RESERVED_ROOTS) do
@@ -355,7 +312,8 @@ local function validateManifest(m)
     end
     if isReservedTarget(p) then   -- #SEC (pentest, Sep 2026) — see PKG_RESERVED_ROOTS
       return false, "files[" .. i .. "] is the package manager's own space (" .. p
-        .. "): installed manifests, package secrets and remote staging are not a package's to write"
+        .. "): installed manifests, package secrets, remote staging and the local repo "
+        .. "are not a package's to write"
     end
     -- #SEC CR-4 — confine writes to package-owned roots, plus the narrow
     -- /etc rc.d+cfg exception for service packages (isServiceEtcTarget).
@@ -1712,12 +1670,14 @@ pkg.PKG_WRITE_ROOTS      = PKG_WRITE_ROOTS
 -- instead of loading the half that has it.
 OPS_NAMES = {}
 for n in ([[
-DEFAULT_REPO_ROOTS _loadAnyManifest _protectedTargetRefusal _signGate
+DEFAULT_REPO_ROOTS _loadAnyManifest _protectedTargetRefusal
+_serviceInstallGate _signGate
 _verificationGate addRepo checkSignature compact computeLicenseHash
 describeConflicts describeContradictions discoveredPolicy expand exportDisk
 findConflicts findInRepos foreignDefaultCaps forgetModules forgetRepo
 install installByName installFromFloppy installRemote installWithDeps
-knownRepos listAllAvailable listRemoteAvailable listRepo outdated plan
+knownRepos listAllAvailable listRemoteAvailable listRepo outdated
+outsideSandbox plan
 planByName removeRepo repoRoots repos runInstaller runtimeRefusal
 searchRemote signPackage signingKey trustAdd trustDiscovered trustList
 trustRemove trustRequire trustRequired uninstall upgrade upgradeRemote
@@ -1757,7 +1717,7 @@ function attachOps()
   for k in pairs(OPS_NAMES) do kept[k] = rawget(pkg, k) end
   factory(pkg, {
     PKG_ROOT = PKG_ROOT, adminGate = adminGate, findProvider = findProvider,
-    serviceInstallGate = serviceInstallGate, targetKey = targetKey,
+    users = users, targetKey = targetKey,
     validRepoHint = validRepoHint, validateManifest = validateManifest,
     fs = fs, log = log, serialize = serialize, installed = installed,
   })

@@ -29,14 +29,15 @@
 -- ╚══════════════════════════════════════════════════════════════╝
 
 local computer = require("computer")
-local S, K, E, P, F, D, U, SC, NM = {}, nil, nil, nil, nil, nil, nil, nil, nil
-local W, H, cwd, who, st = 80, 25, "/", "root", nil
--- #FIX (round 4) — MODULE-level, assigned in S.run. This used to be a
--- `local` inside S.run, declared AFTER the CLI's definition — so every
--- use inside it (logout's tos_logout push, fg's setForeground) silently
--- read a nil GLOBAL instead. A seatless tos_logout is what turned
--- "logout" into a full power-off.
-local myDisplayIdx = nil
+local S = {}
+
+--! #SEC — ONE SEAT PER RUN, AND NOTHING ABOUT IT IN THE MODULE. The kernel
+--! loads this file once and runs it for every seat, and the session, the
+--! name, the screen and the folder were module-level: whoever's had logged
+--! in LAST. A USER who typed `tui` or `cli` after root had logged in on
+--! another screen got root's session, on root's screen. What S.run works out
+--! goes in `seat`, and is handed on from there.
+--! (test_switch_two_seats.lua)
 
 -- Boot Settings → Interface, resolved once per session. "split" asks for
 -- the pre-merge panels: a Shell tab and a separate Desktop tab, with F2
@@ -55,22 +56,28 @@ local function uiShape()
   return "home"
 end
 
-local function ctx()
-  return { K = K, E = E, P = P, F = F, D = D, U = U, SC = SC, NM = NM,
-           cwd = cwd, who = who, W = W, H = H, st = st,
+local function ctx(seat)
+  -- The interface that handed over left the folder it was in.
+  local at = seat.login.cwd
+  if at and seat.F.isDirectory(at) then seat.cwd = at end
+  return { K = seat.K, E = seat.E, P = seat.P, F = seat.F, D = seat.D, U = seat.U,
+           SC = seat.SC, NM = seat.NM,
+           cwd = seat.cwd, who = seat.who, W = seat.W, H = seat.H, st = seat.st,
            uiSplit = uiShape() == "split",
            -- #FIX (round 4) — thread the seat index. Without it the
            -- panels state had S.displayIdx = nil, so `logout` pushed a
            -- seatless tos_logout, which the kernel used to treat as a
            -- GLOBAL logout -> kernel loop exit -> POWER OFF.
-           displayIdx = myDisplayIdx,
-           autoCLI = S._autoCLI,
-           tuiFailed = S._tuiFailed }
+           displayIdx = seat.displayIdx,
+           login = seat.login,
+           autoCLI = seat.autoCLI,
+           tuiFailed = seat.tuiFailed }
 end
 
 --- Run the command-line shell. Returns "tui" to hand back, or anything
 --- else to end the session.
-local function runCLI()
+local function runCLI(seat)
+  local D = seat.D
   local okC, cliMod = pcall(require, "shell.cli")
   if not okC then
     -- There is nothing to fall back TO from here: the CLI IS the
@@ -85,14 +92,15 @@ local function runCLI()
   end
   -- Hand over why the full interface failed, once: the CLI prints it
   -- where it stays, and a later failure sets it again.
-  local c = ctx()
-  S._tuiFailed = nil
+  local c = ctx(seat)
+  seat.tuiFailed = nil
   return cliMod.run(c)
 end
 
 --- Run the panels TUI. Returns "cli" to hand over, nil if it could not
 --- load at all, or anything else to end the session.
-local function runTUI()
+local function runTUI(seat)
+  local D = seat.D
   local ok, pm = pcall(require, "shell.panels")
   if not ok then
     D.clear(D.c("bg"))
@@ -104,25 +112,25 @@ local function runTUI()
     -- with the panels tree broken: the seat landed in a working CLI that
     -- never said why, and `tui` just showed the same banner again. So
     -- the reason goes to the CLI too. (test_tui_failure_reported.lua)
-    S._tuiFailed = tostring(pm)
+    seat.tuiFailed = tostring(pm)
     return nil
   end
-  return pm.run(ctx())
+  return pm.run(ctx(seat))
 end
 
 -- ── Entry point ──────────────────────────────────────────
 function S.run(k, token)
-  K = k;  st = token
-  E = k.getEvent();  P = k.getProc()
+  local P, U = k.getProc(), k.getUsers()
   -- Use securefs so every user-initiated FS op goes through ACL checks.
-  F = k.getSecureFS() or k.getFS();     D = k.getDisplay()
-  U = k.getUsers();  SC = k.getConfig();  NM = k.getNet()
-  -- Capture this seat's display index (nil on single-display / global kernel).
-  myDisplayIdx = k.getDisplayIdx and k.getDisplayIdx() or nil
-  W, H = D.getSize()
-  who = "root"
-  if U and st then local s = U.getSession(st); if s then who = s.user end end
-  cwd = "/home/" .. who
+  local F, D = k.getSecureFS() or k.getFS(), k.getDisplay()
+  local seat = { K = k, st = token, E = k.getEvent(), P = P, F = F, D = D, U = U,
+                 SC = k.getConfig(), NM = k.getNet(),
+                 -- nil on a single display / the global kernel.
+                 displayIdx = k.getDisplayIdx and k.getDisplayIdx() or nil }
+  seat.W, seat.H = D.getSize()
+  local who = "root"
+  if U and token then local s = U.getSession(token); if s then who = s.user end end
+  local cwd = "/home/" .. who
   if not F.exists(cwd) then cwd = "/" end
   -- This user's HOME, not the system default of /. Children inherit it.
   do
@@ -131,6 +139,30 @@ function S.run(k, token)
       envMod.write(P.current(), "HOME", who == "root" and "/root" or ("/home/" .. who))
     end
   end
+  --! What `profile` keeps for this login: the folder, the variables, the
+  --! prompt and the startup commands. The kernel has set the theme and the
+  --! language by now; the rest was saved, shown back and never used by
+  --! anything. The commands are a table both shells share, so whichever
+  --! runs them empties it and `cli` / `tui` does not run them again. A safe
+  --! boot leaves them out: it is the way back in when one of them breaks
+  --! the login. (test_profile_login.lua)
+  local login = { notes = {} }
+  local pmod = _G._TOS and _G._TOS.profile
+  local okL, p = pcall(function() return pmod.load(U.getSession(token)) end)
+  if okL and type(p) == "table" then
+    login.prompt, login.startup = p.prompt, p.startup
+    if p.cwd and F.isDirectory(p.cwd) then cwd = p.cwd
+    elseif p.cwd then
+      login.notes[1] = "Your profile starts in " .. p.cwd .. ", which is not there."
+    end
+    local okE, envMod = pcall(require, "kernel.env")
+    for name, v in pairs(okE and p.env or {}) do envMod.write(P.current(), name, v) end
+    if _G._TOS.pkgDispatchDisabled and #(p.startup or {}) > 0 then
+      login.startup = nil
+      table.insert(login.notes, "Safe Mode: your startup commands were not run.")
+    end
+  end
+  seat.who, seat.cwd, seat.login = who, cwd, login
 
   -- Operator startup-interface knob (Boot Settings → Interface): "cli"
   -- boots every seat straight to the command line — no panels parse or
@@ -141,10 +173,9 @@ function S.run(k, token)
   local mode = (shape == "cli") and "cli" or "tui"
   -- The CLI because the panels would not fit, not because anyone asked:
   -- the CLI says so once, with the numbers and the way round it.
-  S._autoCLI = nil
   if mode == "cli" and chosen == "auto" then
     local okB, bcM = pcall(require, "kernel.bootcfg")
-    S._autoCLI = { haveKB = installedKB(), needKB = okB and bcM.PANELS_MIN_KB or nil }
+    seat.autoCLI = { haveKB = installedKB(), needKB = okB and bcM.PANELS_MIN_KB or nil }
   end
 
   -- Bounce between the two interfaces until one of them ends the
@@ -154,10 +185,10 @@ function S.run(k, token)
   for _ = 1, 64 do
     local code
     if mode == "cli" then
-      code = runCLI()
+      code = runCLI(seat)
       if code == "tui" then mode = "tui" else return end
     else
-      code = runTUI()
+      code = runTUI(seat)
       if code == "cli" or code == nil then mode = "cli" else return end
     end
   end

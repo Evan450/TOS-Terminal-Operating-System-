@@ -58,7 +58,13 @@ local PERMISSIONS = {
                        info_req = true, info_res = true,
                        trust_req = true, trust_ack = true, trust_deny = true,
                        cl_pair_init = true, cl_pair_conf = true,
-                       web_req = true },   -- webproxyd's cache, at its default
+                       web_req = true,     -- webproxyd's cache, at its default
+                       --! ...and the answer, for a machine whose admin named a
+                       --! KNOWN proxy. Its one listener is kernel.internet's,
+                       --! up only while a request of ours is out, and it takes
+                       --! only that proxy's address and request id. An UNKNOWN
+                       --! peer's is still refused here. (test_internet_proxy.lua)
+                       web_res = true },
   [LEVEL.TRUSTED] = { ping = true, pong = true, hello = true, hello_ack = true,
                        info_req = true, info_res = true,
                        trust_req = true, trust_ack = true, trust_deny = true, trust_rev = true,
@@ -296,7 +302,7 @@ end
 -- @param partial string: Full or partial address
 -- @return string|nil: The resolved full address, or nil if ambiguous/unknown
 local function resolveAddress(partial)
-  if not partial then return nil end
+  if not partial or partial == "" then return nil end   -- "" begins every address
   if peers[partial] then return partial end  -- exact match
   local match = nil
   for addr in pairs(peers) do

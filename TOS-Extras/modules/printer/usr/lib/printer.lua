@@ -37,7 +37,7 @@ local fmt = require("printerfmt")
 
 local printer = {}
 
-printer._VERSION = "1.0.1"
+printer._VERSION = "1.0.2"
 printer.fmt = fmt          -- layout helpers, for callers that want them
 
 local COMPONENT_TYPE = "openprinter"
@@ -96,6 +96,15 @@ local function getProxy()
   return proxy
 end
 
+--! OpenComputers gives a program every component method as a TABLE that can
+--! be called, so asking for type() == "function" found none on any real
+--! printer: status showed no levels, and every job ended "this printer has
+--! no clear()". (test_printer_cmd.lua)
+local function hasMethod(p, name)
+  local t = type(p[name])
+  return t == "table" or t == "function"
+end
+
 --- Which optional methods this printer actually has. OpenPrinter grew
 --- width/maxWidth/scanBook after the 1.7 builds, so feature-DETECT rather
 --- than guessing from a version we cannot see.
@@ -109,7 +118,7 @@ local function feat(name)
                          "getColorInkLevel", "charCount", "width",
                          "maxWidth", "scan", "scanLine", "scanBook",
                          "printTag" }) do
-      features[m] = type(p[m]) == "function"
+      features[m] = hasMethod(p, m)
     end
   end
   return features[name] == true
@@ -125,7 +134,7 @@ end
 local function call(method, ...)
   local p, err = getProxy()
   if not p then return nil, err end
-  if type(p[method]) ~= "function" then
+  if not hasMethod(p, method) then
     return nil, "this printer has no " .. method .. "()"
   end
   local res = table.pack(pcall(p[method], ...))

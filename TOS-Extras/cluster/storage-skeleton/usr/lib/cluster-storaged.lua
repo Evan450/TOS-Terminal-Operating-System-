@@ -124,8 +124,8 @@ end
 --! never arrive. kernel.net ignores the port on inbound TOS traffic, so
 --! the type-keyed handlers hear the reply wherever it lands.
 local function reply(to, kind, payload)
-  if not (net and protocol) then return end
-  net.send(to, protocol.makePacket(kind, payload, { to = to }))
+  if not (net and protocol) then return false, "no_network" end
+  return net.send(to, protocol.makePacket(kind, payload, { to = to }))
 end
 
 local function storeError(to, key, reason)
@@ -188,9 +188,16 @@ end
 --- data to anyone regardless.
 function storaged._onList(packet, from)
   local p = packet.payload or {}
-  local keys, truncated = store.list(p.prefix or "", tonumber(p.limit) or 128)
-  reply(from, protocol.TYPE.STORE_LIST_RES,
-    { prefix = p.prefix, keys = keys, truncated = truncated })
+  local limit = tonumber(p.limit) or 128
+  -- A row is about 100 bytes, so 128 of them do not fit one packet: send as
+  -- many as do, and say there are more, instead of not answering at all.
+  while true do
+    local keys, truncated = store.list(p.prefix or "", limit)
+    local ok, why = reply(from, protocol.TYPE.STORE_LIST_RES,
+      { prefix = p.prefix, keys = keys, truncated = truncated })
+    if ok ~= false or not tostring(why):find("too large", 1, true) or #keys < 2 then return end
+    limit = math.floor(#keys * 0.7)
+  end
 end
 
 -- ============================================================
@@ -225,7 +232,15 @@ function storaged._onPubMessage(fromAddr, rawData, viaAddr)
     -- reply inside the 8192-byte cap once framing is counted. A pool's
     -- shared/ key also says which version this member holds, so a reader
     -- asking several members can take the newest.
-    local CHUNK = 6144
+    --! Counted as it will travel: a quote, a backslash or a line break takes
+    --! two bytes there and a control character up to four, so 6 KB of the
+    --! wrong bytes was a packet the modem refuses, and the asker waited out
+    --! its timeout for a value that was here all along.
+    local worst = 512
+    for i = 1, #data, 512 do
+      worst = math.max(worst, #string.format("%q", data:sub(i, i + 511)))
+    end
+    local CHUNK = worst <= 633 and 6144 or worst <= 1080 and 3600 or 1800
     local version = store.versionOf and store.versionOf(msg.key) or nil
     if #data <= CHUNK then
       send({ magic = cproto.PUB_MAGIC, op = "RES", key = msg.key,
@@ -240,8 +255,13 @@ function storaged._onPubMessage(fromAddr, rawData, viaAddr)
     end
   elseif msg.op == "LIST" then
     local rows = store.list(msg.prefix or "", 128)
-    local keys = {}
-    for i, r in ipairs(rows) do keys[i] = r.key end
+    local keys, bytes = {}, 0
+    for i, r in ipairs(rows) do
+      -- As many as one packet holds; a listing too big to send was no answer.
+      bytes = bytes + #r.key + 16
+      if bytes > 7600 then break end
+      keys[i] = r.key
+    end
     send({ magic = cproto.PUB_MAGIC, op = "LIST_RES",
            keys = keys, req_id = msg.req_id })
   end

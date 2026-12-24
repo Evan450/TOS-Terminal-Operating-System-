@@ -223,27 +223,60 @@ end
 -- kind of claim this feature exists to avoid making.
 local activeProfile = nil
 
+-- What a knob may be set to: the number, or nil and why not.
+local function knobValue(what, seconds)
+  seconds = tonumber(seconds)
+  if not seconds or seconds < 0 then return nil, "expected a number of seconds" end
+  if what == "idle" then
+    if seconds < 1 then return nil, "idle cadence must be at least 1 second" end
+  elseif what == "blank" then
+    -- 0 disables. Anything under 10s would blank while the operator reads.
+    if seconds > 0 and seconds < 10 then return nil, "blank timeout must be 0 (off) or at least 10 seconds" end
+  else
+    return nil, "unknown knob: " .. tostring(what)
+  end
+  return seconds
+end
+
+--- The knobs' names, live on _G._TOS and saved in /etc/tos.cfg alike.
+local KNOB_KEYS = { idle = "powerIdleSec", blank = "screenBlankSec" }
+
 --- Apply a profile. Sets the live knobs and returns the profile name, or
---- nil + reason for an unknown name. Does NOT persist — the caller owns
---- /etc/tos.cfg (the kernel applies at boot, `optimize power` saves).
-function power.applyProfile(name)
+--- nil + reason for an unknown name. `knobs` = { idle =, blank = } are the
+--- ones tuned by hand (the kernel passes the saved ones at boot); without it
+--- both go back to the profile's own. Does NOT persist: the caller owns
+--- /etc/tos.cfg (`optimize power` saves).
+function power.applyProfile(name, knobs)
   local key = power.normalizeProfile(name)
   if not key then return nil, "unknown power profile: " .. tostring(name) end
   local p = power.PROFILES[key]
   activeProfile = key
-  local TOS = _G._TOS
-  if TOS then
-    TOS.powerIdleSec   = p.idleSec
-    TOS.screenBlankSec = p.blankSec
+  local own = { idle = p.idleSec, blank = p.blankSec }
+  for what, field in pairs(KNOB_KEYS) do
+    local tuned = knobs and knobs[what] ~= nil and knobValue(what, knobs[what]) or nil
+    if _G._TOS then _G._TOS[field] = tuned or own[what] end
+    if config and config.set then config.set(field, tuned) end
   end
-  if log then log.info("power", "Profile '" .. key .. "': idle "
-    .. p.idleSec .. "s, blank " .. (p.blankSec > 0 and (p.blankSec .. "s") or "never")) end
+  if log then
+    local blank = power.blankSeconds()
+    log.info("power", "Profile '" .. power.profile() .. "': idle "
+      .. power.idleSeconds() .. "s, blank " .. (blank > 0 and (blank .. "s") or "never"))
+  end
   return key
 end
 
---- The active profile name — "off" when none has been applied, because
---- that is what the machine is then doing.
-function power.profile() return activeProfile or "off" end
+--- The active profile name; "custom" when a knob has been tuned since, and
+--- "off" when none has been applied, because that is what the machine is
+--- then doing.
+function power.profile()
+  local p, TOS = power.PROFILES[activeProfile], _G._TOS
+  if not p then return "off" end
+  if TOS and ((TOS.powerIdleSec or p.idleSec) ~= p.idleSec
+      or (TOS.screenBlankSec or p.blankSec) ~= p.blankSec) then
+    return "custom"
+  end
+  return activeProfile
+end
 
 --- Seconds between idle status-bar repaints. Read by the shell loop.
 function power.idleSeconds()
@@ -271,23 +304,26 @@ function power.shouldBlank(now, lastInputAt, blanked, blankSec)
   return (now - (tonumber(lastInputAt) or 0)) >= blankSec
 end
 
---- Override a single knob without switching profile. Returns the value
---- set, or nil + reason. `what` is "idle" or "blank".
+--- Override a single knob without switching profile, now and after a
+--- restart. Returns the value set, or nil + reason. `what` is "idle" or
+--- "blank".
 function power.setKnob(what, seconds)
-  seconds = tonumber(seconds)
-  if not seconds or seconds < 0 then return nil, "expected a number of seconds" end
-  local TOS = _G._TOS
-  if what == "idle" then
-    if seconds < 1 then return nil, "idle cadence must be at least 1 second" end
-    if TOS then TOS.powerIdleSec = seconds end
-    return seconds
-  elseif what == "blank" then
-    -- 0 disables. Anything under 10s would blank while the operator reads.
-    if seconds > 0 and seconds < 10 then return nil, "blank timeout must be 0 (off) or at least 10 seconds" end
-    if TOS then TOS.screenBlankSec = seconds end
-    return seconds
+  local value, why = knobValue(what, seconds)
+  if not value then return nil, why end
+  local field = KNOB_KEYS[what]
+  --! Saved before it is used: one that worked until the next boot, and then
+  --! did not, is what this did when it only set the live value.
+  if config and config.set and config.save then
+    local was = config.get(field)
+    config.set(field, value)
+    local ok, err = config.save()
+    if not ok then
+      config.set(field, was)
+      return nil, "not changed: /etc/tos.cfg could not be saved (" .. tostring(err) .. ")"
+    end
   end
-  return nil, "unknown knob: " .. tostring(what)
+  if _G._TOS then _G._TOS[field] = value end
+  return value
 end
 
 return power

@@ -67,7 +67,7 @@ function net.onceFrom(t, addr, cb)
   listeners[#listeners + 1] = { t = t, addr = addr, cb = cb, id = nextId }
   return nextId
 end
-function net.on() nextId = nextId + 1; return nextId end   -- the FILE_REQ server hook
+function net.on(t, cb) return net.onceFrom(t, nil, cb) end   -- from any address
 function net.offAll() listeners = {} end
 function net.waitFor(pred) return pred() end
 function net.verifyPeer() return true end
@@ -75,7 +75,7 @@ function net.send(addr, pkt)
   sent[#sent + 1] = pkt
   if reply then   -- the peer answers at once
     for _, l in ipairs(listeners) do
-      if l.t == reply.type and l.addr == addr then
+      if l.t == reply.type and (l.addr == nil or l.addr == addr) then
         local ok, err = pcall(l.cb, reply, addr)
         if not ok then listenerErrors[#listenerErrors + 1] = tostring(err) end
       end
