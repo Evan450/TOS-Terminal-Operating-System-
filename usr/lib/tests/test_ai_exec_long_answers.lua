@@ -22,7 +22,12 @@ local function test(name, cond, detail)
   end
 end
 
+-- Beside TOS-Dev here, inside it on the public dev branch.
 local CLUSTER = "../TOS-Extras/cluster/"
+do
+  local inside = io.open("TOS-Extras/cluster/README.md", "rb")
+  if inside then inside:close(); CLUSTER = "TOS-Extras/cluster/" end
+end
 do
   local f = io.open(CLUSTER .. "ai-exec/usr/lib/ai/exec.lua", "rb")
   if not f then

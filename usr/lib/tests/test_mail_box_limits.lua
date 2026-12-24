@@ -21,7 +21,12 @@ local function test(name, cond, detail)
   end
 end
 
+-- Beside TOS-Dev here, inside it on the public dev branch.
 local MAIL = "../TOS-Extras/modules/mail/usr/lib/%s.lua"
+do
+  local inside = io.open("TOS-Extras/README.md", "rb")
+  if inside then inside:close(); MAIL = "TOS-Extras/modules/mail/usr/lib/%s.lua" end
+end
 do
   local f = io.open((MAIL:format("mail")), "rb")
   if not f then

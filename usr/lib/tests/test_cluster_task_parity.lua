@@ -23,7 +23,12 @@ local function test(name, cond, detail)
   end
 end
 
+-- Beside TOS-Dev here, inside it on the public dev branch.
 local CLUSTER = "../TOS-Extras/cluster/"
+do
+  local inside = io.open("TOS-Extras/cluster/README.md", "rb")
+  if inside then inside:close(); CLUSTER = "TOS-Extras/cluster/" end
+end
 local function read(path)
   local f = io.open(path, "rb")
   if not f then return nil end

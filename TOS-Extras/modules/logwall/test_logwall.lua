@@ -20,10 +20,14 @@ local function test(name, cond, detail)
 end
 
 local TOS, HERE
+-- On the public dev branch the add-ons are a folder inside TOS's own tree.
 for _, c in ipairs({ { "../TOS-Dev/", "modules/logwall/" }, { "../../../TOS-Dev/", "" },
-    { "", "../TOS-Extras/modules/logwall/" } }) do
+    { "", "../TOS-Extras/modules/logwall/" }, { "../", "modules/logwall/" },
+    { "../../../", "" }, { "", "TOS-Extras/modules/logwall/" } }) do
   local f = io.open(c[1] .. "tos/kernel/net/init.lua", "rb")
-  if f then f:close(); TOS, HERE = c[1], c[2]; break end
+  local g = f and io.open(c[2] .. "usr/lib/logwalld.lua", "rb")
+  if f then f:close() end
+  if g then g:close(); TOS, HERE = c[1], c[2]; break end
 end
 if not TOS then
   print("  FAIL: could not find TOS-Dev beside TOS-Extras")
