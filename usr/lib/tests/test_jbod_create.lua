@@ -44,18 +44,24 @@ package.loaded["component"] = {
   end,
 }
 
+local CONFIG, UNSAVABLE = nil, false       -- /etc/jbod.cfg, and a disk with no room for it
 local function run(...)
-  local mounted, saved, dirs = {}, nil, {}
+  local mounted, saved, dirs, unmounted = {}, nil, {}, {}
   local jb = {
     makePool = function(members) return { members = members } end,
-    loadConfig = function() return nil end,
-    saveConfig = function(_, cfg) saved = cfg end,
+    loadConfig = function() return CONFIG end,
+    saveConfig = function(_, cfg)
+      if UNSAVABLE then return false, "disk full" end
+      saved = cfg
+      return true
+    end,
   }
   local F = {
     normalize = function(p) return (p:gsub("/+", "/")) end,
     exists = function() return false end,
     makeDirectory = function(p) dirs[p] = true; return true end,
     mount = function(path, proxy) mounted[path] = proxy; return true end,
+    unmount = function(path) unmounted[#unmounted + 1] = path; return true end,
   }
   local S = {
     T = setmetatable({}, { __index = function(_, k) return k end }),
@@ -71,7 +77,8 @@ local function run(...)
   assert(loadfile("tos/shell/panels/commands/admin.lua"))()(C, S, deps)
   local out = {}
   C.jbod({ ... }, function(line) out[#out + 1] = tostring(line) end)
-  return { mounted = mounted, saved = saved, dirs = dirs, S = S,
+  if S.lastOut then out[#out + 1] = tostring(S.lastOut[1]) end
+  return { mounted = mounted, saved = saved, dirs = dirs, S = S, unmounted = unmounted,
            text = table.concat(out, "\n") }
 end
 
@@ -105,6 +112,41 @@ do
     and r.text:find("Refusing to pool the BOOT disk", 1, true), r.text)
   test("a disk that is not there is named", run("create", "/mnt/pool", "nope").text
     :find("no filesystem matches", 1, true) ~= nil)
+end
+
+-- One disk counted as two gives a pool twice its size, and in two pools it is
+-- filled from both sides; neither was refused (headless, 2026-12-24). Twice in
+-- one command is a slip of the keyboard: the other disk may be another one.
+print()
+print("=== a disk is in one pool, once ===")
+print()
+do
+  local r = run("create", "/mnt/pool", "aaaa", "bbbb", "aaaa", "data")
+  test("a disk named twice is refused", next(r.mounted) == nil and not r.saved
+    and r.text:find("same disk twice", 1, true) ~= nil, r.text)
+  CONFIG = { pools = { { mount = "/mnt/first", members = { "aaaa0000-1" } } } }
+  r = run("create", "/mnt/pool", "bbbb", "aaaa")
+  test("a disk in another pool is refused", next(r.mounted) == nil
+    and r.text:find("/mnt/first", 1, true) ~= nil, r.text)
+  r = run("create", "/mnt/first", "aaaa", "bbbb")
+  test("...but its own pool can be made again", r.mounted["/mnt/first"] ~= nil, r.text)
+  CONFIG, UNSAVABLE = nil, true
+  r = run("create", "/mnt/pool", "aaaa")
+  UNSAVABLE = false
+  test("a pool that could not be saved says so", r.text:find("next boot", 1, true)
+    and r.text:find("disk full", 1, true), r.text)
+end
+
+print()
+print("=== destroy takes a pool, and nothing else ===")
+print()
+do
+  CONFIG = { pools = { { mount = "/mnt/first", members = { "aaaa0000-1" } } } }
+  local r = run("destroy", "/mnt/disk_bbbb")
+  test("an ordinary disk is not unmounted", #r.unmounted == 0, table.concat(r.unmounted, " "))
+  test("...and is said to be no pool", r.text:find("No JBOD pool at /mnt/disk_bbbb", 1, true) ~= nil, r.text)
+  r = run("destroy", "/mnt/first/")
+  test("a pool is", r.unmounted[1] == "/mnt/first" and r.text:find("Destroyed", 1, true) ~= nil, r.text)
 end
 
 _G._TOS = nil

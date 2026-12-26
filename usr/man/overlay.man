@@ -13,9 +13,9 @@ DESCRIPTION
     With an overlay, `/` comes from two disks. Reads come from the second disk
     if it has the file and from the real root if it does not. Every write lands
     on the second disk, so the real root is not touched. Deleting a file records
-    that it is gone, on the second disk too. <disk> is an address prefix or a
-    label. Everything here is root's, and `on` and `off` take effect at the next
-    boot.
+    that it is gone, on the second disk too. <disk> is the name `df` shows
+    (disk_5e55), a label, or the start of an address. Everything here is root's,
+    and `on` and `off` take effect at the next boot.
 
     Three things come from this:
 

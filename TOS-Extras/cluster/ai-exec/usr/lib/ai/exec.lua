@@ -21,10 +21,23 @@
 -- What the model sees is built here (§3.2, §10): domain and job ids, never
 -- hostnames; numbers and short lowercase codes only, never a free-text
 -- string from the cluster. What it can do is VERBS, and nothing else.
+--
+-- A service beside this one may ask for a person it knows better than the
+-- TOS account does (the Foreman, which people sign on to): it calls
+-- exec.endpoint itself, with `person`, `may` and `via` in the caller
+-- (callerFor says what they are). Nobody can through ipc, where the kernel
+-- writes the caller.
+--
+-- With `guard` set there is a second peer: a reactor-guard (rbmk-control),
+-- which may be asked for a rod level and for AZ-5. ai/guard.lua talks to
+-- it. Each peer is heard only at its own address and only as the answer to
+-- something it was asked.
 
 local exec = {}
 
-exec.VERSION = "1.0.1"
+exec.VERSION = "1.2.0"
+
+local link = require("ai.guard")
 
 local GUEST, USER, ADMIN, ROOT = 0, 1, 2, 3
 local TIER_NAME = { [0] = "GUEST", [1] = "USER", [2] = "ADMIN", [3] = "ROOT" }
@@ -33,7 +46,10 @@ local LOG_TAG = "ai-exec"
 local CFG_PATH = "/etc/ai-exec.cfg"
 
 local DEFAULTS = {
-  uplink         = nil,     -- the uplink box's FULL modem address; nothing else is heard
+  uplink         = nil,     -- the uplink box's FULL modem address
+  guard          = nil,     -- a reactor-guard's FULL modem address; nobody else is heard
+  guard_timeout  = 8,       -- seconds to wait for the guard's answer to a verb
+  guard_silence  = 30,      -- seconds without an answer before somebody is told
   enabled        = true,    -- the operator's switch: off = no turns, no intents
   turn_timeout   = 120,     -- seconds to wait for the uplink's answer
   ping_timeout   = 8,
@@ -86,6 +102,9 @@ local _epoch = nil
 local _apiUp = nil
 local _secret = nil
 
+-- The addresses, which have no default for loadConfig to compare with.
+local ADDRESS_KEYS = { "uplink", "guard" }
+
 -- ============================================================
 -- Cleaning what crosses (spec §10)
 -- ============================================================
@@ -121,8 +140,11 @@ end
 -- ============================================================
 -- The verb whitelist (spec §4)
 -- ============================================================
--- An arg spec is { type = "int"|"name"|"params", required = bool, min, max }.
--- `args` is a set: a key the verb does not declare is refused, not ignored.
+-- An arg spec is { type = "int"|"number"|"name"|"params", required = bool,
+-- min, max }. `args` is a set: a key the verb does not declare is refused,
+-- not ignored. run(args, by) returns data, or nil and why; a third value is
+-- text for the operator, which the model never sees. `tell`: the data goes
+-- to the model as well. `guard`: only with a reactor-guard configured.
 
 local VERBS = {}
 
@@ -269,6 +291,18 @@ VERBS.retry   = { kind = "mutate", args = jobArg(true), perJob = true,
   doc = "run a failed job again (at most 2 per job per 10 minutes)",
   run = function(a) return api.retryJob(a.job_id) end }
 
+VERBS.guard_status = { kind = "read", args = {}, guard = true, doc = "the reactor, and what its guard allows",
+  run = function() return link.status() end }
+VERBS.setpoint = { kind = "mutate", args = { level = { type = "number", required = true, min = 0, max = 1 } },
+  guard = true, tell = true,
+  doc = "ask for a rod level: 0 is rods fully in, 1 fully out; the guard at the reactor limits it",
+  -- Rods going in wait for nobody (spec §13, Q4).
+  urgent = function(a) return link.lowers(a.level) end,
+  run = function(a, by) return link.setpoint(a.level, by) end }
+VERBS.scram = { kind = "gated", args = {}, guard = true,
+  doc = "shut the reactor down with AZ-5 (a person must confirm)",
+  run = function(_, by) return link.scram(by) end }
+
 VERBS.forget = { kind = "gated", args = domainArg(),
   doc = "remove an offline Manager's registration (a person must confirm)",
   run = function(a) return api.forgetManager(a.domain_id) end }
@@ -297,6 +331,18 @@ local function checkInt(v, spec, name)
   return v
 end
 
+--! NaN passes every comparison and infinity most, and a level is not
+--! rounded into range here: what was not a level is refused.
+local function checkNumber(v, spec, name)
+  if type(v) ~= "number" or v ~= v or v == math.huge or v == -math.huge then
+    return nil, "invalid_" .. name .. ": not a number"
+  end
+  if (spec.min and v < spec.min) or (spec.max and v > spec.max) then
+    return nil, "invalid_" .. name .. ": out of range"
+  end
+  return v
+end
+
 local function checkArgs(verb, args)
   local specs = VERBS[verb].args or {}
   if args == nil then args = {} end
@@ -313,6 +359,10 @@ local function checkArgs(verb, args)
       if spec.required then return nil, "missing_argument: " .. name end
     elseif spec.type == "int" then
       local okv, err = checkInt(v, spec, name)
+      if not okv then return nil, err end
+      out[name] = okv
+    elseif spec.type == "number" then
+      local okv, err = checkNumber(v, spec, name)
       if not okv then return nil, err end
       out[name] = okv
     elseif spec.type == "name" then
@@ -454,8 +504,10 @@ end
 --- ring (so `cluster log` shows it beside what people did) and in the
 --- kernel log, with `actor = "ai"`. A `none` is the healthy answer and
 --- would drown the ring, so it is only in the transcript.
-local function audit(verb, args, outcome, err, rationale, approved_by)
+local function audit(verb, args, outcome, err, rationale, approved_by, data)
   local detail = { actor = "ai", verb = code(verb) or "invalid", outcome = outcome }
+  -- What was done, where that can be less than what was asked.
+  if type(data) == "table" and type(data.applied) == "number" then detail.applied = data.applied end
   for k, v in pairs(type(args) == "table" and args or {}) do
     if type(v) == "number" then detail[k] = v end
   end
@@ -501,6 +553,7 @@ local function pendingLive(now)
 end
 
 local function rateCheck(verb, args, now)
+  if VERBS[verb].urgent and VERBS[verb].urgent(args) then return true end
   if pendingLive(now) then return false, "busy: a proposal is waiting for a person" end
   _mutations = prune(_mutations, _cfg.rate_window, now)
   if #_mutations >= _cfg.rate_max then
@@ -572,6 +625,7 @@ local function newToken()
 end
 
 local function summarize(verb, args)
+  if verb == "scram" then return "to shut the reactor down (AZ-5)" end
   if verb == "submit" then
     local p = {}
     for k, v in pairs(args.params or {}) do p[#p + 1] = k .. "=" .. tostring(v) end
@@ -588,17 +642,48 @@ end
 -- Acting on a proposal
 -- ============================================================
 
-local function runVerb(verb, args)
-  local okR, r1, r2 = pcall(VERBS[verb].run, args)
+--- data | nil, err; and, third, text for the operator.
+local function runVerb(verb, args, by)
+  local okR, r1, r2, r3 = pcall(VERBS[verb].run, args, by)
   if not okR then return nil, "exec_failed: " .. line(tostring(r1), 120) end
   -- ok,err functions answer false,err; value,err functions nil,err.
-  if r1 == nil or r1 == false then return nil, r2 or "failed" end
-  return r1 == true and {} or r1
+  if r1 == nil or r1 == false then return nil, r2 or "failed", r3 end
+  return r1 == true and {} or r1, nil, r3
+end
+
+--- What the model is told a change came to: a new id, or a verb's own
+--- numbers and codes.
+local function outcomeData(verb, data)
+  if VERBS[verb].tell then return data end
+  return type(data) == "number" and { id = data } or nil
+end
+
+--- Who a caller is, for the records: the TOS account, or the person a
+--- service vouches for and the account they are on.
+---   caller.person   their name
+---   caller.may      fn(verb, kind) -> true, or false and why: what this
+---                   person may have the agent do. Asked when it proposes and
+---                   again when they say yes. It can only take away.
+---   caller.via      the command they confirm with, in place of "ai"
+local function nameOf(caller)
+  local user = caller and caller.user or "?"
+  local person = caller and caller.person and line(caller.person, 32)
+  if not person or person == user then return user end
+  return person .. " on " .. user
+end
+
+local function mayDo(caller, verb)
+  if not (caller and caller.may) then return true end
+  local okM, yes, why = pcall(caller.may, verb, VERBS[verb].kind)
+  if okM and yes == true then return true end
+  return false, "not_permitted: " .. line(okM and why or "nobody could say who may", 100)
 end
 
 --- Decide what happens to one proposal. Returns a table for the
---- transcript and the caller: { outcome, err, data, token }.
-function exec.evaluate(intent, turn_id)
+--- transcript and the caller: { outcome, err, data, token, text, what }.
+--- `by` is the operator who is watching, `caller` who they are to a service
+--- that asks for them.
+function exec.evaluate(intent, turn_id, by, caller)
   local now = computer.uptime()
   if type(intent) ~= "table" then
     return { outcome = "none" }
@@ -628,22 +713,31 @@ function exec.evaluate(intent, turn_id)
     return { outcome = "refused", err = "ai_disabled" }
   end
   local args, aerr = checkArgs(verb, intent.args)
+  if args and entry.guard and not link.configured() then args, aerr = nil, "no_guard" end
   if not args then
     audit(verb, nil, "refused", aerr, rationale)
     remember(turn_id, verb, "refused", aerr)
     return { outcome = "refused", err = aerr }
   end
 
+  local what = summarize(verb, args)
+  local allowed, whyNot = mayDo(caller, verb)
+  if not allowed then
+    audit(verb, args, "refused", whyNot, rationale)
+    remember(turn_id, verb, "refused", whyNot)
+    return { outcome = "refused", err = whyNot, what = what }
+  end
+
   if entry.kind == "read" then
-    local data, err = runVerb(verb, args)
+    local data, err, words = runVerb(verb, args, by)
     if not data then
       audit(verb, args, "failed", err, rationale)
       remember(turn_id, verb, "failed", err)
-      return { outcome = "failed", err = err }
+      return { outcome = "failed", err = err, text = words, what = what }
     end
     audit(verb, args, "ok", nil, rationale)
     remember(turn_id, verb, "ok", nil, data)
-    return { outcome = "ok", data = data }
+    return { outcome = "ok", data = data, text = words, what = what }
   end
 
   if entry.kind == "mutate" then
@@ -651,25 +745,34 @@ function exec.evaluate(intent, turn_id)
     if not okR then
       audit(verb, args, "refused", why, rationale)
       remember(turn_id, verb, "refused", why)
-      return { outcome = "refused", err = why }
+      return { outcome = "refused", err = why, what = what }
     end
     recordMutation(verb, args, now)
-    local data, err = runVerb(verb, args)
+    local data, err, words = runVerb(verb, args, by)
     if not data then
       audit(verb, args, "failed", err, rationale)
       remember(turn_id, verb, "failed", err)
-      return { outcome = "failed", err = err }
+      return { outcome = "failed", err = err, text = words, what = what }
     end
-    audit(verb, args, "ok", nil, rationale)
-    remember(turn_id, verb, "ok", nil, type(data) == "number" and { id = data } or nil)
-    return { outcome = "ok", data = data }
+    audit(verb, args, "ok", nil, rationale, nil, data)
+    remember(turn_id, verb, "ok", nil, outcomeData(verb, data))
+    return { outcome = "ok", data = data, text = words, what = what }
   end
 
   -- Gated: checked now, run only when a person says so.
-  if pendingLive(now) then
+  --! A shutdown was "busy" for as long as some other question went
+  --! unanswered. It takes that one's place.
+  local waiting = pendingLive(now)
+  if verb == "scram" and waiting and waiting.verb ~= "scram" then
+    say("exec", "The proposal " .. waiting.summary .. " was put aside: a shutdown is asked for.")
+    audit(waiting.verb, waiting.args, "superseded", nil, nil, nil)
+    remember(waiting.turn_id, waiting.verb, "superseded")
+    _pending, waiting = nil, nil
+  end
+  if waiting then
     audit(verb, args, "refused", "busy", rationale)
     remember(turn_id, verb, "refused", "busy: a proposal is waiting for a person")
-    return { outcome = "refused", err = "busy: a proposal is waiting for a person" }
+    return { outcome = "refused", err = "busy: a proposal is waiting for a person", what = what }
   end
   if verb == "submit" then
     local t, terr = loadTemplate(args.template)
@@ -678,23 +781,24 @@ function exec.evaluate(intent, turn_id)
       local err = terr or perr
       audit(verb, args, "refused", err, rationale)
       remember(turn_id, verb, "refused", err)
-      return { outcome = "refused", err = err }
+      return { outcome = "refused", err = err, what = what }
     end
   end
   local canon = canonical(verb, args)
-  local summary = summarize(verb, args)
   _pending = { token = newToken(), verb = verb, args = args, canon = canon,
     bind = bind(canon), expires = now + _cfg.confirm_ttl, rationale = rationale,
-    turn_id = turn_id, summary = summary }
+    turn_id = turn_id, summary = what, person = caller and caller.person, via = caller and caller.via }
   audit(verb, args, "needs_confirm", nil, rationale)
   remember(turn_id, verb, "needs_confirm")
-  return { outcome = "needs_confirm", token = _pending.token, summary = summary,
+  return { outcome = "needs_confirm", token = _pending.token, summary = what, what = what,
            expires_in = _cfg.confirm_ttl }
 end
 
 --- A person's answer to the waiting proposal. Runs it (approve) or drops
 --- it (deny), once, and only if the token is the live one and the proposal
---- is still exactly what was bound.
+--- is still exactly what was bound. One made to a person a service vouches
+--- for is theirs to allow, or their role would be worth nothing: `ai
+--- confirm` on any other account would do. A shutdown waits for nobody.
 function exec.confirm(caller, token, approve)
   local now = computer.uptime()
   local p = pendingLive(now)
@@ -702,30 +806,40 @@ function exec.confirm(caller, token, approve)
   if type(token) ~= "string" or token:upper() ~= p.token then
     return false, "bad_token: that is not the waiting proposal's token"
   end
+  if approve and p.person and p.verb ~= "scram" and p.person ~= (caller and caller.person) then
+    return false, "not_yours: it was proposed to " .. line(p.person, 32) .. ", who can allow it with: "
+      .. tostring(p.via or "ai") .. " confirm " .. p.token
+  end
+  if approve then
+    local allowed, whyNot = mayDo(caller, p.verb)
+    if not allowed then return false, whyNot end
+  end
   _pending = nil
-  local who = caller and caller.user or "?"
+  local who = nameOf(caller)
   if not approve then
     say("exec", who .. " declined " .. p.summary .. ".")
     audit(p.verb, p.args, "declined", nil, nil, who)
     remember(p.turn_id, p.verb, "declined")
-    return true, { outcome = "declined" }
+    return true, { outcome = "declined", verb = p.verb, what = p.summary }
   end
   -- The binding is checked again at execution (§4.6 step 4).
   if bind(canonical(p.verb, p.args)) ~= p.bind then
     audit(p.verb, p.args, "refused", "binding_mismatch", nil, who)
     return false, "binding_mismatch: the proposal changed after it was shown"
   end
-  local data, err = runVerb(p.verb, p.args)
+  local data, err, words = runVerb(p.verb, p.args, who)
   if not data then
-    say("exec", p.summary .. " (approved by " .. who .. ") failed: " .. tostring(err))
+    say("exec", p.summary .. " (approved by " .. who .. ") failed: " .. tostring(err)
+      .. (words and (". " .. words) or ""))
     audit(p.verb, p.args, "failed", err, nil, who)
     remember(p.turn_id, p.verb, "failed", err)
-    return true, { outcome = "failed", err = err }
+    return true, { outcome = "failed", err = err, text = words, verb = p.verb, what = p.summary }
   end
-  say("exec", p.summary .. " done (approved by " .. who .. ").")
+  say("exec", p.summary .. " done (approved by " .. who .. ")." .. (words and (" " .. words) or ""))
   audit(p.verb, p.args, "ok", nil, nil, who)
   remember(p.turn_id, p.verb, "ok", nil, type(data) == "number" and { id = data } or nil)
-  return true, { outcome = "ok", data = type(data) == "number" and data or nil }
+  return true, { outcome = "ok", data = type(data) == "number" and data or nil, text = words,
+    verb = p.verb, what = p.summary }
 end
 
 -- ============================================================
@@ -745,7 +859,8 @@ end
 function exec.digest()
   local s = apiUp()
   local now = computer.uptime()
-  local d = { digest_at = math.floor(now), epoch = _epoch, enabled = _cfg.enabled and true or false }
+  local d = { digest_at = math.floor(now), epoch = _epoch, enabled = _cfg.enabled and true or false,
+              guard = link.digest() }
   if not s then
     d.cluster = "down"
     return d
@@ -774,7 +889,8 @@ function exec.digest()
 end
 
 -- ============================================================
--- The wire (AI_REQ to the uplink, AI_RES back)
+-- The wire (AI_REQ to the uplink, AI_RES back; the guard's half of it is
+-- in ai/guard.lua)
 -- ============================================================
 
 local function short(a) return tostring(a):sub(1, 8) end
@@ -827,15 +943,37 @@ end
 
 local _ping = nil
 
+--! Whoever asks waits in their own process, and Ctrl+C ends it there with
+--! nothing cleaned up: every later turn was then "busy" until the service was
+--! started again. So a turn is out only for as long as somebody can still be
+--! waiting for it. (test_ai_exec.lua)
+local TAKEN = 2                        -- seconds in which an answer is picked up
+local function lateAnswer(turn_id, p)
+  _late = _late or { turn_id = turn_id, had_intent = type(p.intent) == "table" }
+end
+local function turnOut()
+  local o, now = _outstanding, computer.uptime()
+  if not o then return nil end
+  if o.answer and now - o.answered > TAKEN then
+    lateAnswer(o.turn_id, o.answer)
+  elseif o.answer or now - o.sent_at <= _cfg.turn_timeout + TAKEN then
+    return o
+  end
+  _outstanding = nil
+end
+
 --- AI_RES handler. Kernel context: it only files the answer; the operator's
 --- waiting call does the rest.
 function exec.handle(packet, from)
   if not _running then return end
+  local p = type(packet) == "table" and packet.payload or nil
+  --! By address first: whatever an answer says it is, one from the guard
+  --! can only be a guard's and one from the uplink only a turn's.
+  if _cfg.guard and from == _cfg.guard then return link.file(p) end
   if from ~= _cfg.uplink then
     log.warn(LOG_TAG, "AI_RES from " .. short(from) .. ", which is not the configured uplink; dropped")
     return
   end
-  local p = type(packet) == "table" and packet.payload or nil
   if type(p) ~= "table" then return end
   if p.op == "pong" then
     if _ping and p.nonce == _ping.nonce then _ping.answer = p end
@@ -844,22 +982,23 @@ function exec.handle(packet, from)
   local o = _outstanding
   if not o or p.turn_id ~= o.turn_id or p.nonce ~= o.nonce then
     -- An answer to a turn whose asker gave up: never executed, but said.
-    if _late == nil and type(p.turn_id) == "number" and p.turn_id <= _turnSeq then
-      _late = { turn_id = p.turn_id, had_intent = type(p.intent) == "table" }
-    end
+    if type(p.turn_id) == "number" and p.turn_id <= _turnSeq then lateAnswer(p.turn_id, p) end
     return
   end
   -- verifyPeer proves the sender holds the shared secret, which a TRUSTED
   -- peer with no secret would otherwise not have to (the kernel delivers
   -- such a peer's packets unsealed). Cached by the kernel after the first.
+  -- Without waiting, where TOS can (net.whenVerified): this is kernel context.
+  local function take(verified)
+    if verified then o.answer, o.answered = p, computer.uptime()
+    else log.warn(LOG_TAG, "AI_RES from " .. short(from) .. " failed verifyPeer; dropped") end
+  end
+  if net.whenVerified then return net.whenVerified(from, take) end
   if net.verifyPeer then
     local okV, verified = pcall(net.verifyPeer, from)
-    if not (okV and verified) then
-      log.warn(LOG_TAG, "AI_RES from " .. short(from) .. " failed verifyPeer; dropped")
-      return
-    end
+    return take(okV and verified)
   end
-  o.answer = p
+  take(true)
 end
 
 local function waitFor(pred, timeout)
@@ -878,7 +1017,7 @@ function exec.say(caller, utterance)
   if not _running then return nil, "not_running" end
   if not _cfg.enabled then return nil, "ai_disabled: `ai on` (root) to switch the agent on" end
   if not _cfg.uplink then return nil, "no_uplink: set uplink in " .. CFG_PATH end
-  if _outstanding then return nil, "busy: a turn is already waiting for the uplink" end
+  if turnOut() then return nil, "busy: a turn is already waiting for the uplink" end
   local msg = line(utterance, _cfg.max_utterance)
   if msg == "" then return nil, "missing_argument: text" end
 
@@ -893,7 +1032,7 @@ function exec.say(caller, utterance)
   _turnSeq = _turnSeq + 1
   local turn_id = _turnSeq
   local nonce = newToken() .. newToken()
-  local who = caller and caller.user or "?"
+  local who = nameOf(caller)
   lines[#lines + 1] = say("you", msg, { user = who })
   local results = _results
   _results = {}
@@ -930,29 +1069,34 @@ function exec.say(caller, utterance)
     lines[#lines + 1] = say("exec", "The agent's memory was cleared: the cluster restarted since it last spoke.")
   end
   local intent = type(a.intent) == "table" and a.intent or nil
-  local r = exec.evaluate(intent, turn_id)
+  local r = exec.evaluate(intent, turn_id, who, caller)
   if intent and r.outcome ~= "none" then
     local label = type(intent.verb) == "string" and line(intent.verb, 24) or "?"
     local why = (intent.rationale and intent.rationale ~= "")
       and (" Its reason, in its words: \"" .. line(intent.rationale, _cfg.max_rationale) .. "\"") or ""
+    local words = r.text and (" " .. r.text) or ""
+    local cmd = caller and caller.via or "ai"
     if r.outcome == "ok" then
-      lines[#lines + 1] = say("exec", "Ran " .. label .. "." .. why, { data = r.data })
+      lines[#lines + 1] = say("exec", "Ran " .. label .. "." .. words .. why, { data = r.data })
     elseif r.outcome == "needs_confirm" then
       lines[#lines + 1] = say("exec", "The agent proposes: " .. r.summary .. "." .. why
-        .. " To allow it: ai confirm " .. r.token .. " (within " .. r.expires_in
-        .. "s). To refuse: ai deny " .. r.token, { token = r.token })
+        .. " To allow it: " .. cmd .. " confirm " .. r.token .. " (within " .. r.expires_in
+        .. "s). To refuse: " .. cmd .. " deny " .. r.token, { token = r.token })
     else
-      lines[#lines + 1] = say("exec", "Refused " .. label .. ": " .. tostring(r.err) .. "." .. why)
+      lines[#lines + 1] = say("exec", "Refused " .. label .. ": " .. tostring(r.err) .. "." .. words .. why)
     end
   end
-  return { lines = lines, outcome = r.outcome, token = r.token }
+  local verb = intent and type(intent.verb) == "string" and intent.verb:lower() or nil
+  return { lines = lines, outcome = r.outcome, token = r.token, err = r.err, what = r.what,
+    verb = verb and (code(verb) or "invalid"), kind = VERBS[verb] and VERBS[verb].kind }
 end
 
 --- Is the uplink there? Asks it, and it asks the proxy.
 function exec.ping()
   if not _cfg.uplink then return nil, "no_uplink" end
-  if _ping then return nil, "busy" end
-  _ping = { nonce = newToken() }
+  local now = computer.uptime()
+  if _ping and now - _ping.at <= _cfg.ping_timeout + TAKEN then return nil, "busy" end
+  _ping = { nonce = newToken(), at = now }
   local okS, serr = sendUplink({ op = "ping", nonce = _ping.nonce })
   if not okS then _ping = nil; return nil, serr end
   local pg = _ping
@@ -969,7 +1113,8 @@ function exec.status()
   return {
     running = _running, version = exec.VERSION, enabled = _cfg.enabled and true or false,
     uplink = _cfg.uplink, cluster_up = apiUp() ~= nil, epoch = _epoch,
-    turns = _turnSeq, waiting = _outstanding ~= nil,
+    guard = link.summary(),        -- what is known: this asks nobody
+    turns = _turnSeq, waiting = turnOut() ~= nil,
     pending = p and { summary = p.summary, token = p.token, expires_in = num(p.expires - now) } or nil,
     changes_in_window = #prune(_mutations, _cfg.rate_window, now), rate_max = _cfg.rate_max,
   }
@@ -982,11 +1127,12 @@ function exec.transcript(since)
   return out
 end
 
+--- The second value says what became of a reactor level that stood, or nil.
 function exec.setEnabled(on)
   _cfg.enabled = on and true or false
   log.info(LOG_TAG, "agent switched " .. (_cfg.enabled and "on" or "off"))
   say("exec", "The agent was switched " .. (_cfg.enabled and "on." or "off."))
-  return true
+  return true, not on and link.forget() or nil
 end
 
 -- ============================================================
@@ -1030,18 +1176,25 @@ function exec.loadConfig(path)
     local loaded = type(src) == "string" and serialize and serialize.decode(src)
     if type(loaded) == "table" then
       for k, v in pairs(loaded) do
-        if DEFAULTS[k] ~= nil or k == "uplink" then
-          if type(v) == type(DEFAULTS[k]) or k == "uplink" then cfg[k] = v end
-        end
+        if DEFAULTS[k] ~= nil and type(v) == type(DEFAULTS[k]) then cfg[k] = v end
       end
+      for _, k in ipairs(ADDRESS_KEYS) do cfg[k] = loaded[k] end
     else
       log.warn(LOG_TAG, path .. " did not decode; using defaults (no uplink)")
     end
   end
-  if cfg.uplink ~= nil and (type(cfg.uplink) ~= "string"
-      or not cfg.uplink:match("^%x%x%x%x%x%x%x%x%-%x%x%x%x%-%x%x%x%x%-%x%x%x%x%-%x%x%x%x%x%x%x%x%x%x%x%x$")) then
-    log.warn(LOG_TAG, "uplink must be a FULL modem address; ignoring " .. tostring(cfg.uplink))
-    cfg.uplink = nil
+  for _, k in ipairs(ADDRESS_KEYS) do
+    if cfg[k] ~= nil and (type(cfg[k]) ~= "string"
+        or not cfg[k]:match("^%x%x%x%x%x%x%x%x%-%x%x%x%x%-%x%x%x%x%-%x%x%x%x%-%x%x%x%x%x%x%x%x%x%x%x%x$")) then
+      log.warn(LOG_TAG, k .. " must be a FULL modem address; ignoring " .. tostring(cfg[k]))
+      cfg[k] = nil
+    end
+  end
+  if cfg.guard and cfg.guard == cfg.uplink then
+    --! Told apart by address, so they cannot share one. And the box with the
+    --! internet card is no place for a reactor (spec §1.3).
+    log.warn(LOG_TAG, "guard and uplink are the same machine; ignoring guard")
+    cfg.guard = nil
   end
   _cfg = cfg
   return cfg
@@ -1049,7 +1202,10 @@ end
 
 function exec.start(opts)
   opts = opts or {}
-  if _running then return true end
+  if _running then
+    if not link.alive() then link.arm() end
+    return true
+  end
   computer  = opts.computer or require("computer")
   log       = opts.log or firstRequire("kernel.log")
     or { info = function() end, warn = function() end, error = function() end }
@@ -1076,10 +1232,19 @@ function exec.start(opts)
   _handlerId = net.on(protocol.TYPE.AI_RES, exec.handle)
   if ipc and ipc.register then ipc.register("ai-exec", exec.endpoint, "ai-exec") end
   _running = true
+  if _cfg.guard then
+    link.start({ net = net, protocol = protocol, computer = computer, log = log,
+      event = opts.event or firstRequire("kernel.event", "event"),
+      notify = opts.notify or firstRequire("kernel.notify"),
+      address = _cfg.guard, timeout = _cfg.guard_timeout, silence = _cfg.guard_silence, token = newToken,
+      say = function(msg) say("exec", msg) end,
+      tell = function(verb, outcome, why) remember(_turnSeq, verb, outcome, why) end })
+  end
   if not _cfg.uplink then
     log.warn(LOG_TAG, "no uplink configured: set uplink in " .. CFG_PATH .. " to the uplink box's full address")
   end
   log.info(LOG_TAG, "up: uplink " .. (_cfg.uplink and short(_cfg.uplink) or "none")
+    .. (_cfg.guard and (", reactor guard " .. short(_cfg.guard)) or "")
     .. ", agent " .. (_cfg.enabled and "on" or "off"))
   return true
 end
@@ -1089,12 +1254,14 @@ function exec.stop()
     pcall(net.off, protocol.TYPE.AI_RES, _handlerId)
   end
   if ipc and ipc.unregister then pcall(ipc.unregister, "ai-exec", "ai-exec") end
+  link.stop()                      -- and with the renewals, any level that stands
   _handlerId, _running = nil, false
   _outstanding, _pending, _ping = nil, nil, nil
   return true
 end
 
-function exec.isRunning() return _running end
+--- Running, and its line to the guard has not lost its timer.
+function exec.isRunning() return _running and link.alive() end
 
 -- For tests.
 exec._internal = {

@@ -1,15 +1,19 @@
 -- Storage Node package manifest — the Public storage tier (protocol spec
--- §4.5–§5, storage spec §9 step 3): a scratch store the Master spills
--- oversized task lists into, so a 6 KB packet is never worked around
--- with chunking when a scratch tier exists.
+-- §4.5–§5, storage spec §9): a scratch store for a job's big task lists,
+-- inputs and results, so a 6 KB packet is never worked around with
+-- chunking when a scratch tier exists.
 --
 -- One node over its own disk, or one member of a POOL: the Master's
 -- `storage_pool` lists several nodes and places each key itself (storage
--- spec §5), so a node never knows it is in one. `inputs_ref` and
--- `result_sink = "public"` are still dead. Nothing in the Master depends
--- on the node: with none configured, or one that is full or unreachable,
--- jobs fall back to inline payloads.
+-- spec §5), so a node never knows it is in one. Nothing in the Master
+-- depends on the node: with none configured, or one that is full or
+-- unreachable, jobs fall back to inline payloads.
 --
+-- 1.2.0 — a job's results may be kept here: a Manager writes them on 2100,
+--   signed with the job's pass, needing neither trust nor an entry in the
+--   config; the Master extends and releases all of a job's keys at once.
+--   Needs cluster-manager 1.5.0: an older cluster.protocol drops those
+--   writes without a word.
 -- 1.1.1 — the index is read back at any size (past 64 KB the node came up
 --   empty over it) and a damaged one stops the node, naming the file; a key
 --   expires when it should across a restart; a write a full disk refuses is
@@ -33,10 +37,10 @@
 -- A Tier-1 wireless card holds one, and the daemon says so at start.
 return {
   name        = "cluster-storage",
-  version     = "1.1.1",
+  version     = "1.2.0",
   kind        = "service",
   category    = "network",
-  description = "Cluster Storage Node: scratch store for oversized task lists, writes on 2101, reads on 2100.",
+  description = "Cluster Storage Node: scratch store for big tasks, inputs and results, writes on 2101, reads on 2100.",
   author      = "Strata Systems",
   files       = {
     "/usr/lib/cluster/store.lua",
@@ -44,7 +48,7 @@ return {
     "/etc/cluster-storage.cfg",
     "/etc/rc.d/cluster-storaged.lua",
   },
-  requires     = { "cluster-manager" },
+  requires     = { "cluster-manager >=1.5.0" },
   capabilities = {
     "fs.read", "fs.write",      -- /var/cluster-store + its index
     "net",                      -- the TRUSTED write plane

@@ -77,11 +77,17 @@ local MAX_FILES_PER_PKG = 64
 -- The repo-hint rule is pkg's (it validates manifests). Until pkg hands
 -- it over, NO hint passes: a store read without the rule reads as empty.
 local validHint = function() return false end
+-- Which of two versions is newer is pkg's to say, too.
+local compare = nil
+-- package name -> { [repo url] = { version =, key = } }: see disagreements().
+local noted = {}
 
 function pkgremote.init(modules)
   modules = modules or {}
   log = modules.log
   if type(modules.validRepoHint) == "function" then validHint = modules.validRepoHint end
+  compare = modules.compareVersion or compare
+  noted = modules.noted or noted
 end
 
 local function inet()
@@ -411,7 +417,10 @@ function pkgremote.index(repo, opts)
   return raw
 end
 
-function pkgremote.clearCache() indexCache = {}; sigCache = {} end
+function pkgremote.clearCache()
+  indexCache = {}; sigCache = {}
+  for name in pairs(noted) do noted[name] = nil end
+end
 
 --! pkgsign's own bound on a .sig: a real one is about 300 bytes.
 local MAX_SIG_BYTES = 4096
@@ -506,13 +515,121 @@ function pkgremote.search(opts)
 end
 
 -- ============================================================
+-- Mirrors: several configured repos with the same package
+-- ============================================================
+--! A signature proves who made a copy and cannot say that a newer one
+--! exists: a mirror that stopped updating, or was told to, goes on serving
+--! last year's version, signed. So the configured repos are compared with
+--! each other, on what their indexes say. An entry's `key` (64 hex, optional;
+--! TOS-Extras/build/make-repo-index.lua writes it) says who signed the
+--! package. It is a claim, like the version: it can pick which copy to
+--! download and it can put a repo on the list of late ones, and the copy is
+--! still checked for what it is. (test_pkg_mirrors.lua)
+
+local function signerOf(e)
+  local k = type(e.key) == "string" and e.key:lower() or ""
+  return #k == 64 and not k:find("[^%x]") and k or nil
+end
+
+-- What a repo says of a package, as far as this session knows.
+local function claim(r, name)
+  local c = indexCache[r.name]
+  if not c then return noted[name] and noted[name][r.url] end
+  local e = c.index[name]
+  return type(e) == "table" and { version = str(e.version), key = signerOf(e) } or nil
+end
+
+--! #MEM — an index is gone when the `pkg` command that read it ends
+--! (pkg.release), so `pkg outdated` could see that a repo is behind and the
+--! `pkg fetch` typed after it could not. What outlives the command is only
+--! this: the packages two repos list at different versions, none as a rule.
+--- What pkg.release keeps, for init to be given back as `noted`.
+function pkgremote.disagreements()
+  local out, n, repos, names = {}, 0, pkgremote.repos(), {}
+  for name in pairs(noted) do names[name] = true end
+  for _, r in ipairs(repos) do
+    for name in pairs(indexCache[r.name] and indexCache[r.name].index or {}) do names[name] = true end
+  end
+  for name in pairs(names) do
+    local said, first, differ = {}, nil, false
+    for _, r in ipairs(repos) do
+      local c = claim(r, name)
+      if c and c.version then
+        said[r.url], first = c, first or c.version
+        differ = differ or c.version ~= first
+      end
+    end
+    if differ and n < 64 then out[name], n = said, n + 1 end
+  end
+  return out
+end
+
+--- The configured repos that list `name`, in the admin's order:
+--- { { repo =, version =, key = }, ... }. Asks nobody: only what this session
+--- has read.
+function pkgremote.listed(name)
+  local out = {}
+  for _, r in ipairs(pkgremote.repos()) do
+    local c = claim(r, name)
+    if c then out[#out + 1] = { repo = r.name, version = c.version, key = c.key } end
+  end
+  return out
+end
+
+--- Which of them list an older one than another does:
+--- { { repo =, version =, newest =, newestRepo = }, ... }. Entries that name
+--- different signers are different packages.
+function pkgremote.behind(name)
+  local out, all = {}, pkgremote.listed(name)
+  for _, a in ipairs(all) do
+    local best
+    for _, b in ipairs(all) do
+      if compare and a.version and b.version and not (a.key and b.key and a.key ~= b.key)
+         and compare(b.version, (best or a).version) > 0 then best = b end
+    end
+    if best then
+      out[#out + 1] = { repo = a.repo, version = a.version, newest = best.version, newestRepo = best.repo }
+    end
+  end
+  return out
+end
+
+--- The configured repo pkgremote.fetch would take `name` from, going by what
+--- this session has read.
+function pkgremote.answers(name)
+  local all = pkgremote.listed(name)
+  local best = all[1]
+  for _, c in ipairs(all) do
+    if compare and best.key and c.key == best.key and c.version
+       and compare(c.version, best.version or "0.0.0") > 0 then best = c end
+  end
+  return best and best.repo
+end
+
+--- Forget what a repo's index says about one package, for this session: its
+--- copy was looked at, and is not that.
+function pkgremote.disbelieve(repo, name)
+  local c = indexCache[repo]
+  if c then c.index[name] = nil end
+  for _, r in ipairs(noted[name] and pkgremote.repos() or {}) do
+    if r.name == repo then noted[name][r.url] = nil end
+  end
+end
+
+-- ============================================================
 -- Fetch a package into staging
 -- ============================================================
 --- Download `name` from the configured repos into a local staging tree
 --- laid out like a repo directory, and return the PACKAGE DIRECTORY inside
---- it for pkg.install to consume.
+--- it for pkg.install to consume. The first configured repo that lists it
+--- answers; with opts.wants(version) or opts.key (a signer), the first that
+--- will do, and failing that the first. When a repo whose index was read this
+--- session says it has a newer one by the same signer, that one answers, and
+--- the result has `passed`, the repo it was taken over, and `signer`, whose it
+--- is said to be: the caller verifies that, or asks again with opts.repo,
+--- which is that repo and no other.
 ---
---- Returns pkgDir, err.
+--- Returns pkgDir, err, meta.
 function pkgremote.fetch(name, opts)
   opts = opts or {}
   if not validPkgName(name) then
@@ -534,15 +651,39 @@ function pkgremote.fetch(name, opts)
     return nil, "no remote repositories configured (see 'pkg repo add')"
   end
 
-  local repo, entry
+  local repo, entry, passed
   local unusable = {}   -- repos whose index could not be read, and why
+  local function fits(e)
+    local signer = signerOf(e)
+    return (not opts.key or not signer or signer == opts.key)
+      and (not opts.wants or opts.wants(str(e.version)))
+  end
   for _, r in ipairs(repos) do
-    local idx, iErr = pkgremote.index(r, opts)
-    if idx and type(idx[name]) == "table" then
-      repo, entry = r, idx[name]
-      break
-    elseif not idx then
-      unusable[#unusable + 1] = tostring(iErr)
+    if not opts.repo or r.name == opts.repo then
+      local idx, iErr = pkgremote.index(r, opts)
+      local e = idx and idx[name]
+      if type(e) == "table" then
+        local ok = fits(e)
+        if ok or not entry then repo, entry = r, e end
+        if ok then break end
+      elseif not idx then
+        unusable[#unusable + 1] = tostring(iErr)
+      end
+    end
+  end
+  if entry and signerOf(entry) and compare and not opts.repo then
+    local function better(e, than)
+      return type(e) == "table" and signerOf(e) == signerOf(entry) and fits(e) and str(e.version)
+        and compare(e.version, str(than.version) or "0.0.0") > 0
+    end
+    local best, by = entry, nil
+    for _, r in ipairs(repos) do
+      local e = claim(r, name)
+      if better(e, best) then best, by = e, r end
+    end
+    local idx = by and pkgremote.index(by, opts)
+    if idx and better(idx[name], entry) then
+      passed, repo, entry = repo.name, by, idx[name]
     end
   end
   -- Only for what no configured repo has: a configured repo always wins.
@@ -699,7 +840,8 @@ function pkgremote.fetch(name, opts)
       name, repo.name, count, total))
   end
   return pkgDir, nil, { repo = repo.name, url = repo.url, files = count, bytes = total,
-                        discovered = repo.discovered and repo.url or nil }
+                        discovered = repo.discovered and repo.url or nil,
+                        passed = passed, signer = passed and signerOf(entry) }
 end
 
 --- Drop the staging tree. Called after an install so downloaded sources do

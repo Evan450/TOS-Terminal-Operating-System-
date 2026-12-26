@@ -30,11 +30,16 @@ local function parentOf(p)
   return (d == nil or d == "") and "/" or d
 end
 
---- The names in a folder, without the trailing slashes, as a set.
+--- The names in a folder, without the trailing slashes, as a set; and why
+--- that is not all of them, when the disk said so.
+--! Whoever copies must look at the second: a share that is out of reach lists
+--! nothing, with a reason, and a move of "nothing" deleted all of it.
 local function namesIn(F, dir)
   local out = {}
-  for _, n in ipairs(F.list(dir) or {}) do out[(tostring(n):gsub("/$", ""))] = true end
-  return out
+  local list, why = F.list(dir)
+  for _, n in ipairs(list or {}) do out[(tostring(n):gsub("/$", ""))] = true end
+  if not list or why then why = leaf(dir) .. " could not be listed: " .. tostring(why or "no answer") end
+  return out, why
 end
 
 --- Are these two paths one file? Different spellings of one name are, on a
@@ -94,7 +99,9 @@ local function arrived(F, src, dst, before, all)
   if not F.exists(dst) then return false, "the copy is not there" end
   if F.isDirectory(src) then
     if not F.isDirectory(dst) then return false, "the copy is not a folder" end
-    for name in pairs(namesIn(F, src)) do
+    local names, short = namesIn(F, src)
+    if short then return false, short end
+    for name in pairs(names) do
       local ok, why = arrived(F, F.join(src, name), F.join(dst, name), before, all)
       if not ok then return false, why end
     end
@@ -138,9 +145,11 @@ end
 --- goes on to the end and answers how many it copied and how many not.
 local function copyAll(F, src, dst)
   if not F.isDirectory(src) then return F.copy(src, dst) end
+  local names, short = namesIn(F, src)
+  if short then return false, short end
   local ok, why = F.makeDirectory(dst)
   if not ok and not F.isDirectory(dst) then return false, why end
-  for name in pairs(namesIn(F, src)) do
+  for name in pairs(names) do
     local from = F.join(src, name)
     ok, why = copyAll(F, from, F.join(dst, name))
     if not ok then
@@ -209,7 +218,9 @@ function M.put(F, src, dst, opts)
     --! replaces is kept until its new one is whole. Copied as one tree, it
     --! opened them all for writing, and a full disk left them all empty.
     local names, bad, first = {}, 0, nil
-    for name in pairs(namesIn(F, src)) do names[#names + 1] = name end
+    local set, short = namesIn(F, src)
+    if short then bad, first = 1, short end
+    for name in pairs(set) do names[#names + 1] = name end
     table.sort(names)
     for _, name in ipairs(names) do
       local ok, why = M.put(F, F.join(src, name), F.join(dst, name), { force = true })

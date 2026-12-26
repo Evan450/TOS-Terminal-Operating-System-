@@ -2,8 +2,8 @@ NAME
     compress, decompress - shrink files with the data card
 
 SYNOPSIS
-    compress   <file> [out] [-k]
-    decompress <file.tcz> [out] [-k]
+    compress   <file> [out] [-k] [-f]
+    decompress <file.tcz> [out] [-k] [-f]
 
 DESCRIPTION
     compress deflates a file into a self-describing .tcz container using the
@@ -21,6 +21,8 @@ DESCRIPTION
 
 OPTIONS
     -k, --keep   Keep the source file instead of replacing it.
+    -f, --force  Replace a file that already has the output's name. Without it
+                 that file is left alone and nothing is written.
 
 NOTES
     A data-card call draws from a per-tick budget and can briefly pause the

@@ -64,11 +64,11 @@ test("found source manifests to lint", #manifests > 0)
 --! dependency nobody could satisfy. It never bit because that package is
 --! 0.1.0 and the pack excludes anything below 1.0.0, so the manifest was
 --! wrong in a place no test looked and no install reached.
-local knownPkg = {}
+local knownPkg, versionOf = {}, {}
 for _, mpath in ipairs(manifests) do
   local okN, mm = pcall(dofile, mpath)
   if okN and type(mm) == "table" and type(mm.name) == "string" then
-    knownPkg[mm.name] = true
+    knownPkg[mm.name], versionOf[mm.name] = true, mm.version
     for _, alias in ipairs(mm.provides or {}) do knownPkg[tostring(alias)] = true end
   end
 end
@@ -108,6 +108,7 @@ local FALLBACK_CAPS = {
 package.path = package.path .. ";../tos/?.lua"
 local KNOWN_CAPS, capSource = FALLBACK_CAPS, "the fallback list in this file"
 local kernelLoadError = nil
+local satisfies                      -- pkg.satisfiesConstraint, with the kernel here
 do
   for _, p in ipairs({ "../TOS-Dev/tos/kernel/pkg.lua", "../tos/kernel/pkg.lua",
                        "TOS-Dev/tos/kernel/pkg.lua" }) do
@@ -115,6 +116,7 @@ do
     if chunk then
       local okLoad, pkgMod = pcall(chunk)
       if okLoad and type(pkgMod) == "table" and type(pkgMod.runCaps) == "function" then
+        satisfies = pkgMod.satisfiesConstraint
         local okCaps, caps = pcall(pkgMod.runCaps)
         if okCaps and type(caps) == "table" and next(caps) then
           KNOWN_CAPS, capSource = caps, "kernel/pkg.lua's own PKG_RUN_CAPS"
@@ -213,10 +215,17 @@ for _, mpath in ipairs(manifests) do
     test(label .. ": all capabilities are sandbox-grantable", capsValid)
 
     -- (3a) dependencies must name a package that exists (or an alias some
-    -- package `provides`). See the note beside knownPkg above.
+    -- package `provides`). See the note beside knownPkg above. One with a
+    -- version ("cluster-manager >=1.5.0") must be met by the package here,
+    -- or the two could not be installed off one disk.
     for _, req in ipairs(m.requires or {}) do
+      local dep, want = tostring(req):match("^(%S+)%s*(.*)$")
       test(label .. ": dependency '" .. tostring(req) .. "' names a real package",
-        knownPkg[tostring(req)] == true)
+        knownPkg[dep] == true)
+      if want ~= "" and satisfies then
+        test(label .. ": dependency '" .. tostring(req) .. "' is met by the one here",
+          versionOf[dep] ~= nil and satisfies(versionOf[dep], want))
+      end
     end
 
     -- (3) service packages must ship an /etc/rc.d/<name>.lua to start.

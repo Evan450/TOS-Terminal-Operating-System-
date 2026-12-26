@@ -1,0 +1,72 @@
+NAME
+    desktop - the tiles: open them, arrange them, make shortcuts
+
+SYNOPSIS
+    desktop
+    desktop list
+    desktop open NAME [ANSWERS]
+    desktop add NAME COMMAND
+    desktop last [NAME]
+    desktop set NAME COMMAND
+    desktop rm NAME
+    desktop move NAME PLACE
+    desktop hide NAME
+    desktop show NAME|all
+    desktop rename NAME [NEW]
+    desktop sign NAME [SIGN]
+    desktop reset [all] [-y]
+    desktop default [clear]
+
+DESCRIPTION
+    Alone, desktop shows the tiles. Everything else it does can be done on
+    them, and works at either prompt.
+
+ON THE TILES
+    F3          the menu of the selected tile
+    F6          carry it: the arrows, a digit or PgDn choose the place,
+                Enter puts it there, the quit key leaves it where it was
+    F7          a new shortcut (what stands at the prompt goes into it)
+    F8          hide it, or delete it when it is a shortcut
+    F9          the menus: Desktop has all of this
+    Alt+1-9     open the tile at that place of the page
+
+    With the mouse driver, drag a tile to a place, and right-click a tile or
+    an empty place for its menu. In the file list, "Make Shortcut" (File
+    menu, or right-click) makes one of the file or folder.
+
+    On a tile that is there already, the two change places. A tile nobody
+    placed, a newly installed package's for one, takes the first empty
+    place. On another size of screen the tiles keep their order and close
+    up, and a small screen shows them as a list.
+
+SHORTCUTS
+    A shortcut is a name, a command line and a sign. A word in braces is
+    asked for when it is opened, and its answer is one word of the command
+    whatever is in it:
+
+        desktop add Edit edit {File}
+        desktop add Ping ping {Host}
+        desktop open Ping 192.168.1.7        (no question then)
+
+    Put quotes round a command with | > or && in it:
+
+        desktop add Check "df && mem"
+
+    It runs as if it had been typed, with the rights of who opens it.
+    There can be 32, with 200 characters of command each.
+
+NAMES
+    NAME is a tile's name (quotes are not needed), the beginning of it when
+    only one begins so, or its place. desktop list shows both.
+
+THE FILES
+    ~/.desktop.cfg      what you arranged. desktop reset takes it away and
+                        keeps your shortcuts; with "all" they go too. -y
+                        does not ask.
+    /etc/desktop.cfg    what everybody starts with who arranged nothing.
+                        desktop default makes it from your own (admin).
+    ~/.launcher.cfg     entries in it are tiles too, as before. What they
+                        run is changed in that file.
+
+SEE ALSO
+    man open, menu, keys, MANUAL.md (Section 4.4)

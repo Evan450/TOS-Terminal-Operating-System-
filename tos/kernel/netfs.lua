@@ -35,7 +35,7 @@
 --      stop" that only drops a log listener stops nothing.
 --      No netfsd ⇒ no serving, even with exports configured.
 --   2. TRUSTED ONLY, checked on every request.
---   3. CHALLENGE-RESPONSE per request via net.verifyPeer (60 s cached).
+--   3. CHALLENGE-RESPONSE per request via net.whenVerified (60 s cached).
 --      The threat is a RELOCATED trusted modem: the address is still
 --      trusted, but the bytes now come from whoever moved it.
 --   4. CONFINEMENT is the real boundary. Every path is normalised and
@@ -512,6 +512,8 @@ function netfs._dispatch(op, p, fromAddr)
   return reply, cut
 end
 
+local serve
+
 --- Network entry point. One gate for every op (see SECURITY 1–3, 5).
 function netfs.handleRequest(packet, fromAddr)
   if not (net and protocol) then return end
@@ -532,16 +534,17 @@ function netfs.handleRequest(packet, fromAddr)
     end
     return deny()
   end
-  if net.verifyPeer then
-    local vOk = net.verifyPeer(fromAddr)
-    if not vOk then
-      if log and log.warn then
-        log.warn("netfs", "verification failed for " .. tostring(fromAddr):sub(1, 8))
-      end
-      return deny()
+  net.whenVerified(fromAddr, function(vOk)
+    if vOk and enabled then return serve(packet, fromAddr) end
+    if not vOk and log and log.warn then
+      log.warn("netfs", "verification failed for " .. tostring(fromAddr):sub(1, 8))
     end
-  end
+    deny()
+  end)
+end
 
+-- What the gate let through.
+serve = function(packet, fromAddr)
   local p = type(packet.payload) == "table" and packet.payload or {}
   local okD, reply, cut = pcall(netfs._dispatch, p.op, p, fromAddr)
   if not okD then

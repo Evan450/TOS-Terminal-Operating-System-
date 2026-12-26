@@ -3,9 +3,9 @@ NAME
 
 SYNOPSIS
     pkg list | search [term] | info <name> | commands
-    pkg install [<name>... | <dir>] [--dry-run] [--key <licenseKey>]
-    pkg uninstall <name>
-    pkg enable <name> | disable <name>
+    pkg install [<name>... | <dir>...] [--dry-run] [--yes] [--key <licenseKey>]
+    pkg uninstall <name>...
+    pkg enable <name>... | disable <name>...
     pkg outdated
     pkg upgrade <name>... | --all [--yes] [--dry-run]
     pkg compact <name> | --all
@@ -13,7 +13,7 @@ SYNOPSIS
     pkg make-disk <mount> [name ...]
     pkg repo list | add <name> <url> | remove <name> | forget <n|url|all>
     pkg remote
-    pkg fetch <name> [--allow-unverified] [--allow-unsigned]
+    pkg fetch <name> [--yes] [--allow-unverified] [--allow-unsigned]
     pkg trust list | add <name> <key> | remove <name> | require on|off
     pkg trust discovered [tofu|trusted|off] | key <label>
     pkg verify-sig <dir>
@@ -57,8 +57,11 @@ SUBCOMMANDS
                    installs from any known source. A PATH (anything with a
                    "/") installs that single package directory. NO argument
                    opens the Optional Utilities picker. --dry-run prints the
-                   plan and changes nothing. (The old 'install-dir' and
-                   'from-floppy' still work as hidden aliases.)
+                   plan and changes nothing. If an installed library is too
+                   old for the package and a newer copy suits everything
+                   that uses it, it asks to upgrade that too; --yes agrees.
+                   (The old 'install-dir' and 'from-floppy' still work as
+                   hidden aliases.)
     uninstall <name>   Remove an installed package.
     compact <name> One archive instead of a file each, for what the package
                    keeps under /usr; --all does every package. OC charges
@@ -82,7 +85,9 @@ SUBCOMMANDS
                    (parity with `deploy`). Targets removable media only.
 
   Updating
-    outdated       What has a newer version on the mounted disks.
+    outdated       What has a newer version on a mounted disk or in a repo
+                   you added, and which of those repos has an older copy
+                   than another.
     upgrade <name>...   Replace those: the new version is verified first,
                    files the old one shipped and the new one does not are
                    removed, and the enabled state is kept. --all upgrades
@@ -97,8 +102,10 @@ SUBCOMMANDS
     repo remove <name>      Stop fetching from it.
     repo forget <n|url|all> Drop repos learned from packages.
     remote         What the configured repos offer.
-    fetch <name>   Download a package and install it. A package from a repo
-                   nobody configured stands on its own signature.
+    fetch <name>   Download a package and what it requires, and install them.
+                   Asks before it upgrades an installed library (--yes
+                   agrees). A package from a repo nobody configured stands on
+                   its own signature.
 
   Trust and signatures
     trust list     Publisher keys this machine trusts, with fingerprints.

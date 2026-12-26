@@ -18,7 +18,8 @@ return {
   -- 1.2.3 — one record per open file. Two programs adding to one log lost each
   -- other's lines, deleting a file that was still being written could write over
   -- the next file made, and renaming a file onto a folder deleted the folder.
-  -- (test_blockfs_handles.lua)
+  -- (test_blockfs_handles.lua) A file's date is told in milliseconds, as other
+  -- disks tell it, and a defrag leaves it alone.
   --
   name        = "blockfs",
   version     = "1.2.3",

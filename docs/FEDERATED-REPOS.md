@@ -90,7 +90,7 @@ Every transaction (install, upgrade, rollback) works out its whole plan **before
 3. newer version;
 4. less disk.
 
-A tie after all four means **ask**. When no single shared copy can satisfy everyone, the Windows-style fallback is a **private copy** of the dependency for the package that needs the other version.
+A tie after all four means **ask**. When no single shared copy can satisfy everyone, the Windows-style fallback is a **private copy** of the dependency for the package that needs the other version. (Not built; slice 3 says why. Until then such an install is refused, naming both sides.)
 
 ### Revocation and rotation
 
@@ -161,7 +161,7 @@ Local sources only (the built-in repo roots, mounted media, `extraRoots`). No ne
 - `pkg remote` (search) still lists only the configured repos. The floor's "visible in search" for packages from elsewhere is not built.
 - An OPPM `programs.cfg` entry has no `repos` field: only native manifests carry hints.
 - `recommends` in table form is not accepted yet.
-- A package's own `repos` are learned but not yet used to check it for updates (slice 3).
+- A package's own `repos` are learned but not used to check it for updates (an open question, below).
 - `pkg upgrade` and `pkg outdated` do not look at known repos. (Configured repos since 2026-11-05: slice 3.)
 
 ### Slice 3 — resolution
@@ -170,7 +170,36 @@ Local sources only (the built-in repo roots, mounted media, `extraRoots`). No ne
 
 **Built 2026-11-06:** the four-step winner order, below, in `pkg.plan`. Tests: `test_pkg_winner_order` (the ranking, ties, the passes), `test_pkg_tie_shell` (`pkg install` asks, `--yes` and `--dry-run` do not, the install says which copy went in). Seen on the headless runner with two tied copies on two disks: `--dry-run` showed the tie, the install asked in a box naming both paths, and "Use other" installed the other disk's file.
 
-Still to build: upgrading a shared dependency when that is the winning resolution; private copies; consensus and freshness checks across mirrors; update checks against a package's own `repos`.
+**Built 2026-12-24:** upgrading a shared dependency. Test: `test_pkg_shared_upgrade`. Seen on the headless runner with 2 MB: an install that upgraded a library two packages share, and one that failed after the upgrade and put the old version back.
+
+- **When.** The installed copy does not satisfy a package going in, and another copy does. It has to be newer than the installed one, answer every name (its own or through `provides`), constraint and pin that installed packages and the ones going in have for it, carry the same publisher's claimed key, and run on this machine. An installed copy that will do is never touched. Candidates are ranked by the winner order, the target's own disk first. If the new version needs something in turn, that is planned too, upgrades included.
+- **Asked.** `plan.upgrades` lists them. `installWithDeps` does not upgrade on the quiet: `opts.upgradeShared` is `true` or a function that asks, and without either the install is refused and says how to agree. `pkg install` asks in a box that names the library, both versions and who else uses it.
+- **Done** through `pkg.upgrade`, so every gate it has applies: signature policy, same publisher, no downgrade, every file read and hashed before the old version goes, the operator's settings kept.
+- **Undone as a whole.** `pkg.upgrade` alone is only as safe as its own checks; a later step can still fail. So the old version is copied to `/var/pkg/undo/<name>` first (a tree no package may write to), and goes back if anything after that fails. After a power cut the first use of the package manager finds it there and puts back whatever the package has lost, unless it had already moved to the new version. It needs the room for both versions; without it the install is refused, and `pkg upgrade <lib>` on its own needs less.
+
+- **Over the network too** (`test_pkg_fetch_upgrade`). `pkg fetch` stages the newer library from a configured repo, taking the first one whose version will do. What it staged is then checked by the same code as a plan for disks (`examine`) and installed by the same code (`runPlan`). Both used to be missing from a fetch: two packages wanting different versions of a third went in, so did a pin the installed copy did not meet, and a fetch that failed half way kept what it had installed.
+
+**Built 2026-12-24:** freshness across mirrors. Test: `test_pkg_mirrors`.
+
+- **What it compares** is the indexes of the configured repos that have been read this session anyway. Nothing is fetched for it. The indexes themselves are released when the `pkg` command that read them ends, to give the memory back, so what is kept for the next command is only where two repos list different versions of a package (at most 64 of them).
+- **Who signed.** An index entry may carry `key`, the signer's 64 hex; `make-repo-index.lua` writes it for the add-on pack (18,184 bytes of index became 20,234). Two entries that name different keys are different packages and make nobody late. One without a key (every OPPM index) could be either, so it can put a repo on the list of late ones and cannot win a fetch.
+- **Said** by `pkg outdated` and `pkg fetch`: "repo 'mirror' is behind: it has calc 1.0.0, and 'main' has 1.2.0".
+- **A fetch** follows the admin's order, as before, with one exception: a repo that says it has a newer copy by the same signer as the first one's answers instead. The version and the signer are both claims, so the signature is verified in staging, and if it is not that signer's the first repo's copy is fetched after all and the index entry is ignored for the session. Without that, the last repo in the list could win every fetch by saying 99.0.0.
+- **An upgrade** knows the signer it needs from the installed copy, so it tries the repos newest first. It used to fetch from the first repo that listed the package: with an old mirror first, `pkg outdated` offered 1.2.0 and `pkg upgrade` answered "already at 1.0.0", every time. A copy that is not what its index says, or damaged, gives way to the next repo.
+- **Consensus is not used as trust.** The design counts agreement between repos as a sign that a version is current, and says it proves nothing about who made it. That is what is built. No number of repos agreeing makes an unsigned package acceptable.
+
+**Left out 2026-12-24: private copies.** Looked at with shared upgrades built, and not worth it yet:
+
+- **Nothing needs one.** Of the 27 packages in TOS-Extras, 3 require another package, and none of them names a version or a key. OPPM's dependencies have no versions at all. A requirement of the `>=` kind is answered by upgrading the shared copy, so what is left for a private one is an upper bound (`<2.0`, `^1.2`) or a pin to a second publisher's package of the same name.
+- **Two of those three are services.** A service loads its libraries through the kernel's `require`, which knows nothing of packages, so they would be refused anyway.
+- **A program has one sandbox, and its libraries are in it.** Each library is loaded once per sandbox, and a library's own `require` is the program's. So with a private `lib` 2.0 for `app`, every other library `app` uses would be given 2.0 too, the ones that need 1.x included. Doing it right takes a `require` per library, or a plan that refuses those cases as well.
+- **It would go stale out of sight.** A private copy stays at the version it went in with. `lib` gets the fix for a hole, `pkg list` and `pkg outdated` say it is up to date, and `app` goes on running the old one.
+
+What happens instead is a refusal before anything is written: "app requires 'lib' >=2.0, and the installed lib is 1.0.0 (lib 2.0.0 in /mnt/disk/lib would do, but the installed old needs lib <2.0)".
+
+If it is wanted later: not under `/usr/lib/<pkg>/deps/`, because `require("<pkg>.deps.lib")` reaches that from any other package (tried). A name that has a `+` in it, `/usr/lib/<pkg>+deps/`, can not be required: names are letters, digits, `_`, `.` and `-`, and dots become slashes. The sandbox knows whose code it runs (`opts.pkgName`), so the lookup is one more root in the last branch of its `require`, after the kernel's, TOS's and OpenOS's names have been answered; a private copy can not stand in for any of those. No package may write to another's `+deps`.
+
+Still to decide: update checks against a package's own `repos`.
 
 **Decided 2026-11-06, for the winner order** (built 2026-11-06, the same day):
 
@@ -186,7 +215,8 @@ The opt-in crawl over index `siblings`; revocation and rotation notices; in-worl
 
 ## Open questions
 
-- **Private copies:** where they live (`/usr/lib/<pkg>/deps/`?) and how `require` inside the sandbox finds the right copy for the right package.
+- **Updates from a repo nobody configured.** A package can name the repos that carry it, and they are remembered as known. `pkg outdated` and `pkg upgrade` do not ask them, so a package fetched from one stays at its version until an admin adds the repo or finds a disk. The floor says who may be *installed* from there; nothing says it for an upgrade. Proposed: only the package's own `repos`, not every known one; only when the installed copy is signed by a key trusted here, and the new one is verified as signed by that same key; only when the operator names the package (`pkg upgrade <name>`), never in passing from `--all` or `pkg outdated`, because it contacts a host no admin chose; and not at all under `pkg trust discovered off`. A key only shown and accepted once (`tofu`) is a trusted one, so those packages are covered.
+- **Private copies:** whether they are wanted at all, now that a shared copy is upgraded (slice 3, *Left out*).
 - **In-world repos:** the wire protocol, and whether a server on the mesh counts as re-checkable.
 - **Crawl budget:** hop, repo and byte caps that a Tier 1 machine can afford.
 - **Signature cost:** an upgrade of a signed package now verifies twice (before the old version is removed, and again at install against the bytes install actually read). Ed25519 verification on a T1 machine has never been timed (`ROADMAP.md`, *TIME IT*).

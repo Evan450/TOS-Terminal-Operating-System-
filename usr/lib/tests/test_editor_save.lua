@@ -113,7 +113,16 @@ do
   local at = src:find('" Save? [y]es [n]o [c]ancel"', 1, true)
   test("found the quit prompt", at ~= nil)
   local block = at and src:sub(at, at + 3000) or ""
-  test("it saves through editor.save", block:find("editorMod.save(F, normPath", 1, true) ~= nil)
+  test("it saves through editor.saveTab", block:find("editorMod.saveTab(F, normPath, tab)", 1, true) ~= nil)
+  do
+    local wrote, answer = nil, true
+    local F = { writeFileAtomic = function(p, text) wrote = p .. ":" .. text; return answer, not answer and "Write failed: full" or nil end }
+    local tab = { lines = { "a", "b" }, finalNewline = true }
+    test("...which writes the text the tab holds", editor.saveTab(F, "/x", tab) == true and wrote == "/x:a\nb\n", wrote)
+    answer = false
+    local ok, why = editor.saveTab(F, "/x", tab)
+    test("...and passes on a refusal", ok == false and why == "full", why)
+  end
   test("and closes only if saved", block:find("if saved then closeTab(); draw = 3 else draw = 1 end", 1, true) ~= nil)
   test("a failed quit-save says so where the editor shows it", block:find("tab.flash = \"NOT SAVED, not closed: \"", 1, true) ~= nil)
   test("and so does a failed ^S", src:find("tab.flash = \"NOT SAVED: \"", 1, true) ~= nil)

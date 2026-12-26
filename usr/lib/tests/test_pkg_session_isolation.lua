@@ -67,6 +67,7 @@ package.loaded["kernel.serialize"] = {
 --     write always runs as the first loader regardless of who calls later.
 local capturedBuildSession = "UNSET"
 package.loaded["kernel.sandbox"] = {
+  load = function(src, name, env) return load(src, name, "t", env) end,
   build = function(opts)
     capturedBuildSession = opts and opts.session
     local bound = opts and opts.session

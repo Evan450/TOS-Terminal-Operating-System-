@@ -18,6 +18,27 @@ local shuttingDown = false
 local log, hal, event, proc, fs, display
 local diskmount   -- nil when kernel.diskmount could not load
 
+--! A module that would not load, in the log. A minimal install leaves some out,
+--! and each was a warning with the whole search path in it, at every boot. The
+--! manifest is what says so: install.lua writes one without them. A file that
+--! is in it and not on the disk is a damaged system. (test_boot_warnings.lua)
+local leftOut = {}      -- named in one line when the boot is done
+local function unavailable(what, err)
+  err = tostring(err)
+  local name = err:match("Module not found: ([%w_.]+)")
+  if name then
+    local stem = "/tos/" .. name:gsub("%.", "/")
+    local list = fs and fs.readFile("/tos/system_manifest.lua")
+    if list and not list:find('"' .. stem .. '.lua"', 1, true)
+       and not list:find('"' .. stem .. '/init.lua"', 1, true) then
+      leftOut[#leftOut + 1] = what
+      return
+    end
+    err = stem .. ".lua is missing from this disk"
+  end
+  log.warn("kernel", what .. " not available: " .. err)
+end
+
 -- Per-display Monitor HOST: display index → pid of a shell that hosts the
 -- System Monitor as a full-screen TAB (the panels shell registers via
 -- kernel.setMonitorHost). Ctrl+T focuses + signals that shell instead of
@@ -105,7 +126,6 @@ function kernel.boot(opts)
 
   -- ── Stage 1: Core modules ──────────────────────────────
   memMark("1 core modules")
-  bootEcho("  Loading kernel modules...", 0xAAAAAA)
   log = require("kernel.log")
   -- earlyMinLevel = the verbosity "muter" (#3): which log levels echo to the
   -- boot screen. Absent => INFO (today's behavior).
@@ -172,8 +192,7 @@ function kernel.boot(opts)
       end
     end
   else
-    log.warn("kernel", "Disk mounting unavailable (" .. tostring(diskmountMod)
-      .. "): only the boot disk is mounted")
+    unavailable("Mounting of other disks", diskmountMod)
   end
 
   -- Ensure core directories exist
@@ -428,7 +447,7 @@ function kernel.boot(opts)
         log.warn("kernel", "Swap init failed: " .. tostring(ierr))
       end
     else
-      log.warn("kernel", "Swap module not available: " .. tostring(swapMod))
+      unavailable("Swap", swapMod)
     end
   end
 
@@ -644,7 +663,7 @@ function kernel.boot(opts)
           log.info("kernel", "Tablet mode: battery monitoring active")
         end
       else
-        log.warn("kernel", "Power module not available: " .. tostring(powerMod))
+        unavailable("Power profiles", powerMod)
       end
     else
       -- Say WHY. wants() answers "profile" or "RAM", and blaming memory
@@ -682,7 +701,10 @@ function kernel.boot(opts)
   -- permanent: an OOM here is transient, so a later access can still
   -- succeed once memory frees up — matching the retry posture the shell's
   -- command loader already takes.
+  --! One that is not on the disk gets no slot: that is what callers look at,
+  --! and the minimal system has none of these. (test_lazy_slots.lua)
   local function lazySlot(slot, modname, makeDeps)
+    if not fs.exists("/tos/" .. modname:gsub("%.", "/") .. ".lua") then return end
     local resolved, warned = nil, false
     _G._TOS[slot] = setmetatable({}, {
       __index = function(_, key)
@@ -707,7 +729,8 @@ function kernel.boot(opts)
   -- ── Stage 9: Security subsystem (optional) ────────────
   memMark("9 security subsystem")
   do
-    if computer.freeMemory() > MIN_FREE_FOR_OPTIONAL then
+    --! Not a raw reading: without this stage nobody can log in at all.
+    if hal.freeMemory(MIN_FREE_FOR_OPTIONAL) > MIN_FREE_FOR_OPTIONAL then
       local ok1, crypto = pcall(require, "kernel.crypto")
       if ok1 then
         crypto.init()
@@ -855,7 +878,7 @@ function kernel.boot(opts)
       _G._TOS.theme = themeMod
       log.info("kernel", "Theme manager ready (" .. #themeMod.list() .. " presets)")
     else
-      log.warn("kernel", "Theme module not available: " .. tostring(themeMod))
+      unavailable("Themes", themeMod)
     end
   end
 
@@ -926,7 +949,7 @@ function kernel.boot(opts)
       -- search dump, and not a warning -- the operator chose it.
       log.info("kernel", "Network: stripped from this machine ('strip restore network' brings it back)")
     else
-      log.warn("kernel", "Network module not available: " .. tostring(netMod))
+      unavailable("Network", netMod)
     end
   else
     if not (hal.has("modem") or hal.has("tunnel")) then
@@ -959,6 +982,8 @@ function kernel.boot(opts)
       end
     end
   else
+    -- For `service`, which otherwise finds an rc with no disk and no services.
+    _G._TOS.servicesOff = true
     log.warn("kernel", "Startup services skipped (boot profile)")
   end
 
@@ -1063,14 +1088,8 @@ function kernel.boot(opts)
   -- and the kernel module itself for verifyManifestHash. The structured
   -- log module is already at _G._TOS.logObj (the bare _G._TOS.log stays
   -- as the write-shortcut function that existing callers depend on).
-  -- A guarded GC nudge the shell can reach (_G._TOS.kernel.gc). OC sandboxes
-  -- don't always expose `collectgarbage`; when the host does, callers about to
-  -- make a big allocation (e.g. the shell loading a large command category on a
-  -- low-memory box) can free transient garbage first. A no-op otherwise.
-  function kernel.gc()
-    if type(collectgarbage) == "function" then return pcall(collectgarbage, "collect") end
-    return false
-  end
+  -- A collection the shell can ask for (_G._TOS.kernel.gc).
+  kernel.gc = hal.reclaim
   _G._TOS.fs     = fs
   _G._TOS.kernel = kernel
   -- REV-1: kiosk and a few other shell-side helpers read _TOS.proc;
@@ -1115,6 +1134,9 @@ function kernel.boot(opts)
   log.info("kernel", "Boot complete! Free memory: " ..
     math.floor(freeNow / 1024) .. "KB")
   log.info("kernel", string.format("Boot time: %.1fs", bootDuration))
+  if #leftOut > 0 then
+    log.info("kernel", "Not part of this install: " .. table.concat(leftOut, ", "))
+  end
 
   -- Flight-recorder: if the previous run left a crash marker, report it now.
   pcall(kernel.checkLastCrash)
@@ -1340,19 +1362,28 @@ local function seatsWithoutLogin(indices, shellPIDs, loginPIDs, alive, tries, ma
   return out
 end                                                         --[[/TEST-EXTRACT-SEATS]]
 
+--! Nothing runs any more, and nothing is on its way. A shell that ends by
+--! itself is often the last process there is, and the login that follows it
+--! waits for the signal it sent: every ordinary `exit` was logged as "All
+--! processes terminated" and "Unexpected shell exit". The five seconds are for
+--! a signal that got lost. (test_seat_watchdog.lua)
+local function nothingLeft(count, shellEndedAt, now)
+  return count == 0 and not (shellEndedAt and now - shellEndedAt < 5)
+end
+
 function kernel.loginAndStartShell()
   running = true
 
   local usersmod = _G._TOS.users
   local securefs = _G._TOS.securefs
-  local freeMem = computer.freeMemory()
 
-  -- #OOM — OC sandboxes do NOT expose `collectgarbage` as a global (calling
-  -- it bare panics: "attempt to call a nil value (global 'collectgarbage')").
-  -- The runtime GCs on its own; this just nudges a collection before a big
-  -- allocation when the host happens to provide it. Always go through here.
-  local function forceGC()
-    if type(collectgarbage) == "function" then pcall(collectgarbage, "collect") end
+  -- #OOM — a collection now, unless `need` bytes are free as it is.
+  --! A shell that died for want of memory leaves about a megabyte of garbage;
+  --! measured with that in the way ("56KB free after GC") the machine gave up
+  --! on the login and went to the emergency shell.
+  --! (test_crash_recovers_login.lua)
+  local function forceGC(need)
+    pcall(hal.freeMemory, need)
   end
 
   -- ── Minimal auth (works even with no login module) ────
@@ -1487,7 +1518,11 @@ function kernel.loginAndStartShell()
   local loginScreen = nil
   local useMinimalAuth = false
 
-  if freeMem < 32768 then
+  --! Not a raw reading: that counts the boot's garbage as used. A 2 MB machine
+  --! with 1.4 MB free read 29 KB here on every boot, and asked for root's
+  --! password alone: nobody else could log in. (test_crash_recovers_login.lua)
+  forceGC(256 * 1024)
+  if computer.freeMemory() < 32768 then
     log.warn("kernel", "Low memory - using minimal auth")
     useMinimalAuth = true
   else
@@ -1554,6 +1589,7 @@ function kernel.loginAndStartShell()
   local sessionTokens = {}
   local shellPIDs = {}
   local loginPIDs = {}      -- each seat's latest login, for the seat watchdog
+  local shellEndedAt        -- when a shell last ended by itself
 
   -- Forward-declare spawnShellForSeat so spawnLoginProcess (below) can
   -- close over it. Without the `local` the assignment at definition
@@ -1566,6 +1602,21 @@ function kernel.loginAndStartShell()
   local function spawnLoginProcess(dIdx)
     local dProxy = screenMod.displayProxy(dIdx)
     if not dProxy then return nil end
+    --! #SEC — a login screen means whoever sat here is gone, so what they
+    --! copied goes too. It was the panels that cleared it, on their way out,
+    --! and a typed `logout` or the Log out tile ends them right here: only
+    --! the menu's got that far, and the command line's `exit` never did it.
+    --! (test_clipboard.lua)
+    local clip = package.loaded["kernel.clipboard"]
+    if clip then clip.clear(dIdx) end
+    proc.endPrograms(dIdx)
+    -- So do their colours and language, which every seat shares: only when
+    -- nobody can be at another.
+    if screenMod.count and screenMod.count() == 1 then
+      local th, la = _G._TOS.theme, _G._TOS.i18n
+      if th and th.useDefault then pcall(th.useDefault) end
+      if la and la.useSystem then pcall(la.useSystem) end
+    end
     -- #135 — explicit guest-tier principal for the login seat. Without
     -- this the login process would inherit the boot/root session, which
     -- means a compromised login UI would run as root. Bind an isolated
@@ -1711,7 +1762,7 @@ function kernel.loginAndStartShell()
     -- the panels shell the maximum contiguous free memory and turns a lot of
     -- marginal "just barely OOMs at login" boxes into ones that load. The
     -- free-memory line makes a genuine shortfall visible in the log.
-    forceGC()
+    forceGC(1024 * 1024)
     log.info("kernel", string.format("Seat %d: loading shell (%dKB free)",
       dIdx, math.floor(computer.freeMemory() / 1024)))
 
@@ -1737,6 +1788,7 @@ function kernel.loginAndStartShell()
         end)
       end
       -- Shell exited naturally — signal kernel to respawn login for this seat
+      if ok2 then shellEndedAt = computer.uptime() end
       event.push("tos_shell_exited", dIdx)
     end, {
       priority  = 1,
@@ -1816,7 +1868,6 @@ function kernel.loginAndStartShell()
     end
 
     -- Main kernel loop
-    local lastCtrlC = {}  -- per-display Ctrl+C timing
     local lastEntropyFeed = 0  -- keypress-timing RNG feed throttle (#REV #12)
     local monitorPIDs = {}     -- per-display live System Monitor process (#REV multi-seat)
     -- #OOM — consecutive unexpected "all processes gone" recoveries. A clean
@@ -1841,7 +1892,9 @@ function kernel.loginAndStartShell()
       -- No wait at all while a process has signals still queued: each
       -- tick delivers one, and a 0.1 s wait between them turned keys typed
       -- during a long command into a trickle (proc.hasQueued says more).
-      local signal = table.pack(event.pull((proc.hasQueued and proc.hasQueued()) and 0 or 0.1))
+      -- Nor between the slices of a process at work (proc.restFor).
+      -- First whatever a wait inside a listener popped (event.keep).
+      local signal = event.takeKept() or table.pack(event.pull((proc.hasQueued and proc.hasQueued()) and 0 or proc.restFor(0.1)))
 
       if signal[1] == "tos_shutdown" then
         running = false
@@ -1940,16 +1993,8 @@ function kernel.loginAndStartShell()
           ctrlDIdx = screenMod.displayForKeyboard(signal[2]) or 1
         end
         local fg = proc.getForeground(ctrlDIdx)
-        local now = computer.uptime()
-        if fg then
-          if lastCtrlC[ctrlDIdx] and (now - lastCtrlC[ctrlDIdx]) < 1.5 then
-            proc.kill(fg, { kernel = true })  -- #FIX double-Ctrl+C reaps foreground
-            lastCtrlC[ctrlDIdx] = nil
-            log.warn("kernel", "Killed PID " .. fg .. " via double Ctrl+C on display " .. ctrlDIdx)
-          else
-            proc.signal(fg, "tos_interrupt")
-            lastCtrlC[ctrlDIdx] = now
-          end
+        if fg and proc.interrupt(fg) == "killed" then
+          log.warn("kernel", "Killed PID " .. fg .. " via double Ctrl+C on display " .. ctrlDIdx)
         end
         signal = table.pack(nil)
       end
@@ -1978,6 +2023,11 @@ function kernel.loginAndStartShell()
           proc.setForeground(host, ctrlTIdx, { kernel = true })
           ;(proc.signalKernel or proc.signal)(host, "tos_monitor")
           signal = table.pack(nil)
+        elseif shellPIDs[ctrlTIdx] and not pcall(require, "kernel.taskview") then
+          -- The minimal system has no Monitor, and a machine may have no
+          -- memory for it: the prompt prints the list instead (cli.lua).
+          (proc.signalKernel or proc.signal)(shellPIDs[ctrlTIdx], "tos_monitor")
+          signal = table.pack(nil)
         else
         -- One monitor per seat: a second Ctrl+T while it's open is a no-op
         -- (the live one already has the seat's input). A dead-but-unreaped
@@ -1995,6 +2045,8 @@ function kernel.loginAndStartShell()
           end
           local seatToken = sessionTokens[ctrlTIdx]
           local shellPid  = shellPIDs[ctrlTIdx]
+          -- Where the seat goes back to: its shell, or whatever had it.
+          local back = shellPid or proc.getForeground(ctrlTIdx)
           local mp
           mp = proc.spawn("monitor@" .. ctrlTIdx, function()
             -- Run the switcher loop cooperatively (pull = yield); highlight
@@ -2008,13 +2060,13 @@ function kernel.loginAndStartShell()
             -- set + focused inside), else back to the shell with a repaint.
             monitorPIDs[ctrlTIdx] = nil
             if not (switched and proc.get and proc.get(switched)) then
-              if shellPid and proc.get and proc.get(shellPid) then
-                proc.setForeground(shellPid, ctrlTIdx, { kernel = true })
+              if back and proc.get and proc.get(back) then
+                proc.setForeground(back, ctrlTIdx, { kernel = true })
                 -- ";(" or Lua reads this line as a call on what
                 -- setForeground returned: closing the CLI's monitor raised
                 -- there, and the shell never repainted over it.
                 -- (test_call_chain_lint.lua)
-                ;(proc.signalKernel or proc.signal)(shellPid, "tos_focus")
+                ;(proc.signalKernel or proc.signal)(back, "tos_focus")
               end
             end
           end, {
@@ -2081,6 +2133,7 @@ function kernel.loginAndStartShell()
             proc.kill(shellPIDs[dIdx], { kernel = true })  -- #FIX reap on seat unplug
             shellPIDs[dIdx] = nil
           end
+          proc.endPrograms(dIdx)
           -- Full seat teardown: the per-seat Monitor process (Ctrl+T
           -- fallback) died with its display too — reap it or it lingers
           -- as an input-less orphan the supervisor can't explain.
@@ -2134,7 +2187,7 @@ function kernel.loginAndStartShell()
 
       proc.tick(signal.n > 0 and signal or nil)
 
-      if proc.count() == 0 then
+      if nothingLeft(proc.count(), shellEndedAt, computer.uptime()) then
         log.warn("kernel", "All processes terminated")
         for dIdx, token in pairs(sessionTokens) do
           if usersmod then usersmod.logout(token) end
@@ -2153,6 +2206,11 @@ function kernel.loginAndStartShell()
         -- clean login respawns; if it keeps failing (no memory to even load
         -- the shell), fall back to the EMERGENCY shell so the operator can
         -- free space / read logs rather than being dropped to a dead machine.
+        --! With what the dead shell had loaded gone too: nobody runs it now,
+        --! and on 1 MB the login does not fit beside it.
+        for name in pairs(package.loaded) do
+          if name:find("^shell%.") and name ~= "shell.login" then package.loaded[name] = nil end
+        end
         forceGC()
         local seats = (screenMod.count and screenMod.count()) or 0
         if running and seats > 0 then
@@ -2347,53 +2405,6 @@ function kernel.checkLastCrash()
   end
 end
 
--- Data feed for the shell's scrollable `monitor` live tab: the SAME privilege-
--- filtered process + service view the Ctrl+T switcher shows, returned as
--- preformatted { text=, tone= } rows. The shell sandbox can't require kernel.*,
--- so the gathering + labelling happen here. Read-only (no kill/TSR — that stays
--- on Ctrl+T, which has the seat ACL checks).
-function kernel.monitorSnapshot(displayIdx, seatSession)
-  if not proc then return { rows = {} } end
-  local mon = require("kernel.monitor")
-  local seatUser = seatSession and seatSession.user or nil
-  local seatTier = (seatSession and seatSession.tier) or 0
-  local procs = proc.list()
-  if displayIdx then
-    local f = {}
-    for _, p in ipairs(procs) do
-      if not p.display or p.display == displayIdx then f[#f + 1] = p end
-    end
-    procs = f
-  end
-  if seatSession and seatTier < 2 then
-    local f = {}
-    for _, p in ipairs(procs) do
-      if not p.user or p.user == seatUser or p.user == "_kernel_" then f[#f + 1] = p end
-    end
-    procs = f
-  end
-  local services = {}
-  if seatTier >= 2 then
-    local okRC, rcMod = pcall(require, "kernel.rc")
-    if okRC and rcMod and rcMod.list then
-      local ok, svcs = pcall(rcMod.list)
-      if ok and type(svcs) == "table" then services = svcs end
-    end
-  end
-  local free  = (computer.freeMemory and computer.freeMemory()) or 0
-  local total = (computer.totalMemory and computer.totalMemory()) or 0
-  local up    = (computer.uptime and computer.uptime()) or 0
-  local rows = {
-    { text = string.format("Uptime %s   RAM %dK/%dK [%s]   Processes %d",
-        mon.fmtUptime(up), math.floor((total - free) / 1024),
-        math.floor(total / 1024), mon.memBar(total - free, total, 12), #procs),
-      tone = "vitals" },
-    { text = "", tone = "dim" },
-  }
-  for _, line in ipairs(mon.textRows(procs, services)) do rows[#rows + 1] = line end
-  return { rows = rows }
-end
-
 -- The panels shell calls this (via _TOS.kernel) to declare that it hosts the
 -- System Monitor as a full-screen TAB on its seat; Ctrl+T then focuses the
 -- shell and signals "tos_monitor" instead of spawning the modal switcher.
@@ -2422,448 +2433,56 @@ function kernel.isForeground()
   return proc.getForeground(p.display) == p.pid
 end
 
--- Structured feed for the shell's INTERACTIVE Monitor tab: the same
--- privilege-filtered process + service view as monitorSnapshot, but with
--- the fields the tab needs for selection and actions (pid/state/canAct)
--- instead of preformatted text. The shell sandbox can't require kernel.*,
--- so assembly happens here. canAct is advisory (for greying the UI);
--- kernel.monitorAct re-checks policy against the caller's real principal.
-function kernel.monitorList(displayIdx, seatSession)
+-- The views of what runs: the Monitor tab, and the same thing on the whole
+-- screen where there are no tabs. All of it is in kernel.proctree and
+-- kernel.taskview, which are loaded when somebody looks and not before.
+
+--- For the Monitor tab: { rows, vitals }, the tree of what runs with what this
+--- session may not see left out (kernel.proctree.gather). opts: tabs and
+--- activeTab, the panels' own; W, the width; small, a small screen.
+function kernel.monitorList(displayIdx, seatSession, opts)
   if not proc then return { rows = {}, vitals = nil } end
-  local mon = require("kernel.monitor")
-  local seatUser = seatSession and seatSession.user or nil
-  local seatTier = (seatSession and seatSession.tier) or 0
-  local fgPID = displayIdx and proc.getForeground(displayIdx) or nil
-  local procs = proc.list()
-  if displayIdx then
-    local f = {}
-    for _, p in ipairs(procs) do
-      if not p.display or p.display == displayIdx then f[#f + 1] = p end
-    end
-    procs = f
-  end
-  if seatSession and seatTier < 2 then
-    local f = {}
-    for _, p in ipairs(procs) do
-      if not p.user or p.user == seatUser or p.user == "_kernel_" then f[#f + 1] = p end
-    end
-    procs = f
-  end
-  local services = {}
-  if seatTier >= 2 then
-    local okRC, rcMod = pcall(require, "kernel.rc")
-    if okRC and rcMod and rcMod.list then
-      local ok, svcs = pcall(rcMod.list)
-      if ok and type(svcs) == "table" then services = svcs end
-    end
-  end
-  local rows = {}
-  for _, p in ipairs(procs) do
-    rows[#rows + 1] = {
-      kind = "proc", pid = p.pid, label = mon.describe(p),
-      owner = p.user or "kernel", state = p.tsr and "TSR" or (p.state or ""),
-      tsr = p.tsr or false, cpu = p.cpuTime or 0, isFg = (p.pid == fgPID),
-      canAct = mon.canAct(seatTier, seatUser, displayIdx, p),
-    }
-  end
-  if #services > 0 then
-    rows[#rows + 1] = { kind = "header", text = "Services" }
-    for _, s in ipairs(services) do
-      rows[#rows + 1] = {
-        kind = "svc", name = s.name, running = s.running or false,
-        enabled = s.enabled ~= false, canAct = seatTier >= 2,
-        status = mon.svcStatus(s),
-      }
-    end
-  end
-  local free  = (computer.freeMemory and computer.freeMemory()) or 0
-  local total = (computer.totalMemory and computer.totalMemory()) or 0
-  local vitals = string.format("up %s  ·  mem [%s] %dK/%dK free %dK  ·  %d proc",
-    mon.fmtUptime((computer.uptime and computer.uptime()) or 0),
-    mon.memBar(total - free, total, 12), math.floor((total - free) / 1024),
-    math.floor(total / 1024), math.floor(free / 1024), #procs)
-  return { rows = rows, vitals = vitals }
+  local ok, tree = pcall(require, "kernel.proctree")
+  if not ok then return nil end
+  opts = opts or {}
+  local me = proc.current and proc.current()
+  local rows = tree.gather({
+    seat = displayIdx, session = seatSession, small = opts.small,
+    shell = me and me.display == displayIdx and me.pid or nil,
+    tabs = opts.tabs, activeTab = opts.activeTab,
+  })
+  return { rows = rows, vitals = tree.vitals(rows, opts.W) }
 end
 
--- Privileged actions for the Monitor tab: switch / kill / tsr (id = pid)
--- and svc start-stop toggle (id = service name). The caller's identity is
--- the CALLING PROCESS's kernel-stamped principal and display — nothing
--- privilege-bearing is accepted as an argument, so no forged session can
--- act above the seat it runs on. Policy is monitor.canAct, the same rules
--- the Ctrl+T switcher enforces. Returns (true) or (false, reason).
+--- What was asked for in the Monitor tab, allowed or refused by who the CALLING
+--- process is (kernel.proctree.act).
 function kernel.monitorAct(action, id)
   if not proc then return false, "scheduler unavailable" end
-  local caller = proc.current and proc.current()
-  if not caller then return false, "no calling process" end
-  local displayIdx = caller.display
-  local sess = caller.principal
-  local seatUser = sess and sess.user or nil
-  local seatTier = (sess and sess.tier) or 0
-  local mon = require("kernel.monitor")
-
-  if action == "svc" then
-    if seatTier < 2 then return false, "admin only" end
-    local okRC, rcMod = pcall(require, "kernel.rc")
-    if not (okRC and rcMod and rcMod.list) then return false, "rc unavailable" end
-    local svc = nil
-    local ok, svcs = pcall(rcMod.list)
-    if ok and type(svcs) == "table" then
-      for _, s in ipairs(svcs) do if s.name == id then svc = s; break end end
-    end
-    if not svc then return false, "no such service" end
-    local done, err = mon.svcToggle(rcMod, svc, seatUser)
-    if not done then return false, err end
-    return true
-  end
-
-  local p = proc.get(tonumber(id) or -1)
-  if not p or p.state == proc.STATE.DEAD then return false, "no such process" end
-  if displayIdx and p.display and p.display ~= displayIdx then
-    return false, "not on this seat"
-  end
-  -- Visibility gate, mirroring the list filter: below admin you can only
-  -- name your own (or kernel/unowned) processes at all.
-  local pUser = p.principal and p.principal.user or nil
-  if sess and seatTier < 2
-     and pUser ~= nil and pUser ~= seatUser and pUser ~= "_kernel_" then
-    return false, "not permitted"
-  end
-  local pEntry = { pid = p.pid, user = pUser, display = p.display }
-
-  if action == "switch" then
-    if p.pid == caller.pid then return false, "already in front" end
-    proc.setForeground(p.pid, displayIdx, { kernel = true })
-    ;(proc.signalKernel or proc.signal)(p.pid, "tos_focus")
-    log.info("kernel", "Switched to PID " .. p.pid .. " (" .. tostring(p.name)
-      .. ") from monitor tab")
-    return true
-  elseif action == "kill" then
-    if p.pid == caller.pid then return false, "Refused: PID " .. p.pid .. " is the shell this Monitor runs in" end
-    if not mon.canAct(seatTier, seatUser, displayIdx, pEntry) then
-      return false, "not permitted"
-    end
-    proc.kill(p.pid, { kernel = true })
-    log.warn("kernel", "Killed PID " .. p.pid .. " (" .. tostring(p.name)
-      .. ") from monitor by " .. tostring(seatUser or "kernel"))
-    return true
-  elseif action == "tsr" then
-    -- Suspending the CALLER (the shell hosting the Monitor tab) would
-    -- freeze the seat instantly — the shell stops being scheduled with
-    -- nothing left to wake it. Kill and switch already refuse self.
-    if p.pid == caller.pid then return false, "Refused: PID " .. p.pid .. " is the shell this Monitor runs in" end
-    if not mon.canAct(seatTier, seatUser, displayIdx, pEntry) then
-      return false, "not permitted"
-    end
-    if p.tsr then p.tsr = false; p.state = proc.STATE.READY
-    else proc.goTSR(p.pid) end
-    return true
-  end
-  return false, "unknown action"
+  local ok, tree = pcall(require, "kernel.proctree")
+  if not ok then return false, "The process tree is not on this system, or there is no memory for it." end
+  return tree.act(action, id)
 end
 
--- ============================================================
--- Task Switcher Dialog (Ctrl+T)
--- ============================================================
-
+--- The Monitor on the whole screen (Ctrl+T at the command line). Given
+--- opts.pull it runs as a process of the seat, and the other seats go on; by
+--- itself it waits in the kernel's place. Returns the PID switched to.
 function kernel.taskSwitcher(displayIdx, seatSession, opts)
   opts = opts or {}
-  -- #REV multi-seat — `opts.pull` lets this run as a SEAT PROCESS instead
-  -- of modally in the kernel loop (where it froze every other seat while
-  -- open). In process mode pull = coroutine.yield (proc.tick routes the
-  -- seat's input here as foreground) and the kernel loop keeps ticking.
-  -- Default = the old blocking pull, so any legacy caller is unchanged.
-  local procMode = opts.pull ~= nil
-  local pull = opts.pull or function() return computer.pullSignal(0.5) end
-  local selfPid = opts.selfPid   -- monitor's own pid: hide it from its list
-  -- Resolve the display to draw on: seat-local proxy or global display
-  local screenMod = require("kernel.screen")
-  local dsp = displayIdx and screenMod.displayProxy(displayIdx) or display
+  local dsp = displayIdx and require("kernel.screen").displayProxy(displayIdx) or display
   if not dsp or not proc then return end
-
-  -- #137/#138 — identify the principal that opened the switcher. Without
-  -- this the switcher defaulted to kernel-initiated privileges (because
-  -- proc.kill() checks currentPID, which is nil inside the kernel loop),
-  -- letting any seat kill/TSR any process system-wide. Resolve the seat's
-  -- live session; fall back to the boot session only when nothing is
-  -- logged in (emergency / pre-auth).
-  local usersmod = _G._TOS.users
-  local seatUser = seatSession and seatSession.user or nil
-  local seatTier = seatSession and seatSession.tier or 0
-
-  local mon = require("kernel.monitor")
-  local okRC, rcMod = pcall(require, "kernel.rc")
-  local W, H = dsp.getSize()
-  local T = dsp.getTheme()
-
-  -- The visible PROCESS set, with the same privilege filtering the old task
-  -- switcher used: seat-local processes (+ unowned kernel ones); non-admins see
-  -- only their own (and kernel) processes; admin+ sees everything on the seat.
-  -- A function (not a one-shot) so the monitor can re-snapshot live.
-  local function visibleProcs()
-    local procs = proc.list()
-    if displayIdx then
-      local f = {}
-      for _, p in ipairs(procs) do
-        -- Hide the monitor's OWN process from its list (switching to /
-        -- killing yourself is meaningless and confusing).
-        if p.pid ~= selfPid and (not p.display or p.display == displayIdx) then
-          f[#f + 1] = p
-        end
-      end
-      procs = f
-    end
-    if seatSession and seatTier < 2 then
-      local f = {}
-      for _, p in ipairs(procs) do
-        if not p.user or p.user == seatUser or p.user == "_kernel_" then f[#f + 1] = p end
-      end
-      procs = f
-    end
-    return procs
-  end
-
-  -- rc.d services — shown (and controllable) for admin+ only, so a guest seat
-  -- can't enumerate the machine's service topology.
-  local function visibleServices()
-    if seatTier < 2 or not (okRC and rcMod and rcMod.list) then return {} end
-    local ok, svcs = pcall(rcMod.list)
-    return (ok and type(svcs) == "table") and svcs or {}
-  end
-
-  -- Kill/TSR policy: shared with the Monitor tab (kernel.monitorAct) via
-  -- monitor.canAct so the two surfaces can't drift.
-  local function canAct(pEntry)
-    return mon.canAct(seatTier, seatUser, displayIdx, pEntry)
-  end
-
-  -- FULL-SCREEN layout (polish round 4): the old centred 66-column box
-  -- truncated process names and left stale shell content peeking around
-  -- its edges when it closed. The modal now covers the whole screen like
-  -- the Monitor tab; whoever regains the foreground afterwards repaints
-  -- over it (tos_focus — the CLI shell full-redraws on it, panels
-  -- repaint their chrome). Below the vitals header + column header sits
-  -- the unified, scrollable list (processes, then a Services section);
-  -- a help line runs along the bottom inside the border.
-  local dx, dy = 1, 1
-  local dw, dh = W, H
-  -- Column budget: everything but the process name is fixed width
-  -- (mark 1 + pid 4 + owner 8 + state 7 + cpu 6 + gaps = 30 inside the
-  -- borders), so the name column absorbs the extra screen width instead
-  -- of clipping at the old hard-coded 26.
-  local nameW = math.max(20, dw - 2 - 30)
-  -- Service names are short; the status beside them is what needs room
-  -- ("not loaded: needs network hardware" is 34). Given every spare column
-  -- the name pushed that status off the right edge.
-  local svcW  = math.max(12, math.min(28, dw - 2 - 4 - 34))
-  local listTop = dy + 4               -- vitals(dy+1), blank(dy+2), colhdr(dy+3)
-  local listH   = math.max(1, dh - 6)  -- rows available for the unified list
-
-  -- The foreground to HIGHLIGHT/protect: in process mode the seat's real
-  -- foreground is the monitor itself, so the caller passes the shell pid.
-  local fgPID  = opts.fgPID or proc.getForeground(displayIdx)
-  local switchedPid = nil   -- set if the operator switches to a process
-  local note = nil          -- a refusal, shown on the help row until a key
-  local rows   = {}
-  local sel    = 1
-  local scroll = 0
-
-  local function clampScroll()
-    if #rows == 0 then scroll = 0; return end
-    if sel <= scroll then scroll = sel - 1 end
-    if sel > scroll + listH then scroll = sel - listH end
-    local maxScroll = math.max(0, #rows - listH)
-    if scroll > maxScroll then scroll = maxScroll end
-    if scroll < 0 then scroll = 0 end
-  end
-
-  -- Re-snapshot processes + services into the unified row list, keeping the
-  -- selection valid (and never resting on a header). False = nothing to show.
-  local function rebuild()
-    rows = mon.buildRows(visibleProcs(), visibleServices())
-    if #rows == 0 then return false end
-    if sel > #rows then sel = #rows end
-    if sel < 1 or (rows[sel] and rows[sel].kind == "header") then
-      sel = mon.firstSelectable(rows)
-    end
-    clampScroll()
-    return true
-  end
-
-  if not rebuild() then return end
-  for i, r in ipairs(rows) do
-    if r.kind == "proc" and r.p.pid == fgPID then sel = i; clampScroll(); break end
-  end
-
-  local function drawFrame()
-    dsp.dbox(dx, dy, dw, dh, "System Monitor",
-      { border = T.border, bg = T.panel_bg, title = T.title })
-  end
-
-  local function drawContent()
-    -- Vitals.
-    local total = computer.totalMemory() or 0
-    local free  = computer.freeMemory() or 0
-    local used  = total - free
-    local pcount = 0
-    for _, r in ipairs(rows) do if r.kind == "proc" then pcount = pcount + 1 end end
-    local vit = string.format(" up %s  ·  mem [%s] %dK/%dK free %dK  ·  %d proc",
-      mon.fmtUptime(computer.uptime()), mon.memBar(used, total, 12),
-      math.floor(used / 1024), math.floor(total / 1024), math.floor(free / 1024), pcount)
-    dsp.set(dx + 1, dy + 1, dsp.fit(vit, dw - 2), T.fg, T.panel_bg)
-    dsp.fill(dx + 1, dy + 2, dw - 2, 1, " ", T.fg, T.panel_bg)
-    local hdr = string.format(" %-4s %-" .. nameW .. "s %-8s %-7s %5s",
-      "PID", "Process", "Owner", "State", "CPU")
-    dsp.set(dx + 1, dy + 3, dsp.fit(hdr, dw - 2), T.dim, T.panel_bg)
-
-    for row = 1, listH do
-      local idx = scroll + row
-      local y = listTop + row - 1
-      if idx <= #rows then
-        local r = rows[idx]
-        local selected = (idx == sel)
-        if r.kind == "header" then
-          -- COLUMN math, not byte math: "─" is 3 UTF-8 bytes but ONE
-          -- column, so the old #bar under-counted the prefix by 4 and
-          -- dsp.fit then byte-sliced a ─ in half — the "▓…" artifact
-          -- on the Services rule (operator screenshot, v1.4.0 round).
-          -- r.text is ASCII (a section name), so its # is its columns.
-          local width = dw - 2
-          local prefixCols = 4 + #r.text + 1        -- " ── " + text + " "
-          local bar
-          if prefixCols <= width then
-            bar = " ── " .. r.text .. " "
-              .. string.rep("─", width - prefixCols)
-          else
-            bar = " ── " .. r.text:sub(1, math.max(0, width - 5)) .. " "
-          end
-          dsp.set(dx + 1, y, bar, T.title, T.panel_bg)
-        elseif r.kind == "proc" then
-          local p = r.p
-          local mark  = (p.pid == fgPID) and "*" or " "
-          local state = p.tsr and "TSR" or (p.state or ""):sub(1, 7)
-          local owner = (p.user or "kernel"):sub(1, 8)
-          local line  = string.format("%s%-4d %-" .. nameW .. "s %-8s %-7s %4.1fs",
-            mark, p.pid, mon.describe(p):sub(1, nameW), owner, state, p.cpuTime or 0)
-          if selected then
-            dsp.set(dx + 1, y, dsp.fit(line, dw - 2), T.sel_fg, T.sel_bg)
-          else
-            local color = T.fg
-            if p.tsr then color = T.dim elseif p.pid == fgPID then color = T.highlight end
-            dsp.set(dx + 1, y, dsp.fit(line, dw - 2), color, T.panel_bg)
-          end
-        else  -- svc
-          local s = r.s
-          local line = string.format("   %-" .. svcW .. "s %s", (s.name or "?"):sub(1, svcW),
-            mon.svcStatus(s))
-          if selected then
-            dsp.set(dx + 1, y, dsp.fit(line, dw - 2), T.sel_fg, T.sel_bg)
-          else
-            dsp.set(dx + 1, y, dsp.fit(line, dw - 2), s.running and T.highlight or T.dim, T.panel_bg)
-          end
-        end
-      else
-        dsp.fill(dx + 1, y, dw - 2, 1, " ", T.fg, T.panel_bg)
-      end
-    end
-
-    local r = rows[sel]
-    local help
-    if r and r.kind == "svc" then
-      help = " [Enter/S] start-stop   up/down move   [^Q] close"
-    else
-      help = " [Enter] switch  [K]ill  [T]SR   up/down move   [^Q] close"
-    end
-    if note then
-      dsp.fill(dx + 1, dy + dh - 2, dw - 2, 1, " ", T.fg, T.panel_bg)
-      dsp.set(dx + 1, dy + dh - 2, dsp.fit(" " .. note, dw - 2), T.error or T.fg, T.panel_bg)
-    else
-      dsp.set(dx + 1, dy + dh - 2, dsp.fit(help, dw - 2), T.dim, T.panel_bg)
-    end
-  end
-
-  drawFrame()
-  drawContent()
-
-  while true do
-    local sig, _, ch, co = pull()
-    if sig == "key_down" then
-      note = nil
-      if ch == 17 or ch == 113 then            -- Ctrl+Q / q = close
-        break
-      elseif co == 200 then                    -- Up
-        sel = mon.nextSelectable(rows, sel, -1); clampScroll(); drawContent()
-      elseif co == 208 then                    -- Down
-        sel = mon.nextSelectable(rows, sel, 1); clampScroll(); drawContent()
-      elseif co == 201 then                    -- PgUp
-        for _ = 1, listH do sel = mon.nextSelectable(rows, sel, -1) end; clampScroll(); drawContent()
-      elseif co == 209 then                    -- PgDn
-        for _ = 1, listH do sel = mon.nextSelectable(rows, sel, 1) end; clampScroll(); drawContent()
-      else
-        local r = rows[sel]
-        if r and r.kind == "proc" then
-          local p = r.p
-          if co == 28 then                     -- Enter = switch to this process
-            -- Kernel-authorized (opts.kernel): the monitor's own canAct
-            -- gate is the policy; the underlying call stays god-mode as it
-            -- was when this ran modally in the kernel loop.
-            proc.setForeground(p.pid, displayIdx, { kernel = true })
-            -- Kernel context (no caller PID): proc.signal would be denied, so use
-            -- the kernel-acknowledged path or the switched-to process won't repaint.
-            -- ";(" -- without it this was a call on setForeground's result.
-            ;(proc.signalKernel or proc.signal)(p.pid, "tos_focus")
-            log.info("kernel", "Switched to PID " .. p.pid .. " (" .. tostring(p.name) .. ")")
-            switchedPid = p.pid
-            break
-          elseif ch == 107 or ch == 75 then    -- k/K = kill (not the shell you're in)
-            if p.pid ~= fgPID and canAct(p) then
-              -- canAct() enforced the seat principal's privilege; the kernel-loop
-              -- kill has no currentPID, so acknowledge kernel.
-              proc.kill(p.pid, { kernel = true })
-              log.warn("kernel", "Killed PID " .. p.pid .. " (" .. tostring(p.name)
-                .. ") from monitor by " .. tostring(seatUser or "kernel"))
-              if not rebuild() then break end
-              drawContent()
-            end
-          elseif ch == 116 or ch == 84 then    -- t/T = toggle TSR (suspend/resume)
-            if canAct(p) then
-              local pObj = proc.get(p.pid)
-              if pObj then
-                if pObj.tsr then pObj.tsr = false; pObj.state = proc.STATE.READY
-                else proc.goTSR(p.pid) end
-                rebuild(); drawContent()
-              end
-            end
-          end
-        elseif r and r.kind == "svc" then
-          if co == 28 or ch == 115 or ch == 83 then    -- Enter / s/S = start-stop
-            if seatTier >= 2 and okRC and rcMod then
-              local done, err = mon.svcToggle(rcMod, r.s, seatUser)
-              note = (not done) and err or nil
-              rebuild(); drawContent()
-            end
-          end
-        end
-      end
-    elseif sig == nil then
-      -- Idle tick (pull timeout / nil resume): refresh live vitals +
-      -- CPU/state so the monitor updates without a keypress. This is what
-      -- makes it "live".
-      rebuild(); drawContent()
-    end
-  end
-
-  if procMode then
-    -- The spawning wrapper owns foreground restoration + redraw (it knows
-    -- the shell pid and whether we switched). Just report what happened.
-    return switchedPid
-  end
-
-  -- Modal (legacy) path: signal whatever is foreground now to redraw over
-  -- where the switcher drew. Kernel loop has no caller PID, so use the
-  -- kernel-acknowledged signal path.
+  local ok, switched = pcall(function()
+    local okV, view = pcall(require, "kernel.taskview")
+    if not okV then error(view, 0) end
+    return view.run(dsp, displayIdx, seatSession, opts)
+  end)
+  -- It is not needed again until the next Ctrl+T, and a machine without the
+  -- panels is one that is short of memory.
+  package.loaded["kernel.taskview"], package.loaded["kernel.proctree"] = nil, nil
+  if not ok then log.error("kernel", "Monitor: " .. tostring(switched)); switched = nil end
+  if opts.pull then return switched end
   local fg = proc.getForeground(displayIdx)
   if fg then (proc.signalKernel or proc.signal)(fg, "tos_focus") end
-  return switchedPid
+  return switched
 end
 
 -- ============================================================
@@ -3687,7 +3306,7 @@ function kernel.headlessMain()
 
   -- Headless tick: pump events, run process scheduler, handle signals.
   while running do
-    local signal = table.pack(event.pull((proc.hasQueued and proc.hasQueued()) and 0 or 0.5))
+    local signal = event.takeKept() or table.pack(event.pull((proc.hasQueued and proc.hasQueued()) and 0 or proc.restFor(0.5)))
 
     if signal[1] == "tos_shutdown" then
       running = false

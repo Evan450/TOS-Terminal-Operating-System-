@@ -40,13 +40,12 @@ do
          contains = function() return false end,
          lineRange = function() return nil end }
 end
--- textcol (the editor's byte <-> cell map) is the same kind of module.
-do
-  for _, p in ipairs({ "tos/shell/panels/textcol.lua",
-      "TOS-Dev/tos/shell/panels/textcol.lua",
-      "../../../tos/shell/panels/textcol.lua" }) do
-    local chunk = loadfile(p)
-    if chunk then package.loaded["shell.panels.textcol"] = chunk(); break end
+-- textcol (the editor's byte <-> cell map) is the same kind of module, and so
+-- is menudefs, which has what is on the menu bar.
+for _, name in ipairs({ "textcol", "menudefs" }) do
+  for _, dir in ipairs({ "tos/shell/panels/", "TOS-Dev/tos/shell/panels/", "../../../tos/shell/panels/" }) do
+    local chunk = loadfile(dir .. name .. ".lua")
+    if chunk then package.preload["shell.panels." .. name] = chunk; break end
   end
 end
 
@@ -67,7 +66,7 @@ print()
 
 -- ── Help menu wiring ────────────────────────────────────────────────
 local helpMenu
-for _, m in ipairs(draw.menuDefs) do
+for _, m in ipairs(draw.buildMenuDefs()) do
   if m.label == "Help" then helpMenu = m end
 end
 test("Help menu exists in the menu bar", true, helpMenu ~= nil)

@@ -2,16 +2,16 @@
 
 What is actually open. Generated from our working notes, which are not published — the notes interleave open work with a long done-history and occasional machine-local paths, so this is the extracted, scrubbed view of it. Do not hand-edit; raise an item in an issue or pull request instead.
 
-**32 open items.** This is the honest list, including the things deliberately *not* done and the reasons why — those entries are often the most useful ones to read before proposing a change.
+**28 open items.** This is the honest list, including the things deliberately *not* done and the reasons why — those entries are often the most useful ones to read before proposing a change.
 
 | Status | Count | Meaning |
 |---|---:|---|
-| Open bug | 3 | Known broken. Fixing one of these is the most valuable thing you can do. |
+| Open bug | 0 | Known broken. Fixing one of these is the most valuable thing you can do. |
 | In progress | 1 | Started, unfinished. Ask before duplicating the work. |
-| Planned | 10 | Planned or under investigation. Most contributions belong here. |
-| Idea / far future | 18 | Idea, no commitment. Discuss before building. |
+| Planned | 11 | Planned or under investigation. Most contributions belong here. |
+| Idea / far future | 16 | Idea, no commitment. Discuss before building. |
 
-**By area:** [Testing in the game](#testing-in-the-game) (5) · [Add-ons](#add-ons) (7) · [Packages](#packages) (5) · [Networking](#networking) (1) · [Security and accounts](#security-and-accounts) (2) · [Boot, memory and the kernel](#boot-memory-and-the-kernel) (4) · [Files and storage](#files-and-storage) (1) · [Shell and interface](#shell-and-interface) (2) · [The project](#the-project) (5)
+**By area:** [Testing in the game](#testing-in-the-game) (5) · [Add-ons](#add-ons) (4) · [Packages](#packages) (4) · [Networking](#networking) (1) · [Security and accounts](#security-and-accounts) (2) · [Boot, memory and the kernel](#boot-memory-and-the-kernel) (4) · [Files and storage](#files-and-storage) (1) · [Shell and interface](#shell-and-interface) (3) · [The project](#the-project) (4)
 
 The *Testing in the game* items need a real OpenComputers machine to check — the off-box suite runs on stock Lua and cannot see that class of bug. Many can now be run without Minecraft on the headless machine (`build/headless-session.py`); the rest are good contributions if you play the mod.
 
@@ -113,35 +113,17 @@ Run a verification round in REAL Minecraft OpenComputers: the Ocelot emulator ha
 
 ## Add-ons
 
-### The network and the cluster
+### A manager's own scratch on public storage
 
-*Open bug* · from the round *The bug hunt (2026-12-22)*
+*Planned* · from the round *What nobody wrote down (2026-10-26)*
 
-THE NETWORK AND THE CLUSTER. netfs: mv of a folder whose listing does not fit a packet says Moved, copies nothing and DELETES the server's folder; a lost reply reads as the end of the file; a full remote disk reads as success. mail: an inbox past 256 KB does not load and the next letter replaces it; a delivery on a full disk empties it. Cluster: a Master's state past 256 KB and a Storage index past 64 KB do not load and are overwritten; a job whose result is over about 5 KB, or that was out when a Master or Manager restarted, runs for ever; a forgotten Manager and a worker whose Manager restarted never come back; a worker drops a task's return value and has no \_input. webproxy loses 1 KB of every 3 KB of a cached page. rsh cuts output without saying so, scp promises a size it cannot send, and ai-exec stops for good once the job list outgrows a packet.
-
-### The add-ons and the package manager
-
-*Open bug* · from the round *The bug hunt (2026-12-22)*
-
-THE ADD-ONS AND THE PACKAGE MANAGER. rbmk-control's scram counts as done when no path worked and is never tried again. write closes and loses the document when the save was refused; write and calc save in a way that a full disk destroys the old file too. pkg upgrade replaces an operator's edited /etc/\*.cfg with the shipped one. pkg: a failed write blocks every later install, an upgrade on a full disk deletes the old version first, requirements written as strings are ignored by uninstall, uninstall leaves the service running, and a disk made from a repository package cannot be installed from. printer finds no methods on a real machine, so nothing prints. calc exports 4 digits to CSV, overflows past 2^63 and cuts a long import. tape overwrites an encrypted tape, and restores only one of two folders. web resolves no relative link. blockfs: a file removed while open for writing lets the old handle write into another file.
-
-### The operator agent (ai-exec, ai-uplink, ai-proxy; built 2026-11-22) waits on four things
-
-*Planned* · from the round *The cluster on three headless machines (2026-11-22)*
-
-THE OPERATOR AGENT (ai-exec, ai-uplink, ai-proxy; built 2026-11-22) WAITS ON FOUR THINGS. (1) A signing: both add-ons are new, and cluster-master 1.2.1 / cluster-manager 1.4.1 changed, so the pack needs `python tos.py pack --sign`; the local dist/ now holds unsigned builds from this round, which publish.ps1 refuses. Both add-ons also need a signed TOS release, for the AI\_REQ/AI\_RES types. DONE 2026-11-22: the operator re-signed the pack and the release (25/25 package.sig, `tos.py verify-release` OK, build includes ce8ce96). (2) DONE 2026-11-22 for the local backend, which is now the recommended one: Qwen3.6 in LM Studio through `--backend local` ran five turns through the whole harness on three headless machines (status, drain, undrain, a confirmed submit to done, a Lua request refused by the model), 57-116 s a turn on this PC, after reasoning\_effort=none (thinking timed out a turn) and longer timeouts. The Claude backend is left to users with their own key, by the operator's choice (no shared key); it is checked against a stand-in client only. (3) reactor-guard (spec §6) is not built; rbmk-control's safety core is the natural base. (4) The Master had 126 KB free after the whole agent session in one boot (clusterd, ai-exec, then `ai`, `cluster` and `mem` run in turn); it ran fine, but it is close to the install-memory entry above.
+A MANAGER'S OWN SCRATCH ON PUBLIC STORAGE. A node accepts writes to domain-&lt;id&gt;/ from a Manager its config declares, and cluster.placement knows where they go, but no Manager writes any: nothing yet needs it. Build it with the first thing that does.
 
 ### Optional Utilities candidates from the pack's own components
 
 *Idea / far future* · from the round *What nobody wrote down (2026-10-26)*
 
 OPTIONAL UTILITIES CANDIDATES FROM THE PACK'S OWN COMPONENTS. AUDIT 4 read every jar in the pack: nothing drives OpenSecurity, OpenGlasses, holograms, AE2, the geolyzer, printer3d or any NTM energy, radiation or non-RBMK reactor. Ranked value to the pack + value to public TOS users, 0-3 each: access control for OpenSecurity doors and readers on TOS accounts (3+2); an HBM energy monitor (3+2); a watchdog for unattended machines over mesh, notify and intercom (3+2); an AE2 source for stock (2+3); an OpenGlasses HUD (3+1); NTM radiation alarms, small enough to ride in the energy monitor (3+1); a hologram status board (2+2); a 3D-print helper (2+2); an EEPROM kit for microcontrollers and drones (2+2); a text-tools pack -- diff, sort, uniq, cut, tr, sed, hexdump, base64, sha256sum, tee, seq, sleep, yes (1+3); the other NTM reactors once rbmk-control's safety core generalises (3+1). Built since: the RBMK supervisor and the text-mode browser. Each is one package; none belongs in the base image. Confirm OpenSecurity's component names in-world first.
-
-### Later: the wizard could offer to configure the OpenOS worker bridge
-
-*Idea / far future* · from the round *Cluster setup round (2026-07-28)*
-
-Later: the wizard could offer to configure the OpenOS worker bridge (secret + domain) instead of leaving it to hand-edits; it's the only remaining manual step.
 
 ### Specialized per-machine launcher profiles (doors, reactors)
 
@@ -183,6 +165,10 @@ WINNER ORDER MERGED 2026-11-06 with all four: test\_pkg\_winner\_order.lua (47; 
 
 Still not built: known repos for upgrades, private copies, mirror consensus, upgrading a shared dependency.
 
+BUILT 2026-12-24: upgrading a shared dependency (asked first, put back if the install then fails), freshness across configured repos (the one that has fallen behind is named and passed over for the same signer's newer copy), a fetch that installs everything or nothing, and `upgrade --all` in dependency order. Closed on the way: a package could ship /var/pkg/archive/\*, which the next boot laid under /usr past every check; a repo asked for A could answer with B; upgraded commands ran their old code until a reboot.
+
+WHAT IS LEFT IS THE OPERATOR'S CALL, both written up in docs/FEDERATED-REPOS.md under Open questions: upgrades from repos that are known but not configured (recommended: only on `pkg upgrade <name>`, from the package's own `repos`, by the key it was installed with, while that key is trusted), and private copies (recommended: not until a package needs one; of 27 add-ons none names a version).
+
 FOUND ON THE WAY, the operator's call: a fresh machine does not trust the Optional Utilities key, so everything fetched from the official repo says "valid, but the key was not trusted at install time". Shipping it trusted would make that read "trusted", and would make the key the one that decides what installs without asking.
 
 ANSWERED 2026-11-05: the installer asks whether to trust the Optional Utilities key, showing its fingerprint, and the operator decides (8bda89c). Seen through real GitHub on 2026-11-06: a signed install answered yes lists discover at 335F F7B2 43C5 1D97.
@@ -199,19 +185,13 @@ SLICE 4: DISCOVERY AND REVOCATION. Opt-in bounded crawl over index `siblings`; s
 
 NOT DONE, deliberate: OPPM's MASTER LIST (the index-of- indexes at openprograms.github.io that lets `oppm` search every registered repo). TOS works one repo at a time by URL. Adding it means trusting a list of hosts you did not write down, which is exactly what the allowlist exists to prevent — it needs an operator-facing "add all of these?" step, not a silent federation.
 
-### Later: teach `pkg install` to refresh the baseline for files it replaces, so an upgrade…
-
-*Idea / far future* · from the round *SRM round (2026-07-28)*
-
-Later: teach `pkg install` to refresh the baseline for files it replaces, so an upgrade doesn't leave scan crying drift on every file it legitimately changed. Today that needs a manual `srm baseline` after upgrading (scan says so).
-
 ## Networking
 
 ### Later: per-group mesh sealing
 
 *Idea / far future* · from the round *Intercom round (2026-07-28)*
 
-Later: per-group mesh sealing (today a group send is N sealed unicasts, which is correct but O(N) floods); and letting `intercom cue add` write catalog lines from the shell instead of hand-editing /etc/intercom.cues.
+Later: per-group mesh sealing (today a group send is N sealed unicasts, which is correct but O(N) floods). The other half, `intercom cue add` and `cue rm`, is built (6326161e, 2026-12-24).
 
 ## Security and accounts
 
@@ -298,6 +278,31 @@ A READ-ONLY FOREIGN-VOLUME READER. Split from the entry above: now TOS can NAME 
 
 ## Shell and interface
 
+### What its builders left
+
+*Planned* · from the round *The operator's request of 2026-12-25*
+
+WHAT ITS BUILDERS LEFT. Small, none urgent.
+
+- TSR suspends nothing: a "suspended" program goes on running without a screen, and the Monitor's S is no different. THE OPERATOR'S CALL.
+- The Foreman, THE OPERATOR'S CALL: what a person must show (`needs`: code, tape, either, both), whether ADMIN is enough (`tier`), whether somebody who may only watch may let the model shut a reactor down (ROLE in usr/lib/foreman/ask.lua says yes).
+- A program's own coroutines are not in the tree: nothing tells the kernel of them. Counting them means wrapping coroutine.create.
+- monitor.canAct and proc.kill disagree about a process with no seat.
+- A program that ends with os.exit(1) counts as having succeeded, for &amp;&amp; and ||. The manual says so; a shell elsewhere would not.
+- Add-ons bring menus and a bottom row for their tabs, but cannot add rows to Actions; their commands have tiles.
+- The menus and bottom rows are English only; Actions, the Desktop and the menus' last row are in Russian too.
+- `edit` typed at the prompt wants an admin, while View &gt; Edit File and a file's own menu open the editor for anybody (the manual says so). Which of the two is meant: THE OPERATOR'S CALL.
+- The first command of a session keeps about 150 KB (the command files load and stay): the largest thing left to win back on a small machine.
+- The minimal system is near its 540 KB again and again. `vault` went to a file of its own (shell/panels/vaultcmd.lua); next in line are `keychain` and `trash`, whose modules it does not have either.
+- No Manager can be preferred for a job (the Foreman knows which is quickest; clusterd's submit has no field for it).
+- Once, with the test suite running beside it, a Master was back at the login screen after `cluster managers`, nothing in the log. Not seen again in later sessions.
+- On a 1 MB machine the package manager stays loaded (51 KB) once it was used, also when no package is installed. Whether to give it back there: THE OPERATOR'S CALL.
+- The BIOS forgets a parked fault code when `d` is pressed at it. Whether it should keep it: THE OPERATOR'S CALL.
+- `net scan` ended with Ctrl+C gives the count so far as if it were done.
+- kernel.pkgops did not fit once on a 2 MB Master with two people logged in, clusterd and ai-exec; the message was right, and a power cycle made the room. Splitting install from the rest would ask for less.
+- A schedule of the Foreman's that stopped because its account was locked stays off after the unlocking (its README says so). A password change in TOS ends no session, either.
+- HELPER ignores a .helper.cfg over 16 KB, learns nothing until a clock that was once in the future gets there, and does not refresh its tab's list when one comes back to it. A password given as an argument to a program of one's own is learned like any other word.
+
 ### Split tabs — two or more tabs sharing one screen
 
 *Idea / far future* · from the round *Deferred by operator: split tabs (design captured)*
@@ -335,17 +340,33 @@ Translate TOS to other languages by the following priority table:
 
 ## The project
 
-### The kernel's filesystems, recovery and services
+### What the reviews left (2026-12-24)
 
-*Open bug* · from the round *The bug hunt (2026-12-22)*
+*Planned* · from the round *The bug hunt (2026-12-22)*
 
-THE KERNEL'S FILESYSTEMS, RECOVERY AND SERVICES. jbod: mv between members with no room says Moved, leaves 0 bytes and removes the source; a directory rename moves one member's copy. Overlay root: an append with little room truncates a good file; rm of a lower directory says Trashed and does nothing; what is written between `overlay merge` and the reboot is wiped. Recovery looks for /etc/cron.db while cron writes /etc/cron.dat, and repair deletes the only copy. A service started by hand loses its timers when that person logs out and still reads "running". A service that refuses to start is reported started. A cron job goes quiet after a reboot until uptime passes its last run. event.pull(n, "touch") freezes every other seat. install --configure drops every setting it does not ask about. backup leaves out anything named tmp and says OK. The OpenOS layer: isReadOnly always true, io.write on a full disk says ok, formats "\*L", "\*all", "\*line" and "\*number" missing, term.read has no newline, shell.execute does not split its line.
+WHAT THE REVIEWS LEFT (2026-12-24). Small, none urgent. DONE 2026-12-24 and -25, with what a look at each turned up beside it:
 
-### Public storage's other two pointers are still dead
+- The kernel's loop no longer waits 0.1 s between the slices of a program that only paused (57337daa). A wait of less than that, event.pull(0.05), is still rounded up to the loop's idle tick, ON PURPOSE: the shells pull 0.05 themselves, and honouring it would double what an idle machine costs.
+- Patterns over long texts: each one that can meet a long file or line is done (the ecf-3 merge; fixture\_work.lua measures it).
+- A cluster task can pause(), and has 5 seconds of its own (f58a5c6d). WORSE THAN IT SAID: tasks shared the Manager's 5 seconds, so a job of many short ones failed as "too long without yielding".
+- Stored results come eight parts to an asking (ac56a1cd): 39 KB through a relay took 16 s, 8 now. (The runner's own times were 18.9 and 11.2: 3 s of each are its typing, which the shell draws at 18 keys a second. Take that off any `wait` that follows a `type`.) Beside it: inputs that grow when sealed (a map of spaces) were refused.
+- The graphical installer asks about a shared library, and the shell says the whole reason of whatever did not go in (4b057c8a).
+- A job's `deadline` (76b8fb1c): it is `timeout` now, seconds from the submit, and a retry counts from its own start.
+- jbod's listing says which member did not answer; a pool or overlay with one never passes a short listing off as the whole.
+- An entry in /etc/cron.dat that is not a table. WORSE THAN IT SAID: the kernel panicked at every boot (E-201). `cron list` names it now.
+- `jbod create`, `overlay on`, umount and mount take the name `df` shows. jbod also took the overlay's own disk as a member: an admin could write over the kernel's layer.
+- Two Ctrl+C in tetris and the like: no crash message. They also ended the whole login session; one program ends now.
+- `mv` of a folder off a disk that would not list said "Moved" and deleted it. PaneUI lost the old file on a full disk, and saved the first 64 KB of a big file over the rest. `backup` was right; "Reboot to finish." is gone, and test\_cowfs shows what is written before the reboot is kept.
+- A package's command starts in the shell's folder. One user's folder also reached the next user's program.
+- The installer asks again at an answer it does not list, and at a port or level that is no number.
+- A proof of identity in kernel context (a1dc10d6): the services go on while the peer thinks (net.whenVerified). Also: a challenge in a machine's first second after boot was ignored.
+- webproxy between two booted machines, scp and rsh beside it: driven.
+- http://wikipedia.org/ through webproxy, which moves to https: driven 2026-12-25. The move was followed; the page (119 KB) then ended in "not enough memory", with a card of one's own too: the renderer took 1035 KB for it, 257 KB now (722e714b). And eight pieces come for one asking (e12e5940).
 
-*Planned* · from the round *What nobody wrote down (2026-10-26)*
+STILL OPEN:
 
-PUBLIC STORAGE'S OTHER TWO POINTERS ARE STILL DEAD: inputs\_ref and result\_sink = "public" (storage-spec section 9 step 5). Inputs are job-wide rather than per-slice, so they want a different key and a lifetime that outlasts any one assignment; the public result sink needs the MANAGER to write its result and send back a ref, which means a store client on the Manager and the Master granting it job\_assignee for that job (cluster-storaged's writerFor says why it does not today). Both are design work the spec names but does not settle. The same Manager-side store client would let a Manager write its own domain-&lt;id&gt;/ scratch, which the nodes already accept from a declared Manager and cluster.placement already knows where to put.
+- A Manager writes its stored results a part at a time, each waiting for the answer: 0.5 s for 2 KB through a relay. In the background, so it only makes a job end later. Several at once would NOT help: a relay has one queue for both directions (tried for the reads, ac56a1cd). It takes one answer for several parts, which is a new packet.
+- Two installed packages that can only be upgraded together (old app needs lib &lt;2, new app lib &gt;=2) are refused without --force. pkg.plan can check such a set already. No add-on needs it.
 
 ### GitHub, now that CI has run
 

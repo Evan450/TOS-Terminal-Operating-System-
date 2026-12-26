@@ -11,9 +11,10 @@
 -- nothing else, since a picture never sends anything back. No `load`: a
 -- picture is data and is never executed.
 return {
-  -- 1.0.2 — `pic convert` asks for the full path instead of taking a short name
-  -- for the top of the disk, and keeps the old picture when the new one does not
-  -- fit.
+  -- 1.0.2 — a name without a folder is one in the folder you are in, and on an
+  -- older TOS, which cannot say which that is, `pic convert` asks for the full
+  -- path instead of writing to the top of the disk. The old picture is kept when
+  -- the new one does not fit.
   --
   name        = "pic",
   version     = "1.0.2",

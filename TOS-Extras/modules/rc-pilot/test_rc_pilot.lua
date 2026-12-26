@@ -129,6 +129,16 @@ test("the pong was read from the SAME signal and shown",
   table.concat(hostOut, "\n"):find("pong @ uptime=42", 1, true) ~= nil)
 test("the pilot exited on the quit key", table.concat(hostOut, "\n"):find("exited", 1, true) ~= nil)
 eq("frames go to the robot on port 7777", 7777, sent[1].port)
+do
+  -- ^C, as TOS hands it to a program: the kernel keeps the key itself.
+  local before, was = #sent, hostOut
+  hostOut = {}
+  hostQueue = { key(119, 17), { n = 2, "interrupted", 1 }, key(115, 31), key(17, 16) }
+  rc({ ROBOT, "--secret", SECRET }, o)
+  eq("^C leaves the pilot too: nothing is sent after it", before + 1, #sent)
+  test("...and it says so", table.concat(hostOut, "\n"):find("exited", 1, true) ~= nil)
+  hostQueue, hostOut = {}, was
+end
 eq("...and to the right address", ROBOT, sent[1].to)
 test("frame 1 is move:f", sent[1].data:find('op="move:f"', 1, true) ~= nil)
 test("frame 3 carries the slot as arg", sent[3].data:find('op="select",arg=3,', 1, true) ~= nil)

@@ -223,14 +223,14 @@ print("-- assignment fields --")
 do
   local st = freshState()
   local spec = {
-    tasks = tasks(2), priority = 9, deadline = 1700, retry_policy = "once",
+    tasks = tasks(2), priority = 9, timeout = 1700, retry_policy = "once",
     compute_profile = "compute_bound", storage_preference = "raid",
     result_sink = "inline", inputs = { seed = 7 },
   }
   local _, a = submit(st, spec)
   local one = a[1]
   test("carries priority",           9,               one.priority)
-  test("carries deadline",           1700,            one.deadline)
+  test("carries its time limit",     1700,            one.timeout)
   test("carries retry_policy",       "once",          one.retry_policy)
   test("carries compute_profile",    "compute_bound", one.compute_profile)
   test("carries storage_preference", "raid",          one.storage_preference)
@@ -240,15 +240,16 @@ do
   -- max_attempts is stamped at split time; the retry paths recompute the
   -- budget from job.retry_policy. The two must agree or the field lies.
   test("max_attempts matches policy", attemptsFor("once"), one.max_attempts)
-  test("inline sink has no prefix",  nil,             one.result_prefix)
+  test("results come back inline",   "inline",        one.result_sink)
 
+  -- Asked for and nowhere to put them: inline, not a promise nobody keeps.
   local _, b = submit(st, { tasks = tasks(1), result_sink = "public" })
-  test("public sink gets a prefix", "public://job-2/results/", b[1].result_prefix)
+  test("public sink with no node is inline", "inline", b[1].result_sink)
 
   -- Defaults, for a spec that says nothing.
   local _, c = submit(st, { tasks = tasks(1) })
   test("default priority 5",       5,        c[1].priority)
-  test("default deadline 0",       0,        c[1].deadline)
+  test("no time limit by default", 0,        c[1].timeout)
   test("default policy safe",      "safe",   c[1].retry_policy)
   test("default profile mixed",    "mixed",  c[1].compute_profile)
   test("default sink inline",      "inline", c[1].result_sink)
@@ -259,19 +260,20 @@ print()
 print("-- pendingAssignments --")
 do
   local st = freshState()
-  -- Same priority, different deadlines; then a high-priority job that
-  -- must jump the queue regardless of deadline.
-  local jLate  = select(1, submit(st, { tasks = tasks(1), deadline = 900 }))
-  local jSoon  = select(1, submit(st, { tasks = tasks(1), deadline = 100 }))
-  local jNone  = select(1, submit(st, { tasks = tasks(1), deadline = 0 }))
+  -- Same priority, so in the order they came, whatever their time limit
+  -- (which says how long one may run, not when it is due); then a
+  -- high-priority job that must jump the queue.
+  local jFirst = select(1, submit(st, { tasks = tasks(1), timeout = 900 }))
+  local jShort = select(1, submit(st, { tasks = tasks(1), timeout = 100 }))
+  local jNone  = select(1, submit(st, { tasks = tasks(1), timeout = 0 }))
   local jUrgent= select(1, submit(st, { tasks = tasks(1), priority = 9 }))
 
   local q = jobs.pendingAssignments(st)
   test("all four queued",           4,       #q)
   test("priority wins first",       jUrgent, q[1].job_id)
-  test("then earliest deadline",    jSoon,   q[2].job_id)
-  test("then later deadline",       jLate,   q[3].job_id)
-  test("deadline 0 sorts last",     jNone,   q[4].job_id)
+  test("then the oldest",           jFirst,  q[2].job_id)
+  test("then the next",             jShort,  q[3].job_id)
+  test("and the newest last",       jNone,   q[4].job_id)
 
   -- A terminal job's leftovers must never be handed back to the
   -- scheduler, or a cancelled job quietly keeps consuming domains.
@@ -473,7 +475,7 @@ do
   local ok = jobs.onAssignmentTimeout(one.assignment_id, st, net)
   test("timeout handled",             true,                 ok)
   test("requeued within budget",      "pending",            one.state)
-  test("...reason recorded",          "deadline_exceeded",  one.retry_reason)
+  test("...reason recorded",          "timed_out",          one.retry_reason)
   test("...assignee cleared",         nil,                  one.assigned_to)
   -- Best-effort: tell the Manager to stop working on it, so a domain
   -- doesn't grind on an assignment that's already been handed elsewhere.
@@ -497,7 +499,7 @@ do
   clockAt(400)
   jobs.onAssignmentTimeout(one.assignment_id, st, net)
   test("exhausted timeout fails",   "failed",            one.state)
-  test("...records the reason",     "deadline_exceeded", one.reason)
+  test("...records the reason",     "timed_out",         one.reason)
   test("...stamps completed_at",    400,                 one.completed_at)
   test("...finalizes the job",      "failed",            st.getJob(job_id).state)
 end
@@ -795,21 +797,25 @@ do
 
   local function fakeStore(opts)
     opts = opts or {}
-    local st = { puts = {}, releases = {}, addr = opts.addr }
+    local st = { puts = {}, releases = {}, extends = {}, addr = opts.addr }
     function st.available() return st.addr ~= nil end
     function st.address() return st.addr end
-    function st.tasksKey(job_id, idx)
-      return string.format("job-%d/tasks/assignment-%d", job_id, idx)
-    end
-    function st.put(key, blob)
+    function st.putJob(job_id, name, blob)
       if opts.failPut then return nil, "out_of_space: disk is full" end
+      local key = ("job-%d/%s"):format(job_id, name)
       st.puts[#st.puts + 1] = { key = key, bytes = #blob }
-      return { key = key, lease_id = "LEASE-" .. #st.puts, size_bytes = #blob }
+      return { ref = "public://" .. key, parts = math.ceil(#blob / 3600), addrs = { st.addr } }
     end
-    function st.release(key, lease)
-      st.releases[#st.releases + 1] = { key = key, lease = lease }
-      return { key = key, released = true }
+    function st.grantResults(job_id)
+      if opts.failPut then return nil, "out_of_space: disk is full" end
+      st.puts[#st.puts + 1] = { key = ("job-%d/pass"):format(job_id), bytes = 32 }
+      return { pass = "PASS", addrs = { st.addr } }
     end
+    function st.releaseJob(job_id, under)
+      st.releases[#st.releases + 1] = ("job-%d/%s"):format(job_id, under)
+      return true
+    end
+    function st.extendJob(job_id) st.extends[#st.extends + 1] = job_id; return true end
     return st
   end
 
@@ -846,7 +852,7 @@ do
     test("...and names the node",       "addr-store", a[1].store_addr)
     test("...ref names the job key",
       "public://job-" .. job_id .. "/tasks/assignment-1", a[1].tasks_ref)
-    test("...lease is kept for release", "LEASE-1", a[1].tasks_lease)
+    test("...and says how many parts",  2,       a[1].tasks_parts)
     test("...exactly one write",         1,       #store.puts)
     test("...of the whole slice",        5000,    store.puts[1].bytes)
     -- §4.6: task lists go under job-<id>/, NOT domain-<id>/, so they
@@ -863,10 +869,12 @@ do
     local st2 = freshState()
     local _, a = submit(st2, { tasks = tasks(25) })
     test("failed write falls back to inline", "table", type(a[1].tasks_inline))
-    test("...with the tasks intact",          25,      #a[1].tasks_inline)
+    -- Cut again, to what a packet holds: 5000 inline would leave no machine.
+    test("...in slices that fit one",         20,      #a[1].tasks_inline)
+    test("...with the rest in the next",      5,       #a[2].tasks_inline)
     test("...and no dangling ref",            nil,     a[1].tasks_ref)
     test("...and no node named",              nil,     a[1].store_addr)
-    test("...the job still has its work",     1,       #a)
+    test("...what did land is let go",        1,       #store.releases)
   end
 
   -- (e) finalizeJob releases the keys. This is the signal §5.1's
@@ -881,15 +889,42 @@ do
     local job_id, a = submit(st2, { tasks = tasks(50) })
     test("two full slices, both spilled", 2, #store.puts)
     for _, one in ipairs(a) do jobs.dispatch(one, "addr-mgr", st2, net) end
+    test("while it runs its keys are extended", 1, jobs.keepStored(st2))
+    test("...by job",                 job_id, store.extends[1])
     for _, one in ipairs(a) do
       jobs.onResult(one.assignment_id, { status = "ok" }, st2)
     end
     test("job finalized",             "done", st2.getJob(job_id).state)
-    test("...both keys released",     2,      #store.releases)
-    test("...with their own leases",  true,
-      store.releases[1].lease ~= store.releases[2].lease)
-    test("...naming the job keys",    true,
-      store.releases[1].key:find("^job%-" .. job_id .. "/") ~= nil)
+    test("...all it kept is released, at once", "job-" .. job_id .. "/",
+      table.concat(store.releases, " "))
+    test("...and no longer extended", 0,      jobs.keepStored(st2))
+  end
+
+  -- (e2) Results on the node outlive the job; the rest does not.
+  do
+    local store, net = fakeStore({ addr = "addr-store" }), fakeNet()
+    jobs.setStore(store, ser)
+    local st2 = freshState()
+    local job_id, a = submit(st2, { tasks = tasks(1), result_sink = "public" })
+    test("the assignment carries the job's pass", "PASS", a[1].result_pass)
+    jobs.dispatch(a[1], "addr-mgr", st2, net)
+    local at = "public://job-" .. job_id .. "/results/1-1"
+    jobs.onResult(a[1].assignment_id, { status = "ok", output_ref = at, output_parts = 3,
+      output_addrs = { "addr-store" }, output_bytes = 5000 }, st2)
+    local r = st2.getJob(job_id).assignments[a[1].assignment_id].result
+    test("where the result is, is on record", at .. " 3", tostring(r.output_ref) .. " " .. tostring(r.output_parts))
+    test("...tasks, inputs and pass go",
+      ("job-%d/tasks/ job-%d/inputs job-%d/pass"):format(job_id, job_id, job_id),
+      table.concat(store.releases, " "))
+    test("...the results are extended", 1, jobs.keepStored(st2))
+    jobs.releaseStored(job_id, st2.getJob(job_id), true)
+    test("...until the job is forgotten", "job-" .. job_id .. "/", store.releases[#store.releases])
+    -- A Manager may only point into the job's own results.
+    local _, b = submit(st2, { tasks = tasks(1), result_sink = "public" })
+    jobs.dispatch(b[1], "addr-mgr", st2, net)
+    jobs.onResult(b[1].assignment_id, { status = "ok", output_ref = at, output_parts = 3,
+      output_addrs = { "addr-store" } }, st2)
+    test("a pointer into another job is not kept", nil, b[1].result.output_ref)
   end
 
   -- (g) A count cannot promise a size. 40 tasks of 200 bytes is 8 KB, which
@@ -906,22 +941,27 @@ do
     local store2 = fakeStore({ addr = "addr-store" })
     jobs.setStore(store2, ser)
     local _, b = submit(freshState(), { tasks = tasks(40) })
-    test("with a node the cut is at what one STORE_PUT carries", 2, #b)
+    test("with a node a slice may be longer", 2, #b)
     test("...the full slice is a pointer", true, b[1].tasks_ref ~= nil)
     test("...the short one stays inline", nil, b[2].tasks_ref)
-    test("...no write bigger than a packet", true, store2.puts[1].bytes <= 5120)
+    test("...up to 5 KB", 5000, store2.puts[1].bytes)
   end
 
   -- (h) One task cannot be cut, so it is refused at submit with its index.
   do
     local sized = { encode = function(t) return string.rep("x", t.size or 100) end }
     jobs.setStore(fakeStore({ addr = nil }), sized)
-    local i, n, limit = jobs.oversizedTask({ tasks = { { size = 100 }, { size = 9000 } } })
-    test("the oversized task is named", 2, i)
-    test("...with its size",            9000, n)
-    test("...and the limit",            5120, limit)
-    test("a job that fits names none",  nil,
-      (jobs.oversizedTask({ tasks = { { size = 100 } } })))
+    local why = jobs.refusal({ tasks = { { size = 100 }, { size = 9000 } } })
+    test("the oversized task is named, with its size and the limits",
+      "task_too_large: task 2 is 9000 bytes; the most one can be is 4096 (with a Storage Node, 32768)", why)
+    test("a job that fits is not refused", nil, jobs.refusal({ tasks = { { size = 4096 } } }))
+    test("the job's inputs share the packet",
+      "task_too_large: task 1 is 3000 bytes; the most one can be beside this job's inputs is 2096 "
+      .. "(with a Storage Node, 32768)",
+      jobs.refusal({ inputs = { size = 2000 }, tasks = { { size = 3000 } } }))
+    jobs.setStore(fakeStore({ addr = "addr-store" }), sized)
+    test("with a node, a big one is fine", nil, jobs.refusal({ tasks = { { size = 9000 } } }))
+    test("...up to a limit", true, jobs.refusal({ tasks = { { size = 40000 } } }) ~= nil)
     jobs.setStore(fakeStore({ addr = nil }), ser)
   end
 
@@ -945,7 +985,7 @@ do
   -- expires on its own TTL anyway; the job outcome is what matters.
   do
     local store = fakeStore({ addr = "addr-store" })
-    store.release = function() error("storage node exploded") end
+    store.releaseJob = function() error("storage node exploded") end
     jobs.setStore(store, ser)
     local st2, net = freshState(), fakeNet()
     local job_id, a = submit(st2, { tasks = tasks(25) })

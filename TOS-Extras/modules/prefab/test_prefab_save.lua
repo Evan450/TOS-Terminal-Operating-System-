@@ -96,10 +96,54 @@ end
 
 print()
 print("-- the command line --")
+local hut, base2 = m.raw("/home/alice/hut.bp"), m.raw("/home/alice/hut.base")
+assert(m.fs.makeDirectory("/home/alice/plans"))
+assert(m.fs.writeFile("/home/alice/plans/mine.bp", hut))
+assert(m.fs.writeFile("/home/alice/plans/mine.base", base2))
+m.cwd = "/home/alice/plans"
+has("a name is one in the folder the shell is in", m.run("prefab", "info", "mine.bp"), "Hut")
+has("...a base as well", m.run("prefab", "check", "mine.base"), "Hut")
+m.run("prefab", "csv", "mine.bp", "mats.csv")
+test("...and to write", true, m.raw("/home/alice/plans/mats.csv") ~= nil)
+m.run("prefab", "compile", "mine.base", "../whole.bp")
+test("...and beside it", true, starts(m.raw("/home/alice/whole.bp"), "PREFAB1"))
+m.reset(); m.keys("right", " ", "s", "enter", "^q")
+out, err = m.run("prefab", "mine.bp")
+test("...and to draw on", nil, err)
+test("...which is then saved where it came from", true, m.raw("/home/alice/plans/mine.bp") ~= hut)
+has("one that is not there is named in full", m.run("prefab", "nope.bp"), "no such file: /home/alice/plans/nope.bp")
+
+-- On a TOS that cannot say which folder that is.
+m = rig.machine({ cap = 1024 * 1024, noFolder = true })
+m.install("modules/prefab")
+m.proc.session = m.alice
+assert(m.fs.writeFile("/home/alice/hut.bp", hut))
+assert(m.fs.writeFile("/home/alice/hut.base", base2))
 for _, a in ipairs({ { "hut.bp" }, { "info", "hut.bp" }, { "check", "hut.base" },
                      { "export", "/home/alice/hut.bp", "hut.bp" }, { "csv", "/home/alice/hut.bp", "hut.bp" } }) do
   out, err = m.run("prefab", table.unpack(a))
   has(table.concat(a, " ") .. " asks for the full path", out, "full path, like /home/alice/hut.b")
+end
+do
+  local H = "/home/alice/"
+  local drawn, plan = m.raw(H .. "hut.bp"), m.raw(H .. "hut.base")
+  out = m.run("prefab", "compile", H .. "hut.base", H .. "hut.bp")
+  test("compile leaves a drawn blueprint alone", drawn, m.raw(H .. "hut.bp"))
+  has("...and says so", out, "Already exists: /home/alice/hut.bp")
+  m.run("prefab", "export", H .. "hut.bp", H .. "hut.bp")
+  test("export does not put the program over the blueprint", drawn, m.raw(H .. "hut.bp"))
+  m.run("prefab", "csv", H .. "hut.base", H .. "hut.base")
+  test("csv does not put the list over the base", plan, m.raw(H .. "hut.base"))
+  m.run("prefab", "compile", H .. "hut.base", H .. "whole.bp")
+  test("a free name is written", true, starts(m.raw(H .. "whole.bp"), "PREFAB1"))
+  -- What these two wrote before is theirs to write again.
+  m.run("prefab", "export", H .. "hut.bp", H .. "build.lua")
+  local first = m.raw(H .. "build.lua")
+  m.run("prefab", "export", H .. "whole.bp", H .. "build.lua")
+  test("a program is made again under its name", true, first ~= nil and m.raw(H .. "build.lua") ~= first)
+  first = m.raw(H .. "mats.csv")
+  m.run("prefab", "csv", H .. "whole.bp", H .. "mats.csv")
+  test("so is a list", true, m.raw(H .. "mats.csv") ~= first)
 end
 m.proc.session = m.root
 m.run("prefab", "export", "/home/alice/hut.bp", "build.lua")

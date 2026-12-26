@@ -154,6 +154,35 @@ test(string.format("with memory running short cat stops (%d of %d lines)", #out 
 test("...and its last line says why and what to use instead",
   last and last[2] == T.warning and last[1]:find("memory is low", 1, true) ~= nil)
 
+--! Free memory counts what nothing uses any more as taken: a collection had
+--! not run yet, and cat stopped at 1536 of 4244 lines on a 2 MB machine.
+do
+  local floor, asked, garbage = 32 * 1024, 0, 0
+  package.loaded["kernel.hal"] = { reclaim = function() asked = asked + 1; garbage = 0; return true end }
+  out = {}
+  local live = 200 * 1024
+  FREE = function() garbage = garbage + 24 * 1024; return live - #out * 40 - garbage end
+  C.cat({ "/home/a/big.txt" }, o)
+  test("memory that was only garbage does not stop it", #out == LINES and out[LINES][1] == fileLines[LINES])
+  test("...it asked for a collection, not for one every time", asked >= 1 and asked <= 4)
+
+  asked, garbage, out = 0, 0, {}
+  FREE = function() return 90 * 1024 - #out * 150 end      -- nothing to give back
+  C.cat({ "/home/a/big.txt" }, o)
+  test("memory that is really used does", #out < LINES and out[#out][1]:find("memory is low", 1, true) ~= nil)
+  test("...after asking once", asked == 1)
+
+  -- A 1 MB machine: 10 KB free, 50 once it is collected, and a short file.
+  asked, garbage, out = 0, 40 * 1024, {}
+  FREE = function() return 50 * 1024 - garbage - #out * 150 end
+  C.cat({ "/home/a/big.txt" }, o)
+  test("what is above the floor after a collection is used", #out > 64, #out)
+  test("...as far as the floor", #out < LINES and out[#out][1]:find("memory is low", 1, true) ~= nil
+    and FREE() >= floor - 64 * 150)
+  test("...asking no more than once a stretch", asked <= 3, asked)
+  package.loaded["kernel.hal"] = nil
+end
+
 viewed = nil
 FREE = function() return 20 * 1024 end
 wholeReads = 0

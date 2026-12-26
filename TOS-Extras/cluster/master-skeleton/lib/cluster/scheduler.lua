@@ -50,7 +50,7 @@ local function _freeCapacity(manager)
   local snap = manager.last_snapshot
   if not snap then return 0 end
   local active = snap.workers_active or 0
-  local busy   = snap.workers_busy   or 0
+  local busy   = manager.busy or snap.workers_busy or 0     -- the Master's own count, if it has one
   local free   = active - busy
   if free < 0 then free = 0 end
   return free
@@ -85,6 +85,13 @@ local function _scoreDomain(assignment, manager, ctx)
   -- Tiny address-derived jitter is added by the tie-breaker in
   -- pickDomain, not here — keep _scoreDomain pure/deterministic.
   return score
+end
+
+-- A Manager before 1.5.0 reads a stored task list only when it is one key,
+-- and neither stored inputs nor where to put a result: it would run the tasks
+-- without their input and report that as done.
+local function _needsParts(a)
+  return (tonumber(a.tasks_parts) or 1) > 1 or a.inputs_ref ~= nil or a.result_sink == "public"
 end
 
 -- ============================================================
@@ -130,6 +137,8 @@ function scheduler.pickDomain(assignment, managers, ctx)
       viable = false; reject = "no_snapshot"
     elseif _refusedLately(assignment, addr, ctx) then
       viable = false; reject = "refused_lately"
+    elseif not m.reads_parts and _needsParts(assignment) then
+      viable = false; reject = "manager_too_old: update cluster-manager to 1.5.0"
     elseif _freeCapacity(m) <= 0 then
       viable = false; reject = "no_free_workers"
     elseif (snap.storage_used or 0) >= 0.95 then
@@ -171,13 +180,25 @@ function scheduler.pickDomain(assignment, managers, ctx)
 end
 
 -- ============================================================
--- Availability helpers (used by jobs module to decide whether to queue
+-- Availability helpers (used by api.submit to decide whether to queue
 -- or reject at submission time)
 -- ============================================================
 
+--- Is there a worker with nothing to do?
 function scheduler.hasAnyActiveCapacity(managers)
   for _, m in pairs(managers or {}) do
     if (m.state == "active" or m.state == "degraded") and _freeCapacity(m) > 0 then
+      return true
+    end
+  end
+  return false
+end
+
+--- Is a Manager up that has workers, busy or not?
+function scheduler.hasAnyWorkers(managers)
+  for _, m in pairs(managers or {}) do
+    if (m.state == "active" or m.state == "degraded")
+       and ((m.last_snapshot or {}).workers_active or 0) > 0 then
       return true
     end
   end

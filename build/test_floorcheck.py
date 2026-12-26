@@ -70,7 +70,8 @@ def test_both_sides_of_each_floor_are_checked():
     # The point of the check: a floor that DROPPED is as wrong in the README
     # as one that rose, so each one needs a case below it that must fail.
     def falls_short(c):
-        return c.script == fc.NO_COMMAND or "wait 120 ERR_OUT_OF_MEMORY" in c.script
+        return (c.script == fc.NO_COMMAND or "wait 120 ERR_OUT_OF_MEMORY" in c.script
+                or "wait 60 TOS EMERGENCY" in c.script)
     for net in (False, True):
         cases = [c for c in fc.CASES if c.net == net]
         works = [c.kb for c in cases if not falls_short(c)]
@@ -123,7 +124,7 @@ SHELL_UP = "[step]   9 wait 30 TOS CLI                                ok at 21.8
 
 
 def test_running_out_of_memory_after_the_shell_started_proves_no_command_loads(monkeypatch):
-    case = next(c for c in fc.CASES if c.kb == 768)
+    case = next(c for c in fc.CASES if c.script == fc.NO_COMMAND)
     r = _run(case, monkeypatch, 5, SHELL_UP
              + "[step]  13 FAILED: the machine went down: not enough memory\n")
     assert r.holds and r.went_down
@@ -131,7 +132,7 @@ def test_running_out_of_memory_after_the_shell_started_proves_no_command_loads(m
 
 def test_the_machine_s_own_out_of_memory_counts_too(monkeypatch):
     # Ocelot reports it as Error.OutOfMemory when the machine, not Lua, runs out.
-    case = next(c for c in fc.CASES if c.kb == 768)
+    case = next(c for c in fc.CASES if c.script == fc.NO_COMMAND)
     r = _run(case, monkeypatch, 5, SHELL_UP
              + "[step]  13 FAILED: the machine went down: Error.OutOfMemory\n")
     assert r.holds and r.went_down
@@ -149,6 +150,14 @@ def test_a_machine_that_simply_booted_does_not_prove_384_either(monkeypatch):
     case = next(c for c in fc.CASES if c.kb == 384)
     r = _run(case, monkeypatch, 5, "[step]   1 FAILED: wait timed out after 120s: ERR_OUT_OF_MEMORY\n")
     assert not r.holds
+
+
+def test_going_down_after_the_login_proves_that_no_shell_fits(monkeypatch):
+    case = next(c for c in fc.CASES if c.kb == 768)
+    r = _run(case, monkeypatch, 5,
+             "[step]   4 wait 60 Welcome to TOS v                      ok at 17.7s, 2.80s\n"
+             "[step]   8 FAILED: the machine went down: not enough memory\n")
+    assert r.holds and r.went_down
 
 
 def test_going_down_before_the_shell_started_does_not(monkeypatch):

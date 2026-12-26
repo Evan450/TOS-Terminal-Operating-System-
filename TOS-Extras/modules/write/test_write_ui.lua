@@ -132,6 +132,22 @@ do
 end
 
 do
+  -- A name without a folder is one in the folder the shell is in.
+  m.fs.makeDirectory("/home/box")
+  m.fs.writeFile("/home/box/memo.txt", "from the box")
+  m.cwd = "/home/box"
+  local err, f = session("memo.txt", "NEW ", "^q", "y")
+  test("a name is one in the folder the shell is in", nil, err)
+  has("...so it opens", f.last, "from the box")
+  test("...and is saved there", "NEW from the box", m.raw("/home/box/memo.txt"))
+  m.proc.session = m.alice
+  m.cwd = "/home/alice"
+  err = session("/home/root/notes.txt", "hello", "^s", "f2", "else.txt", "enter", "^q")
+  test("another name at a refused save as well", "hello", m.raw("/home/alice/else.txt"))
+  m.proc.session, m.cwd = m.root, nil
+end
+
+do
   --! A drive pool counts the room of all its disks, and a file has to fit on
   --! one. The copy beside the letter did not, and the pool did not say so.
   local a, b = rig.disk(20000, "aaaaaaaa-0000-4000-8000-000000000001"), rig.disk(20000, "bbbbbbbb-0000-4000-8000-000000000001")

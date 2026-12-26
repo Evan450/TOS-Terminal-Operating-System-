@@ -266,7 +266,9 @@ def rank_related(query_text, docs, exclude_ref=None):
     title+body, and how much of the doc's TITLE the issue covers. Cosine alone
     drowns in long bodies (a true match scored 0.18); title coverage separated
     real matches (0.38-1.00) from unrelated text (0.00) on the real CHANGELOG.
-    A shared error code or file path counts as a strong match on its own."""
+    A shared error code or file path counts as a strong match on its own.
+    Three at most, and the best matching issue is one of them: the changelog
+    grows, and its headings pushed the report of the same fault off the list."""
     if not docs:
         return []
     doc_toks = [set(tokens(d.title + " " + d.title + " " + d.text[:2500])) for d in docs]
@@ -300,6 +302,9 @@ def rank_related(query_text, docs, exclude_ref=None):
         if score >= LIST_AT:
             scored.append((d, score))
     scored.sort(key=lambda p: -p[1])
+    best = next((p for p in scored if p[0].kind == "issue"), None)
+    if best and best not in scored[:3]:
+        return scored[:2] + [best]
     return scored[:3]
 
 

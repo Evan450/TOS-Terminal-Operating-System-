@@ -336,6 +336,69 @@ do
   test("...and is not there", false, px.exists("/e"))
 end
 
+--! A disk pulled out of a running machine raises at every call ("no such
+--! component"), and one raise ended the search of the pool: with the first
+--! disk gone nothing on the others could be seen, read or saved.
+do
+  local A = realMember("aaaa", 9000, { ["/a.txt"] = "a", ["/d/a1"] = "1" }, { "/d" })
+  local B = realMember("bbbb", 1000, { ["/b.txt"] = "b", ["/d/b1"] = "1" }, { "/d" })
+  local px, pool = jbod.makePool({ A, B })
+  local was = {}
+  for k, v in pairs(A) do
+    if type(v) == "function" then
+      was[k] = v
+      A[k] = function() error("no such component", 0) end
+    end
+  end
+  local function try(f, ...)
+    local r = table.pack(pcall(f, ...))
+    if r[1] then return table.unpack(r, 2, r.n) end
+    return "raised: " .. tostring(r[2])
+  end
+  test("a disk pulled out: what the other holds is there", true, try(px.exists, "/b.txt"))
+  test("...and can be read", "b", try(function()
+    local h = px.open("/b.txt", "r"); return px.read(h, 10) end))
+  test("...with its size", 1, try(px.size, "/b.txt"))
+  test("...and its directory", true, try(px.isDirectory, "/d"))
+  test("what was on the pulled one is not", false, try(px.exists, "/a.txt"))
+  test("a listing is what is left", "b1", try(function() return table.concat(px.list("/d"), ",") end))
+  --! ...and says so. Without a reason beside it that listing is taken for all
+  --! there is: `rm -r`, a backup and an overlay merge went by it.
+  test("...and names the disk that is not there", "disk aaaa of the pool does not answer",
+    (select(2, px.list("/d"))))
+  test("...at the root of the pool too", "disk aaaa of the pool does not answer",
+    (select(2, px.list("/"))))
+  test("a save goes to the disk that is there", "new", try(function()
+    local h = px.open("/new.txt", "w"); px.write(h, "new"); px.close(h)
+    return B._files["/new.txt"] end))
+  test("the pool is still writable", false, try(px.isReadOnly))
+  test("its space is that of the disk left", 1000, try(px.spaceTotal))
+  test("a directory can be made", true, try(px.makeDirectory, "/e"))
+  test("a file can be moved", true, try(px.rename, "/new.txt", "/e/new.txt"))
+  test("...and removed", true, try(px.remove, "/e/new.txt"))
+  test("the pool still counts its disks", 2, try(function() return pool.stats().members end))
+  for k, v in pairs(was) do A[k] = v end
+  test("put back, its files are there again", true, px.exists("/a.txt"))
+  test("...and a listing is whole", "nil", tostring(select(2, px.list("/d"))))
+end
+
+--! A disk that has the directory and cannot say what is in it (another
+--! machine's share, with the network down) is not a disk with nothing in it: a
+--! move copies what the listing gives and deletes the rest with the source.
+do
+  local A = realMember("aaaa", 1000, { ["/d/a1"] = "1" }, { "/d" })
+  local B = realMember("bbbb", 1000, { ["/d/b1"] = "1" }, { "/d" })
+  local px = jbod.makePool({ A, B })
+  A.list = function() return {}, "timeout" end
+  local names, why = px.list("/d")
+  test("a disk that cannot list gives its reason", "timeout", why)
+  test("...beside what the others have", "b1", table.concat(names, ","))
+  A.list = function() error("network gone", 0) end
+  test("...and when it raises", "network gone", (select(2, px.list("/d"))))
+  names, why = px.list("/none")
+  test("a directory that is not there is only empty", "0 nil", #names .. " " .. tostring(why))
+end
+
 print()
 print(string.format("Results: %d passed, %d failed", passed, failed))
 if failed > 0 then print("*** TESTS FAILED ***"); os.exit(1)

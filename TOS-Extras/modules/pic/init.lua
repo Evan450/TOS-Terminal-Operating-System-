@@ -132,8 +132,14 @@ function V.paint(gpu, img, sx, sy, dx, dy, w, h, mono, pump)
 end
 
 -- ── Getting a picture ──────────────────────────────────────────────────
---- nil when `path` is a full one, or what to say about it: an add-on is not
---- told which folder the shell is in.
+--- A file's name in full: one without a folder is in the folder the shell is
+--- in. An older TOS cannot say which that is, and leaves it as it was.
+local function inFull(name)
+  if not (fs and fs.resolve) or name:match("^https?://") then return name end
+  return fs.resolve(name)
+end
+
+--- nil when `path` is a full one, or what to say about it.
 local function notFull(path)
   if path:sub(1, 1) == "/" then return nil end
   return "Give the full path, like " .. (fs and fs.home and fs.home() or "") .. "/" .. path
@@ -149,6 +155,7 @@ local function fetch(src)
     if not body then return nil, tostring(err) end
     return body
   end
+  src = inFull(src)
   if notFull(src) then return nil, notFull(src) end
   if not (fs and fs.exists and fs.exists(src)) then return nil, "no such file: " .. src end
   local ok, data = pcall(fs.readFile, src)
@@ -394,6 +401,7 @@ end
 local function cliConvert(args, o)
   local opts, src, dest = V.parseConvert(args)
   if not opts then o(src, 0xFF5555); return end
+  dest = inFull(dest)
   if notFull(dest) then o(notFull(dest), 0xFF5555); return end
   local data, err = fetch(src)
   if not data then o(err, 0xFF5555); return end
@@ -428,6 +436,7 @@ local function picCmd(args, o)
   if not a or a == "help" or a == "--help" or a == "-h" then help(o); return end
   if a == "info" then cliInfo(args, o); return end
   if a == "convert" then cliConvert(args, o); return end
+  a = inFull(a)
   local list = picturesIn(a)
   if list then
     if #list == 0 then o("No .pic or .png files in " .. a, 0xFF5555); return end

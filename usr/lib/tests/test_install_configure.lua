@@ -35,7 +35,8 @@ local source = h:read("a"); h:close()
 -- everything else gets Enter. Returns the files after it, and the screen.
 local function run(before, replies, opts)
   opts = opts or {}
-  local files = { ["/tos/kernel/init.lua"] = "x", ["/init.lua"] = "_TOS", ["/etc/tos.cfg"] = before }
+  local files = { ["/tos/kernel/init.lua"] = "x", ["/init.lua"] = "_TOS", ["/etc/tos.cfg"] = before,
+                  ["/etc/users.dat"] = opts.users }
   local screen, asking = {}, ""
   local disk = {
     address = "boot-1", isReadOnly = function() return false end,
@@ -73,7 +74,11 @@ local function run(before, replies, opts)
         local q = asking
         asking = ""
         for want, reply in pairs(replies or {}) do
-          if q:find(want, 1, true) then return reply .. "\n" end
+          if q:find(want, 1, true) then
+            -- A list is what is typed the first time, the second, ...
+            if type(reply) == "table" then reply = table.remove(reply, 1) or "" end
+            return reply .. "\n"
+          end
         end
         return "\n"
       end,
@@ -155,6 +160,15 @@ do
   eq("...", true, mine["odd key"])
 end
 
+print("=== what it says comes next ===")
+do
+  local _, screen = run(BEFORE, {}, { users = "return { root = {} }" })
+  eq("a TOS with accounts is not told that it will ask for root's password", nil,
+    screen:find("root password", 1, true))
+  _, screen = run(BEFORE, {})
+  eq("one that has never started is", true, screen:find("root password", 1, true) ~= nil)
+end
+
 print("=== an answer changes what it is about ===")
 do
   local files = run(BEFORE, { ["Hostname"] = "annex" })
@@ -170,6 +184,12 @@ do
   eq("Open: a guest may log in", true, now.guestAccess)
   eq("...and nothing locks", false, now.autoLockout)
   eq("...with its own number of tries", 999, now.maxAttempts)
+end
+do
+  -- A "y" meant for the question after it is not a choice.
+  local files, screen = run(BEFORE, { ["Server"] = "y", ["Type one of these"] = { "7", "2" } })
+  eq("an answer that is not on the list is not 1", "tablet", settings(files).device)
+  eq("...it is asked for again each time", 2, select(2, screen:gsub("Type one of these: 1, 2, 3", "")))
 end
 do
   local served = serialize.encode({ device = "server", headless = true, autoServices = true,

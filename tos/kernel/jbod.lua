@@ -60,11 +60,27 @@ function jbod.makePool(members)
     return "JBOD(" .. tostring(#members) .. ")"
   end
 
+  --! A disk pulled out of a running machine raises at every call, and one
+  --! raise ended the loops below: with the first of three gone, nothing on the
+  --! other two could be seen, read or saved. (test_jbod.lua)
+  --- Ask one member; nil from one that is not there.
+  local function ask(m, method, ...)
+    local ok, res = pcall(m[method], ...)
+    if ok then return res end
+  end
+  local function writable(m)
+    local ok, ro = pcall(m.isReadOnly)
+    return ok and not ro
+  end
+  local function freeOn(m)
+    return (ask(m, "spaceTotal") or 0) - (ask(m, "spaceUsed") or 0)
+  end
+
   -- The pool is read-only only if EVERY member is read-only; a single
   -- writable member makes the pool writable.
   function proxy.isReadOnly()
     for _, m in ipairs(members) do
-      if not m.isReadOnly() then return false end
+      if writable(m) then return false end
     end
     return true
   end
@@ -72,32 +88,32 @@ function jbod.makePool(members)
   -- Capacity is the sum across members (the whole point of pooling).
   function proxy.spaceTotal()
     local sum = 0
-    for _, m in ipairs(members) do sum = sum + (m.spaceTotal() or 0) end
+    for _, m in ipairs(members) do sum = sum + (ask(m, "spaceTotal") or 0) end
     return sum
   end
   function proxy.spaceUsed()
     local sum = 0
-    for _, m in ipairs(members) do sum = sum + (m.spaceUsed() or 0) end
+    for _, m in ipairs(members) do sum = sum + (ask(m, "spaceUsed") or 0) end
     return sum
   end
 
   -- A path exists in the pool if any member has it.
   function proxy.exists(rel)
     for _, m in ipairs(members) do
-      if m.exists(rel) then return true end
+      if ask(m, "exists", rel) then return true end
     end
     return false
   end
   function proxy.isDirectory(rel)
     for _, m in ipairs(members) do
-      if m.exists(rel) and m.isDirectory(rel) then return true end
+      if ask(m, "exists", rel) and ask(m, "isDirectory", rel) then return true end
     end
     return false
   end
   function proxy.size(rel)
     for _, m in ipairs(members) do
-      if m.exists(rel) and not m.isDirectory(rel) then
-        return m.size(rel)
+      if ask(m, "exists", rel) and not ask(m, "isDirectory", rel) then
+        return ask(m, "size", rel) or 0
       end
     end
     return 0
@@ -106,8 +122,8 @@ function jbod.makePool(members)
     -- Most recent across members (a dir can exist on several).
     local latest = 0
     for _, m in ipairs(members) do
-      if m.exists(rel) then
-        local ts = m.lastModified(rel) or 0
+      if ask(m, "exists", rel) then
+        local ts = ask(m, "lastModified", rel) or 0
         if ts > latest then latest = ts end
       end
     end
@@ -116,13 +132,27 @@ function jbod.makePool(members)
 
   -- A directory listing is the UNION of members' listings, de-duplicated
   -- (the same dir can exist on several members at once).
+  --! A member that has the directory and cannot list it says why, as fs.list
+  --! does: a move copies what is listed and deletes everything. So does one
+  --! that raises at every question, pulled out of the machine: what it holds
+  --! here nobody can say, and that is not the same as nothing.
   function proxy.list(rel)
     local seen = {}
     local out = {}
+    local short = nil
     for _, m in ipairs(members) do
       local items
-      local ok, list = pcall(m.list, rel)
-      if ok and type(list) == "table" then items = list end
+      local ok, list, why = pcall(m.list, rel)
+      if ok and type(list) == "table" then items = list else why = why or list end
+      if why or not items then
+        local answers, there = pcall(m.exists, rel)
+        if not answers then
+          short = short or string.format("disk %s of the pool does not answer",
+            tostring(m.address or "?"):sub(1, 8))
+        elseif there then
+          short = short or tostring(why or "a disk in the pool could not list it")
+        end
+      end
       if items then
         for _, name in ipairs(items) do
           local clean = name:gsub("/$", "")
@@ -133,7 +163,7 @@ function jbod.makePool(members)
         end
       end
     end
-    return out
+    return out, short
   end
 
   --! A directory of the pool can be missing on any one member: it was there
@@ -142,7 +172,7 @@ function jbod.makePool(members)
   --! makes the directories above it there first.
   local function ensureParent(m, rel)
     local dir = rel:match("^(.+)/[^/]+/?$")
-    if not dir or m.exists(dir) or not proxy.isDirectory(dir) then return end
+    if not dir or ask(m, "exists", dir) or not proxy.isDirectory(dir) then return end
     ensureParent(m, dir)
     pcall(m.makeDirectory, dir)
   end
@@ -152,7 +182,7 @@ function jbod.makePool(members)
   function proxy.makeDirectory(rel)
     local made = false
     for _, m in ipairs(members) do
-      if not m.exists(rel) and not m.isReadOnly() then
+      if not ask(m, "exists", rel) and writable(m) then
         ensureParent(m, rel)
         local ok, res = pcall(m.makeDirectory, rel)
         if ok and res then made = true end
@@ -166,18 +196,27 @@ function jbod.makePool(members)
   --   2. the writable member with the most free space (spread the load).
   local function pickWriteMember(rel)
     for _, m in ipairs(members) do
-      if m.exists(rel) and not m.isDirectory(rel) then return m end
+      if ask(m, "exists", rel) and not ask(m, "isDirectory", rel) then return m end
     end
     local best, bestFree = nil, -1
     for _, m in ipairs(members) do
-      if not m.isReadOnly() then
-        local total = m.spaceTotal() or 0
-        local used  = m.spaceUsed()  or 0
-        local free  = total - used
+      if writable(m) then
+        local free = freeOn(m)
         if free > bestFree then bestFree = free; best = m end
       end
     end
     return best
+  end
+
+  --! The space the pool adds up is not space for a file that is already on one
+  --! of its disks: that file is written where it is. fs asks this before it
+  --! empties one, or a save onto a full disk in a roomy pool loses both.
+  --- The most bytes a file at `rel` can hold: what is free on the disk it is
+  --- written to, and what an old one there gives back.
+  function proxy.roomFor(rel)
+    local m = pickWriteMember(rel)
+    if not m then return 0 end
+    return freeOn(m) + (ask(m, "exists", rel) and ask(m, "size", rel) or 0)
   end
 
   -- A pool handle MUST remember which member opened it. Members are
@@ -217,7 +256,7 @@ function jbod.makePool(members)
       return wrapHandle(m, h)
     end
     for _, m in ipairs(members) do
-      if m.exists(rel) and not m.isDirectory(rel) then
+      if ask(m, "exists", rel) and not ask(m, "isDirectory", rel) then
         local h, err = m.open(rel, mode)
         if not h then return nil, err end
         return wrapHandle(m, h)
@@ -230,17 +269,26 @@ function jbod.makePool(members)
   -- member that was is the one thing the pool cannot rediscover later:
   -- two members can hold the same path, so "search for it again" would
   -- read one file and write another.
+  --! Not `return handle and handle.member.write(...)`: `and` hands on one
+  --! value. A full disk answers nil and a reason; the bare nil that came out
+  --! of here is what kernel.fs takes for an old proxy's silent success, so a
+  --! save, a `cp` and a `mv` onto a full member all said they had worked.
+  --! (test_jbod_full_member.lua)
   function proxy.read(handle, n)
-    return handle and handle.member.read(handle.h, n)
+    if not handle then return nil, "bad handle" end
+    return handle.member.read(handle.h, n)
   end
   function proxy.write(handle, d)
-    return handle and handle.member.write(handle.h, d)
+    if not handle then return nil, "bad handle" end
+    return handle.member.write(handle.h, d)
   end
   function proxy.close(handle)
-    return handle and handle.member.close(handle.h)
+    if not handle then return nil, "bad handle" end
+    return handle.member.close(handle.h)
   end
   function proxy.seek(handle, w, o)
-    return handle and handle.member.seek(handle.h, w, o)
+    if not handle then return nil, "bad handle" end
+    return handle.member.seek(handle.h, w, o)
   end
 
   function proxy.remove(rel)
@@ -249,10 +297,10 @@ function jbod.makePool(members)
     local found = false
     local allOk = true
     for _, m in ipairs(members) do
-      if m.exists(rel) then
+      if ask(m, "exists", rel) then
         found = true
         local mok = pcall(m.remove, rel)
-        if not mok or m.exists(rel) then allOk = false end
+        if not mok or ask(m, "exists", rel) then allOk = false end
       end
     end
     if not found then return false end
@@ -268,7 +316,7 @@ function jbod.makePool(members)
     if from == to then return proxy.exists(from) end
     local holders = {}
     for _, m in ipairs(members) do
-      if m.exists(from) then holders[#holders + 1] = m end
+      if ask(m, "exists", from) then holders[#holders + 1] = m end
     end
     if #holders == 0 then return false, "source not found in pool" end
     --! Two members could not show that the name is taken, so ask. Not when only
@@ -305,8 +353,8 @@ function jbod.makePool(members)
   function pool.stats()
     local s = { members = #members, total = 0, used = 0, free = 0 }
     for _, m in ipairs(members) do
-      s.total = s.total + (m.spaceTotal() or 0)
-      s.used  = s.used  + (m.spaceUsed()  or 0)
+      s.total = s.total + (ask(m, "spaceTotal") or 0)
+      s.used  = s.used  + (ask(m, "spaceUsed")  or 0)
     end
     s.free = s.total - s.used
     return s

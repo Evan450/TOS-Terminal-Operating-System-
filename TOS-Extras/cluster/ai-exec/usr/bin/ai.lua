@@ -8,7 +8,7 @@
 -- does the work: this program has no network and no cluster access of its
 -- own. `ai say` waits for the agent's answer; anything it proposes is
 -- decided while you wait, and a proposal that needs a person (forget,
--- submit) prints a token for `ai confirm`.
+-- submit, scram) prints a token for `ai confirm`.
 
 local function die(msg)
   io.stderr:write("ai: " .. tostring(msg) .. "\n")
@@ -54,9 +54,9 @@ local function confirm(token, approve)
   if not ok then die(res) end
   if not approve then print("Declined."); return end
   if res.outcome == "ok" then
-    print("Done." .. (res.data and (" (" .. tostring(res.data) .. ")") or ""))
+    print("Done." .. (res.data and (" (" .. tostring(res.data) .. ")") or "") .. (res.text and (" " .. res.text) or ""))
   else
-    print("It failed: " .. tostring(res.err))
+    print("It failed: " .. tostring(res.text or res.err))
   end
 end
 
@@ -67,6 +67,12 @@ local function status()
   print(" cluster:  " .. (s.cluster_up and "up" or "clusterd is not running"))
   print(string.format(" turns:    %d   changes in the last window: %d of %d",
     s.turns or 0, s.changes_in_window or 0, s.rate_max or 0))
+  -- What ai-exec knows already. Asking a guard that is off would make this
+  -- wait for it.
+  if s.guard then
+    print(string.format(" reactor:  %s (%s%s)", s.guard.text, s.guard.address:sub(1, 8),
+      s.guard.heard_ago and string.format(", %ds ago", s.guard.heard_ago) or ""))
+  end
   if s.pending then
     print(string.format(" waiting:  %s  (ai confirm %s, %ss left)",
       s.pending.summary, s.pending.token, tostring(s.pending.expires_in)))
@@ -89,7 +95,7 @@ local function usage()
   print("          | templates | on | off]")
   print("  ai                 talk to the agent (empty line or 'quit' to leave)")
   print("  say <text>         one turn: what you say, its answer, what it did")
-  print("  status             the agent, its uplink and the model proxy")
+  print("  status             the agent, its uplink, the model proxy, the reactor")
   print("  log [n]            the last n lines of the conversation (20)")
   print("  confirm <token>    allow a proposal that needs a person")
   print("  deny <token>       refuse it")
@@ -146,8 +152,8 @@ elseif sub == "templates" then
     if #ps > 0 then print(string.format(" %-16s params: %s", "", table.concat(ps, ", "))) end
   end
 elseif sub == "on" or sub == "off" then
-  call(sub == "on" and "enable" or "disable")
-  print("The agent is " .. sub .. ".")
+  local _, level = call(sub == "on" and "enable" or "disable")
+  print("The agent is " .. sub .. "." .. (level and (" " .. level) or ""))
 elseif sub == "help" or sub == "--help" or sub == "-h" then
   usage()
 else

@@ -191,8 +191,15 @@ do
   local realExists = F.exists
   F.exists = function(p) if p == "/tos/kernel/net" and not removedDir then return true end return realExists(p) end
   strip.strip(nil, "network", { noCopy = true })
-  F.remove, F.list, F.exists = realRemove, nil, realExists
   test("/tos/kernel/net is removed once empty", removedDir)
+
+  --! kernel.fs answers a listing that failed with {} and a reason.
+  strip = fresh()
+  removedDir = false
+  F.list = function() return {}, "not enough memory" end
+  strip.strip(nil, "network", { noCopy = true })
+  test("one that cannot be listed is not taken for empty", not removedDir)
+  F.remove, F.list, F.exists = realRemove, nil, realExists
 end
 
 print("=== the real online repair leaves a stripped file alone ===")

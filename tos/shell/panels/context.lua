@@ -34,20 +34,22 @@ function M.buildItems(f, path, opens)
   -- Every program that could open it, the best first: Enter then Enter
   -- opens a spreadsheet in the spreadsheet.
   for _, c in ipairs(opens or {}) do
-    items[#items + 1] = { label = "Open in " .. c.cmd, action = "ctx_open:" .. c.cmd }
+    items[#items + 1] = { label = "Open in " .. c.cmd, action = "ctx_open:" .. c.cmd, cmd = c.cmd .. " FILE" }
   end
-  items[#items + 1] = { label = "View",   action = "ctx_view",  key = "F3" }
-  items[#items + 1] = { label = "Edit",   action = "ctx_edit" }
+  items[#items + 1] = { label = "View",   action = "ctx_view",  key = "F3", cmd = "cat FILE" }
+  items[#items + 1] = { label = "Edit",   action = "ctx_edit",  cmd = "edit FILE" }
+  items[#items + 1] = { label = "Make Shortcut", action = "desk:file", cmd = "desktop add NAME open FILE" }
   if path:match("%.lua$") then
-    items[#items + 1] = { label = "Run", action = "ctx_run" }
+    items[#items + 1] = { label = "Run", action = "ctx_run", cmd = "run FILE" }
   end
   items[#items + 1] = { sep = true }
-  items[#items + 1] = { label = "Copy",   action = "ctx_copy",   key = "F5" }
-  items[#items + 1] = { label = "Move",   action = "ctx_move",   key = "F6" }
-  items[#items + 1] = { label = "Delete", action = "ctx_delete", key = "F8" }
-  items[#items + 1] = { label = "Rename", action = "ctx_rename" }
+  items[#items + 1] = { label = "Copy",   action = "ctx_copy",   key = "F5", cmd = "cp FILE PLACE" }
+  items[#items + 1] = { label = "Move",   action = "ctx_move",   key = "F6", cmd = "mv FILE PLACE" }
+  items[#items + 1] = { label = "Delete", action = "ctx_delete", key = "F8", cmd = "rm FILE" }
+  items[#items + 1] = { label = "Rename", action = "ctx_rename", cmd = "mv FILE NEW" }
   items[#items + 1] = { sep = true }
   items[#items + 1] = { label = "Properties", action = "ctx_props" }
+  for _, it in ipairs(items) do it.file = it.cmd ~= nil end     -- FILE is the one that is lit
   return items
 end
 
@@ -65,18 +67,16 @@ function M.open(S)
   S.ctxOpen = true
 end
 
-function M.nextItem(S, dir)
-  local n = S.ctxSel + dir
-  while n >= 1 and n <= #S.ctxItems do
-    if not S.ctxItems[n].sep then S.ctxSel = n; return end
-    n = n + dir
-  end
-end
-
 function M.execute(S, action, makeProgramEnv, exec)
   local T = S.T
   local F = S.F
   S.ctxOpen = false
+  -- The tiles' own menu, and "Make Shortcut" of the file list's.
+  local onDesk = action:match("^desk:(.+)$")
+  if onDesk then
+    S._overMenu = true
+    return select(2, require("shell.panels.home").act(S, onDesk, { exec = exec }))
+  end
 
   local openCmd = action:match("^ctx_open:(.+)$")
   if openCmd then
@@ -108,7 +108,7 @@ function M.execute(S, action, makeProgramEnv, exec)
       -- Output goes in the view tab with any error, not wherever the global
       -- print happens to point.
       local runEnv = makeProgramEnv{ name = S.ctxFile.name, stdout = function(line) o(line, T.fg) end }
-      local fn2, err2 = load(data, "=" .. S.ctxFile.name, "t", runEnv)
+      local fn2, err2 = require("shell.progenv").load(data, "=" .. S.ctxFile.name, runEnv)
       if not fn2 then o("Compile error: " .. tostring(err2), T.error)
       else
         local ok2, result = pcall(fn2)

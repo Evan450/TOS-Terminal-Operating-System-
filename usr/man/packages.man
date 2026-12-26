@@ -29,6 +29,10 @@ WRITING A PACKAGE
 
         return { commands = { mytool = function(args, o) ... end } }
 
+    args holds the words typed after the name. print(text) and
+    o(text, colour) both write to the shell. A built-in of the same name
+    is what runs, so check with 'which mytool' first.
+
     It runs in a sandbox built from the ALLOWLISTED capabilities (fs.read,
     fs.write, component, compat.io, load, net, swap, peripheral.*). The "legacy"
     capability (raw os/io) can never be requested by a manifest.

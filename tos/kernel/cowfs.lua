@@ -92,6 +92,15 @@ function cowfs.new(lower, upper, opts)
     return 0
   end
 
+  --! A file of the layer gives its bytes back when it is written over; one of
+  --! `lower` stays where it is and gives nothing. Asked for the size alone, fs
+  --! counted both, and a save that could not fit emptied the file it was of.
+  --- The most bytes a file at `path` can hold. fs asks before it empties one.
+  function px.roomFor(path)
+    return upper.spaceTotal() - upper.spaceUsed()
+      + (upper.exists(path) and upper.size(path) or 0)
+  end
+
   function px.lastModified(path)
     if upper.exists(path) then return upper.lastModified(path) end
     if onLower(path) then return lower.lastModified(path) end
@@ -100,9 +109,17 @@ function cowfs.new(lower, upper, opts)
 
   function px.list(path)
     if not px.exists(path) then return nil, "no such directory" end
+    -- A half that cannot be listed is not an empty one: whoever copies the
+    -- folder and then removes it has to know. (test_cowfs.lua)
+    local short
+    local function listed(px2)
+      local list, why = px2.list(path)
+      if why or not list then short = tostring(why or "a disk of the overlay could not list it") end
+      return ipairs(list or {})
+    end
     local seen, out, gone = {}, {}, {}
     if upper.exists(path) and upper.isDirectory(path) then
-      for _, name in ipairs(upper.list(path) or {}) do
+      for _, name in listed(upper) do
         local bare = name:gsub("/$", "")
         if bare:sub(1, #WHITEOUT) == WHITEOUT then
           gone[bare:sub(#WHITEOUT + 1)] = true
@@ -113,7 +130,7 @@ function cowfs.new(lower, upper, opts)
       end
     end
     if onLower(path) and lower.isDirectory(path) then
-      for _, name in ipairs(lower.list(path) or {}) do
+      for _, name in listed(lower) do
         local bare = name:gsub("/$", "")
         if not gone[bare] and not seen[bare] then
           seen[bare] = true
@@ -122,7 +139,7 @@ function cowfs.new(lower, upper, opts)
       end
     end
     table.sort(out)
-    return out
+    return out, short
   end
 
   --! Something new is at `path` on upper, so its whiteout has done its job,
@@ -144,6 +161,19 @@ function cowfs.new(lower, upper, opts)
     if upper.makeDirectory(dir) then unhide(dir) end
   end
 
+  --! `upper` sees only its own half, so it would make a directory where lower
+  --! has a file, and that file vanished behind it: `echo x > notes.txt/a` was
+  --! enough. A disk refuses, and so does this.
+  --- Is there a file where `path` needs a directory?
+  local function underFile(path)
+    local dir = split(path)
+    while dir ~= "" and dir ~= "/" do
+      if px.exists(dir) then return not px.isDirectory(dir) end
+      dir = split(dir)
+    end
+    return false
+  end
+
   --- Hide what lower has at `path`. False and why when the layer has no room
   --- for even that.
   local function whiteout(path)
@@ -156,7 +186,7 @@ function cowfs.new(lower, upper, opts)
 
   function px.makeDirectory(path)
     if reserved(path) then return false, "reserved name" end
-    if px.exists(path) then return false end
+    if px.exists(path) or underFile(path) then return false end
     parents(path)
     if not upper.makeDirectory(path) then return false end
     unhide(path)
@@ -203,6 +233,7 @@ function cowfs.new(lower, upper, opts)
       else return nil, path end
       h, err = fs.open(path, mode)
     else
+      if px.isDirectory(path) or underFile(path) then return nil, path end
       if mode:sub(1, 1) == "a" then
         local ok, cerr = copyUp(path)
         if not ok then return nil, cerr end
@@ -276,7 +307,7 @@ function cowfs.new(lower, upper, opts)
     if reserved(from) or reserved(to) then return false, "reserved name" end
     if not px.exists(from) then return false end
     if from == to then return true end
-    if px.exists(to) then return false end
+    if px.exists(to) or underFile(to) then return false end
     if px.isDirectory(from) then
       -- A lower directory has no cheap rename: every file would come up.
       if onLower(from) then return false, "cannot rename a directory on the lower layer" end
@@ -441,6 +472,11 @@ function cowfs.parseConfig(text)
   return disk, disk ~= nil and text:match("reset=1") ~= nil
 end
 
+--- The same, off the real disk: what the next boot will do.
+function cowfs.config(lower)
+  return cowfs.parseConfig(readAll(lower, cowfs.CONFIG))
+end
+
 --- Written to the real disk, past any overlay: a boot reads it from there.
 function cowfs.saveConfig(lower, disk, reset)
   local tmp = cowfs.CONFIG .. ".tmp"
@@ -467,7 +503,7 @@ end
 --- is touched and one disk can serve several machines.
 function cowfs.boot(lower, chosen, proxyOf)
   local disk, reset = chosen, false
-  if not disk then disk, reset = cowfs.parseConfig(readAll(lower, cowfs.CONFIG)) end
+  if not disk then disk, reset = cowfs.config(lower) end
   if not disk then return nil end
   local ok, px = pcall(proxyOf, disk)
   if not ok or not px then return nil, { missing = disk, reset = reset } end
@@ -507,10 +543,12 @@ function cowfs.drop(state)
   return true
 end
 
---- Directories with nothing left in them, off the layer.
+--- Take the empty directories under `dir` off the layer. How many entries it
+--- has left; one that cannot be listed counts as having some.
 local function prune(upper, dir)
-  local n = 0
-  for _, name in ipairs(upper.list(dir or "/") or {}) do
+  local list, n = upper.list(dir or "/"), 0
+  if not list then return 1 end
+  for _, name in ipairs(list) do
     local child = (dir or "") .. "/" .. name:gsub("/$", "")
     if not upper.isDirectory(child) or prune(upper, child) > 0 then
       n = n + 1
@@ -521,9 +559,12 @@ local function prune(upper, dir)
   return n
 end
 
+--- `path` as a directory of the real disk, for a merge: a file that has the
+--- name is one the overlay removed.
 local function mkdirs(px, path)
   if path == "" or px.isDirectory(path) then return true end
   if not mkdirs(px, (split(path))) then return false end
+  if px.exists(path) then px.remove(path) end
   px.makeDirectory(path)
   return px.isDirectory(path) == true
 end
@@ -532,8 +573,9 @@ end
 --! written after the merge. Now what was merged leaves it here. A file still
 --! open stays, because its next write would go nowhere.
 --!
---! The temp name is the one fs.writeFileAtomic uses, which nothing else is
---! called. It was "<name>.tmp", which somebody's file can be.
+--! The temp names are the ones fs.writeFileAtomic uses, which nothing else is
+--! called, and the next boot treats them as it does those. It was
+--! "<name>.tmp", which somebody's file can be.
 --- Everything in the layer, onto the real disk, and then out of the layer: the
 --- machine carries on with an empty one. Each file goes to a temp name first,
 --- and the layer still wins until all of it is there, so stopping half way
@@ -552,7 +594,7 @@ function cowfs.merge(state)
       local data = readAll(upper, c.path)
       if not data then return nil, "cannot read " .. c.path end
       if not mkdirs(lower, (split(c.path))) then return nil, "cannot make the directory of " .. c.path end
-      local tmp = c.path .. ".tos-tmp"
+      local tmp = c.path .. (lower.exists(c.path) and ".tos-tmp" or ".tos-part")
       local h, err = lower.open(tmp, "w")
       if not h then return nil, tostring(err) end
       local ok = lower.write(h, data)

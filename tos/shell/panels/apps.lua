@@ -34,6 +34,26 @@
 --   onMouse fn(S, tab, ev)->redraw   ev = { kind=, x=, y=, button= }
 --   onClose fn(S, tab)               cleanup when the tab closes
 --   tick    fn(S, tab)               optional periodic (live/refreshing apps)
+--   menus   fn(S, tab)->menus        menus of its own on row 1, before the
+--                                     general ones. Asked when the menus are
+--                                     opened, so what they say is true then:
+--     { { label = "File", items = { ENTRY, { sep = true }, ... } }, ... }
+--     ENTRY.label   what it says. A letter of the keyboard picks it
+--     ENTRY.key     the key that does it, as shell.keys writes one ("^S",
+--                   "F6", "Enter", "r") or an action of its table ("copy").
+--                   It is shown, and choosing the entry presses it, so the
+--                   tab's onKey is the only place that knows how
+--     ENTRY.press   the key to press where another is shown, or none is
+--     ENTRY.action  instead of a key: "run:COMMAND", or a name menus.lua has
+--     ENTRY.run     instead of a key: fn(S, tab, deps)->redraw, result
+--     ENTRY.cmd     what to type for the same (shown; "run:" needs none)
+--     ENTRY.off     why it cannot be used now: it is grey, and says that
+--   bar     { "File", ... }          their labels, where `menus` would load a
+--                                     file: that waits for the first F9
+--   menuOn  string                   or: it has the menus of menudefs.lua
+--                                     whose `on` is this (the Desktop)
+--
+-- The bottom row of a tab is ui.statusRow(S, facts, keys, note).
 
 local M = {}
 
@@ -47,7 +67,16 @@ function M.register(spec)
   return spec
 end
 
-function M.get(t) return registry[t] end
+-- What the shell draws and drives itself (draw.lua, events.lua) and only has
+-- menus here: the editor, and a text in a tab.
+local CORE = {}
+for _, t in ipairs({ "edit", "view", "output" }) do
+  CORE[t] = { type = t, bar = { "File", "Edit", "Search" }, menus = function(S, tab)
+    return require("shell.panels.menubar").text(S, tab)
+  end }
+end
+
+function M.get(t) return registry[t] or CORE[t] end
 function M.has(t) return registry[t] ~= nil end
 
 --- All registered types (for tests / introspection).
@@ -68,10 +97,12 @@ end
 local BUILTINS = {
   desktop  = "shell.panels.desktop",
   settings = "shell.panels.settingsapp",
+  actions  = "shell.panels.actionsapp",
   monitor  = "shell.panels.monitorapp",
   chat     = "shell.panels.chatapp",
   mail     = "mailapp",
   intercom = "intercomapp",
+  helper   = "helperapp",
 }
 
 -- Forward declaration: the process-backed program app is defined near
@@ -80,44 +111,114 @@ local BUILTINS = {
 -- a nil GLOBAL there and the re-registration would silently no-op.
 local PROGRAM_APP
 
+-- ============================================================
+-- A tab that fails is one tab
+-- ============================================================
+--! The shell draws these and hands them their keys itself, so an error in one
+--! was the shell's own: HELPER, short of memory, put the person at the login
+--! screen, and the unsaved text in every other tab was gone.
+--! (test_app_tab_error.lua)
+
+--- Say so where the tab was, and what can be done.
+local function drawStopped(S, tab)
+  local T, D, W = S.T, S.D, S.W
+  local helpers = require("shell.panels.helpers")
+  D.fill(1, 2, W, S.H - 1, " ", T.fg, T.bg)
+  D.set(2, 3, (tab.label or tab.type) .. " stopped:", T.error, T.bg)
+  local y = 5
+  for _, line in ipairs(helpers.wrapLine(tab.stopped, W - 3)) do
+    if y < S.H - 2 then D.set(2, y, line, T.fg, T.bg); y = y + 1 end
+  end
+  D.set(2, y + 1, "The other tabs are as you left them.", T.dim, T.bg)
+  require("shell.panels.ui").statusRow(S, { "stopped" }, { "Enter Try Again", "F9 Menus",
+    require("shell.keys").quitHint(S.who) .. " Close" })
+end
+
+--- `fn` of a tab's module, called so that an error stays in the tab.
+local function kept(fn)
+  return fn and function(S, tab, ...)
+    if tab.stopped then return 0 end
+    local ok, draw, result = pcall(fn, S, tab, ...)
+    if ok then return draw, result end
+    tab.stopped = tostring(draw)
+    local log = _G._TOS and _G._TOS.logObj
+    if log and log.warn then log.warn("tabs", (tab.label or tab.type) .. " stopped: " .. tab.stopped) end
+    return 3
+  end or nil
+end
+M.kept = kept
+
+-- Adapt a module's interface (draw/handleKey/handleClick/handleScroll →
+-- (draw, result)) to the app contract, so events.lua and mouse.lua dispatch
+-- input through the registry instead of a hardcoded per-type chain.
+local function adapt(typ, mod)
+  local draw, key = kept(mod.draw), kept(mod.handleKey)
+  return M.register({
+    type = typ, model = "inshell",
+    draw = function(S, tab)
+      draw(S, tab)
+      if tab.stopped then drawStopped(S, tab) end
+    end,
+    onKey = key and function(S, tab, ev)
+      if tab.stopped then
+        if require("shell.keys").isQuit(ev.ch, ev.co, true, S.who) then
+          require("shell.panels.tabs").close(S, S.activeTab)
+        elseif ev.ch == 13 then tab.stopped = nil
+        else return 0 end
+        return 3
+      end
+      return key(S, tab, ev.ch, ev.co, { exec = ev.exec })
+    end or nil,
+    onMouse = kept(mod.handleClick),
+    onScroll = kept(mod.handleScroll),
+    -- Text from a clipboard, for an app one types into.
+    onPaste = kept(mod.paste),
+    -- Periodic callback (live apps like the Monitor); the event
+    -- loop drives it only while the tab is front and the shell
+    -- owns the screen.
+    tick = kept(mod.tick),
+    menuOn = mod.menuOn, bar = mod.bar,
+    menus = mod.menus and function(S, tab) return not tab.stopped and mod.menus(S, tab) or {} end or nil,
+    -- Lifecycle: tabs.close fires this so an app can release
+    -- listeners/processes (Chat's NM.on registration).
+    onClose = mod.onClose,
+    _module = mod,
+  })
+end
+
+--- The app of this kind of tab, its module loaded if it was not.
+--! That one module and no other. Every surface asked for all of them, so
+--! opening Settings loaded the Monitor, Chat, the Desktop, Mail and the
+--! Intercom as well, for as long as the shell ran. (test_app_need.lua)
+function M.need(t)
+  local app = registry[t] or CORE[t]
+  if app or not t then return app end
+  if PROGRAM_APP and t == PROGRAM_APP.type then return M.register(PROGRAM_APP) end
+  if not BUILTINS[t] then return nil end
+  local ok, mod = pcall(require, BUILTINS[t])
+  return ok and mod and mod.draw and adapt(t, mod) or nil
+end
+
+--- Load and register every one there is.
 local ensured = false
 function M.ensureBuiltins()
   if ensured then return end
   ensured = true
-  -- The process-backed program app is defined in this file rather than
-  -- loaded from a module, but it still has to survive M._reset().
-  if PROGRAM_APP and not registry[PROGRAM_APP.type] then M.register(PROGRAM_APP) end
-  for typ, modname in pairs(BUILTINS) do
-    if not registry[typ] then
-      local ok, mod = pcall(require, modname)
-      if ok and mod and mod.draw then
-        -- Adapt the existing module interface (draw/handleKey/handleClick/
-        -- handleScroll → (draw, result)) to the app contract, so events.lua
-        -- and mouse.lua dispatch input through the registry instead of a
-        -- hardcoded per-type chain.
-        M.register({
-          type = typ, model = "inshell", draw = mod.draw,
-          onKey = mod.handleKey and function(S, tab, ev)
-            return mod.handleKey(S, tab, ev.ch, ev.co, { exec = ev.exec })
-          end or nil,
-          onMouse = mod.handleClick and function(S, tab, ev, deps)
-            return mod.handleClick(S, tab, ev, deps)
-          end or nil,
-          onScroll = mod.handleScroll and function(S, tab, ev)
-            return mod.handleScroll(S, tab, ev)
-          end or nil,
-          -- Periodic callback (live apps like the Monitor); the event
-          -- loop drives it only while the tab is front and the shell
-          -- owns the screen.
-          tick = mod.tick,
-          -- Lifecycle: tabs.close fires this so an app can release
-          -- listeners/processes (Chat's NM.on registration).
-          onClose = mod.onClose,
-          _module = mod,
-        })
-      end
-    end
-  end
+  M.need("program")
+  for typ in pairs(BUILTINS) do M.need(typ) end
+end
+
+--- The last tab of this kind is closed. Where memory is short, what draws it
+--- goes too; it is loaded again the next time. Not the Desktop's: Home's tiles
+--- are drawn with it.
+function M.release(S, t)
+  if t == "desktop" or not (BUILTINS[t] and registry[t]) then return end
+  for _, tab in ipairs(S.tabs) do if tab.type == t then return end end
+  local ok, hal = pcall(require, "kernel.hal")
+  if not ok or hal.freeMemory(300 * 1024) >= 300 * 1024 then return end
+  local mod = registry[t]._module
+  if not mod or mod ~= package.loaded[BUILTINS[t]] then return end
+  registry[t], package.loaded[BUILTINS[t]] = nil, nil
 end
 
 -- ============================================================

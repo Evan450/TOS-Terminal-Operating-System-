@@ -100,6 +100,31 @@ keys[#keys + 1] = { 17, 16 }
 ok, err = pcall(C.lua, {}, function() end)
 test("and it leaves from inside a block, where `exit` would be code", ok, err)
 
+print("=== at a seat ===")
+do
+  local bench = dofile(((arg and arg[0]) or ""):gsub("[^/\\]*$", "") .. "fixture_shell.lua")
+  local b = bench.new({ user = "root", ui = "cli" })
+  b.cmd("clear")
+  b.type("lua"); b.key("enter")
+  for i = 1, 4 do b.type("print('out" .. i .. "')"); b.key("enter") end
+  b.type("print('a long line ' .. ('x'):rep(90) .. ' its end')"); b.key("enter")
+  test("a long answer is all there", b.screen():find("its end", 1, true) ~= nil, b.screen())
+  b.type("n = '"); b.paste("a letter that is not English: "); b.send("key_down", "kb", 0x416, 0)
+  b.send("key_down", "kb", 0x417, 0); b.key("back"); b.type("'"); b.key("enter")
+  b.type("#n, n"); b.key("enter")
+  b.type("n"); b.key("enter")
+  test("any letter can be typed, and rubbed out whole", b.screen():find("not English: Ж", 1, true) ~= nil, b.screen())
+  b.type("t = '" .. ("y"):rep(90) .. "zz'")
+  test("a line longer than the screen shows its end", b.screen():find("yzz'_", 1, true) ~= nil, b.screen())
+  b.key("enter")
+  b.type("exit"); b.key("enter")
+  --! The CLI does not know what a built-in drew: its prompt came back on the row
+  --! it had before, in the middle of what the REPL had printed.
+  local rows = b.rows()
+  test("after it the command line has its screen again", rows[1]:find("TOS CLI", 1, true) and rows[3]:find("^root:"), b.screen())
+  test("...with nothing of the REPL left", not b.screen():find("out4", 1, true), b.screen())
+end
+
 print()
 print(string.format("Results: %d passed, %d failed", passed, failed))
 if failed > 0 then print("*** TESTS FAILED ***"); os.exit(1) end

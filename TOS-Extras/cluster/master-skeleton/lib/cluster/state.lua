@@ -172,6 +172,16 @@ local function validateShape(d)
   return true
 end
 
+local ENDED = { done = true, failed = true, cancelled = true }
+
+-- Nothing runs an ended job's tasks again: a retry reads the spec's own file.
+local function dropTasks(j)
+  for _, a in pairs(type(j.assignments) == "table" and j.assignments or {}) do
+    if type(a.tasks_inline) == "table" then a.task_count = #a.tasks_inline end
+    a.tasks_inline, a.inputs_inline = nil, nil
+  end
+end
+
 function state.load(path)
   path = path or _statePath
   if not path then return false, "no_state_path" end
@@ -255,15 +265,20 @@ function state.load(path)
   -- are. A file from before `saved_at` cannot say when it was written.
   local shift = decoded.saved_at and computer.uptime() - decoded.saved_at or 0
   local function moved(t) return tonumber(t) and t + shift or t end
+  local cores = 0
   for _, j in pairs(state._data.jobs) do
     j.submitted_at, j.completed_at = moved(j.submitted_at), moved(j.completed_at)
+    if ENDED[j.state] then dropTasks(j) end      -- a file from before 1.3.1 has them
     for _, a in pairs(type(j.assignments) == "table" and j.assignments or {}) do
       a.completed_at = moved(a.completed_at)
-      if a.deadline and a.deadline > 0 then a.deadline = moved(a.deadline) end
       a.dispatched_at = a.state == "running" and computer.uptime() or moved(a.dispatched_at)
       a.refused, a.missing = nil, nil
+      if a.state == "running" and j.compute_profile == "compute_bound" then cores = cores + 1 end
     end
   end
+  --! Kept in memory only, it was 0 after a restart, and as many again went out
+  --! beside the ones that ran on. (test_cluster_state_size.lua)
+  state._data._runtime.compute_bound_in_flight = cores
   state.pruneJobs()
 
   -- Mark every loaded Manager as "unknown heartbeat" until one arrives.
@@ -273,6 +288,7 @@ function state.load(path)
   local mgr_count = 0
   for _, m in pairs(state._data.managers) do
     m.last_heartbeat = now
+    m.busy = nil
     mgr_count = mgr_count + 1
     -- Keep state as-is; if they don't heartbeat we'll demote them.
   end
@@ -280,6 +296,12 @@ function state.load(path)
   log.info(LOG_TAG, "loaded state: " .. tostring(mgr_count) ..
     " manager entries, " .. tostring(decoded.job_id_counter - 1) .. " historical jobs")
   return true, "loaded"
+end
+
+-- Without the indentation it is two thirds the length, and a save needs the
+-- memory for it twice.
+local function written(t)
+  return serialize.compact and ("return " .. serialize.compact(t)) or serialize.encode(t)
 end
 
 function state.save(path)
@@ -295,7 +317,7 @@ function state.save(path)
   end
   out.saved_at = computer.uptime()
 
-  local blob = serialize.encode(out)
+  local blob = written(out)
   local tmp = path .. ".tmp"
 
   -- Ensure parent dir exists (/var/cluster)
@@ -342,18 +364,28 @@ end
 -- Consolidated here so we can add debouncing later if disk I/O becomes
 -- a cost concern.
 --
--- A save can fail on memory that is only garbage: OC gives no way to force a
--- collection, and a big table.concat fails rather than waits for one. Seen on
--- a 2 MB Master at 90% used, on every save with a job in it. The last save of
--- a job is the one that says it finished, and nothing follows it, so a failed
--- one is remembered and retried from the scheduler tick (state.flush): OC
--- collects every ten resumes, so a second later there is room. A full disk
--- says so with `false, why` rather than a raise, and that counts too.
+-- A save can fail on memory that is only garbage: a big table.concat fails
+-- rather than collects. Seen on a 2 MB Master at 90% used, on every save with
+-- a job in it. So the garbage goes and it is tried again; a power cut before
+-- a later save would have lost it. If that fails too it is remembered and
+-- retried from the scheduler tick (state.flush): the last save of a job is
+-- the one that says it finished, and nothing follows it. A full disk says so
+-- with `false, why` rather than a raise, and that counts too.
+local function withRoom(f, ...)
+  local ok, done, why = pcall(f, ...)
+  if not ok then done, why = false, done end
+  if done or not tostring(why):find("not enough memory", 1, true) then return done, why end
+  local okH, hal = pcall(require, "kernel.hal")
+  if not (okH and type(hal) == "table" and hal.reclaim and pcall(hal.reclaim)) then return done, why end
+  ok, done, why = pcall(f, ...)
+  if not ok then done, why = false, done end
+  return done, why
+end
+
 local _unsaved = false
 local function persist()
   if not _statePath then return end
-  local ok, saved, why = pcall(state.save, _statePath)
-  if not ok then saved, why = false, saved end
+  local saved, why = withRoom(state.save, _statePath)
   if not saved and not _unsaved then log.warn(LOG_TAG, "save deferred: " .. tostring(why)) end
   _unsaved = not saved
 end
@@ -392,6 +424,7 @@ function state.registerManager(address, reg)
     compute_capable  = reg.compute_capable,
     cluster_protocol = reg.cluster_protocol,
     software_version = reg.software_version,
+    reads_parts      = reg.reads_parts == true,    -- scheduler.lua
     state            = "active",
     last_heartbeat   = now,
     last_snapshot    = nil,
@@ -411,6 +444,20 @@ function state.updateManagerHeartbeat(address, snapshot)
   m.last_heartbeat = computer.uptime()
   -- NOT persisted — pure runtime telemetry.
 
+  -- What this Master has out with it, when that is more: the heartbeat may
+  -- have left before the last work arrived there (setAssignmentState).
+  if snapshot then
+    local out = 0
+    for _, j in pairs(state._data.jobs) do
+      if j.state == "running" then
+        for _, a in pairs(j.assignments) do
+          if a.state == "running" and a.assigned_to == address then out = out + 1 end
+        end
+      end
+    end
+    m.busy = math.max(tonumber(snapshot.workers_busy) or 0, out)
+  end
+
   -- ...with one exception. A Manager can gain or lose external storage
   -- without re-registering (operator bolts a RAID on, edits the config,
   -- restarts the service — or pulls the tape drive). The heartbeat carries
@@ -429,6 +476,8 @@ function state.updateManagerHeartbeat(address, snapshot)
       persist()
     end
   end
+  -- Kept in memory only: the next heartbeat says it again.
+  if snapshot and snapshot.reads_parts == true then m.reads_parts = true end
   -- A Manager with a Storage Node on its own box reports what is left of
   -- it (storage-spec §10, answer 3). Telemetry: kept in memory, not
   -- persisted on its own -- the number is as old as the last heartbeat
@@ -565,18 +614,18 @@ local function keepSpec(job_id, spec)
   local ok, tried = false, false
   if p and fs.writeFile then
     tried = true
-    local okE, blob = pcall(function()
-      return serialize.compact and ("return " .. serialize.compact(spec)) or serialize.encode(spec)
+    local blob, whyB = withRoom(function()
+      return written(spec)
     end)
-    if okE and type(blob) == "string" then
+    if type(blob) == "string" then
       local dir = p:match("(.+)/[^/]+$")
       if fs.exists and fs.makeDirectory and not fs.exists(dir) then pcall(fs.makeDirectory, dir) end
       -- fs.writeFile refuses by returning false, why; it does not throw.
-      local okW, done, why = pcall(fs.writeFile, p, blob)
-      ok = okW and done and true or false
-      if not ok then tried = tostring(okW and why or done) end
+      local done, why = withRoom(fs.writeFile, p, blob)
+      ok = done and true or false
+      if not ok then tried = tostring(why) end
     else
-      tried = "could not serialize: " .. tostring(blob)
+      tried = "could not serialize: " .. tostring(whyB)
     end
   end
   if not ok then
@@ -644,6 +693,7 @@ function state.createJob(spec, reserved_id)
     state           = "pending",
     compute_profile = spec.compute_profile or "mixed",
     retry_policy    = spec.retry_policy or "safe",
+    timeout         = (spec.timeout or 0) > 0 and spec.timeout or nil,
     storage_preference = spec.storage_preference,
     result_sink     = spec.result_sink or "inline",
     assignments     = {},
@@ -695,12 +745,25 @@ function state.setAssignmentState(job_id, assignment_id, newState, extra)
   local a = j.assignments[assignment_id]
   if not a then return false, "no_such_assignment" end
 
-  local prev = a.state
+  local prev, holder = a.state, a.assigned_to
   a.state = newState
   if extra then
     for k, v in pairs(extra) do
       if v == state.CLEAR then a[k] = nil else a[k] = v end
     end
+  end
+
+  --! A Manager says how many workers are busy once a heartbeat, every 5 s.
+  --! Until the next one the Master counts what it gives and gets back itself:
+  --! without that, all that waited at one look went to one Manager while
+  --! another stood idle, and what was left waited for a heartbeat after the
+  --! work was done. (test_cluster_spread.lua)
+  local step = newState == "running" and prev ~= "running" and 1
+    or prev == "running" and newState ~= "running" and -1
+  if step then
+    local m = state._data.managers[step == 1 and a.assigned_to or holder or ""]
+    local snap = m and m.last_snapshot
+    if snap then m.busy = math.max(0, (m.busy or tonumber(snap.workers_busy) or 0) + step) end
   end
 
   -- Bookkeeping for the compute-bound cap.
@@ -720,10 +783,36 @@ end
 
 --! What the Master remembers of jobs that have ended. Every save writes the
 --! whole state, results included, so without a limit it only grows: past what
---! a save has memory for, and past what `cluster jobs` can show.
+--! a save has memory for, and past what `cluster jobs` can show. A job of one
+--! small task is 0.8 KB written and 1.7 KB in memory, and a save holds twice
+--! what is written: 100 of them are over 300 KB while one is written, about
+--! what a 2 MB Master has free. So a small machine keeps fewer: 1/48 of its
+--! memory as text, 43 KB or some 50 jobs on 2 MB. (test_cluster_state_size.lua)
 local KEEP_JOBS, KEEP_BYTES = 100, 128 * 1024
 
-local ENDED = { done = true, failed = true, cancelled = true }
+local function keepBytes()
+  local ok, total = pcall(function() return computer.totalMemory() end)
+  return ok and tonumber(total) and math.min(KEEP_BYTES, total // 48) or KEEP_BYTES
+end
+
+-- state.onForget(job_id, job), when set, hears of each job as it goes.
+local function forget(id)
+  state.dropJobSpec(id)
+  if state.onForget then pcall(state.onForget, id, state._data.jobs[id]) end
+  state._data.jobs[id] = nil
+  local sizes = state._data._runtime.sizes
+  if sizes then sizes[id] = nil end
+end
+
+--- Forget one ended job now, not when a hundred newer ones have ended.
+function state.forgetJob(job_id)
+  local j = state._data.jobs[job_id]
+  if not j then return false, "no_such_job" end
+  if not ENDED[j.state] then return false, "wrong_state: job is " .. tostring(j.state) end
+  forget(job_id)
+  persist()
+  return true
+end
 
 -- Forget the oldest ended jobs beyond that, and always keep the last one.
 function state.pruneJobs()
@@ -737,16 +826,15 @@ function state.pruneJobs()
   end)
   local rt = state._data._runtime
   rt.sizes = rt.sizes or {}
-  local total, dropped = 0, 0
+  local total, dropped, most = 0, 0, keepBytes()
   for i, e in ipairs(ended) do
     if not rt.sizes[e.id] then
-      local ok, blob = pcall(serialize.encode, state._data.jobs[e.id])
+      local ok, blob = pcall(written, state._data.jobs[e.id])
       rt.sizes[e.id] = ok and #blob or 1024
     end
     total = total + rt.sizes[e.id]
-    if i > 1 and (i > KEEP_JOBS or total > KEEP_BYTES) then
-      state.dropJobSpec(e.id)
-      state._data.jobs[e.id], rt.sizes[e.id] = nil, nil
+    if i > 1 and (i > KEEP_JOBS or total > most) then
+      forget(e.id)
       dropped = dropped + 1
     end
   end
@@ -758,6 +846,7 @@ function state.setJobState(job_id, newState)
   if not j then return false, "no_such_job" end
   j.state = newState
   if ENDED[newState] then
+    dropTasks(j)
     j.completed_at = computer.uptime()
     state._data.finished_counter = (state._data.finished_counter or 0) + 1
     j.finished_no = state._data.finished_counter

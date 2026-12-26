@@ -14,7 +14,7 @@ local computer   = require("computer")
 local helpers    = require("shell.panels.helpers")
 
 return function(C, S, deps)
-  local P, st, T    = S.P, S.st, S.T
+  local P, T        = S.P, S.T
   local rp          = deps.rp
   local adminOnly   = deps.adminOnly
   local promptInput = deps.promptInput
@@ -85,6 +85,16 @@ return function(C, S, deps)
       return
     end
     local sub = args[1]
+    --! One after another. `install` and `upgrade` take several names, and
+    --! these did the first and ignored the rest. (test_package_print.lua)
+    --! `again` is taken first: while one is being removed the shell may give
+    --! this file back, which empties C. (test_release_while_running.lua)
+    if (sub == "uninstall" or sub == "remove" or sub == "enable" or sub == "disable")
+       and args[3] and tostring(args[3]):sub(1, 1) ~= "-" then
+      local again = C.pkg
+      for i = 2, #args do again({ sub, args[i] }, o) end
+      return
+    end
 
     --! A service package's daemon starts at the NEXT boot: rc runs
     --! /etc/rc.d when the machine starts, and an install only copies the
@@ -102,12 +112,89 @@ return function(C, S, deps)
             local stem = tostring(f):match("^/etc/rc%.d/(.+)%.lua$")
             if stem then svcs[#svcs + 1] = stem end
           end
-          if #svcs > 0 then
-            local off = type(m.service) == "table" and m.service.defaultState == "disabled"
+          --! A line each: `service start` takes one name, and a package can
+          --! ship two services that are started for different reasons.
+          local off = type(m.service) == "table" and m.service.defaultState == "disabled"
+          for _, svc in ipairs(svcs) do
             o(string.format(off and "  %s's service is installed switched off. To start it: service start %s"
               or "  %s runs as a service from the next boot. To start it now: service start %s",
-              n, table.concat(svcs, ", ")), T.dim)
+              n, svc), T.dim)
           end
+        end
+      end
+    end
+    --- "lib 1.0.0 -> 2.0.0, which mail and calc also use"
+    local function upgradeText(u, name)
+      local by = u.usedBy or {}
+      local who = #by > 1 and table.concat(by, ", ", 1, #by - 1) .. " and " .. by[#by] or by[1]
+      return string.format("%s %s -> %s%s", name or u.name, tostring(u.from), tostring(u.to),
+        who and (", which " .. who .. " also use" .. (#by == 1 and "s" or "")) or "")
+    end
+    --! A package can need a newer copy of a library other packages use
+    --! (federated slice 3). The operator asked for the package, not for that,
+    --! so it is asked, everything in the box itself. --yes agrees; a seat
+    --! with no way to ask is refused by the package manager, which says so.
+    --! (test_pkg_shared_upgrade.lua)
+    local function upgradeQuestion(moving, forName)
+      local said = {}
+      for _, u in ipairs(moving) do said[#said + 1] = "  " .. upgradeText(u) end
+      return "'" .. tostring(forName) .. "' needs a newer copy of what is installed:\n\n"
+        .. table.concat(said, "\n")
+    end
+    --- What goes to the package manager as upgradeShared.
+    local function askUpgrades(assumeYes)
+      if assumeYes then return true end
+      if not (confirmBox or promptInput) then return nil end
+      return function(moving, forName)
+        local text = upgradeQuestion(moving, forName)
+        if confirmBox then
+          return confirmBox(text .. "\n\nUpgrade, and install '" .. tostring(forName) .. "'?",
+            { title = "Upgrade a shared package?", severity = "install", yes = "Upgrade", no = "Cancel" })
+        end
+        o(text, T.warning)
+        local typed = (promptInput("Upgrade and install? [y/N]: ", 4) or ""):lower()
+        return typed == "y" or typed == "yes"
+      end
+    end
+    local function upgradedLines(summary, indent)
+      for _, u in ipairs(summary and summary.upgraded or {}) do
+        o(indent .. "Upgraded: " .. u.name .. " " .. tostring(u.from) .. " -> " .. tostring(u.to), T.highlight)
+        for _, svc in ipairs(pkgMod.serviceStems and pkgMod.serviceStems(u.name) or {}) do
+          o(indent .. "  Restart it to run the new code: service restart " .. svc, T.dim)
+        end
+      end
+    end
+    --- What the repos' own indexes say about each other. Lines for those that
+    --- list an older copy than another one: a mirror nobody updates any more,
+    --- which no signature shows.
+    local function behindLines(late)
+      for i, b in ipairs(late or {}) do
+        if i > 8 then o(string.format("...and %d more.", #late - 8), T.dim); break end
+        o(string.format("repo '%s' is behind: it has %s %s, and '%s' has %s", tostring(b.repo),
+          tostring(b.name), tostring(b.version), tostring(b.newestRepo), tostring(b.newest)), T.warning)
+      end
+    end
+    --! A built-in is looked up before a package, so a package's command with a
+    --! built-in's name can never be typed. The install said only "Installed:
+    --! backup", and `backup` went on printing the built-in's usage.
+    --! (test_package_print.lua)
+    local function nameHint(names)
+      local okR, reg = pcall(require, "shell.panels.commands")
+      if not (okR and type(reg) == "table" and reg.entry) then return end
+      for _, n in ipairs(names or {}) do
+        local m = pkgMod.info and pkgMod.info(n)
+        local cmds = type(m) == "table" and type(m.commands) == "table" and m.commands or {}
+        local clash = {}
+        for c in pairs(cmds) do
+          -- `tape` is the way to the tape package, not in its way.
+          if type(c) == "string" and reg.entry(c) and (reg.NEEDS or {})[c] ~= "module:" .. n then
+            clash[#clash + 1] = c
+          end
+        end
+        table.sort(clash)
+        for _, c in ipairs(clash) do
+          o(string.format("  '%s' is a built-in's name, so typing it runs the built-in.",
+            c), T.warning or T.fg)
         end
       end
     end
@@ -518,21 +605,22 @@ return function(C, S, deps)
       o("Install one with:  pkg fetch <name>", T.dim)
 
     elseif sub == "fetch" then
-      if unknownOption({ ["--allow-unverified"] = true, ["--allow-unsigned"] = true },
-          "--allow-unverified --allow-unsigned") then return end
+      if unknownOption({ ["--allow-unverified"] = true, ["--allow-unsigned"] = true, ["--yes"] = true },
+          "--yes/-y --allow-unverified --allow-unsigned") then return end
       -- Options go anywhere, as they do for install: the name is the first
       -- word that is not one. (It was args[2], so `pkg fetch
       -- --allow-unsigned x` tried to fetch a package called
       -- "--allow-unsigned".)
-      local name, allow, allowUnsigned = nil, false, false
+      local name, allow, allowUnsigned, assumeYes = nil, false, false, false
       for i = 2, #args do
         local a = tostring(args[i])
         if a == "--allow-unverified" then allow = true
         elseif a == "--allow-unsigned" then allowUnsigned = true
+        elseif a == "--yes" or a == "-y" then assumeYes = true
         elseif not name then name = a end
       end
       if not name then
-        o("Usage: pkg fetch <name> [--allow-unverified] [--allow-unsigned]", T.dim)
+        o("Usage: pkg fetch <name> [--yes] [--allow-unverified] [--allow-unsigned]", T.dim)
         o("Downloads from a configured repo, then installs it.", T.dim)
         return
       end
@@ -569,6 +657,7 @@ return function(C, S, deps)
       local ok2, res = pkgMod.installRemote(name, {
         session = helpers.sessionOf(S), allowUnverified = allow,
         allowUnsigned = allowUnsigned, confirmKey = confirmKey,
+        upgradeShared = askUpgrades(assumeYes),
       })
       if ok2 then
         local from = res and res.discovered
@@ -580,12 +669,16 @@ return function(C, S, deps)
         if type(deps) == "table" and #deps > 0 then
           o("  ...and what it requires: " .. table.concat(deps, ", "), T.highlight)
         end
+        upgradedLines(res, "  ")
+        behindLines(res and res.behind)
       else
         o(tostring(res), T.error)
         -- The single most likely refusal, and the one worth explaining
         -- rather than leaving as a bare error string.
-        if tostring(res):find("hash", 1, true)
-           or tostring(res):find("unverified", 1, true) then
+        --! It looked for the word "hash", so a damaged or altered file
+        --! ("hash mismatch") was explained as a repo with no hashes, and the
+        --! operator told how to go past the check. (test_pkg_mirrors.lua)
+        if tostring(res):find("E-607", 1, true) then
           o("", T.dim)
           o("That repo ships no file hashes, so TOS cannot check what it", T.dim)
           o("sent. Re-run with --allow-unverified if you trust it.", T.dim)
@@ -593,9 +686,10 @@ return function(C, S, deps)
       end
 
     elseif sub == "outdated" or sub == "updates" then
-      local list = pkgMod.outdated()
+      local list, late = pkgMod.outdated()
       if #list == 0 then
         o("Everything is up to date, against what's mounted and the repos you added.", T.highlight)
+        behindLines(late)
         o("Insert another disk and re-run to check against it too.", T.dim)
         return
       end
@@ -605,6 +699,7 @@ return function(C, S, deps)
           tostring(u.from):sub(1, 10), tostring(u.to):sub(1, 10),
           u.remote and ("repo " .. tostring(u.repo)) or tostring(u.root or "?")), T.fg)
       end
+      behindLines(late)
       o("", T.dim)
       o("pkg upgrade <name>   or   pkg upgrade --all --yes", T.dim)
 
@@ -672,7 +767,13 @@ return function(C, S, deps)
       end
 
       local okN, failN = 0, 0
-      for _, u in ipairs(todo) do
+      --! They come sorted by name, so one that needs another's new version
+      --! ("app" and "lib") was tried first and refused, and stayed behind
+      --! until the command was typed again. A refusal waits for the next
+      --! round now, and there is one as long as something went in.
+      --! (test_pkg_shared_upgrade.lua)
+      local refused, before = {}, 0
+      local function upgradeOne(u)
         local how = u.remote and pkgMod.upgradeRemote or pkgMod.upgrade
         local ok2, res = how(u.name,
           { session = helpers.sessionOf(S), force = force,
@@ -693,10 +794,22 @@ return function(C, S, deps)
           for _, s in ipairs(res.settings or {}) do
             o("      no longer uses " .. s.path .. ", which you had changed. It is now " .. s.now, T.fg)
           end
+        elseif tostring(res):find("refusing to upgrade", 1, true) then
+          u.why = res
+          refused[#refused + 1] = u
         else
           failN = failN + 1
           o(string.format("  %-20s FAILED: %s", u.name, tostring(res)), T.error)
         end
+      end
+      repeat
+        before, refused = okN, {}
+        for _, u in ipairs(todo) do upgradeOne(u) end
+        todo = refused
+      until okN == before or #todo == 0
+      for _, u in ipairs(todo) do
+        failN = failN + 1
+        o(string.format("  %-20s FAILED: %s", u.name, tostring(u.why)), T.error)
       end
       o(string.format("%d upgraded, %d failed.", okN, failN),
         failN > 0 and T.warning or T.highlight)
@@ -888,8 +1001,11 @@ return function(C, S, deps)
       elseif sub == "install-dir" then mode = "dir"
       elseif sub == "from-floppy" or sub == "fromfloppy" then mode = "floppy"
       elseif not target then mode = "floppy"
-      elseif looksLikePath(target) then mode = "dir"
+      --! Before the path: `pkg install /mnt/d/a /mnt/d/b` installed the first,
+      --! said "Installed: a", and never mentioned the second.
+      --! (test_package_print.lua)
       elseif #names > 1 then mode = "many"
+      elseif looksLikePath(target) then mode = "dir"
       else mode = "name" end
 
       --! A TIE between copies of a dependency (federated slice 3: equal
@@ -936,6 +1052,8 @@ return function(C, S, deps)
         end
       end
 
+      local upgradeShared = askUpgrades(assumeYes)
+
       -- Shared driver for the non-interactive modes.
       local function installList(list)
         if #list == 0 then o("Nothing to install.", T.dim); return end
@@ -958,11 +1076,15 @@ return function(C, S, deps)
             else
               o("  " .. n, T.fg)
               local steps = {}
+              local moves = plan.upgrades or {}
               for _, pn in ipairs(plan.order or {}) do
-                steps[#steps + 1] = (pkgMod.info and pkgMod.info(pn))
+                steps[#steps + 1] = (pkgMod.info and pkgMod.info(pn) and not moves[pn])
                   and (pn .. " (installed)") or pn
               end
               if #steps > 1 then o("    order: " .. table.concat(steps, ", "), T.dim) end
+              for _, pn in ipairs(plan.order or {}) do
+                if moves[pn] then o("    upgrades " .. upgradeText(moves[pn], pn), T.warning) end
+              end
               tieLines(plan.ties, "    ", true)
               for _, c in ipairs(plan.contradictions or {}) do
                 o("    ! " .. tostring(c.text), T.warning)
@@ -985,24 +1107,44 @@ return function(C, S, deps)
           o("(--dry-run: nothing was changed)", T.dim)
           return
         end
-        local okN, failN = 0, 0
+        local okN, failN, hereN = 0, 0, 0
         for _, n in ipairs(list) do
-          local ok2, summary = pkgMod.installByName(n,
-            { session = helpers.sessionOf(S), allowUnverified = allowUnverified,
-              allowUnsigned = allowUnsigned, force = force, chooseCopy = chooseCopy })
-          if ok2 then
+          local how = { session = helpers.sessionOf(S), allowUnverified = allowUnverified,
+            allowUnsigned = allowUnsigned, force = force, chooseCopy = chooseCopy,
+            upgradeShared = upgradeShared }
+          local ok2, summary
+          if looksLikePath(n) then
+            local before = installedNames()
+            ok2, summary = pkgMod.install(rp(n), how)
+            if ok2 then
+              summary = { installed = {}, skipped = {} }
+              for new in pairs(installedNames()) do
+                if not before[new] then summary.installed[#summary.installed + 1] = new end
+              end
+            end
+          else
+            ok2, summary = pkgMod.installByName(n, how)
+          end
+          if ok2 and #summary.installed == 0 then
+            hereN = hereN + 1
+            o(string.format("  %-20s already installed", n), T.dim)
+          elseif ok2 then
             okN = okN + 1
             o(string.format("  %-20s installed%s", n,
               (#summary.skipped > 0)
                 and (" (deps present: " .. table.concat(summary.skipped, ", ") .. ")")
                 or ""), T.highlight)
             tieLines(summary.ties, "    ")
+            upgradedLines(summary, "    ")
+            serviceHint(summary.installed)
+            nameHint(summary.installed)
           else
             failN = failN + 1
             o(string.format("  %-20s FAILED: %s", n, tostring(summary)), T.error)
           end
         end
-        o(string.format("%d installed, %d failed.", okN, failN),
+        o(string.format("%d installed, %s%d failed.", okN,
+          hereN > 0 and (hereN .. " already here, ") or "", failN),
           failN > 0 and T.warning or T.highlight)
       end
 
@@ -1059,11 +1201,17 @@ return function(C, S, deps)
           { licenseKey = licenseKey, session = helpers.sessionOf(S),
             allowUnverified = allowUnverified,    -- #SEC CR-5 + hash gate
             allowUnsigned = allowUnsigned,        -- + signature gate
-            force = force, chooseCopy = chooseCopy })
+            force = force, chooseCopy = chooseCopy, upgradeShared = upgradeShared })
         if ok2 then
+          if #summary.installed == 0 then
+            o("Already installed: " .. table.concat(summary.skipped, ", "), T.dim)
+            return
+          end
           o(string.format("Installed: %s", table.concat(summary.installed, ", ")), T.highlight)
           tieLines(summary.ties, "  ")
+          upgradedLines(summary, "  ")
           serviceHint(summary.installed)
+          nameHint(summary.installed)
           if #summary.skipped > 0 then
             o(string.format("Skipped (already present): %s",
               table.concat(summary.skipped, ", ")), T.dim)
@@ -1087,6 +1235,7 @@ return function(C, S, deps)
           o("Installed: " .. (#new > 0 and (table.concat(new, ", ") .. " (") or "")
             .. tostring(info) .. (#new > 0 and ")" or ""), T.highlight)
           serviceHint(new)
+          nameHint(new)
         else
           o("Install failed: " .. tostring(info), T.error)
           memoryHint(info, o, "Installing packages")
@@ -1106,7 +1255,7 @@ return function(C, S, deps)
         if not forcePrompts and pkgMod.runInstaller then
           local okR, why = pkgMod.runInstaller({ session = helpers.sessionOf(S),
             allowUnverified = allowUnverified, allowUnsigned = allowUnsigned,
-            force = force })
+            force = force, report = true, describeUpgrades = upgradeQuestion })
           if okR then
             ranPicker = true
             -- #FIX (emulator round 7) — DROP THE SHADOW FIRST. The picker
@@ -1120,6 +1269,9 @@ return function(C, S, deps)
             -- `pkg install` is a BUILT-IN, so it never went through that.
             if S.D and S.D.invalidate then pcall(S.D.invalidate) end
             if deps.drawAll then pcall(deps.drawAll) end  -- picker owned the screen
+            for _, f in ipairs(type(why) == "table" and why.failed or {}) do
+              o("  " .. f.name .. ": " .. f.why, T.error)
+            end
           elseif why then
             -- Not fatal: fall back to the prompt scan. Say why once so a
             -- headless/GPU-less operator understands the downgrade.

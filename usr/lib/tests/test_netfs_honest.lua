@@ -78,6 +78,26 @@ do
   test("...and no packet was too big for the modem", (srv.tooBig or 0) == 0, srv.tooBig)
 end
 
+print("\n-- the last bytes a card takes --")
+do
+  -- The kernel let through what the card then refused, two bytes under 8192.
+  local _, srv = pair()
+  local P = srv.net.getProtocol()
+  local size, wrong, near = nil, nil, 0
+  local serialize = P.serialize
+  P.serialize = function(...) local s = serialize(...); size = #s; return s end
+  srv.tooBig = nil
+  for n = 7900, 8192 do
+    local pkt = P.makePacket(P.TYPE.PONG, { fill = ("x"):rep(n) }, { to = CLI })
+    local sent = srv.net.send(CLI, pkt)
+    if (sent == true) ~= (size + 2 <= 8192) then wrong = size end
+    if math.abs(size - 8190) < 5 then near = near + 1 end
+  end
+  P.serialize = serialize
+  test("the kernel refuses what the card would", srv.tooBig == nil, srv.tooBig)
+  test("...and nothing smaller", wrong == nil and near > 0, tostring(wrong) .. ", " .. near)
+end
+
 print("\n-- a folder that could not be listed --")
 do
   local lan, _, cli, sfs = pair({ remote = { ["/box/keep.txt"] = "keep me" } })

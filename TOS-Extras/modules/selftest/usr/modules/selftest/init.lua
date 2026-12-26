@@ -262,6 +262,9 @@ function M.run(args, o, F)
 
   elseif sub == "template" then
     if args[2] then
+      if F.exists(args[2]) then
+        o("Already exists: " .. args[2] .. ". Nothing was written: give another name.", RED); return
+      end
       local okW, err = F.writeFile(args[2], TEMPLATE)
       if not okW then o("Could not write " .. args[2] .. ": " .. tostring(err), RED); return end
       o("Wrote " .. args[2] .. ". Put it in a test disk's selftest/ folder, or ship it in", GREEN)

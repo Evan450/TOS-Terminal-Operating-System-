@@ -12,7 +12,9 @@ return {
   name        = "selftest",
   -- 1.0.0 -- the battery as it stood on 2026-10-02: sixteen checks, 10-boot
   -- through 97-inprocess, and the `selftest` command.
-  -- 1.0.2 -- 92-term takes the newline term.read answers with now.
+  -- 1.0.2 -- 10-boot checks that free memory is read without the garbage;
+  -- 92-term takes the newline term.read answers with now, and
+  -- `selftest template FILE` leaves a file that is there alone.
   version     = "1.0.2",
   kind        = "command",
   category    = "dev",

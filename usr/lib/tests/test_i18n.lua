@@ -68,6 +68,16 @@ eq("translated format string", "Privet, root!", i18n.t("login.welcome", "Welcome
 eq("broken catalog %-spec falls back to formatted default",
   "broken abc", i18n.t("bad.format", "broken %s", "abc"))
 
+-- ── A part of it with a file of its own ────────────────────────────
+disk["/usr/lang/ru/list.lang"] = serialize.encode({ strings = { lock = "Zamok" } })
+local part = i18n.part("list")
+eq("a part is read when asked for", "Zamok", part.lock)
+eq("...and is nobody else's: t() does not know it", "Lock", i18n.t("lock", "Lock"))
+test("a part that is not there is empty", next(i18n.part("nothing")) == nil)
+i18n.setLanguage("en")
+test("...and so is every part in English", next(i18n.part("list")) == nil)
+i18n.setLanguage("ru")
+
 -- ── Reset to English ───────────────────────────────────────────────
 test("setLanguage en resets", i18n.setLanguage("en") == true)
 eq("back to defaults", "Username:", i18n.t("login.username", "Username:"))

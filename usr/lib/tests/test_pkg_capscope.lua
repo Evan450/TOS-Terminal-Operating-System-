@@ -89,6 +89,7 @@ local function build(manifestCaps, entrySrc)
   }
   local sandboxCaps
   package.loaded["kernel.sandbox"] = {
+    load = function(src, name, env) return load(src, name, "t", env) end,
     build = function(opts)
       sandboxCaps = opts and opts.caps or {}
       -- A real sandbox env; the entry needs require + pairs to report,

@@ -40,13 +40,15 @@ In the inbox tab:
 | R | refresh |
 | Ctrl+Q | close the tab |
 
+All of it is in the tab's own menu too (F9, on a TOS whose tabs have one), and the bottom row says how many mails are unread and being sent.
+
 The inbox refreshes by itself while the tab is in front, and the tab's label carries an unread count, as in `Mail(2)`.
 
-A recipient is a peer's address prefix, its hostname, `user@peer`, or `*` for every trusted peer. Mail that names no user goes to the machine: an admin finds it in their own inbox, and a `*` bulletin shows in everyone's.
+A recipient is a peer's address prefix, its hostname, an alias from `net alias`, `user@peer`, or `*` for every trusted peer. When two machines you trust share a hostname (every fresh TOS is called `tos`), mail to that name is refused: use an alias or the start of the address. Mail that names no user, or a user the machine has no account for, goes to the machine: an admin finds it in their own inbox. A `*` bulletin shows in everyone's.
 
 - **Share a secret first.** Sending to a peer you share no secret with is refused, not quietly sent in the clear. Trusting each other from both machines (`net trust <peer> full`) agrees one by itself; `net pair` does it with a code.
 - **`*` is a bulletin**, and bulletins are plaintext by definition. The screens label them as such.
-- **Limits:** a subject is cut at 120 characters and a body at 4096, which keeps a sealed message under the mesh's size cap. An inbox keeps its newest 200 messages, or the newest 200 KB if they are long (about 46 mails of the full length).
+- **Limits:** a subject is cut at 120 characters and a body at 4096, which keeps a sealed message under the mesh's size cap. An inbox keeps its newest 200 messages, or fewer if they are long, because it has to fit in memory: the newest 128 KB on a machine with 2 MB (about 30 mails of the full length), a sixteenth of the memory on any other, and never over 200 KB. The oldest make room when new mail arrives.
 - **A full disk refuses mail** instead of losing it: the mails already there stay, the sender's machine is not told the mail arrived, and it offers it again for up to an hour. Delete a few mails or make room.
 - **An inbox file that is damaged is kept.** Opening it says so, and the next mail starts a new inbox and leaves the old file beside it as `inbox.dat.damaged`.
 

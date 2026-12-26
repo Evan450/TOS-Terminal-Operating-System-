@@ -29,7 +29,7 @@ drive defrag <addr> [--if-over N]    make each file's blocks contiguous again
 
 Format, `check --repair` and `defrag` rewrite the block map underneath a mount's cache, so each of them unmounts the volume, does the work and remounts it at the same path. It asks first only when something would be disturbed, such as an open file or a process whose working directory is on the volume, and it remounts even when the work fails.
 
-Unmanaged drives simulate a spinning platter, so a fragmented file costs real seek time. `drive defrag <addr> --if-over 30` acts only when fragmentation reaches 30 percent, which makes it a good `cron` job. `drive info` shows the current figure, and `drive mount` warns when it is high.
+Unmanaged drives simulate a spinning platter, so a fragmented file costs real seek time. `drive defrag <addr> --if-over 30` acts only when fragmentation reaches 30 percent, so an admin can have it run at each login: `profile startup add "drive defrag <addr> --if-over 30"`. `drive info` shows the current figure, and `drive mount` warns when it is high.
 
 **TOS can live on one, too.** `deploy drive <addr>` (root) formats an unmanaged drive as a bootable TBFS volume and copies the whole OS onto it. It checks for this package first and stops, saying so, rather than half-writing a disk. See §5.4 of the TOS manual.
 

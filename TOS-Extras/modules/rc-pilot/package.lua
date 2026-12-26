@@ -3,9 +3,10 @@
 -- Space/Shift and forwards them to the targeted robot.
 -- 1.2.0 — ships the robot's burnable EEPROM image. build-disk.lua minifies
 -- robot/eeprom-rc-pilot.lua into it and refuses a build over 4096 bytes.
+-- 1.3.1 — Ctrl+C leaves pilot mode, as the manual says.
 return {
   name        = "rc-pilot",
-  version     = "1.3.0",
+  version     = "1.3.1",
   kind        = "command",
   category    = "control",
   description = "WASD remote-control host for OC robots/drones running the rc-pilot EEPROM.",

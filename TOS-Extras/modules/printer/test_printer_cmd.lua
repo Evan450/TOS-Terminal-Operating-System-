@@ -100,8 +100,24 @@ end
 print()
 print("-- a path without a folder --")
 do
+  local block, log = printerBlock()
+  local m = rig.machine({ components = { openprinter = block } })
+  assert(m.install("modules/printer"))
+  assert(m.fs.makeDirectory("/home/docs"))
+  assert(m.fs.writeFile("/home/docs/letter.txt", "from the folder"))
+  m.cwd = "/home/docs"
+  has("a name is one in the folder the shell is in", m.run("printer", "file", "letter.txt"), "Printed 1 page(s)")
+  has("...and that is what is printed", log.sheets[1] and log.sheets[1].text, "from the folder")
+  has("...or previewed", m.run("printer", "preview", "letter.txt"), "printer's own metrics")
+  has("...or written", m.run("printer", "scan", "page.txt"), "Scanned 2 line(s)")
+  test("...there", "first line\nsecond line", m.raw("/home/docs/page.txt"))
+  has("one that is not there is named in full", m.run("printer", "file", "../nope.txt"), "No such file: /home/nope.txt")
+end
+
+do
+  -- On a TOS that cannot say which folder that is.
   local block = printerBlock()
-  local m = rig.machine({ components = { openprinter = block }, session = "root" })
+  local m = rig.machine({ components = { openprinter = block }, session = "root", noFolder = true })
   assert(m.install("modules/printer"))
   assert(m.fs.writeFile("/root/letter.txt", "x"))
   has("a bare name is not looked for in /", m.run("printer", "file", "letter.txt"), "Give a full path")

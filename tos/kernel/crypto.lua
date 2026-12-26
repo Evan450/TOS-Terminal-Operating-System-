@@ -110,11 +110,21 @@ local sha256_hex = require("kernel.sha256").hex
 -- Public hashing API
 -- ============================================================
 
---- Hash a string. Uses SHA-256 if data card available, else software hash.
+--! A data card given more than this many bytes answers and then stops the
+--! whole computer for a second (OpenComputers' dataCardSoftLimit, 8192, and
+--! dataCardTimeout, 1.0). Every file `verify`, srm and backup check went to
+--! it whole: 45 of the 67 seconds `verify` took on the headless machine
+--! were those stops, on every seat. Lua hashes 200 KB in less than a
+--! quarter of a second, so anything past the limit stays here.
+--! (test_hash_big_file.lua)
+local CARD_LIMIT = 8192
+
+--- Hash a string: SHA-256, on the data card when there is one and the string
+--- is short enough for it, in Lua otherwise. The digest is the same.
 -- @param data string: Data to hash
 -- @return string: Hex-encoded hash
 function crypto.hash(data)
-  if dataCard then
+  if dataCard and #data <= CARD_LIMIT then
     local ok, result = pcall(function()
       local raw = dataCard.sha256(data)
       local hex = {}
@@ -690,9 +700,8 @@ local HMAC_BLOCK = 64
 -- This is purely a speed choice: sha256_hex and dataCard.sha256 produce the
 -- identical standard SHA-256 digest, so stored password hashes verify
 -- unchanged and a data-card box's MACs still match a software-only peer's.
--- The data card is still used where the call count is tiny and the payload
--- can be large — one-shot crypto.hash (checksums/verify), AES encrypt/decrypt,
--- and hardware RNG.
+-- The data card is still used where the call count is tiny — one-shot
+-- crypto.hash of up to CARD_LIMIT bytes, AES encrypt/decrypt, and hardware RNG.
 local function shaHex(s)
   return sha256_hex(s)
 end

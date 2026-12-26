@@ -134,17 +134,19 @@ function netmod.sendAssignment(managerAddr, assignment)
     assignment_id   = assignment.assignment_id,
     job_id          = assignment.job_id,
     priority        = assignment.priority or 5,
-    deadline        = assignment.deadline or 0,
+    timeout         = assignment.timeout or 0,
     retry_policy    = assignment.retry_policy or "safe",
     compute_profile = assignment.compute_profile or "mixed",
     tasks_inline    = assignment.tasks_inline,
     tasks_ref       = assignment.tasks_ref,
+    tasks_parts     = assignment.tasks_parts,
     store_addr      = assignment.store_addr,
     store_addrs     = assignment.store_addrs,   -- a storage pool's replicas
     inputs_inline   = assignment.inputs_inline,
     inputs_ref      = assignment.inputs_ref,
+    inputs_parts    = assignment.inputs_parts,
     result_sink     = assignment.result_sink or "inline",
-    result_prefix   = assignment.result_prefix,
+    result_pass     = assignment.result_pass,   -- signs what it writes there
     attempt         = assignment.attempts,      -- echoed in the result
   }
   return _sendToManager(managerAddr, TYPE.CLUSTER_ASSIGN, payload)

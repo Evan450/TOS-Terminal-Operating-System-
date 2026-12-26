@@ -21,6 +21,14 @@
 
 local M = {}
 
+--- Load a program into an environment the builder made, with time slices
+--- (kernel.instrument) where kernel.sandbox is there to give them.
+function M.load(src, name, env)
+  local ok, sb = pcall(require, "kernel.sandbox")
+  if ok and type(sb) == "table" and sb.load then return sb.load(src, name, env) end
+  return load(src, name, "t", env)
+end
+
 --- Build a makeProgramEnv(opts) bound to shell state `S`.
 -- @param S  shell state; only S.cwd and S.U are read, and both are read
 --           at CALL time so a `cd` between program runs is honoured.

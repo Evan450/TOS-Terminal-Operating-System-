@@ -60,6 +60,21 @@ function E.slots(mats, total)
   return map, loads
 end
 
+--- { 1, 2, 3, 7 } as "1-3, 7".
+--! This was the first and the last with a dash between them, so a block in
+--! slots 1 and 5 read "slot 1-5": three of those belong to other blocks, and a
+--! robot without an inventory controller builds with what it finds in them.
+function E.slotList(list)
+  local out, i = {}, 1
+  while i <= #list do
+    local j = i
+    while list[j + 1] == list[j] + 1 do j = j + 1 end
+    out[#out + 1] = (i == j) and tostring(list[i]) or (list[i] .. "-" .. list[j])
+    i = j + 1
+  end
+  return table.concat(out, ", ")
+end
+
 --- Walk the build the way the program will, counting what it costs, and
 --- finding the first step a robot without a hover upgrade could not reach.
 --- This has to stay the same walk as travel() and restock() in the program
@@ -506,8 +521,7 @@ function E.program(bp, opts)
   for _, m in ipairs(mats) do
     local list = map[m.key]
     for _, s in ipairs(list) do maxSlot = math.max(maxSlot, s) end
-    local from, to = list[1], list[#list]
-    sheet[#sheet + 1] = { slots = (from == to) and tostring(from) or (from .. "-" .. to),
+    sheet[#sheet + 1] = { slots = E.slotList(list),
                           label = m.label, id = m.id, count = m.count }
     blocks[#blocks + 1] = string.format("  [%q] = { %q, %d, %q },", m.key, m.id, m.meta, m.label)
     slots[#slots + 1] = string.format("  [%q] = { %s },", m.key, table.concat(list, ", "))

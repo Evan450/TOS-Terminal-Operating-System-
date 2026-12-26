@@ -379,7 +379,7 @@ do
   local fakeNet = {
     on = function() return 1 end,
     send = function(_, pkt) sent[#sent + 1] = pkt; return true end,
-    verifyPeer = function() return true end,
+    whenVerified = function(_, fn) return fn(true) end,
     getProtocol = function() return fakeProto end,
   }
   netfs.init({

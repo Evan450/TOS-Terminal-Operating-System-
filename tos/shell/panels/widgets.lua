@@ -5,7 +5,6 @@
 -- ║  Syntax highlighting + status bar widget defs       ║
 -- ╚═════════════════════════════════════════════════════╝
 
-local computer = require("computer")
 local helpers = require("shell.panels.helpers")
 local M = {}
 
@@ -30,9 +29,7 @@ function M.makeWidgetDefs(S)
   local F = S.F
   local K = S.K
   local defs = {
-    memory = function()
-      return math.floor(computer.freeMemory() / 1024) .. "K"
-    end,
+    memory = helpers.freeShown,
     disk = function()
       local mnts = F.mounts and F.mounts() or {}
       for _, m in ipairs(mnts) do
@@ -84,14 +81,61 @@ function M.makeWidgetDefs(S)
   return defs
 end
 
+--- What this person picked for the bar: ~/.statusbar.cfg, read once a login
+--- because the bar is drawn at every key. nil if they never did.
+--! It was /etc/tos.cfg, for everybody: whoever ticked a box changed the bar of
+--! everyone else on the machine, for good. That is only what those who picked
+--! nothing get now, and an administrator sets it. (test_guest_session.lua)
+local function ownList(S)
+  if S.ownWidgets == nil then
+    local path = helpers.homeOf(S) .. "/.statusbar.cfg"
+    local t = helpers.liveTier(S) >= 1 and S.F and S.F.exists(path) and helpers.loadOwnList(S, path)
+    S.ownWidgets = type(t) == "table" and type(t.widgets) == "table" and t.widgets or false
+  end
+  return S.ownWidgets or nil
+end
+
+--- Pick them. A guest's lasts until they log out. Returns what to say, as a
+--- { text, colour } line.
+function M.setWidgetList(S, list)
+  S.ownWidgets = list
+  if helpers.liveTier(S) < 1 then return { "Status bar updated, until you log out", S.T.highlight } end
+  local ok, saved, why = pcall(S.F.writeFileAtomic, helpers.homeOf(S) .. "/.statusbar.cfg",
+    require("kernel.serialize").encode({ widgets = list }))
+  if ok and saved then return { "Status bar updated", S.T.highlight } end
+  return { "~/.statusbar.cfg could not be saved (" .. tostring(ok and why or saved or "the write was refused")
+    .. "), so this lasts until you log out.", S.T.warning }
+end
+
+--- Give the bar of the person here to everyone who picked none.
+function M.setForAll(S)
+  if helpers.liveTier(S) < 2 then return { "Only an administrator can", S.T.error } end
+  if not (S.SC and S.SC.set) then return { "Config unavailable", S.T.error } end
+  S.SC.set("statusbar_widgets", M.getWidgetList(S))
+  local saved, why = helpers.saveConfig(S.SC)
+  return saved and { "Everyone who picked none of their own has this bar now", S.T.highlight } or { why, S.T.warning }
+end
+
 function M.getWidgetList(S)
-  local cfg = S.SC and S.SC.get("statusbar_widgets")
+  local cfg = ownList(S) or S.SC and S.SC.get("statusbar_widgets")
   if type(cfg) == "table" then return cfg end
   local pm = _G._TOS and _G._TOS.power
   if pm and pm.isActive() then
     return { "battery", "memory", "disk", "view" }
   end
   return { "memory", "disk", "view" }
+end
+
+--- The widgets this person picked as one line, without the one called `skip`.
+function M.line(S, defs, skip)
+  local parts = {}
+  for _, name in ipairs(M.getWidgetList(S)) do
+    local fn = name ~= skip and defs[name]
+    local ok, val
+    if fn then ok, val = pcall(fn) end
+    if ok and val then parts[#parts + 1] = name:sub(1, 1):upper() .. name:sub(2) .. ":" .. val end
+  end
+  return table.concat(parts, " │ ")
 end
 
 -- #SEC C15 — one-shot per panels-session cache. The previous version

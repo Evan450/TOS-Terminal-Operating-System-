@@ -189,6 +189,30 @@ do
     hal.ramSummary(hal.ramSticks({ e = EEPROM }), 2048, 0) == "2048K")
   C.totalMemory = function() return 2097152 end
 
+  -- One look per boot. OpenComputers makes getDeviceInfo wait a whole second,
+  -- on purpose, and a boot asked three times: once for the configuration
+  -- screen, twice more for one line of the kernel's log.
+  do
+    local asked = 0
+    C.getDeviceInfo = function()
+      asked = asked + 1
+      return { a = bank("1500"), b = bank("1500"), e = EEPROM }
+    end
+    local none = function() return function() end end
+    local inv = require("kernel.sysinfo").gather({ component = { list = none, proxy = none } })
+    eq("the configuration screen asks", 1, asked)
+    eq("...and names the sticks", "2x T3.5", inv.memory.summary)
+    hal.scan()
+    eq("the kernel's hardware line says the same", "2x T3.5", hal.systemInfo().memTierName)
+    eq("...without asking again", 1, asked)
+    -- Sticks changed under a running machine: the total moves, so it looks.
+    C.totalMemory = function() return 1024 * 1024 end
+    C.getDeviceInfo = function() asked = asked + 1; return { a = bank("1500") } end
+    eq("another total is looked at afresh", "T3.5", hal.systemInfo().memTierName)
+    eq("...once", 2, asked)
+    C.getDeviceInfo, C.totalMemory = nil, function() return 2097152 end
+  end
+
   -- sysinfo delegates to the SAME implementation (one tier table, not two).
   local sysinfo = require("kernel.sysinfo")
   eq("sysinfo.stickTier delegates", "T2.5", sysinfo.stickTier(512))

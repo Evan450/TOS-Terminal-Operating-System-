@@ -44,6 +44,9 @@ local protocol = {}
 protocol.VERSION = 1           -- Protocol version
 protocol.MAGIC   = "TOS"      -- Packet identifier (filters non-TOS traffic)
 protocol.MAX_SIZE = 8192       -- Max packet size (bytes)
+-- What a card counts beside the text: 2 bytes for each value it is given, and
+-- it is given one (Packet.size in OpenComputers).
+protocol.CARD_ADDS = 2
 
 -- Message types (what the packet is for)
 protocol.TYPE = {

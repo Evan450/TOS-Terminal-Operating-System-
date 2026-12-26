@@ -74,6 +74,11 @@ if okH then
     test("out of memory reads as out of memory", a == "pkg cannot load: not enough free memory on this machine.", a)
     local b = helpers.loadFailure("srm", "Syntax error in 'kernel.srm' (/tos/kernel/srm.lua): x")
     test("anything else keeps its reason", b == "srm module unavailable: Syntax error in 'kernel.srm' (/tos/kernel/srm.lua): x", b)
+    --! `srm status` on the minimal system printed the whole search path.
+    local c = helpers.loadFailure("srm", "Module not found: kernel.srm\nSearched:\n  /tos/kernel/srm.lua\n  /usr/lib/kernel/srm.lua")
+    test("a module that is not there says so in one line", c:find("srm is not on this machine", 1, true) ~= nil
+      and c:find("kernel.srm", 1, true) ~= nil and not c:find("\n", 1, true), c)
+    test("...and that the minimal system leaves it out", c:find("minimal system", 1, true) ~= nil, c)
     test("no reason at all still makes a sentence",
       helpers.loadFailure("cron", nil) == "cron module unavailable: unknown error")
   end

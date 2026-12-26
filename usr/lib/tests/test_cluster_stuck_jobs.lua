@@ -255,23 +255,103 @@ do
   test("...and not counted that as a try", a.attempts == 1, a.attempts)
 end
 
+-- Anything can stand in a job file. A number among the tasks took one of the
+-- Manager's places and never gave it back: after four tries it was full, and
+-- took no work until it was restarted.
+print("\n-- a task that is no task --")
+do
+  local lan, m, w = cluster()
+  for what, bad in pairs({ ["a number"] = 5, ["true"] = true, ["a line of text"] = "return 1",
+                           ["a task without code"] = { input = 1 } }) do
+    local id = submit(m, { retry_policy = "none", tasks = { bad, { code = "return 7" } } })
+    finish(lan, m, id, 60)
+    local _, a = job(m, id)
+    test(what .. " is called malformed", firstError(a):find("malformed", 1, true) ~= nil, firstError(a))
+    test("...and the task beside it runs", a.result and a.result.output_inline
+      and a.result.output_inline[2] == 7)
+  end
+  test("no place is taken afterwards", w.d.status().workers_busy == 0, w.d.status().workers_busy)
+
+  -- Whatever goes wrong in here, five times over.
+  local ser = w.require("kernel.serialize")
+  local real = ser.compact
+  ser.compact = function(t)
+    if type(t) == "string" and t:find("no room for this", 1, true) then error("not enough memory", 0) end
+    return real(t)
+  end
+  local id = submit(m, { tasks = { { code = "return 'no room for this'" } } })
+  local state = finish(lan, m, id, 120)
+  test("(a fault in the Manager fails the job)", state == "failed", state)
+  ser.compact = real
+  test("...and the place is free again", w.d.status().workers_busy == 0, w.d.status().workers_busy)
+  id = submit(m, { tasks = { { code = "return 1" } } })
+  test("...for the next job", (finish(lan, m, id, 30)) == "done", (job(m, id)).state)
+end
+
+print("\n-- tasks that wait for a worker --")
+do
+  local SECRET, OA = "worker-shared-secret-0123456789", "dddd0000-0000-0000-0000-00000000000d"
+  local lan, m, w = cluster({ { "w1", WA,
+    ('task_execution = "bridge", worker_bridge_enabled = true, worker_bridge_secret = %q'):format(SECRET) } })
+  lan:openos("ow1", OA, CLUSTER .. "openos/cluster-worker.lua",
+    ("return { domain_id = 0, hostname = 'ow1', shared_secret = %q }"):format(SECRET))
+  lan:run(15)
+  test("(a worker is there)", #w.d.workers() == 1)
+  local one = { code = "return 1" }
+  local id = submit(m, { retry_policy = "none", tasks = { 5, one } })
+  finish(lan, m, id, 60)
+  local _, a = job(m, id)
+  test("one that is no task does not hold up the rest", a.result and a.result.output_inline
+    and a.result.output_inline[2] == 1 and firstError(a):find("malformed", 1, true) ~= nil, firstError(a))
+
+  -- The worker does not answer: the other two tasks wait for it.
+  lan.filter = function(_, to) if to == OA then return false end end
+  id = submit(m, { retry_policy = "none", tasks = { one, one, one } })
+  lan:run(4)
+  test("the Manager says two are waiting", w.d.status().queue_depth == 2, w.d.status().queue_depth)
+  assert(m.api.cancelJob(id))
+  lan:run(8)
+  -- The Master gives a Manager with a queue less work than one without.
+  test("...and none when they are cancelled", w.d.status().queue_depth == 0, w.d.status().queue_depth)
+  test("...nor is a place taken", w.d.status().workers_busy == 0, w.d.status().workers_busy)
+end
+
 print("\n-- the answer to a cancel --")
 do
   local lan, m, w = cluster()
   local T = m.require("kernel.net.protocol").TYPE
-  -- The assignment is lost, its deadline passes, the Master cancels it and
+  -- The assignment is lost, its time runs out, the Master cancels it and
   -- queues it again; the Manager answers "cancelled" for work it never had.
   local lost = lose(lan, m, T.CLUSTER_ASSIGN, 1)
-  local id = submit(m, { deadline = m.require("computer").uptime() + 4, tasks = { { code = "return 1" } } })
-  lan:run(3)
-  local j = m.require("cluster.state")._data.jobs[id]
-  lan:run(3)
-  for _, a in pairs(j.assignments) do a.deadline = 0 end
+  local id = submit(m, { timeout = 4, tasks = { { code = "return 1" } } })
   local state = finish(lan, m, id, 120)
   local _, a = job(m, id)
   test("does not cancel the second try", lost() == 1 and state == "done"
     and a.state == "completed", tostring(state) .. ", " .. tostring(a and a.state))
+  test("...which has the whole of its own time", a.attempts == 2, a.attempts)
   test("(the Manager is still there)", w.d.status().registered)
+end
+
+--! `deadline` was one moment for all tries, on the Master's own clock: a
+--! submitter could not know it, and a second try began when it was over.
+print("\n-- a job's time limit --")
+do
+  local lan, m, w = cluster()
+  w.up = false                                   -- nothing comes back
+  local id = submit(m, { timeout = 6, retry_policy = "none", tasks = { { code = "return 1" } } })
+  lan:run(5)
+  local _, a = job(m, id)
+  test("is not over early", a.state == "running", a.state)
+  lan:run(5)
+  _, a = job(m, id)
+  test("ends work that takes longer", a.state == "failed" and a.reason == "timed_out",
+    tostring(a.state) .. ", " .. tostring(a.reason))
+  local got, err = m.api.submit({ timeout = "soon", tasks = { { code = "return 1" } } })
+  test("has to be a number of seconds", not got and tostring(err):find("invalid_timeout", 1, true) ~= nil, err)
+  got, err = m.api.submit({ timeout = 0/0, tasks = { { code = "return 1" } } })
+  test("...a real one", not got and tostring(err):find("invalid_timeout", 1, true) ~= nil, err)
+  got, err = m.api.submit({ deadline = 1700001234, tasks = { { code = "return 1" } } })
+  test("the old field is refused, not ignored", not got and tostring(err):find("timeout", 1, true) ~= nil, err)
 end
 
 print()

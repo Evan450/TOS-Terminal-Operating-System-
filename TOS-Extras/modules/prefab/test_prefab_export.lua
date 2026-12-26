@@ -347,6 +347,24 @@ do
   test("it says what it builds", has(src, "-- Built by prefab from: Starter hut"))
   test("...and what to load", has(src, "--   slot 1: Cobblestone (40)") and has(src, "--   slot 2: Glass (2)"), src:sub(1, 400))
 
+  -- Three blocks and 160 of the first: slots 1, 4 and 5 are its own.
+  local E2 = E.slots({ { key = "a", count = 160 }, { key = "b", count = 1 }, { key = "c", count = 1 } }, 16)
+  test("a block in slots 1, 4 and 5 does not claim 2 and 3",
+    E.slotList and E.slotList(E2.a) == "1, 4-5" and E.slotList(E2.b) == "2", E.slotList and E.slotList(E2.a))
+  do
+    local layers = { "PREFAB1", "name Big", "size 10 2 8", "block a minecraft:cobblestone 0 Cobblestone",
+      "block b minecraft:glass 0 Glass" }
+    for y = 1, 2 do
+      layers[#layers + 1] = "layer " .. y
+      for z = 1, 8 do layers[#layers + 1] = (y == 2 and z == 8) and "aaaaaaaaab" or "aaaaaaaaaa" end
+    end
+    local big = assert(B.parse(table.concat(layers, "\n") .. "\n"))
+    local s2 = E.program(big, { slots = 16 })
+    test("...nor in what the program says to load",
+      has(s2, "--   slot 1, 3-4: Cobblestone (159)") and has(s2, "--   slot 2: Glass (1)"),
+      s2 and s2:match("%-%- Load it first:\n.-\nlocal"))
+  end
+
   for facing = 0, 3 do
     local W = world({ facing = facing })
     load_up(W, bp)

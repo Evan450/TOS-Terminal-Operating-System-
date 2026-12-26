@@ -16,7 +16,7 @@ pic info /home/me/picture.pic   its format and size
 pic convert /home/me/in.png /home/me/out.pic      make a .pic
 ```
 
-`pic` wants the full path, because a program isn't told which folder the shell is in. `open picture.png` takes a short one, once `pic` is installed.
+A name without a folder, as in `pic picture.png`, is one in the folder you are in. An older TOS cannot tell the program which folder that is: there, give the full path.
 
 | Key | Does |
 |---|---|

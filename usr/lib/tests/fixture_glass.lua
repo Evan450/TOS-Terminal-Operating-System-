@@ -98,7 +98,13 @@ function F.unicode.wtrunc(s, count)
   return table.concat(out)
 end
 function F.unicode.upper(s) return tostring(s or ""):upper() end
-function F.unicode.lower(s) return tostring(s or ""):lower() end
+-- The Russian letters too, which Lua's own lower leaves as they are.
+function F.unicode.lower(s)
+  return (tostring(s or ""):lower():gsub("[\208\209][\128-\191]", function(c)
+    local n = utf8.codepoint(c)
+    return n >= 0x410 and n <= 0x42F and utf8.char(n + 32) or n == 0x401 and utf8.char(0x451) or nil
+  end))
+end
 function F.unicode.char(...)
   local out = {}
   for _, cp in ipairs({ ... }) do

@@ -238,6 +238,10 @@ do
   assert(keychain.set("from-two", "2", two))
   test("a slot set on one screen is there on the other", keychain.get("from-one", two) == "1")
   assert(keychain.remove("from-one", two))
+  -- `keychain remove nothere` answered "Removed 'nothere'."
+  local gone, why = keychain.remove("nothere", two)
+  test("removing a slot that is not there is not a success",
+    not gone and tostring(why):find("nothere", 1, true) ~= nil)
   assert(keychain.set("again", "3", one))
   local p = users.sessionFor("bob")
   assert(keychain.unlock("bobpass2", p))

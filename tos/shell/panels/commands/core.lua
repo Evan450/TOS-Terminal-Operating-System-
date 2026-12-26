@@ -72,10 +72,11 @@ end
 return function(C, S, deps)
   -- Stable references aliased as locals (avoids per-call S/deps lookup).
   local K, E, P, F, D, U = S.K, S.E, S.P, S.F, S.D, S.U
-  local SC, NM, st        = S.SC, S.NM, S.st
+  --! Never S.st in here: sudo changes it, and this file stays loaded.
+  --! Read it when it is needed. (test_sudo_token.lua)
+  local SC, NM            = S.SC, S.NM
   local T                 = S.T
   local tier              = S.tier
-  local W, H              = S.W, S.H
   local rp                = deps.rp
   local openViewTab       = deps.openViewTab
   local openEditTab       = deps.openEditTab
@@ -90,6 +91,23 @@ return function(C, S, deps)
   local expandBuf         = function(buf) return helpers.expandBuf(S, buf) end
   local promptInput       = deps.promptInput
 
+  --! A command in a file of its own. This file is in the minimal system, which
+  --! has to fit a 1 MB drive beside OpenOS and was over it by 542 bytes; what
+  --! most of these change (the bar, the keys, a profile) is not in it at all,
+  --! and neither is what `vault` works with. `shared` is what one of them
+  --! needs from this file.
+  --! (test_manifest_floor.lua, test_commands_apart.lua)
+  local function apart(name, file, shared)
+    C[name] = function(args, o)
+      local ok, run = pcall(require, "shell.panels." .. file)
+      if not ok then
+        o("'" .. name .. "' is not on this system, or there is no memory for it.", T.error); return
+      end
+      package.loaded["shell.panels." .. file] = nil
+      return run(S, helpers, args, o, rp, deps, shared)
+    end
+  end
+
   C.help = function(args, o)
     local topic = args and args[1] and args[1]:lower()
     if topic == "cp" or topic == "copy" then
@@ -99,7 +117,7 @@ return function(C, S, deps)
       o("  Paths starting with / are absolute; others are relative to cwd.", T.fg)
       o("  Examples:", T.dim)
       o("    cp a.txt b.txt docs", T.dim)
-      o("    cp notes.txt /home/root/notes_bak.txt", T.dim)
+      o("    cp notes.txt /public/notes_bak.txt", T.dim)
       o("    cp /etc/cfg.conf /tmp/cfg.conf", T.dim)
       o("  Tip: Use F5 in the browser for clipboard-style copy.", T.highlight)
     elseif topic == "mv" then
@@ -194,19 +212,21 @@ return function(C, S, deps)
       o("  Shortcuts: 'install <name>' and 'uninstall <name>' work too.", T.dim)
     elseif topic == "monitor" or topic == "top" then
       o("monitor   (alias: top; also opened with Ctrl+T)", T.title)
-      o("  The live System Monitor — one screen showing what TOS is doing.", T.fg)
+      o("  The live System Monitor: everything that runs, as a tree.", T.fg)
       o("", T.fg)
       o("  Shows:", T.dim)
-      o("    · Every process (kernel AND user), each explained, with owner,", T.dim)
-      o("      state, CPU and seat — auto-refreshing.", T.dim)
-      o("    · rc.d services and their status (admin).", T.dim)
-      o("    · Memory and uptime vitals.", T.dim)
-      o("", T.fg)
-      o("  Runs as a full-screen tab: scrolls, never truncates, per-seat.", T.dim)
+      o("    · Every process under the one that started it: a shell, its tabs,", T.dim)
+      o("      programs and background tasks. Owner, state, CPU and its share.", T.dim)
+      o("    · For admins, what the kernel runs: services, scheduled jobs, the", T.dim)
+      o("      network, timers and listeners.", T.dim)
+      o("    · Memory and uptime, and a few lines about the selected row.", T.dim)
       o("", T.fg)
       o("  Keys:", T.dim)
-      o("    up/down move   Enter switch-to   K kill   T suspend/resume (TSR)", T.dim)
-      o("    Enter start-stop a service (admin)   R refresh   " .. quitKey(S) .. " close", T.dim)
+      o("    Up/Down move   Left/Right close and open a branch   D more about it", T.dim)
+      o("    Enter go to a process or tab, start or stop a service   T TSR mark", T.dim)
+      o("    K kill (asks first when others are under it)   R refresh   " .. quitKey(S) .. " close", T.dim)
+      o("", T.fg)
+      o("  As commands: ps -t (the tree)  ps <pid> (one)  kill [-t] <pid>  service", T.dim)
     elseif topic == "cron" then
       o("cron [subcommand]", T.title)
       o("  Manage scheduled tasks.  (admin+)", T.fg)
@@ -316,6 +336,7 @@ return function(C, S, deps)
       local Cmds = require("shell.panels.commands")
       local function avail(token) return Cmds.needMet and Cmds.needMet(token) end
       o("=== TOS Command Reference ===  (help <cmd> for detail)", T.title)
+      o(" What is it called? 'actions WORD' finds it.", T.fg)
       o("", T.fg)
       o(" Navigation & Files", T.highlight)
       o("  cd [dir]              Change directory  (alone = home, - = back, .. = parent)", T.fg)
@@ -331,7 +352,7 @@ return function(C, S, deps)
       end
       o("  find [path] [-name p] Recursive file search", T.fg)
       o("  grep <pat> <file>     Search file for text pattern", T.fg)
-      o("  wc <file>             Show line / word / byte counts", T.fg)
+      o("  wc [-l|-w|-c] <file>  Show line / word / byte counts", T.fg)
       o("  df                    Show disk usage for all mounts", T.fg)
       o("  echo [text]           Print text to output", T.fg)
       o("", T.fg)
@@ -344,6 +365,7 @@ return function(C, S, deps)
       o("  F4  Close tab F5  Copy file      F6  Move file", T.fg)
       o("  " .. cycleKeyHelp(S) .. " F9  Menu bar", T.fg)
       o("  F7  Mkdir     F8  Delete", T.fg)
+      o("  On the tiles: F3 menu  F6 move  F7 new shortcut  F8 hide", T.fg)
       o("  Text: Shift+arrows select.  " .. clipHelpLine(S), T.fg)
       o("  F10 Quit      " .. quitKey(S) .. "  Cancel/Close   ^F  Find", T.fg)
       o("  Enter on file = context menu  |  ^T  System Monitor", T.dim)
@@ -555,7 +577,7 @@ return function(C, S, deps)
     if motto and motto ~= "" then o('"' .. motto .. '"', T.dim) end
     o("", T.fg)
     o("A secure, multi-seat terminal OS for OpenComputers:", T.fg)
-    o("  - Sandboxed processes, role-based users, encrypted homes", T.fg)
+    o("  - Sandboxed processes, role-based users, private homes", T.fg)
     o("  - Tabbed file browser + editor, themeable panels UI", T.fg)
     o("  - Zero-trust networking: chat, mesh mail, clustering", T.fg)
     o("  - Package manager + Optional Utilities add-on disk", T.fg)
@@ -636,7 +658,7 @@ return function(C, S, deps)
     -- must not silently re-run it for everyone else on the machine, and the
     -- old code deleted the one shared file that did exactly that.
     if args[1] == "--reset" then
-      local sess = (U and st and U.getSession) and U.getSession(st) or nil
+      local sess = (U and S.st and U.getSession) and U.getSession(S.st) or nil
       local mark = tut.markerFor and tut.markerFor(sess)
       if mark and F.exists(mark) then
         F.remove(mark)
@@ -647,12 +669,12 @@ return function(C, S, deps)
         o("This account has no home to remember the tutorial in.", T.dim)
       end
     end
-    tut.run({ D = D, F = F, U = U, st = st, W = W, H = H })
+    tut.run({ D = D, F = F, U = U, st = S.st, W = S.W, H = S.H })
     deps.drawAll()
   end
 
   C.cls = function(args, o)
-    D.fill(1, 1, W, H, " ", T.fg, T.bg)
+    D.fill(1, 1, S.W, S.H, " ", T.fg, T.bg)
     deps.drawAll()
   end
   C.clear = C.cls
@@ -668,7 +690,11 @@ return function(C, S, deps)
       end
       t = rp(target):gsub("//+", "/")
       if t ~= "/" and t:sub(-1) == "/" then t = t:sub(1,-2) end
-      if not F.isDirectory(t) then o("Not a directory: " .. target, T.error); return end
+      if not F.isDirectory(t) then
+        -- A folder that may not be read answers no as well, and it is there.
+        if canRead(t, o) then o("Not a directory: " .. target, T.error) end
+        return
+      end
     end
     if args[1] == "-" then o(t, T.fg) end
     if t ~= S.cwd then S.prevCwd = S.cwd end
@@ -684,8 +710,8 @@ return function(C, S, deps)
     local p  = rp(target or S.cwd)
     if not canRead(p, o) then return end
     if F.exists and not F.exists(p) then o("no such file: " .. (target or p), T.error); return end
-    local ok2, l
-    if F.isDirectory(p) then ok2, l = pcall(F.list, p)
+    local ok2, l, short
+    if F.isDirectory(p) then ok2, l, short = pcall(F.list, p)
     else
       -- Listed as the one entry of its folder: the size asked for below is
       -- folder/name, and it was p/name for a file, which is nothing: 0B.
@@ -764,6 +790,8 @@ return function(C, S, deps)
     else
       o(count, T.dim)
     end
+    -- A share out of reach, or a pool with a disk out, is not an empty folder.
+    if short then o("This may not be all of it: " .. tostring(short), T.warning) end
   end
   C.ls = function(args, o)
     -- `ls [-l|-a] [dir]`, as the manual has always said. The flags were
@@ -796,12 +824,25 @@ return function(C, S, deps)
 
   -- Streamed, with a memory floor (#MEM — see helpers.readLinesCapped).
   -- Returns false when memory ran short, so a later file is not started.
+  -- Why a read failed, in words: "Cannot read: x" alone hid that the file
+  -- was not there at all, or was a folder.
+  local function cannotRead(file, p, err, o)
+    if F.exists and not F.exists(p) then o("No such file: " .. file, T.error)
+    elseif F.isDirectory and F.isDirectory(p) then o("Is a folder: " .. file, T.error)
+    else o("Cannot read " .. file .. (err and (": " .. tostring(err)) or ""), T.error) end
+  end
+
   local function catOne(arg, o)
     local p = rp(arg)
     if not canRead(p, o) then return true end
     local ok, shown, stopped = helpers.readLinesCapped(F, p, function(l) o(l, T.fg) end)
-    if not ok then o("Cannot read: " .. arg, T.error)
-    elseif stopped then o(string.format(helpers.VIEW_STOPPED, shown), T.warning); return false end
+    if not ok then cannotRead(arg, p, shown, o)
+    elseif stopped then
+      --! Into a pipe or a file it is a complaint, not a line of the text:
+      --! `cat big.txt | wc` counted it, `cat big.txt > copy` kept it.
+      o(string.format(helpers.VIEW_STOPPED, shown), S._plainPath == false and T.error or T.warning)
+      return false
+    end
     return true
   end
   C.cat = function(args, o)
@@ -818,7 +859,7 @@ return function(C, S, deps)
     if not canRead(path, o) then return end
     local buf = { { " " .. path, T.title } }
     local ok, shown, stopped = helpers.readLinesCapped(F, path, function(l) buf[#buf + 1] = { l, T.fg } end)
-    if not ok then o("Cannot read: " .. args[1], T.error); return end
+    if not ok then cannotRead(args[1], path, shown, o); return end
     if stopped then buf[#buf + 1] = { string.format(helpers.VIEW_STOPPED, shown), T.warning } end
     openViewTab(buf, args[1]:match("[^/]+$") or args[1])
   end
@@ -830,7 +871,8 @@ return function(C, S, deps)
     -- fs.makeDirectory always makes the missing parents, so -p only
     -- changes what an existing directory means: fine, not a failure.
     if F.isDirectory and F.isDirectory(p) then
-      if not parents then o("Already exists: " .. arg, T.warning) end
+      -- An error, as the manual says: in `mkdir x && ...` it is a no.
+      if not parents then o("Already exists: " .. arg, T.error) end
       return false
     end
     --! Surface the REASON. securefs returns a full explanation --
@@ -880,15 +922,45 @@ return function(C, S, deps)
   -- .tcz container; only actually compresses when a data card is present
   -- (otherwise it tells you, rather than storing something that saves nothing).
   local function parseKeep(args, o)
-    local opts, files = helpers.getopt(args, { ["-k"] = "keep", ["--keep"] = "keep" }, o, T)
+    local opts, files = helpers.getopt(args, { ["-k"] = "keep", ["--keep"] = "keep",
+      ["-f"] = "force", ["--force"] = "force" }, o, T)
     if not opts then return nil end
-    return opts.keep, files
+    return opts.keep, files, opts.force
+  end
+
+  --! compress, decompress and vault wrote their result over whatever had the
+  --! name, and said OK: `decompress notes.txt.tcz` put the old notes.txt over
+  --! a newer one. cp and mv refuse without -f, so these do. A result that has
+  --! the source's own name (or its other case, on a Windows server) was
+  --! written over it and then deleted as "the original".
+  --! (test_output_files.lua)
+  local function mayWriteResult(src, out, force, o)
+    if not F.exists or not F.exists(out) then return true end
+    if F.isDirectory and F.isDirectory(out) then
+      o("There is a folder called " .. out .. ". Nothing was written.", T.error); return false
+    end
+    if require("shell.filemove").same(F, src, out) then
+      o("The result needs a name of its own. Nothing was written.", T.error); return false
+    end
+    if force then return true end
+    o("Already exists: " .. out .. ". Nothing was written (-f replaces it).", T.error)
+    return false
+  end
+  --- Write it, whole or not at all. An old file is there until the new one is.
+  local function writeResult(out, data)
+    local write = F.exists(out) and F.writeFileAtomic or F.writeFile
+    local ok, why = write(out, data)
+    -- A layered disk with no room keeps what fits and says true.
+    if ok and F.size and F.exists(out) and F.size(out) ~= #data then
+      return false, "the disk kept only part of it"
+    end
+    return ok, why
   end
 
   C.compress = function(args, o)
-    local keep, files = parseKeep(args, o)
+    local keep, files, force = parseKeep(args, o)
     if not files then return end
-    if not files[1] then o("Usage: compress <file> [out]   (-k keeps original)", T.dim); return end
+    if not files[1] then o("Usage: compress <file> [out]   (-k keeps original, -f replaces the result)", T.dim); return end
     local cz = K.getCompress and K.getCompress()
     if not cz or not cz.available() then
       o("Compression needs a data card (none detected).", T.error); return
@@ -898,14 +970,15 @@ return function(C, S, deps)
     if not F.exists(src) or (F.isDirectory and F.isDirectory(src)) then
       o("Not a file: " .. files[1], T.error); return
     end
+    local out = files[2] and rp(files[2]) or (src .. ".tcz")
+    if not canWrite(out, o) or not mayWriteResult(src, out, force, o) then return end
     local data = F.readFile(src)
     if not data then o("Read failed", T.error); return end
-    local out = files[2] and rp(files[2]) or (src .. ".tcz")
-    if not canWrite(out, o) then return end
     local blob, method, orig, packed = cz.pack(data)
     if not blob then o("Compress failed", T.error); return end
-    if not F.writeFile(out, blob) then o("Write failed", T.error); return end
-    if not keep and out ~= src then pcall(F.remove, src) end
+    local okW, why = writeResult(out, blob)
+    if not okW then o("Write failed: " .. tostring(why or out), T.error); return end
+    if not keep then pcall(F.remove, src) end
     refreshBrowser()
     local pct = (orig > 0) and math.floor((orig - packed) * 100 / orig) or 0
     -- The container has a header, so a tiny file comes out bigger.
@@ -919,9 +992,9 @@ return function(C, S, deps)
   end
 
   C.decompress = function(args, o)
-    local keep, files = parseKeep(args, o)
+    local keep, files, force = parseKeep(args, o)
     if not files then return end
-    if not files[1] then o("Usage: decompress <file.tcz> [out]   (-k keeps original)", T.dim); return end
+    if not files[1] then o("Usage: decompress <file.tcz> [out]   (-k keeps original, -f replaces the result)", T.dim); return end
     local src = rp(files[1])
     if not canRead(src, o) then return end
     if not F.exists(src) then o("No such file: " .. files[1], T.error); return end
@@ -930,15 +1003,16 @@ return function(C, S, deps)
     local cz = K.getCompress and K.getCompress()
     if not cz then o("Compression module unavailable", T.error); return end
     if not cz.isPacked(blob) then o("Not a .tcz container: " .. files[1], T.error); return end
-    local data, err = cz.unpack(blob)
-    if not data then o("Decompress failed: " .. tostring(err), T.error); return end
     local out
     if files[2] then out = rp(files[2])
     elseif src:sub(-4) == ".tcz" then out = src:sub(1, -5)
     else out = src .. ".out" end
-    if not canWrite(out, o) then return end
-    if not F.writeFile(out, data) then o("Write failed", T.error); return end
-    if not keep and out ~= src then pcall(F.remove, src) end
+    if not canWrite(out, o) or not mayWriteResult(src, out, force, o) then return end
+    local data, err = cz.unpack(blob)
+    if not data then o("Decompress failed: " .. tostring(err), T.error); return end
+    local okW, why = writeResult(out, data)
+    if not okW then o("Write failed: " .. tostring(why or out), T.error); return end
+    if not keep then pcall(F.remove, src) end
     refreshBrowser()
     o(string.format("%s -> %s  (%s restored)",
       files[1], (out:gsub("^.*/", "")), fmtSz(#data)), T.highlight)
@@ -1026,7 +1100,7 @@ return function(C, S, deps)
     --! old comment meant). It is wrong when the trash exists and refused:
     --! that is a recoverable delete silently becoming an unrecoverable
     --! one. Those now refuse and name `--hard`, which is the operator's
-    --! to type. (test_rm_trash_report.lua)
+    --! to type. (test_delete_trash_report.lua)
     local trashOk = false
     local systemSkip = p:match("^/tos") or p:match("^/etc") or p:match("^/var") or p:match("^/usr")
     if not hard and not systemSkip then
@@ -1043,8 +1117,8 @@ return function(C, S, deps)
           return
         elseif ok2 then
           trashOk = true
-          o("Trashed: " .. target .. " (use 'trash restore "
-            .. helpers.quoteWord(target:match("[^/]+$") or target) .. "' to undo)", T.highlight)
+          o("Trashed: " .. target .. " (to undo: trash restore "
+            .. helpers.quoteWord(target:match("[^/]+$") or target) .. ")", T.highlight)
         else
           local why = tostring(err2 or "unknown reason")
           if why:find("no trash", 1, true) then
@@ -1097,7 +1171,7 @@ return function(C, S, deps)
   -- FEAT-1 — trash management.
   C.trash = function(args, o)
     local okT, trashMod = pcall(require, "kernel.trash")
-    if not okT or not trashMod then o("Trash unavailable", T.error); return end
+    if not okT or not trashMod then o(helpers.loadFailure("trash", trashMod), T.error); return end
     local sub = args[1] or "list"
     local sess = helpers.sessionOf(S)  -- #SEC CR-9 — seat-bound principal
     if sub == "list" or sub == "ls" then
@@ -1144,207 +1218,8 @@ return function(C, S, deps)
     end
   end
 
-  -- FEAT-11 — `vault` command: standalone encryption for files
-  -- (anywhere on the filesystem, including /mnt/<floppy>/...) and
-  -- tapes. The kernel.vault module owns the wire format; this command
-  -- is just the user-facing entry point that the tape module's
-  -- legacy `tape encrypt` subcommands now defer to.
-  --
-  -- Subcommands:
-  --   vault encrypt <src> <dst> <passphrase>     encrypt file
-  --   vault decrypt <src> <dst> <passphrase>     decrypt file
-  --   vault encrypt-in-place <file> <passphrase> encrypt file (overwrites)
-  --   vault decrypt-in-place <file> <passphrase> decrypt file (overwrites)
-  --   vault info <file>                          inspect blob (no decrypt)
-  --   vault tape encrypt <passphrase>            encrypt current tape archive
-  --   vault tape decrypt <passphrase>            decrypt current tape archive
-  C.vault = function(args, o)
-    local okV, vmod = helpers.requireRoomy(S, "kernel.vault", "core")
-    if not okV or not vmod then o(helpers.loadFailure("vault", vmod), T.error); return end
-    local sub = args[1]
-
-    -- Resolve the calling session for ACL-aware reads/writes.
-    local sess = helpers.sessionOf(S)  -- #SEC CR-9 — seat-bound principal
-    local secfs = _G._TOS and _G._TOS.securefs
-
-    -- #SEC M-8 — fail CLOSED. The old fallbacks dropped to the raw fs
-    -- (F.readFile/F.writeFile), which performs NO ACL check, whenever
-    -- securefs was absent — so on a degraded boot `vault` could read/write
-    -- any path regardless of the caller's tier. Without securefs there is
-    -- no enforcement authority, so we refuse rather than bypass it.
-    local function readBytes(path)
-      if secfs and secfs.readFile then return secfs.readFile(path, sess) end
-      return nil, "securefs unavailable (refusing unchecked read)"
-    end
-    local function writeBytes(path, data)
-      if secfs and secfs.writeFile then return secfs.writeFile(path, data, sess) end
-      return false, "securefs unavailable (refusing unchecked write)"
-    end
-
-    --! A passphrase typed as an argument stays in this seat's command
-    --! history (`history`, the up arrow) -- the finding closed for tape-auth
-    --! and `pkg trust key`. Leave it off, or give "-", and it is asked for
-    --! without echo: twice when it is being SET (encrypting), because a
-    --! typo nobody saw would lock the data for good. A typed one still works
-    --! for scripts, and says what it costs. (test_vault_prompt.lua)
-    local function passphraseFor(given, setting)
-      if given ~= nil and given ~= "-" then
-        o("Note: a typed passphrase stays in this seat's command history;", T.dim)
-        o("leave it off, or use -, to be asked for it instead.", T.dim)
-        return given
-      end
-      if not promptInput then
-        o("Cannot ask for a passphrase here: give it as the last argument.", T.error)
-        return nil
-      end
-      local a = promptInput("Passphrase: ", 256, true)
-      if not a or a == "" then o("Cancelled.", T.dim); return nil end
-      if setting then
-        local b = promptInput("Again, to confirm: ", 256, true)
-        if b ~= a then
-          o(b and "The two did not match; nothing was changed." or "Cancelled.", T.error)
-          return nil
-        end
-      end
-      return a
-    end
-
-    -- Without a Tier 2 data card this is XOR. Asking for encryption and
-    -- getting that has to be said, not left to three letters.
-    local function warnWeak(info)
-      if tostring(info and info.algo) ~= "xor" then return end
-      o("No Tier 2 data card here, so this is only scrambled: it hides the", T.warning)
-      o("contents from a glance, not from anyone who tries.", T.warning)
-    end
-
-    if sub == "encrypt" or sub == "decrypt" then
-      local src, dst = args[2], args[3]
-      if not src or not dst then
-        o("Usage: vault " .. sub .. " <src> <dst> [passphrase | -]", T.dim); return
-      end
-      local data = readBytes(rp(src))
-      if not data then o("Cannot read: " .. src, T.error); return end
-      if sub == "decrypt" and not vmod.isEncrypted(data) then
-        o("Source is not a TOS vault blob.", T.warning); return
-      end
-      local passphrase = passphraseFor(args[4], sub == "encrypt")
-      if not passphrase then return end
-      local out, info
-      if sub == "encrypt" then
-        out, info = vmod.encrypt(data, passphrase)
-      else
-        out, info = vmod.decrypt(data, passphrase)
-      end
-      if not out then o("Failed: " .. tostring(info), T.error); return end
-      local wOk, wErr = writeBytes(rp(dst), out)
-      if not wOk then o("Write failed: " .. tostring(wErr), T.error); return end
-      o(string.format("%s %d -> %d bytes (algo=%s)",
-        sub == "encrypt" and "Encrypted" or "Decrypted",
-        #data, #out, tostring(info.algo)), T.highlight)
-      if sub == "encrypt" then warnWeak(info) end
-
-    elseif sub == "encrypt-in-place" or sub == "decrypt-in-place" then
-      local file = args[2]
-      if not file then
-        o("Usage: vault " .. sub .. " <file> [passphrase | -]", T.dim); return
-      end
-      local path = rp(file)
-      local data = readBytes(path)
-      if not data then o("Cannot read: " .. file, T.error); return end
-      local encrypting = sub:sub(1, 7) == "encrypt"
-      if encrypting and vmod.isEncrypted(data) then
-        o("Already encrypted — refusing to double-encrypt.", T.warning); return
-      elseif not encrypting and not vmod.isEncrypted(data) then
-        o("Not a vault blob — nothing to decrypt.", T.warning); return
-      end
-      local passphrase = passphraseFor(args[3], encrypting)
-      if not passphrase then return end
-      local out, info
-      if encrypting then
-        out, info = vmod.encrypt(data, passphrase)
-      else
-        out, info = vmod.decrypt(data, passphrase)
-      end
-      if not out then o("Failed: " .. tostring(info), T.error); return end
-      --! IN PLACE WITHOUT A WINDOW TO LOSE THE FILE. writeFile opens with
-      --! truncation, so a write that ran out of room left neither the old
-      --! file nor a whole new one, and the plaintext lived only in this
-      --! command's memory. Encrypting grows a file by ~130 bytes: on a disk
-      --! with less free than that, the file was destroyed. Now, with room
-      --! for a whole second copy, the write is atomic (temp, then rename);
-      --! with room only once the old file is gone, it is in place as before
-      --! (truncation frees the old bytes first, so that cannot run short);
-      --! with neither, nothing is touched. (test_vault_in_place.lua)
-      local free = secfs and secfs.spaceFree and tonumber((secfs.spaceFree(path)))
-      local wOk, wErr
-      if free and free >= #out + 1024 and secfs.writeFileAtomic then
-        wOk, wErr = secfs.writeFileAtomic(path, out, sess)
-      elseif free and free + #data < #out then
-        o(string.format("Not enough room to write it back: %d bytes short. Nothing was changed.",
-          #out - free - #data), T.error)
-        return
-      else
-        wOk, wErr = writeBytes(path, out)
-      end
-      -- fs.writeFile's reason already starts "Write failed: ".
-      if not wOk then
-        o("Write failed: " .. tostring(wErr):gsub("^Write failed: ", ""), T.error)
-        return
-      end
-      o(string.format("%s in place: %d -> %d bytes (algo=%s)",
-        encrypting and "Encrypted" or "Decrypted",
-        #data, #out, tostring(info and info.algo)), T.highlight)
-      if encrypting then warnWeak(info) end
-
-    elseif sub == "info" then
-      local file = args[2]
-      if not file then o("Usage: vault info <file>", T.dim); return end
-      local data = readBytes(rp(file))
-      if not data then o("Cannot read: " .. file, T.error); return end
-      if not vmod.isEncrypted(data) then
-        o("Not a vault blob (no TVAULT1 magic).", T.warning); return
-      end
-      -- Pull algo + lengths out of the header without decrypting.
-      o(string.format(" file:     %s", file), T.title)
-      o(string.format(" size:     %d bytes", #data), T.fg)
-      local off = #vmod.MAGIC + 1
-      local algo = data:sub(off, off + 3):gsub("\0+$", "")
-      o(string.format(" algo:     %s", algo), T.fg)
-      o(string.format(" ctLen:    encrypted body inside this blob"), T.dim)
-      o(" (decrypt with the right passphrase to access contents)", T.dim)
-
-    elseif sub == "tape" then
-      -- Delegate to the tape module's encrypt/decrypt subcommands so
-      -- users have ONE command surface ("vault ...") for everything.
-      local tapeSub = args[2]
-      if tapeSub ~= "encrypt" and tapeSub ~= "decrypt" then
-        o("Usage: vault tape encrypt|decrypt [passphrase | -]", T.dim); return
-      end
-      -- We can't call the tape module directly here (it's in usr/modules);
-      -- we use the existing `tape` command dispatcher which already
-      -- handles the tape side. Re-route args.
-      local tapeCmd = C.tape
-      if not tapeCmd then
-        o("Tape module not installed (run `pkg install tape`).", T.warning); return
-      end
-      -- Handed over in-process: an asked-for passphrase never becomes a
-      -- command line, so it never reaches the history either.
-      local passphrase = passphraseFor(args[3], tapeSub == "encrypt")
-      if not passphrase then return end
-      tapeCmd({ tapeSub, passphrase }, o)
-
-    else
-      o("Usage: vault [encrypt|decrypt|encrypt-in-place|decrypt-in-place|info|tape] ...", T.dim)
-      o("  vault encrypt <src> <dst> [passphrase]", T.dim)
-      o("  vault decrypt <src> <dst> [passphrase]", T.dim)
-      o("  vault encrypt-in-place <file> [passphrase]", T.dim)
-      o("  vault decrypt-in-place <file> [passphrase]", T.dim)
-      o("  vault info <file>", T.dim)
-      o("  vault tape encrypt|decrypt [passphrase]", T.dim)
-      o("  Leave the passphrase off (or use -) to be asked for it, unechoed:", T.dim)
-      o("  a typed one stays in this seat's command history.", T.dim)
-    end
-  end
+  -- FEAT-11 — files and tapes locked with a passphrase.
+  apart("vault", "vaultcmd", { cannotRead = cannotRead, mayWriteResult = mayWriteResult })
 
   -- FEAT-12 — keychain command.
   -- Subcommands:
@@ -1357,7 +1232,8 @@ return function(C, S, deps)
   --   keychain remove <name>       drop slot
   C.keychain = function(args, o)
     local km = _G._TOS and _G._TOS.keychain
-    if not km then o("keychain module unavailable", T.error); return end
+    -- `isUnlocked` is not there when there is no memory to load it.
+    if not km or not km.isUnlocked then o("keychain module unavailable", T.error); return end
     local sess = helpers.sessionOf(S)  -- #SEC CR-9 — seat-bound principal
     local sub = args[1] or "status"
 
@@ -1423,125 +1299,7 @@ return function(C, S, deps)
   end
 
   -- FEAT-3 — per-user configuration profile.
-  C.profile = function(args, o)
-    local pmod = _G._TOS and _G._TOS.profile
-    if not pmod then o("profile module unavailable", T.error); return end
-    local sess = helpers.sessionOf(S)  -- #SEC CR-9 — seat-bound principal
-    local sub = args[1] or "show"
-    -- `env` and `startup` said "set" and "Added." without looking.
-    local function keep(p, done)
-      local okS, err = pmod.save(p, sess)
-      if okS then o(done, T.highlight)
-      else o("Not saved: " .. tostring(err or "the write failed"), T.error) end
-    end
-
-    if sub == "show" then
-      local p, exists = pmod.load(sess)
-      o(string.format(" name:    %s", p.name), T.title)
-      o(string.format(" theme:   %s", p.theme or "(unset — uses `theme set` choice or default)"), T.fg)
-      o(string.format(" cwd:     %s", p.cwd or "(unset)"), T.fg)
-      o(string.format(" prompt:  %s", p.prompt or "(default)"), T.fg)
-      local envN = 0; for _ in pairs(p.env) do envN = envN + 1 end
-      o(string.format(" env:     %d entries", envN), T.fg)
-      o(string.format(" startup: %d commands", #p.startup), T.fg)
-      if not exists then o(" (no profile file — showing defaults)", T.dim) end
-
-    elseif sub == "set" then
-      if not args[2] or not args[3] then
-        o("Usage: profile set <field> <value>", T.dim)
-        o("  fields: name, theme, cwd, prompt", T.dim)
-        return
-      end
-      local field, value = args[2], args[3]
-      if field == "prompt" then
-        value = table.concat(args, " ", 3)
-        if value:find("[^\32-\126]") or #value > 200 then
-          o("A prompt is plain keyboard characters, 200 at most.", T.error); return
-        end
-      elseif field == "name" and (#value > 32 or not value:match("^[%w_%-]+$")) then
-        o("A name is letters, digits, - and _, 32 at most.", T.error); return
-      elseif field == "cwd" then
-        value = rp(value)
-        if not F.isDirectory(value) then o("No such directory: " .. value, T.error); return end
-        if #value > 256 then o("That path is too long to keep, 256 characters at most.", T.error); return end
-      end
-      local p = pmod.load(sess)
-      if field == "name" or field == "theme" or field == "cwd" or field == "prompt" then
-        -- Catch a bad preset name at set time instead of silently
-        -- doing nothing at next login.
-        if field == "theme" then
-          local tm = _G._TOS and _G._TOS.theme
-          if tm and tm.preset and not tm.preset(value) then
-            o("Unknown theme preset: " .. value, T.error)
-            if tm.list then
-              o("Available: " .. table.concat(tm.list(), ", "), T.dim)
-            end
-            return
-          end
-        end
-        p[field] = value
-        keep(p, "Profile updated. Re-login to apply.")
-      else
-        o("Unknown field: " .. field, T.error)
-      end
-
-    elseif sub == "env" then
-      if not args[2] then o("Usage: profile env <KEY> [VALUE]", T.dim); return end
-      local p = pmod.load(sess)
-      if args[3] then
-        -- What a profile will not hold is dropped on save (kernel/profile.lua).
-        local n, value = 0, table.concat(args, " ", 3)
-        for _ in pairs(p.env) do n = n + 1 end
-        if not args[2]:match("^[%a_][%w_]*$") or #args[2] > 32 then
-          o("A variable's name is letters, digits and _, 32 at most.", T.error); return
-        elseif #value > 1024 or (n >= 32 and not p.env[args[2]]) then
-          o("A profile holds 32 variables of up to 1024 characters.", T.error); return
-        end
-        p.env[args[2]] = value
-        keep(p, "env[" .. args[2] .. "] set. Re-login to apply.")
-      else
-        p.env[args[2]] = nil
-        keep(p, "env[" .. args[2] .. "] cleared")
-      end
-
-    elseif sub == "startup" then
-      local action = args[2] or "list"
-      local p = pmod.load(sess)
-      if action == "add" then
-        local cmd = helpers.lineArg(S, args, 3)
-        if #cmd == 0 then o("Usage: profile startup add <cmd>", T.dim); return end
-        local word = cmd:match("^%S+"):lower()
-        if #p.startup >= 16 or #cmd > 200 then
-          o("A profile holds 16 startup commands of up to 200 characters.", T.error); return
-        elseif word == "logout" or word == "exit" or word == "reboot" or word == "shutdown" then
-          o("'" .. word .. "' would run every time you log in, and you could not stay.", T.error)
-          return
-        end
-        p.startup[#p.startup + 1] = cmd
-        keep(p, "Added. It runs at your next login.")
-      elseif action == "clear" then
-        p.startup = {}
-        keep(p, "Startup commands cleared.")
-      else
-        for i, cmd in ipairs(p.startup) do
-          o(string.format(" %d. %s", i, cmd), T.fg)
-        end
-        if #p.startup == 0 then o("(no startup commands)", T.dim) end
-      end
-
-    elseif sub == "reset" then
-      local pmodSecfs = _G._TOS and _G._TOS.securefs
-      local file = sess and sess.home and sess.home ~= "/" and sess.home .. "/.profile.cfg"
-      if pmodSecfs and file then
-        pmodSecfs.remove(file, sess)
-        if pmodSecfs.exists(file, sess) then o("Cannot remove " .. file .. ".", T.error); return end
-      end
-      o("Profile reset to defaults.", T.highlight)
-
-    else
-      o("Usage: profile [show|set|env|startup|reset]", T.dim)
-    end
-  end
+  apart("profile", "profilecmd")
 
   -- (v1.4.0 consolidation: `restore` moved to `trash restore`.)
 
@@ -1644,6 +1402,8 @@ return function(C, S, deps)
         return
       end
     end
+    if not canRead(root, o) then return end
+    if not F.isDirectory(root) then o("No such folder: " .. root, T.error); return end
     o("Searching " .. root .. " ...", T.dim)
     -- #SEC H10 — bounded scan. Unbounded `find /` on a populated FS used
     -- to hang the shell event loop (and could amplify ReDoS-style pattern
@@ -1715,7 +1475,7 @@ return function(C, S, deps)
     -- With several files each hit says which, as every grep does. The rest of
     -- the list used to be ignored, as mkdir and cat once ignored theirs.
     local many = args[3] ~= nil
-    local count = 0
+    local count, read = 0, 0
     for i = 2, #args do
       local path = rp(args[i])
       if canRead(path, o) then
@@ -1729,25 +1489,30 @@ return function(C, S, deps)
             count = count + 1
           end
         end)
-        if not okR then o("Cannot read: " .. args[i], T.error) end
+        if okR then read = read + 1
+        else cannotRead(args[i], path, nil, o) end
       end
     end
-    o(count > 0 and (count .. " match(es)") or "No matches", T.dim)
+    -- "No matches" would be an answer about a file nobody has looked in.
+    if count > 0 then o(count .. " match(es)", T.dim)
+    elseif read > 0 then o("No matches", T.dim) end
   end
 
   C.wc = function(args, o)
-    if not args[1] then o("Usage: wc <file>", T.dim); return end
-    local p = rp(args[1])
+    local opts, file = helpers.wcArgs(args, o, T)
+    if not opts then return end
+    if not file then o("Usage: wc [-l] [-w] [-c] <file>", T.dim); return end
+    local p = rp(file)
     if not canRead(p, o) then return end
     -- Streamed (#MEM — see helpers.eachLine).
     local wlines, words = 0, 0
     local okR, bytes = helpers.eachLine(F, p, function(line)
       wlines = wlines + 1
-      for _ in line:gmatch("%S+") do words = words + 1 end
+      words = words + helpers.wordsIn(line)
     end)
-    if not okR then o("Cannot read: " .. args[1], T.error); return end
-    o(string.format(" Lines: %d  Words: %d  Bytes: %d  -- %s",
-      wlines, words, bytes, args[1]), T.fg)
+    if not okR then cannotRead(file, p, bytes, o); return end
+    o(helpers.wcText(opts, "Lines: " .. wlines, "Words: " .. words, "Bytes: " .. bytes)
+      .. "  -- " .. file, T.fg)
   end
 
   C.pwd = function(_, o)
@@ -1761,15 +1526,12 @@ return function(C, S, deps)
   local function linesArgs(args, o)
     local opts, words = helpers.getopt(args, { ["-n"] = { "n" }, number = "n" }, o, T)
     if not opts then return false end
+    if opts.n and not tonumber(opts.n) then
+      o("Not a number of lines: " .. tostring(opts.n), T.error); return false
+    end
     local file, n = words[1], tonumber(opts.n) or 10
     if words[2] and tonumber(words[2]) then n = tonumber(words[2]) end
     return file, n
-  end
-  -- Why a read failed, in words: "Cannot read: x" alone hid that the file
-  -- was not there at all.
-  local function cannotRead(file, p, err, o)
-    if F.exists and not F.exists(p) then o("No such file: " .. file, T.error)
-    else o("Cannot read " .. file .. (err and (": " .. tostring(err)) or ""), T.error) end
   end
 
   C.head = function(args, o)
@@ -1870,7 +1632,7 @@ return function(C, S, deps)
     if not found then
       o(name .. ": not found", T.error)
       o("  Not a built-in, an installed package's command, or a program on", T.dim)
-      o("  /bin, /usr/bin or /tos/shell. 'help' lists what this box has.", T.dim)
+      o("  /bin or /usr/bin. 'help' lists what this box has.", T.dim)
     end
   end
 
@@ -1894,6 +1656,7 @@ return function(C, S, deps)
     local sub = args[1]
     local function usage()
       o("Usage: open <file>                    in the program that suits it", T.dim)
+      o("       open <folder>                  go there, and show what is in it", T.dim)
       o("       open with <file> [program]     every program that could, and why", T.dim)
       o("       open set .<ext> <program> [--system]   choose (--system: every user)", T.dim)
       o("       open unset .<ext> [--system]   forget the choice", T.dim)
@@ -1967,12 +1730,21 @@ return function(C, S, deps)
       if info.user.hints == false then o("edit's suggestions are off ('open hints on').", T.dim) end
     else
       local withMode = sub == "with"
-      local target = withMode and args[2] or sub
+      local target = sub
+      if withMode then target = args[2] end
       if not target then usage(); return end
       local path = rp(target)
       local okE, there = pcall(F.exists, path)
+      if not canRead(path, o) then return end
       if not okE or not there then o("open: no such file: " .. path, T.error); return end
-      if F.isDirectory and F.isDirectory(path) then o("open: " .. path .. " is a directory ('cd' into it).", T.error); return end
+      if F.isDirectory and F.isDirectory(path) then      -- go there, and show it
+        C.cd({ path }, o)
+        if S.isCLI then o(S.cwd, T.fg); return end
+        for i, t in ipairs(S.tabs) do if t.type == "shell" then S.activeTab = i; break end end
+        local okH, homeMod = pcall(require, "shell.panels.home")
+        if okH then homeMod.setView(S, "files") end
+        return
+      end
       local ranked = OP.rank(path, OP.gather(F, home, path))
       if withMode and not args[3] then
         if #ranked == 0 then o("Nothing here opens " .. path .. ".", T.warning); return end
@@ -1980,12 +1752,19 @@ return function(C, S, deps)
         for i, c in ipairs(ranked) do
           o(string.format("  %-8s %3d  %s", c.cmd, c.score, c.why), i == 1 and T.highlight or T.fg)
         end
-        o("'open with " .. target .. " <program>' uses another; 'open set ." .. (OP.ext(path) or "ext")
-          .. " <program>' makes it yours.", T.dim)
+        o("To use another:  open with " .. helpers.quoteWord(target) .. " <program>", T.dim)
+        o("To make it yours:  open set ." .. (OP.ext(path) or "ext") .. " <program>", T.dim)
         return
       end
       local cmd = withMode and args[3]:lower() or (ranked[1] and ranked[1].cmd)
       if not cmd then o("Nothing here opens " .. path .. " ('open with' lists what could).", T.warning); return end
+      --! The editor needs ADMIN, so for everybody else `open notes.txt` was a
+      --! permission error, for their own file. They can read it.
+      if cmd == OP.EDITOR and not withMode and (tonumber(sess and sess.tier) or 0) < 2 then
+        o("Showing it: 'edit' needs ADMIN.", T.dim)
+        run("more", path)
+        return
+      end
       if not withMode then o("Opening in " .. cmd .. ": " .. ranked[1].why .. ".", T.dim) end
       run(cmd, path)
     end
@@ -2014,6 +1793,9 @@ return function(C, S, deps)
       return
     end
 
+    -- `alias ll="ls -l"`, as other shells write it.
+    local key, value = args[1]:match("^([%w_%-]+)=(.+)$")
+    if key then args = { key, value, table.unpack(args, 2) } end
     local name = args[1]:lower()
     if not name:match("^[%w_%-]+$") then
       o("Bad alias name: " .. args[1], T.error)
@@ -2110,9 +1892,13 @@ return function(C, S, deps)
   -- `disk`, which manages removable media + pools). Now shows a usage bar + %.
   C.df = function(args, o)
     local okM, mon = pcall(require, "kernel.monitor")
-    o(string.format(" %-16s %8s %8s %8s  %s", "Mount", "Total", "Used", "Free", "Use%"), T.title)
-    o(string.rep("-", math.min(W, 56)), T.dim)
     local mounts = F.mounts and F.mounts() or {}
+    --! Whole, as `disk` shows them: this is where a disk's name is read off,
+    --! to be typed somewhere else, and "/mnt/Optional Ut" is not one.
+    local mw = 16
+    for _, m in ipairs(mounts) do mw = math.max(mw, #(m.mountPoint or "?")) end
+    o(string.format(" %-" .. mw .. "s %8s %8s %8s  %s", "Mount", "Total", "Used", "Free", "Use%"), T.title)
+    o(string.rep("-", math.min(S.W, 40 + mw)), T.dim)
     if #mounts == 0 then
       o("(mount info unavailable)", T.dim)
     else
@@ -2123,8 +1909,8 @@ return function(C, S, deps)
         local pct   = total > 0 and math.floor(used * 100 / total) or 0
         local bar   = (okM and mon.memBar) and mon.memBar(used, total, 8) or ""
         local bc    = pct < 80 and T.fg or (pct < 95 and T.warning or T.error)
-        o(string.format(" %-16s %8s %8s %8s  [%s] %3d%%",
-          (m.mountPoint or "?"):sub(1, 16), fmtSz(total), fmtSz(used), fmtSz(free), bar, pct), bc)
+        o(string.format(" %-" .. mw .. "s %8s %8s %8s  [%s] %3d%%",
+          m.mountPoint or "?", fmtSz(total), fmtSz(used), fmtSz(free), bar, pct), bc)
       end
     end
     -- #FIX (in-game, 2026-08-11) — a read-only root is the kind of fault
@@ -2168,11 +1954,11 @@ return function(C, S, deps)
       end
       return
     end
-    local fr, tot = computer.freeMemory(), computer.totalMemory()
+    local fr, tot = require("kernel.hal").freeMemory(), computer.totalMemory()
     local used = tot - fr
     local pct  = tot > 0 and math.floor(used * 100 / tot) or 0
     local okM, mon = pcall(require, "kernel.monitor")
-    local barW = math.min(24, math.max(8, W - 36))
+    local barW = math.min(24, math.max(8, S.W - 36))
     local bar  = (okM and mon.memBar) and mon.memBar(used, tot, barW)
       or (string.rep("#", math.floor(pct / 100 * barW)) .. string.rep("-", barW - math.floor(pct / 100 * barW)))
     o("=== Memory ===", T.title)
@@ -2224,14 +2010,53 @@ return function(C, S, deps)
   -- Shows owner + tier + caps and filters which processes the caller is
   -- entitled to see in detail. GUEST sees only their own; USER sees own
   -- + sibling user processes (name only); ADMIN+ sees everything with
-  -- full detail.
+  -- full detail. `-t` is the Monitor's tree, by the same rule, and a PID is
+  -- what the Monitor says about one process.
   C.ps = function(args, o)
     local fgPID = P.getForeground(S.displayIdx)
     local sess = helpers.sessionOf(S)  -- #SEC CR-9 — seat-bound principal
     local viewerTier = (sess and sess.tier) or 0
     local viewerUser = sess and sess.user or "?"
+    local verbose, asTree, only = false, false, nil
+    for _, a in ipairs(args) do
+      if a == "--verbose" then verbose = true
+      elseif a == "--tree" then asTree = true
+      elseif a:match("^%-[tv]+$") then
+        verbose, asTree = verbose or a:find("v") ~= nil, asTree or a:find("t") ~= nil
+      elseif a:match("^%d+$") then only = math.tointeger(tonumber(a))
+      else o("Usage: ps [-t] [-v] [pid]", T.dim); return end
+    end
+    local had = package.loaded["kernel.proctree"]
+    local okT, tree = true, nil
+    if asTree or only then okT, tree = pcall(require, "kernel.proctree") end
+    -- The minimal system has the plain list only.
+    if not okT then o(" The tree is not on this system, or there is no memory for it.", T.dim) end
+    if okT and tree then
+      local me = P.current and P.current()
+      local rows = tree.gather({ all = true, seat = S.displayIdx, session = sess,
+        shell = me and me.pid, small = S.H < 22,
+        tabs = not S.isCLI and S.tabs or nil, activeTab = S.activeTab })
+      if only then
+        local said = { "No such process." }
+        for _, r in ipairs(rows) do if r.pid == only then said = tree.detail(r); said.label = r.label end end
+        if said.label then o(said.label, T.title) end
+        for _, line in ipairs(said) do o(" " .. line, said.label and T.fg or T.error) end
+      else
+        -- A long answer gets a tab, which numbers its lines on a colour screen
+        -- (helpers.expandBuf).
+        local W = S.W - ((S.tier or 1) >= 2 and not S.isCLI and 6 or 0)
+        o(tree.head(W, true), T.title)
+        for _, r in ipairs(tree.fold(rows, verbose and tree.OPEN or nil)) do
+          o(tree.line(r, W), r.isFg and T.highlight or r.kind == "proc" and not r.tsr and T.fg or T.dim)
+        end
+        if not verbose then o(" ps -t -v: open every +   ps <pid>: about one", T.dim) end
+      end
+      -- A look, not a view: it goes again unless a Monitor is open.
+      if not had then package.loaded["kernel.proctree"] = nil end
+      return
+    end
     -- Verbose mode shows caps too; only meaningful for ADMIN+.
-    local verbose = (args[1] == "-v" or args[1] == "--verbose") and viewerTier >= 2
+    verbose = verbose and viewerTier >= 2
 
     if verbose then
       o(string.format(" %-4s %-14s %-8s %-3s %-10s %-6s %s",
@@ -2290,7 +2115,7 @@ return function(C, S, deps)
       end
     end
     o("", T.dim)
-    o(" * = foreground  |  -v for caps (admin+)  |  'monitor' for the live view", T.dim)
+    o(" * = foreground  |  -t: a tree  |  -v: caps (admin+)  |  live: 'monitor'", T.dim)
   end
 
   -- Live System Monitor — the grown-up task switcher (also opened with Ctrl+T):
@@ -2302,7 +2127,8 @@ return function(C, S, deps)
     if helpers.needsTabs(S, o, "monitor") then
       -- Not live, but not nothing: what the monitor's list would show.
       o("The processes now:", T.dim)
-      C.ps({}, o)
+      C.ps({ "-t" }, o)
+      if F.exists("/tos/kernel/taskview.lua") then o(" Ctrl+T shows them live, on the whole screen.", T.dim) end
       return
     end
     local okM, monMod = pcall(require, "shell.panels.monitorapp")
@@ -2310,6 +2136,26 @@ return function(C, S, deps)
     monMod.open(S)
   end
   C.top = C.monitor
+
+  --- sudo and a live view do not go together; say what does.
+  local function sudoIsOnce(line, o)
+    o("sudo runs a command once, and a live view runs it again every second.", T.warning)
+    o("For a live one: sudo -s, then " .. line .. ". sudo -k ends it.", T.fg)
+  end
+
+  --- Run a command for something that shows its output itself (a live tab, the
+  --- tape menu): what it says through `out`, what a package's command says with
+  --- `print`, and how it ended, as the executor does for a typed one.
+  local function runInto(fn, args, out)
+    local me = P and P.current and P.current() or nil
+    local was = me and me.printTo
+    if me then me.printTo = out end
+    local ok, err = pcall(fn, args, out)
+    if me then me.printTo = was end
+    if ok then return end
+    if err == "interrupted" then S.interrupted = true; out("^C", T.dim)
+    else out("Error: " .. tostring(err), T.error) end
+  end
 
   -- watch — open a LIVE tab that re-runs a (read-only) command on a timer, the
   -- live counterpart to running it once for static output. Works for any safe
@@ -2335,7 +2181,13 @@ return function(C, S, deps)
       launcher = true, launch = true, apps = true, kiosk = true, chat = true,
       more = true, man = true, vault = true, keychain = true, passwd = true,
       tutorial = true, bootsettings = true, useradd = true, ["tape-auth"] = true,
+      mail = true, web = true, pic = true, write = true, calc = true, warhead = true,
+      tetris = true, snake = true, ttt = true,
     }
+    if name == "sudo" and parts[2] then
+      sudoIsOnce(cmdline:gsub("^%S+", "watch", 1), o)
+      return
+    end
     if UNSAFE[name] then
       o("Can't watch '" .. name .. "' — it's interactive/screen-driven.", T.error)
       return
@@ -2358,7 +2210,9 @@ return function(C, S, deps)
     if not deps.openLiveTab then o("Live tabs aren't available in this shell.", T.error); return end
     -- Refresh closure: run the command, capturing its output as the tab content.
     -- Reuses the live command table `C` (lazy-resolved) + package commands.
+    local stopped
     local function runOnce()
+      if stopped then return stopped end
       local out = {}
       if #parts == 0 then return out end
       local cname = parts[1]:lower()
@@ -2366,15 +2220,29 @@ return function(C, S, deps)
       for i = 2, #parts do cargs[#cargs + 1] = parts[i] end
       local refusal = helpers.tierRefusal(S, cname)
       if refusal then out[#out + 1] = { refusal, T.error }; return out end
-      local fn = C[cname]
+      local fn = deps.command(cname)
       if not fn then
         local okP, pkgMod = pcall(require, "kernel.pkg")
-        if okP and pkgMod and pkgMod.getCommand then fn = pkgMod.getCommand(cname) end
+        if okP and pkgMod and pkgMod.getCommand then fn = pkgMod.getCommand(cname, S.cwd) end
       end
       if not fn then out[#out + 1] = { "Unknown command: " .. cname .. "  [E-801 ERR_UNKNOWN_CMD]", T.error }; return out end
       local sink = function(text, color) out[#out + 1] = { tostring(text), color or T.fg } end
-      local okR, err = pcall(fn, cargs, sink)
-      if not okR then out[#out + 1] = { "Error: " .. tostring(err), T.error } end
+      S.unattended, S.interrupted = true, nil       -- see dialogs.lua
+      runInto(fn, cargs, sink)
+      local asked = S.unattended == "asked"
+      S.unattended = nil
+      if asked then
+        stopped = { { "'" .. cname .. "' asks a question, and a live tab has nobody to answer it."
+          .. " It was run once, and the answer was no.", T.error } }
+        return stopped
+      end
+      --! Not again after a Ctrl+C: one that never ends would have the seat back
+      --! a second later. (test_watch_no_questions.lua)
+      if S.interrupted then
+        S.interrupted = nil
+        sink("Stopped. 'watch' starts it again.", T.warning)
+        stopped = out
+      end
       return out
     end
     deps.openLiveTab("watch: " .. cmdline, runOnce, interval)
@@ -2448,109 +2316,15 @@ return function(C, S, deps)
     -- falls through and is treated as a command name.
     local codeLines = helpers.explainCode(args[1])
     if codeLines then emit(codeLines); return end
+    local asked = tostring(args[1]):upper()
+    if asked:match("^E%-%d+$") or asked:match("^ERR_") or asked:match("^K%d+$") then
+      o("TOS has no error code " .. asked .. ".", T.error); return
+    end
     local entry = commandsMod.entry(target)
     emit(helpers.whyExplain(target, entry and entry.tier or 0, have, entry ~= nil))
   end
 
-  -- screendump — capture this seat's screen to a text file for a bug report.
-  --   screendump            -> ./screen-<uptime>.txt
-  --   screendump <path>     -> the given file
-  -- Reads the seat's display (shadow buffer when active, else gpu.get), so it
-  -- captures exactly what the operator sees — including a garbled/panicked TUI.
-  C.screendump = function(args, o)
-    if not D or not D.dump then o("Screen capture isn't available on this seat.", T.error); return end
-    local okCap, cap = pcall(D.dump)
-    if not okCap or type(cap) ~= "table" or not cap.lines then
-      o("Screen capture failed.", T.error); return
-    end
-    local path = (args and args[1]) and rp(args[1])
-      or rp("screen-" .. math.floor(K.uptime()) .. ".txt")
-    local who = (helpers.sessionOf(S) or {}).user or "?"
-    local hdr = string.format("TOS screendump — seat %s · user %s · %dx%d · uptime %ds · read from the %s",
-      tostring(S.displayIdx or "?"), who, cap.w or 0, cap.h or 0,
-      math.floor(K.uptime()), tostring(cap.source or "?"))
-    -- string.char(10) rather than an escape, and a COLOUR MAP alongside
-    -- the text: a dump of characters alone cannot show the class of fault
-    -- that changes only colour, and "the status bar went black" is exactly
-    -- that -- same text, wrong background. Run-length encoded, so a
-    -- correct full-width bar is one line and a broken one says where.
-    local NL = string.char(10)
-    local blob = hdr .. NL .. string.rep("-", #hdr) .. NL
-      .. table.concat(cap.lines, NL) .. NL
-    if cap.bg then
-      blob = blob .. NL .. "--- background colour runs, per row ---" .. NL
-      for y = 1, (cap.h or 0) do
-        local runs = cap.bg[y]
-        if runs then
-          local parts = {}
-          for _, r in ipairs(runs) do
-            parts[#parts + 1] = string.format("%d-%d:%s", r.from, r.to,
-              r.c and string.format("%06X", r.c) or "nil")
-          end
-          blob = blob .. string.format("row %2d  %s", y,
-            table.concat(parts, "  ")) .. NL
-        end
-      end
-      local T2 = S.T or {}
-      blob = blob .. NL .. "theme: bg=" .. string.format("%06X", T2.bg or 0)
-        .. "  statusbar_bg=" .. string.format("%06X", T2.statusbar_bg or 0)
-        .. "  menubar_bg=" .. string.format("%06X", T2.menubar_bg or T2.bar_bg or 0)
-        .. NL
-    end
-    -- ── The section that names the guilty layer ───────────────────────
-    -- Everything above describes the screen. This describes the MACHINERY,
-    -- and for the fault TOS keeps having -- a cell the shadow believes is
-    -- painted, so it elides the repaint forever -- the disagreement IS the
-    -- bug. Empty is the good answer.
-    local hx = function(c) return c and string.format("%06X", c) or "nil" end
-    blob = blob .. NL .. "--- cache vs glass ---" .. NL
-    if cap.disagree and #cap.disagree > 0 then
-      blob = blob .. "THE SHADOW DISAGREES WITH THE SCREEN on "
-        .. #cap.disagree .. " row(s)." .. NL
-      for _, m in ipairs(cap.disagree) do
-        blob = blob .. string.format(
-          "  row %2d col %2d  glass=%s  shadow believes=%s", m.row, m.col,
-          hx(m.glass), hx(m.shadow)) .. NL
-        local pr = cap.pageBg and cap.pageBg[m.row]
-        if pr then
-          local parts = {}
-          for _, r in ipairs(pr) do
-            parts[#parts + 1] = string.format("%d-%d:%s", r.from, r.to, hx(r.c))
-          end
-          blob = blob .. "    off-screen page holds: "
-            .. table.concat(parts, "  ") .. NL
-        end
-      end
-    elseif cap.shadowBg then
-      blob = blob .. "none — the shadow matches the glass everywhere." .. NL
-    else
-      blob = blob .. "(no shadow active on this seat)" .. NL
-    end
-    local st = cap.state
-    if st then
-      blob = blob .. NL .. "--- display machinery ---" .. NL
-        .. "  shadow=" .. tostring(st.shadow)
-        .. "  colour cache: fg=" .. hx(st.lastFg) .. " bg=" .. hx(st.lastBg) .. NL
-        .. "  backbuffer=" .. tostring(st.backbuffer)
-        .. "  broken=" .. tostring(st.backBroken)
-        .. "  frameDepth=" .. tostring(st.frameDepth)
-        .. "  pageStale=" .. tostring(st.pageStale) .. NL
-        .. "  writerGen=" .. tostring(st.writerGen)
-        .. "  mine=" .. tostring(st.myWriterGen)
-        .. "  lastWriterIsMe=" .. tostring(st.lastWriterIsMe) .. NL
-    end
-    --! #SEC — through securefs, as the person at this seat. This wrote with
-    --! the kernel's own fs, which asks nobody, so any account could replace
-    --! any file on the machine with a picture of its screen.
-    --! (test_shell_raw_fs.lua)
-    local ok, err = F.writeFile(path, blob, helpers.sessionOf(S))
-    if ok then
-      o("Screen captured -> " .. path .. "  (" .. (cap.h or 0) .. " rows)", T.success or T.fg)
-      o("Attach it to a bug report, or 'cat' it to read it back.", T.dim)
-    else
-      o("Could not write " .. path .. ": " .. tostring(err), T.error)
-    end
-  end
+  apart("screendump", "screendumpcmd")
 
   -- crash — list or read the flight-recorder's post-mortems (/var/crash).
   -- Admin-gated: the reports embed the dmesg ring, which can carry sensitive
@@ -2591,8 +2365,10 @@ return function(C, S, deps)
   end
 
   C.history = function(args, o)
+    local n = args[1] and tonumber(args[1]) or #S.cmdHistory
+    if args[1] and not tonumber(args[1]) then o("Not a number: " .. args[1], T.error); return end
     for i, cmd in ipairs(S.cmdHistory) do
-      o(string.format(" %3d  %s", i, cmd), T.dim)
+      if i > #S.cmdHistory - n then o(string.format(" %3d  %s", i, cmd), T.dim) end
     end
     if #S.cmdHistory == 0 then o("(no history)", T.dim) end
   end
@@ -2656,268 +2432,18 @@ return function(C, S, deps)
   -- ── keys — the standard shortcuts, and the operator's control of them
   -- Tier 0 on purpose: which key closes a window is not a privilege, and
   -- a guest who cannot find out how to leave a program is stuck.
-  C.keys = function(args, o)
-    local okK, K2 = pcall(require, "shell.keys")
-    if not okK or not K2 then o("Keybind module unavailable.", T.error); return end
-    local sub = (args[1] or "list"):lower()
+  apart("keys", "keyscmd")
 
-    local system = false
-    for i = 2, #args do
-      if args[i] == "--system" then system = true; table.remove(args, i); break end
-    end
-    local home = (S.who == "root") and "/root" or ("/home/" .. (S.who or ""))
-    local path = system and "/etc/keys.cfg" or (home .. "/.keys.cfg")
-
-    --- nil: there is a list and it cannot be read, so it is left alone.
-    local function loadCfg()
-      local t, why = helpers.loadOwnList(S, path)
-      if not t then
-        o("Nothing changed: " .. path .. ": " .. why .. ". 'keys reset' starts it over.", T.error)
-      end
-      return t
-    end
-    local function saveCfg(t)
-      local ok2 = helpers.saveOwnList(S, path, t, o)
-      if ok2 then K2.reload() end
-      return ok2
-    end
-
-    if sub == "list" or sub == "ls" then
-      o("TOS standard shortcuts:", T.title)
-      -- The keys column fits the longest binding: at 14 "Shift+Delete ^X"
-      -- ran into its own description. (test_keys_list.lua)
-      local rows, kw = K2.actions(S.who), 14
-      for _, row in ipairs(rows) do kw = math.max(kw, #row.keys) end
-      for _, row in ipairs(rows) do
-        o(string.format("  %-9s %-" .. kw .. "s  %s", row.action, row.keys, row.help),
-          row.isDefault and T.fg or T.highlight)
-      end
-      o("", T.dim)
-      o("Reserved by the kernel — these cannot be rebound:", T.dim)
-      for _, r in ipairs(K2.reserved()) do
-        o(string.format("  %-9s %s", r.key, r.help), T.dim)
-      end
-      o("", T.dim)
-      o("Change one:  keys set quit F4       (add --system for everyone)", T.dim)
-      o("Undo:        keys reset [action]", T.dim)
-      -- Say out loud what the standard buys, because the operator asked
-      -- for it by name: one combination that closes anything of ours.
-      o("Every first-party TOS program follows this table.", T.dim)
-
-    elseif sub == "set" then
-      local action, keyName = args[2], args[3]
-      if not (action and keyName) then
-        o("Usage: keys set <action> <key> [<key>...]", T.dim)
-        o("  e.g. keys set quit F4      keys set find ^F", T.dim)
-        o("Key names are written the way you say them: ^Q, F10, Ctrl+S, /", T.dim)
-        return
-      end
-      if not K2.DEFAULTS[action] then
-        o("No such action: " .. action .. "  (see 'keys list')", T.error); return
-      end
-      local names = {}
-      for i = 3, #args do
-        local nm = args[i]
-        if not K2.parse(nm) then
-          o("Not a key name: '" .. nm .. "'  (try ^Q, F10, Ctrl+S, /)", T.error); return
-        end
-        -- Rebinding a kernel chord produces a setting that silently does
-        -- nothing, because the kernel eats the key before any program
-        -- sees it. Refuse, and say which one it is.
-        if K2.isReserved(nm) then
-          o(nm .. " is reserved by the kernel and never reaches a program.", T.error)
-          o("See 'keys list' for the reserved set.", T.dim); return
-        end
-        names[#names + 1] = nm
-      end
-      local cfg = loadCfg()
-      if not cfg then return end
-      cfg[action] = names
-      if saveCfg(cfg) then
-        o(action .. " is now " .. table.concat(names, " ")
-          .. (system and "  (machine-wide)" or ""), T.highlight)
-      end
-
-    elseif sub == "reset" then
-      local action = args[2]
-      if action then
-        if not K2.DEFAULTS[action] then
-          o("No such action: " .. action, T.error); return
-        end
-        local cfg = loadCfg()
-        if not cfg then return end
-        cfg[action] = nil
-        if saveCfg(cfg) then o(action .. " is back to the default.", T.highlight) end
-      elseif saveCfg({}) then o("All shortcuts back to the defaults.", T.highlight) end
-
-    else
-      o("keys — TOS's standard keyboard shortcuts", T.title)
-      o("  keys list                     Show them", T.fg)
-      o("  keys set <action> <key>...    Rebind one", T.fg)
-      o("  keys reset [action]           Back to the default", T.fg)
-      o("Add --system to change them for every user (/etc/keys.cfg, admin).", T.dim)
-    end
-  end
-
-  C.menu = function(args, o)
-    local sub = (args[1] or "list"):lower()
-    -- `--system` edits /etc/menu.cfg (the machine's bar, every user sees
-    -- it) instead of ~/.menu.cfg. Admin-gated by securefs on the write,
-    -- not by a check here — the filesystem is the authority and a second
-    -- gate would be a second thing to keep in step.
-    local system = false
-    for i = 2, #args do
-      if args[i] == "--system" then
-        system = true; table.remove(args, i)
-        S.curRest = nil                -- the typed line still has it
-        break
-      end
-    end
-    local home = (S.who == "root") and "/root" or ("/home/" .. (S.who or ""))
-    local path = system and "/etc/menu.cfg" or (home .. "/.menu.cfg")
-    --- nil: there is a list and it cannot be read, so it is left alone.
-    local function loadList()
-      local t, why = helpers.loadOwnList(S, path)
-      if not t then
-        o("Nothing changed: " .. path .. ": " .. why .. ". 'menu reset' starts it over.", T.error)
-      end
-      return t
-    end
-    local function saveList(list) return helpers.saveOwnList(S, path, list, o) end
-    local function rebuild()
-      local okD, dm = pcall(require, "shell.panels.draw")
-      if okD and dm and dm.buildMenuDefs then S.menuDefs = dm.buildMenuDefs(S) end
-    end
-
-    local function describe(e)
-      if e.remove then return "remove " .. tostring(e.remove)
-        .. (e.menu == true and " (whole menu)" or "") end
-      if e.rename then return "rename " .. tostring(e.rename) .. " -> " .. tostring(e.to) end
-      if e.move   then return "move " .. tostring(e.move) .. " -> " .. tostring(e.menu) end
-      if e.menu and not e.cmd then return "new menu " .. tostring(e.menu) end
-      return string.format("[%s] %s -> %s", e.menu or "Tools",
-        e.add or e.label or "?", e.cmd or "?")
-    end
-
-    if sub == "list" or sub == "ls" then
-      local list = loadList()
-      if not list then return end
-      if #list == 0 then
-        o("No menu edits in " .. path .. ".", T.dim)
-        o("Add one:  menu add <label> <command...> [in <Menu>]", T.dim)
-        o("Machine-wide instead of just you:  menu add ... --system", T.dim)
-        return
-      end
-      o("Menu edits (" .. path .. "):", T.title)
-      for i, e in ipairs(list) do
-        o(string.format("  %d. %s", i, describe(e)), T.fg)
-      end
-
-    -- ── The bar as it currently IS ────────────────────────────
-    -- The point of `show`: the operator asked for the bar to be
-    -- adjustable, and the first thing you need in order to adjust
-    -- something is to see what it currently says. `list` shows your
-    -- EDITS; this shows the RESULT, built-ins included.
-    elseif sub == "show" then
-      local okD, dm = pcall(require, "shell.panels.draw")
-      if not okD or not dm or not dm.buildMenuDefs then
-        o("Menu system unavailable.", T.error); return
-      end
-      for _, m in ipairs(dm.buildMenuDefs(S)) do
-        o(m.label, T.title)
-        for _, it in ipairs(m.items) do
-          if it.sep then o("    ---", T.dim)
-          else
-            o(string.format("    %-20s %s", it.label,
-              (it.action or ""):match("^run:(.+)$") or (it.action or "")), T.fg)
-          end
-        end
-      end
-      o("Change it with: menu add|remove|rename|move  (add --system for everyone)", T.dim)
-
-    elseif sub == "rename" or sub == "move" then
-      -- rename <from> <to>   |   move <item> <Menu>
-      local a, b = args[2], args[3]
-      if not (a and b) then
-        o("Usage: menu " .. sub .. " <name> <" .. (sub == "rename" and "new name" or "Menu") .. ">", T.dim)
-        return
-      end
-      local list = loadList()
-      if not list then return end
-      list[#list + 1] = (sub == "rename") and { rename = a, to = b } or { move = a, menu = b }
-      if saveList(list) then rebuild(); o("Saved. " .. describe(list[#list]), T.highlight) end
-
-    elseif sub == "hide" then
-      -- Removing a BUILT-IN is an edit, not a deletion from the list —
-      -- the built-ins live in code, so "hide" is the honest verb.
-      local target = args[2]
-      if not target then
-        o("Usage: menu hide <item or Menu name>", T.dim)
-        o("Hides a built-in entry. 'menu reset' brings everything back.", T.dim)
-        return
-      end
-      local list = loadList()
-      if not list then return end
-      list[#list + 1] = { remove = target, menu = (args[3] == "menu") or nil }
-      if saveList(list) then rebuild(); o("Hidden: " .. target, T.highlight) end
-
-    elseif sub == "reset" then
-      if saveList({}) then
-        rebuild()
-        o("Menu reset to the built-in bar (" .. path .. " cleared).", T.highlight)
-      end
-
-    elseif sub == "add" then
-      local label = args[2]
-      if not label or not args[3] then
-        o("Usage: menu add <label> <command...> [in <Menu>]", T.dim)
-        o("  e.g. menu add Tetris tetris   |   menu add Disk df in System", T.dim)
-        return
-      end
-      local cmd = helpers.lineArg(S, args, 3)
-      local targetMenu = cmd:match("%s+in%s+(%S+)%s*$")
-      if targetMenu then cmd = cmd:gsub("%s+in%s+%S+%s*$", "") end
-      if #label > 24 then o("Label too long (max 24).", T.error); return end
-      if #cmd == 0 or #cmd > 200 then o("Command empty or too long.", T.error); return end
-      local list = loadList()
-      if not list then return end
-      list[#list + 1] = { label = label, cmd = cmd, menu = targetMenu or "Tools" }
-      if saveList(list) then
-        rebuild()
-        o(string.format("Added '%s' -> %s  (menu: %s)", label, cmd, targetMenu or "Tools"),
-          T.highlight)
-      end
-    elseif sub == "remove" or sub == "rm" or sub == "del" then
-      local n = tonumber(args[2])
-      local list = loadList()
-      if not list then return end
-      if not n or not list[n] then
-        o("Usage: menu remove <#>   (see 'menu list')", T.error); return
-      end
-      local rem = table.remove(list, n)
-      if saveList(list) then
-        rebuild()
-        o("Removed '" .. (rem.label or "?") .. "'.", T.highlight)
-      end
-    else
-      o("menu — adjust the menu bar", T.title)
-      o("  menu show                     The bar as it is right now", T.fg)
-      o("  menu list                     Your edits to it", T.fg)
-      o("  menu add <label> <cmd...> [in <Menu>]", T.fg)
-      o("  menu hide <item|Menu> [menu]  Hide a built-in entry", T.fg)
-      o("  menu rename <name> <new>      Rename a menu or an item", T.fg)
-      o("  menu move <item> <Menu>       Move an item to another menu", T.fg)
-      o("  menu remove <#>               Undo one of your edits", T.fg)
-      o("  menu reset                    Back to the built-in bar", T.fg)
-      o("Add --system to any of these to change the bar for EVERY user", T.dim)
-      o("(/etc/menu.cfg, admin-only) instead of just yourself.", T.dim)
-    end
-  end
+  apart("menu", "menucmd")
 
   -- tree — visual recursive listing. Capped depth/entry count so a
   -- runaway directory doesn't fill the output buffer.
   C.tree = function(args, o)
     local start = rp(args[1] or S.cwd)
+    if not canRead(start, o) then return end
+    if not F.isDirectory(start) then
+      o((F.exists(start) and "Not a folder: " or "No such folder: ") .. args[1], T.error); return
+    end
     local maxDepth = tonumber(args[2]) or 3
     local MAX_ENTRIES = 400
     local count, truncated = 0, false
@@ -2953,7 +2479,7 @@ return function(C, S, deps)
     end
   end
   C.whoami = function(args, o)
-    local s = U and U.getSession(st)
+    local s = U and U.getSession(S.st)
     o((s and s.user or S.who) .. " (" .. helpers.tierName(helpers.liveTier(S)) .. ")", T.fg)
   end
   C.passwd = function(args, o)
@@ -2964,9 +2490,11 @@ return function(C, S, deps)
     --! meant for the user, and `passwd nobody` said "Password changed."
     --! (audit 2026-11-15 C3, Ocelot). Another account: an admin reset, no
     --! current password (users.changePassword checks tier and rank).
-    local s = U.getSession(st)
+    local s = U.getSession(S.st)
     local me = s and s.user or "root"
     local who = args and args[1] or me
+    local rec = who == me and U.getUser and U.getUser(me)
+    if rec and rec.isGuest then o("The guest account has no password to change.", T.error); return end
     if who ~= me then
       if (S.userTier or 0) < 2 then
         o("Only an admin can change another account's password.", T.error); return
@@ -3077,6 +2605,15 @@ return function(C, S, deps)
     end
     -- Guests never elevate.
     if helpers.liveTier(S) < 1 then o("sudo: guests cannot elevate.", T.error); return end
+    --! Said before the password is asked for: a live tab would run the command
+    --! again when this elevation is over, at your own tier. (test_live_sudo.lua)
+    local first = sub:lower()
+    local live = first == "watch"
+    local shortLive = (package.loaded["shell.panels.executor"] or {}).LIVE_SHORT or {}
+    for i = 2, #args do
+      live = live or args[i] == "--live" or (args[i] == "-f" and shortLive[first])
+    end
+    if live then sudoIsOnce(helpers.lineArg(S, args, 1), o); return end
     local info = U.elevationInfo and U.elevationInfo() or { configured = false }
     if not info.configured then
       o("sudo: elevation is not configured. Root: sudo setup [admin|root]", T.warning); return
@@ -3118,7 +2655,13 @@ return function(C, S, deps)
   -- helpers.logout is the single implementation: it drops an active
   -- elevation and then pushes the signal. This used to be the only one of
   -- five logout paths that dropped it.
-  C.logout   = function(args, o) helpers.logout(S) end
+  -- Work in an editor tab is asked about first. The CLI has no tabs, and this
+  -- file is in the floor, which the dialogs are not; the panels have them loaded.
+  local function mayLeave()
+    local dlg = package.loaded["shell.panels.dialogs"]
+    return S.isCLI or not dlg or dlg.mayLeave(S)
+  end
+  C.logout   = function(args, o) if mayLeave() then helpers.logout(S) end end
   -- ── The two shells ───────────────────────────────────────────
   -- Same command set, different interface. `cli` sets a flag the panels
   -- event loop reads on its next turn (command bodies have no way to
@@ -3150,12 +2693,12 @@ return function(C, S, deps)
   C.reboot   = function(args, o)
     local ok, reason = helpers.canPowerOff(S)
     if not ok then o(reason, T.error); return end
-    K.reboot()
+    if mayLeave() then K.reboot() end
   end
   C.shutdown = function(args, o)
     local ok, reason = helpers.canPowerOff(S)
     if not ok then o(reason, T.error); return end
-    K.shutdown()
+    if mayLeave() then K.shutdown() end
   end
   C.env = function(args, o)
     local ok2, envMod = pcall(require, "kernel.env")
@@ -3220,14 +2763,12 @@ return function(C, S, deps)
     if not okL or not L then o("Menu engine unavailable (low RAM?)", T.error); return end
     if not D or not D.getSize then o("tape-menu needs a screen.", T.error); return end
 
-    -- runLine: dispatch a command line through a fresh command table bound
-    -- to THIS session (operator tier), collecting output as lines. Same
-    -- execution path the shell uses; screen-taking commands (edit/chat) just
+    -- runLine: run a command line as THIS session (operator tier),
+    -- collecting output as lines. Screen-taking commands (edit/chat) just
     -- take over and return, after which the launcher redraws.
-    -- #FIX Tape-Menu OOM (round 4, part 2): build that table LAZILY, on the
-    -- first item actually run — building a second full command table up
-    -- front stacked onto the tape read at the menu's peak-memory moment.
-    local CTable = nil
+    --! It built a second command table for this, which took over the shell's
+    --! S.roomForProgram and S.releaseCommands: from then on the files the
+    --! shell itself had loaded were not given back. (test_run_by_others.lua)
     local function runLine(line)
       local out = {}
       local parts = helpers.splitLine(line)
@@ -3241,18 +2782,14 @@ return function(C, S, deps)
       --! (helpers.tierRefusal; test_watch_tier.lua)
       local refusal = helpers.tierRefusal(S, name:lower())
       if refusal then out[#out + 1] = { refusal, T.error }; return out end
-      if not CTable then
-        CTable = require("shell.panels.commands").build(S, deps)
-      end
-      local fn = CTable[name]
+      local fn = deps.command(name:lower())
       if not fn then
         local okP, pkgMod = pcall(require, "kernel.pkg")
-        if okP and pkgMod and pkgMod.getCommand then fn = pkgMod.getCommand(name) end
+        if okP and pkgMod and pkgMod.getCommand then fn = pkgMod.getCommand(name, S.cwd) end
       end
       if not fn then out[#out + 1] = { "Unknown command: " .. name, T.error }; return out end
       local sink = function(text, color) out[#out + 1] = { tostring(text), color or T.fg } end
-      local okR, err = pcall(fn, cargs, sink)
-      if not okR then out[#out + 1] = { "Error: " .. tostring(err), T.error } end
+      runInto(fn, cargs, sink)
       return out
     end
 
@@ -3340,12 +2877,8 @@ return function(C, S, deps)
 
   -- ── Desktop + Settings (tab-based apps) ──────────────────
   -- Both open (or focus) their tab; the panels event loop drives them.
-  C.desktop = function(args, o)
-    if helpers.needsTabs(S, o, "desktop") then return end
-    local okD, desktopMod = pcall(require, "shell.panels.desktop")
-    if not okD then o("Desktop unavailable: " .. tostring(desktopMod), T.error); return end
-    desktopMod.open(S)
-  end
+  apart("desktop", "desktopcmd")
+  apart("actions", "actionscmd")
 
   C.settings = function(args, o)
     if helpers.needsTabs(S, o, "settings") then return end
@@ -3362,7 +2895,7 @@ return function(C, S, deps)
   --                        session (open a few screens first to seed it)
   C.lang = function(args, o)
     local okI, i18nMod = pcall(require, "kernel.i18n")
-    if not okI or not i18nMod then o("i18n unavailable: " .. tostring(i18nMod), T.error); return end
+    if not okI or not i18nMod then o(helpers.loadFailure("lang", i18nMod), T.error); return end
     local sub = args[1]
 
     if not sub then
@@ -3373,7 +2906,7 @@ return function(C, S, deps)
         o(mark .. string.format("%-8s %s", l.code, l.name), T.fg)
       end
       o("Usage: lang <code> | lang system <code> | lang dump [path]", T.dim)
-      o("Catalogs are DATA files at /usr/lang/<code>.lang — see 'man lang'.", T.dim)
+      o("Catalogs are DATA files at /usr/lang/<code>.lang: MANUAL.md, 10.2.", T.dim)
       return
     end
 
@@ -3436,7 +2969,7 @@ return function(C, S, deps)
     local okP, profileMod = pcall(require, "kernel.profile")
     if okP and profileMod and profileMod.load and profileMod.save then
       local p = profileMod.load(sess)
-      p.lang = (i18nMod.language() ~= "en") and i18nMod.language() or nil
+      p.lang = i18nMod.language()     -- "en" too: the machine's may be another
       local okSave, sErr = profileMod.save(p, sess)
       if okSave then
         o("Language: " .. i18nMod.language() .. "  (saved to your profile)", T.highlight)

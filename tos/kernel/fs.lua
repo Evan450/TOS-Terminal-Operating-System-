@@ -409,8 +409,7 @@ end
 -- File I/O
 -- ============================================================
 
---- Read entire file as string
-function fs.readFile(path)
+local function readWhole(path)
   local proxy, rel = resolve(path)
   if not proxy then return nil, "No filesystem" end
   local ok0, exists = pcall(proxy.exists, rel)
@@ -433,6 +432,19 @@ function fs.readFile(path)
   chunks = nil
   if not readOk then return nil, tostring(result) end
   return result
+end
+
+--! The concat at the end of a read fails on garbage that any other allocation
+--! would have had collected first (hal.reclaim says why): a command read its
+--! own files five times and not the sixth. So once more after a collection.
+--! (test_fs_read_low_memory.lua)
+--- Read entire file as string
+function fs.readFile(path)
+  local data, err = readWhole(path)
+  if data or not tostring(err):find("not enough memory", 1, true) then return data, err end
+  local okH, hal = pcall(require, "kernel.hal")
+  if okH and type(hal) == "table" and hal.reclaim and hal.reclaim() then return readWhole(path) end
+  return nil, err
 end
 
 --! A FAILED WRITE HAS TWO SHAPES, AND pcall ONLY SEES ONE. OC hands soft
@@ -473,7 +485,14 @@ local function noRoom(proxy, rel, size)
     return nil
   end
   local okS, old = pcall(proxy.size, rel)
-  local short = size - (total - used + (okS and type(old) == "number" and old or 0))
+  local room = total - used + (okS and type(old) == "number" and old or 0)
+  -- A pool has room on one disk and the file on another, and an overlay gets
+  -- none back for a file of the disk below. Those answer for themselves.
+  if proxy.roomFor then
+    local okR, n = pcall(proxy.roomFor, rel)
+    if okR and type(n) == "number" then room = n end
+  end
+  local short = size - room
   if short <= 0 then return nil end
   return string.format("not enough space (%d bytes short); the old file was kept", math.ceil(short))
 end
@@ -542,12 +561,17 @@ end
 -- friends when the machine is yanked mid-save). The one lossy window
 -- (between removing the old file and renaming the temp in) is repaired at
 -- boot by fs.recoverAtomic().
-local ATOMIC_SUFFIX = ".tos-tmp"
+--! The first save of a file has nothing to replace, and gets the other name.
+--! A temp without its file is then always a finished one. With one name for
+--! both, a first save stopped half way looked the same, and boot gave the half
+--! its real name. (test_power_state.lua)
+local ATOMIC_SUFFIX, FIRST_SUFFIX = ".tos-tmp", ".tos-part"
 
 function fs.writeFileAtomic(path, content)
   path = fs.normalize(path)
   if not path then return false, "invalid path" end
-  local tmp = path .. ATOMIC_SUFFIX
+  local old = fs.exists(path)
+  local tmp = path .. (old and ATOMIC_SUFFIX or FIRST_SUFFIX)
   local ok, err = fs.writeFile(tmp, content)
   if not ok then
     pcall(fs.remove, tmp)
@@ -561,7 +585,7 @@ function fs.writeFileAtomic(path, content)
   --! not go (read-only disk, a mount point) then failed later as a
   --! misleading "rename failed", with the temp left behind until the next
   --! boot's recoverAtomic. (test_fs_write_full.lua)
-  if fs.exists(path) then
+  if old then
     pcall(fs.remove, path)
     if fs.exists(path) then
       pcall(fs.remove, tmp)
@@ -569,7 +593,11 @@ function fs.writeFileAtomic(path, content)
     end
   end
   local mok, merr = fs.rename(tmp, path)
-  if not mok then return false, "rename failed: " .. tostring(merr) end
+  if not mok then
+    -- With the old one gone the temp is the only copy, and boot finishes it.
+    if not old then pcall(fs.remove, tmp) end
+    return false, "rename failed: " .. tostring(merr)
+  end
   return true
 end
 
@@ -635,6 +663,8 @@ function fs.sweepAtomic(dirs, deep)
       elseif #name > #ATOMIC_SUFFIX and name:sub(-#ATOMIC_SUFFIX) == ATOMIC_SUFFIX then
         local r, c = fs.recoverAtomic({ fs.join(dir, name:sub(1, -#ATOMIC_SUFFIX - 1)) })
         recovered, cleaned = recovered + r, cleaned + c
+      elseif #name > #FIRST_SUFFIX and name:sub(-#FIRST_SUFFIX) == FIRST_SUFFIX then
+        pcall(fs.remove, fs.join(dir, name)); cleaned = cleaned + 1
       end
     end
   end

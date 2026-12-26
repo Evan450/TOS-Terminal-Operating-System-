@@ -146,6 +146,12 @@ local function haveFs() return fs and fs.readFile and fs.writeFile end
 
 local MAX_DOC_BYTES = 64 * 1024
 
+--- `name` in full: one without a folder is in the folder the shell is in. An
+--- older TOS cannot say which that is, and leaves it as it was.
+local function inFull(name)
+  return fs and fs.resolve and fs.resolve(name) or name
+end
+
 local function loadFile(path)
   if not haveFs() then return nil, "no filesystem access" end
   if not fs.exists(path) then return nil, nil end     -- a new document
@@ -505,6 +511,7 @@ local function run(path, o, composed)
     if refused then
       target = prompt("Save as:", path)
       if not target or target == "" then status = "Not saved."; return false end
+      target = inFull(target)
       if target:sub(1, 1) ~= "/" then
         status = "Not saved: give a full path (e.g. /home/report.txt)."
         return false
@@ -767,6 +774,7 @@ local function writeCmd(args, o)
     end
     return
   end
+  path = inFull(path)
   if path:sub(1, 1) ~= "/" then
     o("Give a full path (e.g. /home/report.txt).", 0xFF5555)
     return

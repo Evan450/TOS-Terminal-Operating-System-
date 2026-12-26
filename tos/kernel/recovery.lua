@@ -59,7 +59,7 @@ function recovery.fsOver(px)
     return true
   end
   function fs.writeFileAtomic(path, content)
-    local tmp = path .. ".tos-tmp"
+    local tmp = path .. (fs.exists(path) and ".tos-tmp" or ".tos-part")
     local ok, err = fs.writeFile(tmp, content)
     if ok and px.size(tmp) ~= #content then ok, err = false, "short write" end
     if not ok then

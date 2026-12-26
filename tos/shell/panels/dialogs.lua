@@ -22,6 +22,13 @@
 -- ║       still means something.                        ║
 -- ╚═════════════════════════════════════════════════════╝
 
+-- A label is as wide as its cells, not its bytes.
+local _, ustr = pcall(require, "kernel.ustr")
+ustr = type(ustr) == "table" and ustr
+  or { width = function(s) return #s end, fit = function(s, n) return s:sub(1, n) end }
+
+local tc = require("shell.panels.textcol")
+
 local M = {}
 
 --! The standard close key (shell/keys.lua), read here rather than ^Q / Esc
@@ -68,10 +75,22 @@ local function pullSignal()
   --! running while the box is up. The timeout below is the fallback for
   --! callers that are not on a coroutine.
   if coroutine.isyieldable and coroutine.isyieldable() then
+    local P = package.loaded["kernel.process"]
+    if P and P.promptWait then return P.promptWait() end
     return coroutine.yield()
   end
   computerMod = computerMod or require("computer")
   return computerMod.pullSignal(DIALOG_IDLE_WAIT)
+end
+
+--! A live tab runs its command again every second (`watch`), and nobody asked
+--! for the question it may put: `watch pkg install x` had a box up whenever the
+--! last one was answered. While S.unattended is set a question is its own "no",
+--! and leaves word that it was put. (test_watch_no_questions.lua)
+local function nobodyThere(S)
+  if not S.unattended then return false end
+  S.unattended = "asked"
+  return true
 end
 
 -- Keep the END of a growing input visible: return the trailing `width`
@@ -81,8 +100,9 @@ end
 -- cursor instead. Pure + testable.
 function M.scrollTail(text, width)
   width = math.max(0, math.floor(width or 0))
-  if #text <= width then return text end
-  return text:sub(#text - width + 1)
+  local cells = tc.cells(text)
+  if cells <= width then return text end
+  return tc.slice(text, cells - width + 1, cells)
 end
 
 -- Fit a prompt MESSAGE to the row, middle-ellipsized. The TAIL is what
@@ -94,15 +114,17 @@ end
 function M.fitPrompt(msg, width)
   msg = tostring(msg or "")
   local budget = math.max(12, math.floor(width or 80) - 10)
-  if #msg <= budget then return msg end
+  local cells = tc.cells(msg)
+  if cells <= budget then return msg end
   local tail = math.min(16, budget - 8)
   local head = budget - tail - 3
-  return msg:sub(1, head) .. "..." .. msg:sub(#msg - tail + 1)
+  return tc.slice(msg, 1, head) .. "..." .. tc.slice(msg, cells - tail + 1, cells)
 end
 
 function M.promptInput(S, msg, maxLen, isPassword)
   local D, T, W = S.D, S.T, S.W
   local OUT_ROW = S.OUT_ROW
+  if nobodyThere(S) then return nil end
   msg = M.fitPrompt(msg, W)
   local buf = ""
   while true do
@@ -110,18 +132,19 @@ function M.promptInput(S, msg, maxLen, isPassword)
     local disp = isPassword and string.rep("*", #buf) or buf
     -- Reserve room for the prompt + the trailing cursor, then scroll the
     -- input so the cursor end stays on screen as it grows.
-    local shown = M.scrollTail(disp, W - #msg - 1)
-    D.set(1, OUT_ROW, (msg .. shown .. "_"):sub(1, W), T.title, T.bg)
+    local shown = M.scrollTail(disp, W - tc.cells(msg) - 1)
+    D.set(1, OUT_ROW, tc.slice(msg .. shown .. "_", 1, W), T.title, T.bg)
     local sig, _, ch2, co2 = pullSignal()
     if sig == "key_down" then
       if co2 == 28 then return buf
       elseif isQuit(ch2, co2) then return nil
-      elseif co2 == 14 then if #buf > 0 then buf = buf:sub(1, -2) end
-      elseif ch2 and ch2 >= 32 and ch2 < 127 and #buf < (maxLen or 64) then
-        buf = buf .. string.char(ch2)
+      elseif co2 == 14 then buf = buf:sub(1, tc.prevCol(buf, #buf + 1) - 1)
+      -- A password is ASCII (users.lua): a letter it cannot have is not taken.
+      elseif tc.typed(ch2) and (ch2 < 127 or not isPassword) and tc.cells(buf) < (maxLen or 64) then
+        buf = buf .. tc.typed(ch2)
       end
     elseif sig == "clipboard" and type(ch2) == "string" and not isPassword then
-      buf = (buf .. ch2:gsub("\n", "")):sub(1, maxLen or 64)
+      buf = tc.slice(buf .. ch2:gsub("\n", ""), 1, maxLen or 64)
     end
   end
 end
@@ -141,13 +164,13 @@ function M.wrapText(text, width)
     else
       local cur = ""
       for word in rawLine:gmatch("%S+") do
-        while #word > width do            -- a single over-long token
+        while tc.cells(word) > width do   -- a single over-long token
           if cur ~= "" then lines[#lines + 1] = cur; cur = "" end
-          lines[#lines + 1] = word:sub(1, width)
-          word = word:sub(width + 1)
+          lines[#lines + 1] = tc.slice(word, 1, width)
+          word = word:sub(tc.colOf(word, width + 1))
         end
         if cur == "" then cur = word
-        elseif #cur + 1 + #word <= width then cur = cur .. " " .. word
+        elseif tc.cells(cur) + 1 + tc.cells(word) <= width then cur = cur .. " " .. word
         else lines[#lines + 1] = cur; cur = word end
       end
       if cur ~= "" then lines[#lines + 1] = cur end
@@ -158,16 +181,18 @@ function M.wrapText(text, width)
 end
 
 -- Lay a row of buttons out as a single string + per-button spans
--- (1-based column ranges within the row). Used for both drawing and
--- click hit-testing, so the two can never drift. Pure + testable.
+-- (1-based column ranges within the row, and what is drawn there). Used for
+-- both drawing and click hit-testing, so the two can never drift. Pure +
+-- testable.
 function M.layoutButtons(labels)
   local parts, spans, col = {}, {}, 1
   for i, lbl in ipairs(labels) do
     if i > 1 then parts[#parts + 1] = "   "; col = col + 3 end
     local cell = "[ " .. lbl .. " ]"
     parts[#parts + 1] = cell
-    spans[i] = { s = col, e = col + #cell - 1 }
-    col = col + #cell
+    local w = ustr.width(cell)
+    spans[i] = { s = col, e = col + w - 1, text = cell }
+    col = col + w
   end
   return table.concat(parts), spans, (col - 1)
 end
@@ -206,12 +231,10 @@ local STYLE_TITLE = {
   plain = "Message",
 }
 
--- Draw the dialog frame + contents and return the on-screen button rects
--- (absolute columns) for click hit-testing. Single-line DOS frame with a
--- centred "┤ Title ├" tab on the top border, an optional drop shadow, and
--- a focus-highlighted button row. `focus` is the 1-based index of the
--- highlighted button (or nil for none).
-local function drawDialog(S, style, title, lines, labels, focus, shadow)
+--- The empty box: a centred frame with a "╡ Title ╞" tab on the top border and
+--- an optional drop shadow, around contentW x contentH cells. Returns where it
+--- is ({x,y,w,h}, frame included) and its background.
+function M.frame(S, style, title, contentW, contentH, shadow)
   local D, T, W, H = S.D, S.T, S.W, S.H
   local meta = STYLES[style] or STYLES.general
   local frameColor = T[meta.frame] or T.border or T.fg
@@ -221,21 +244,18 @@ local function drawDialog(S, style, title, lines, labels, focus, shadow)
   -- double-line frame (+ the existing ▓-tinted shadow). Passive
   -- containers (tiles, panes) keep single-line — see ui.drawTile.
   local titleTab = (title ~= "") and ("╡ " .. title .. " ╞") or nil
-  local titleCols = titleTab and (#title + 4) or 0   -- title is ASCII: bytes == cols
+  local titleCols = titleTab and ustr.width(titleTab) or 0
 
-  local btnRow, spans, btnW = M.layoutButtons(labels)
-  local contentW = math.max(titleCols - 2, btnW)
-  for _, l in ipairs(lines) do contentW = math.max(contentW, #l) end
-  local contentH = #lines + 2                 -- blank + button row
-
-  local r = M.boxRect(W, H, contentW, contentH)
+  local r = M.boxRect(W, H, math.max(contentW, titleCols - 2), contentH)
   local interior = r.w - 2                     -- columns between the side frames
   local bg = T.panel_bg or T.bg
 
   -- Drop shadow first (offset one row down / one col right), so the box
   -- paints on top. A near-black tint; on a black theme it just blends in
   -- harmlessly, on a lighter theme it reads as depth like the DOS look.
-  if shadow ~= false then
+  -- None beside a box as wide as the screen: it left one letter of the row
+  -- under it standing.
+  if shadow ~= false and r.x + r.w <= W then
     local sh = 0x1A1A1A
     D.set(r.x + 1, r.y + r.h, string.rep(" ", r.w), sh, sh)         -- bottom edge
     for row = 1, r.h do
@@ -258,27 +278,35 @@ local function drawDialog(S, style, title, lines, labels, focus, shadow)
     local off = math.max(0, math.floor((interior - titleCols) / 2))
     D.set(r.x + 1 + off, r.y, titleTab, titleColor, bg)
   end
+  return r, bg
+end
 
-  -- Message lines (left-aligned, one pad column in).
-  for i, l in ipairs(lines) do
-    D.set(r.x + 2, r.y + i, l:sub(1, interior - 2), T.fg, bg)
-  end
-
-  -- Button row, centred in the interior.
-  local rowY = r.y + #lines + 2
-  local off = math.max(0, math.floor((interior - btnW) / 2))
-  local baseX = r.x + 1 + off
+--- The buttons, centred on row `y` of the box `r`, with number `focus` lit (or
+--- none). Returns their on-screen rects for click hit-testing.
+function M.buttonRow(S, r, y, bg, labels, focus)
+  local D, T = S.D, S.T
+  local _, spans, btnW = M.layoutButtons(labels)
+  local baseX = r.x + 1 + math.max(0, math.floor((r.w - 2 - btnW) / 2))
   local rects = {}
-  for i, lbl in ipairs(labels) do
-    local s = spans[i]
-    local cell = btnRow:sub(s.s, s.e)
+  for i, s in ipairs(spans) do
     local focused = (i == focus)
     local fg = focused and (T.selected_fg or bg) or T.fg
     local cbg = focused and (T.selected_bg or T.highlight) or bg
-    D.set(baseX + s.s - 1, rowY, cell, fg, cbg)
-    rects[i] = { x1 = baseX + s.s - 1, x2 = baseX + s.e - 1, y = rowY, label = lbl }
+    D.set(baseX + s.s - 1, y, s.text, fg, cbg)
+    rects[i] = { x1 = baseX + s.s - 1, x2 = baseX + s.e - 1, y = y, label = labels[i] }
   end
   return rects
+end
+
+-- A whole dialog: frame, message, buttons. Returns the button rects.
+local function drawDialog(S, style, title, lines, labels, focus, shadow)
+  local _, _, contentW = M.layoutButtons(labels)
+  for _, l in ipairs(lines) do contentW = math.max(contentW, ustr.width(l)) end
+  local r, bg = M.frame(S, style, title, contentW, #lines + 2, shadow)   -- blank + button row
+  for i, l in ipairs(lines) do              -- left-aligned, one pad column in
+    S.D.set(r.x + 2, r.y + i, ustr.fit(l, r.w - 4), S.T.fg, bg)
+  end
+  return M.buttonRow(S, r, r.y + #lines + 2, bg, labels, focus)
 end
 
 -- Block until one of the buttons is chosen. Keyboard: Left/Right or Tab
@@ -303,15 +331,19 @@ end
 --! moved. The repaint that does happen is wrapped in the seat's frame, so
 --! it lands in one blit instead of arriving cell by cell.
 --! (test_dialog_repaint.lua)
-local function framedDraw(S, ...)
+function M.inFrame(S, draw, ...)
   local D = S.D
   local framed = D and D.beginFrame and D.beginFrame()
-  if not framed then return drawDialog(S, ...) end
-  local ok, res = pcall(drawDialog, S, ...)
+  if not framed then return draw(S, ...) end
+  local ok, res = pcall(draw, S, ...)
   D.endFrame()
   if not ok then error(res, 0) end
   return res
 end
+local function framedDraw(S, ...) return M.inFrame(S, drawDialog, ...) end
+
+-- For a box that lives in a file of its own (form.lua).
+M.pullSignal, M.isQuit, M.nobodyThere = pullSignal, isQuit, nobodyThere
 
 local function dialogLoop(S, style, title, lines, labels, focus, escIndex, shadow, closeIf)
   -- Build a first-letter hotkey map (lowercased).
@@ -391,6 +423,7 @@ end
 --! belongs to the text field, or the word could never be typed.
 function M.confirmTyped(S, message, word, opts)
   opts = opts or {}
+  if nobodyThere(S) then return false end
   local style  = opts.style or opts.severity or "danger"
   local title  = opts.title or STYLE_TITLE[style] or "Confirm"
   local labels = { opts.no or "Cancel", opts.yes or "Confirm" }
@@ -518,6 +551,7 @@ function M.dialog(S, opts)
   end
   local focus  = opts.default or 1
   local escIdx = opts.escIndex or #labels
+  if nobodyThere(S) then return escIdx end
   local pick = dialogLoop(S, style, title, lines, labels, focus, escIdx, opts.shadow,
     opts.closeIf)
   --! `redraw == false` means "another box follows immediately -- leave
@@ -574,6 +608,27 @@ function M.confirm(S, message, opts)
   return pick == 2
 end
 
+--- May the panels be left? Asks first when an editor tab holds work, or a
+--- program is still open: it ends too, and only it knows what it had not saved.
+--! F4 and ^Q asked before closing such a tab, and Reboot, Shut down, Log out
+--! and CLI Mode closed every tab and did not. CLI Mode and `cli` do not even
+--! sound like leaving: `tui` came back to a shell without the tab.
+--! (test_leaving_unsaved.lua)
+function M.mayLeave(S)
+  local names, progs = {}, {}
+  for _, t in ipairs(S.tabs or {}) do
+    if t.type == "edit" and t.modified then names[#names + 1] = tostring(t.label or "new file") end
+    if t.type == "program" and t.pid then progs[#progs + 1] = tostring(t.prog or t.label) end
+  end
+  if not (names[1] or progs[1]) then return true end
+  local text = ""
+  if names[1] then text = "Not saved: " .. table.concat(names, ", ") .. "\n" end
+  if progs[1] then text = text .. "Still open: " .. table.concat(progs, ", ") .. "\n" end
+  return M.confirm(S, text .. (progs[1] and "Leaving closes " .. (progs[2] and "them" or "it")
+      .. ". What is not saved is lost." or "Leaving now loses what you changed."),
+    { title = names[1] and "Unsaved changes" or "Still open", yes = "Leave", no = "Stay" })
+end
+
 -- Returns what to look for; backing out leaves the term as it was, and true.
 function M.promptSearch(S, currentTerm)
   local D, T, W, H = S.D, S.T, S.W, S.H
@@ -581,13 +636,13 @@ function M.promptSearch(S, currentTerm)
   while true do
     D.fill(1, H, W, 1, " ", T.fg, T.bg)
     local shown = M.scrollTail(buf, W - 7)   -- "Find: " + cursor
-    D.set(1, H, ("Find: " .. shown .. "_"):sub(1, W), T.title, T.bg)
+    D.set(1, H, tc.slice("Find: " .. shown .. "_", 1, W), T.title, T.bg)
     local sig, _, ch2, co2 = pullSignal()
     if sig == "key_down" then
       if co2 == 28 then return #buf > 0 and buf or nil
       elseif isQuit(ch2, co2) then return currentTerm, true
-      elseif co2 == 14 then if #buf > 0 then buf = buf:sub(1, -2) end
-      elseif ch2 and ch2 >= 32 and ch2 < 127 then buf = buf .. string.char(ch2)
+      elseif co2 == 14 then buf = buf:sub(1, tc.prevCol(buf, #buf + 1) - 1)
+      elseif tc.typed(ch2) then buf = buf .. tc.typed(ch2)
       end
     end
   end

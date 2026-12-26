@@ -47,8 +47,11 @@ local F = {
   join = function(...) return table.concat({ ... }, "/") end,
   normalize = function(p) return p end,
 }
-local ctx = { K = {}, E = {}, P = {}, F = F, D = D, U = nil, SC = nil, NM = nil,
-              cwd = "/", who = "root", W = 80, H = 25, st = nil, displayIdx = 1 }
+local P = { getForeground = function() return 1 end,
+  list = function() return { { pid = 1, name = "shell:root@1", state = "running", user = "root" } } end }
+local U = { getSession = function() return { user = "root", tier = 3 } end }
+local ctx = { K = {}, E = {}, P = P, F = F, D = D, U = U, SC = nil, NM = nil,
+              cwd = "/", who = "root", W = 80, H = 25, st = "tok", displayIdx = 1 }
 
 print("=== the CLI repaints when a program hands the seat back ===")
 
@@ -67,6 +70,17 @@ if okL then
   test("the screen is cleared and redrawn", clears >= 1, clears)
   test("...with the header back", text:find("TOS CLI", 1, true) ~= nil)
   test("...and the prompt back", text:find("root:/$", 1, true) ~= nil, text:sub(1, 120))
+
+  -- Ctrl+T on a system without the Monitor (the minimal one).
+  coroutine.resume(co, "key_down", "kb", string.byte("l"), 38)
+  drawn = {}
+  local okT, errT = coroutine.resume(co, "tos_monitor")
+  text = table.concat(drawn, "\n")
+  test("tos_monitor prints the processes", okT and text:find("PID", 1, true) ~= nil and text:find("shell:root@1", 1, true) ~= nil,
+    errT or text:sub(1, 200))
+  test("...and the line typed so far is there again below them", drawn[#drawn - 1]:find("root:/$ l", 1, true) ~= nil
+    or drawn[#drawn]:find("root:/$ l", 1, true) ~= nil, drawn[#drawn])
+  coroutine.resume(co, "key_down", "kb", 8, 14)
 
   -- Still a working prompt afterwards.
   drawn = {}

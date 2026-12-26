@@ -14,7 +14,13 @@
 local controld = require("rbmk-controld")
 
 return {
-  start = controld.start,
-  stop  = controld.stop,
-  check = controld.running,
+  start   = controld.start,
+  stop    = controld.stop,
+  -- rc's supervisor asks every 30 s. A poll that has stopped answers no,
+  -- and starting it again keeps a latched SCRAM.
+  check   = controld.running,
+  restart = true,
+  -- A console whose chunk loads late, or comes back tomorrow, still has to
+  -- be found: five tries and no supervisor is not an answer here.
+  maxRestart = 1000000000,
 }

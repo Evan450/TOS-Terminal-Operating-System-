@@ -105,7 +105,7 @@ function M.run(ctx)
       -- exactly that), so on a tight box we simply land on files — F2
       -- loads the tiles on demand, which is the whole reason home.lua
       -- requires desktop.lua lazily.
-      if wantsTiles and computer.freeMemory() >= 300 * 1024 then
+      if wantsTiles and require("kernel.hal").freeMemory(300 * 1024) >= 300 * 1024 then
         local homeMod = require("shell.panels.home")
         homeMod.setView(S, "tiles")
       end
@@ -113,7 +113,7 @@ function M.run(ctx)
     end
 
     -- Split (the escape hatch): two tabs, exactly as before the merge.
-    if not wantsTiles and computer.freeMemory() < 300 * 1024 then
+    if not wantsTiles and require("kernel.hal").freeMemory(300 * 1024) < 300 * 1024 then
       return
     end
     local desktopMod = require("shell.panels.desktop")
@@ -174,7 +174,11 @@ function M.run(ctx)
     createTab      = function(tt, label, data) return require("shell.panels.tabs").create(S, tt, label, data) end,
     tabs           = S.tabs,
     pullSignal     = function()
-      if coroutine.isyieldable and coroutine.isyieldable() then return coroutine.yield() end
+      if coroutine.isyieldable and coroutine.isyieldable() then
+        local P = package.loaded["kernel.process"]
+        if P and P.promptWait then return P.promptWait() end
+        return coroutine.yield()
+      end
       return computer.pullSignal(0.05)
     end,
   })
@@ -200,7 +204,10 @@ function M.run(ctx)
   if TOSk and TOSk.setMonitorHost then pcall(TOSk.setMonitorHost, true) end
 
   -- ── Run event loop ──
-  local result = eventsMod.run(S, {
+  --! An error goes on to the kernel as it came, after the same tidying as
+  --! any other way out: a crash used to leave the elevated session, the open
+  --! programs and Chat behind. (test_crash_recovers_login.lua)
+  local ok, result = pcall(eventsMod.run, S, {
     C              = C,
     exec           = exec,
     makeProgramEnv = makeProgramEnv,
@@ -213,18 +220,15 @@ function M.run(ctx)
   -- Also cleans the registered elevated session on menu/tile logouts,
   -- which push tos_logout without going through C.logout's own drop.
   if S.sudoDrop then pcall(S.sudoDrop) end
-  --! #SEC — wipe the seat's TEXT clipboard on the way out. A seat is a
-  --! physical screen the next person walks up to, and "whatever the last
-  --! operator copied" is sometimes a password on its way to a prompt. The
-  --! panels->CLI handoff is NOT an exit (it sets S._exitTo and returns
-  --! "cli"), so this does not fire between the two shells of one session,
-  --! which is the case where keeping the clipboard is the correct answer.
-  if result ~= "cli" then
-    local okCB, clip = pcall(require, "kernel.clipboard")
-    if okCB and clip and clip.clear then pcall(clip.clear, S.displayIdx) end
-  end
+  if S.commandsEnd then pcall(S.commandsEnd) end
+  -- The seat's text clipboard is cleared by the kernel when the login screen
+  -- comes up (spawnLoginProcess), whichever way the session ended.
   if S.login then S.login.cwd = S.cwd end        -- `cli` opens in this folder
   if TOSk and TOSk.setMonitorHost then pcall(TOSk.setMonitorHost, false) end
+  --! Leaving closes the tabs, and `cli` goes on in this process: closed one by
+  --! one, or a program ran on without a tab and Chat went on answering.
+  for i = #S.tabs, 1, -1 do pcall(require("shell.panels.tabs").close, S, i) end
+  if not ok then error(result, 0) end
   return result
 end
 

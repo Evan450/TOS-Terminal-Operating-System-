@@ -296,9 +296,12 @@ function meshctl:_mayRelay()
 end
 
 -- Free memory, or nil when there is no probe (tests, the pure layer).
-local function freeOf(self)
+--! Asked with the amount that would be enough, for hal.freeMemory: a raw
+--! reading counts garbage as in use, and a machine with room to spare then
+--! refused copies and dropped those it held. (test_freemem_gates.lua)
+local function freeOf(self, need)
   if not self.freeMemory then return nil end
-  local ok, free = pcall(self.freeMemory)
+  local ok, free = pcall(self.freeMemory, need)
   if ok and type(free) == "number" then return free end
   return nil
 end
@@ -306,13 +309,13 @@ end
 -- May a relay hold `bytes` more? "As many as it can physically hold": what
 -- would be left must stay over RELAY_FLOOR. Without a probe, mesh's cap.
 function meshctl:_canHold(bytes)
-  local free = freeOf(self)
+  local free = freeOf(self, bytes + meshctl.RELAY_FLOOR)
   if free == nil then return bytes <= mesh.RELAY_HOLD_BYTES end
   return free - bytes >= meshctl.RELAY_FLOOR
 end
 
 function meshctl:_memoryLow()
-  local free = freeOf(self)
+  local free = freeOf(self, meshctl.RELAY_FLOOR)
   return free ~= nil and free < meshctl.RELAY_FLOOR
 end
 

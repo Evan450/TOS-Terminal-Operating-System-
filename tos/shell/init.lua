@@ -13,19 +13,9 @@
 -- ║  `tui`, or the quit menu's CLI Mode — so this file loops     ║
 -- ║  between them until one of them actually exits.              ║
 -- ║                                                              ║
--- ║  THE CLI USED TO LIVE HERE, as ~1,150 lines of hand-rolled   ║
--- ║  commands: a second implementation of ls, cat, pkg, useradd  ║
--- ║  and eighty more, sitting alongside the panels shell's own.  ║
--- ║  Measured before this change it had 85 commands against the  ║
--- ║  TUI's 124, so 45 things you could do in the full interface  ║
--- ║  simply did not exist at the prompt.                         ║
--- ║                                                              ║
--- ║  The gap was the symptom; two command tables was the cause,  ║
--- ║  and hand-writing 45 more entries would have re-armed it for ║
--- ║  the next commit. shell/cli.lua now dispatches through the   ║
--- ║  same registry the panels shell uses, loading its categories ║
--- ║  on first touch — so the CLI came out both fully capable AND ║
--- ║  cheaper to start than the copy it replaced.                 ║
+-- ║  NO COMMANDS HERE. The CLI used to be ~1,150 lines of this   ║
+-- ║  file, with commands of its own: 45 the full interface had   ║
+-- ║  did not exist at the prompt.                                ║
 -- ╚══════════════════════════════════════════════════════════════╝
 
 local computer = require("computer")
@@ -98,11 +88,21 @@ local function runCLI(seat)
 end
 
 --- Run the panels TUI. Returns "cli" to hand over, nil if it could not
---- load at all, or anything else to end the session.
+--- load at all or ran out of memory, or anything else to end the session.
 local function runTUI(seat)
-  local D = seat.D
+  local D, letGo = seat.D, require("shell.login").roomKeeper()
   local ok, pm = pcall(require, "shell.panels")
-  if not ok then
+  if ok then
+    local ran, code = pcall(pm.run, ctx(seat))
+    pm = nil
+    letGo()
+    if ran then return code end
+    --! Out of memory ended the session: on 1 MB, `tui` after five commands was
+    --! the emergency shell. (Headless, 2026-12-25; test_tui_failure_reported.lua)
+    if not tostring(code):find("not enough memory", 1, true) then error(code, 0) end
+    seat.tuiFailed = "The full interface ran out of memory and was closed."
+    return nil
+  else
     D.clear(D.c("bg"))
     D.set(1, 2, "WARNING: TUI unavailable (" .. tostring(pm) .. ")", D.c("error"), D.c("bg"))
     D.set(1, 3, "Falling back to the command line.", D.c("warning"), D.c("bg"))
@@ -112,10 +112,9 @@ local function runTUI(seat)
     -- with the panels tree broken: the seat landed in a working CLI that
     -- never said why, and `tui` just showed the same banner again. So
     -- the reason goes to the CLI too. (test_tui_failure_reported.lua)
-    seat.tuiFailed = tostring(pm)
+    seat.tuiFailed = "The full interface could not start: " .. tostring(pm)
     return nil
   end
-  return pm.run(ctx(seat))
 end
 
 -- ── Entry point ──────────────────────────────────────────
@@ -128,15 +127,15 @@ function S.run(k, token)
                  -- nil on a single display / the global kernel.
                  displayIdx = k.getDisplayIdx and k.getDisplayIdx() or nil }
   seat.W, seat.H = D.getSize()
-  local who = "root"
-  if U and token then local s = U.getSession(token); if s then who = s.user end end
-  local cwd = "/home/" .. who
-  if not F.exists(cwd) then cwd = "/" end
+  --! The account's folder: a guest's is /public. root starts in /.
+  local sess = U and token and U.getSession(token) or { user = "root" }
+  local who, home = sess.user, sess.user ~= "root" and sess.home or "/home/" .. sess.user
+  local cwd = F.exists(home) and home or "/"
   -- This user's HOME, not the system default of /. Children inherit it.
   do
     local okE, envMod = pcall(require, "kernel.env")
     if okE and type(envMod) == "table" and envMod.write and P and P.current then
-      envMod.write(P.current(), "HOME", who == "root" and "/root" or ("/home/" .. who))
+      envMod.write(P.current(), "HOME", who == "root" and "/root" or home)
     end
   end
   --! What `profile` keeps for this login: the folder, the variables, the

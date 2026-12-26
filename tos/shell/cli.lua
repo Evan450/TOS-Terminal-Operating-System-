@@ -46,6 +46,18 @@ local M = {}
 -- to a CLI; the rest is TUI geometry, which is given sane values rather
 -- than left nil so a command that computes a column width does not
 -- divide by nothing.
+
+-- Layout constants. The CLI is a scrolling teletype, not a panel layout,
+-- but registry commands occasionally read these to size their output. Point
+-- them all at the last row so anything that "draws" to a chrome row lands
+-- somewhere harmless.
+local function layout(S, w, h)
+  S.W, S.H = w, h
+  S.MENU_ROW, S.RAIL_ROW, S.LIST_TOP = 1, 2, 3
+  S.SUM_ROW, S.OUT_ROW, S.CMD_ROW, S.STAT_ROW = h, h, h, h
+  S.LIST_H = math.max(1, h - 4)
+end
+
 local function newState(ctx)
   local S = {}
   S.K, S.E, S.P, S.F = ctx.K, ctx.E, ctx.P, ctx.F
@@ -53,7 +65,7 @@ local function newState(ctx)
   S.st = ctx.st
   S.displayIdx = ctx.displayIdx
     or (ctx.K and ctx.K.getDisplayIdx and ctx.K.getDisplayIdx()) or nil
-  S.W, S.H = ctx.W, ctx.H
+  layout(S, ctx.W, ctx.H)
   S.T = S.D.getTheme()
   S.tier = S.D.getGpuTier()
   S.cwd = ctx.cwd or "/"
@@ -71,13 +83,6 @@ local function newState(ctx)
     if sess then S.userTier = sess.tier or 0; S.who = sess.user or S.who end
   end
 
-  -- Layout constants. The CLI is a scrolling teletype, not a panel
-  -- layout, but registry commands occasionally read these to size their
-  -- output. Point them all at the last row so anything that "draws" to
-  -- a chrome row lands somewhere harmless.
-  S.MENU_ROW, S.RAIL_ROW, S.LIST_TOP = 1, 2, 3
-  S.SUM_ROW, S.OUT_ROW, S.CMD_ROW, S.STAT_ROW = S.H, S.H, S.H, S.H
-  S.LIST_H = math.max(1, S.H - 4)
   S.padW = string.rep(" ", S.W)
 
   S.cmdline, S.cmdCursor = "", 1
@@ -86,8 +91,8 @@ local function newState(ctx)
   -- The FILE clipboard only. Text lives on kernel.clipboard, which is
   -- per-seat and deliberately SURVIVES a panels->CLI handoff: it is the
   -- same operator in the same session, and losing what they just copied
-  -- because they typed `cli` would be a bug, not hygiene. It is cleared
-  -- on logout instead (see shell/panels/init.lua).
+  -- because they typed `cli` would be a bug, not hygiene. The kernel clears
+  -- it when the seat's login screen comes up.
   S.clipboard = nil
   S.browser = { path = S.cwd, sel = 1, scroll = 0, files = {} }
   -- A single pseudo-tab. Some admin commands read S.tabs to report what
@@ -152,7 +157,11 @@ function M.run(ctx)
     --! places, a full stop gone (headless runner, `strip`, 2026-11-07).
     --! Each line is wrapped on its own now. (test_cli_prompt_lines.lua)
     local lines = {}
-    for part in (s:gsub("\r\n", "\n") .. "\n"):gmatch("([^\n]*)\n") do
+    local n = 0
+    for part in helpers.linesOf(s) do
+      -- "\r\n" ends a line as "\n" does; the last part has no end to lose.
+      n = n + #part + 1
+      if n <= #s and part:byte(-1) == 13 then part = part:sub(1, -2) end
       for _, l in ipairs(helpers.wrapLine(part, W)) do lines[#lines + 1] = l end
     end
     for _, line in ipairs(lines) do
@@ -177,7 +186,22 @@ function M.run(ctx)
       D.c("bar_fg"), D.c("bar_bg"))
   end
 
+  --! The size is asked for on every repaint. It was kept from login, so after
+  --! `screen res 50x16`, or a broken screen block, the prompt and everything
+  --! printed went to rows below the glass: a screen that looked frozen, until
+  --! a blind `logout`. (test_live_resize.lua)
+  local function sizeNow()
+    local g = D.getGpu and D.getGpu()
+    if g and g.getResolution then
+      local ok, w, h = pcall(g.getResolution)
+      if ok and tonumber(w) and tonumber(h) and w > 0 and h > 0 then return w, h end
+    end
+    return W, H
+  end
+
   local function redraw()
+    W, H = sizeNow()
+    layout(S, W, H)
     D.clear(D.c("bg"))
     chrome()
     cy = 3
@@ -185,11 +209,13 @@ function M.run(ctx)
 
   -- What to put back when the seat returns from a full-screen program:
   -- whatever it printed. Assigned below, once viewBuffer exists.
-  local refocused
+  local refocused, listed
 
   -- ── Input ──────────────────────────────────────────────────────
   local function pullSignal()
     if coroutine.isyieldable and coroutine.isyieldable() then
+      local P = package.loaded["kernel.process"]
+      if P and P.promptWait then return P.promptWait() end
       return coroutine.yield()
     end
     return computer.pullSignal(0.25)
@@ -204,6 +230,16 @@ function M.run(ctx)
     if not last then return lead, prompt end
     for l in prompt:sub(1, #prompt - #last):gmatch("([^\n]*)\n") do lead[#lead + 1] = l end
     return lead, last
+  end
+
+  -- Letters longer than a byte (panels/textcol.lua), read when a line has one:
+  -- a machine without them holds nothing for it, and Safe Mode has no such file.
+  local BYTES = { cells = string.len, slice = string.sub, cellOf = function(_, c) return c end,
+    prevCol = function(_, c) return math.max(1, c - 1) end, nextCol = function(s, c) return math.min(#s + 1, c + 1) end }
+  local function units(s)
+    if not s:find("[\128-\255]") then return BYTES end
+    local ok, tc = pcall(require, "shell.panels.textcol")
+    return ok and tc or BYTES
   end
 
   --- Read one line, with history, cursor movement and tab completion.
@@ -236,13 +272,15 @@ function M.run(ctx)
       local shown = mask and string.rep("*", #buf) or buf
       local line = prompt .. shown
       -- Scrolled so that the cursor is on screen, wherever it is in the line.
-      local off = helpers.cmdScroll(#line, #prompt + cur, W)
+      local u = units(line)
+      local at = u.cellOf(line, #prompt + cur)
+      local off = helpers.cmdScroll(u.cells(line), at, W)
       D.fill(1, row, W, 1, " ", D.c("fg"), D.c("bg"))
-      D.set(1, row, line:sub(off + 1, off + W), D.c("fg"), D.c("bg"))
+      D.set(1, row, u.slice(line, off + 1, off + W), D.c("fg"), D.c("bg"))
       -- Cursor as an inverted cell: OC has no hardware caret.
-      local cx = #prompt + cur - off
+      local cx = at - off
       if cx >= 1 and cx <= W then
-        local ch = shown:sub(cur, cur)
+        local ch = u.slice(line, at, at)
         if ch == "" then ch = " " end
         D.set(cx, row, ch, D.c("bg"), D.c("highlight"))
       end
@@ -279,11 +317,12 @@ function M.run(ctx)
           if mask then return nil end
           buf, cur = "", 1
         elseif code == 14 then                          -- Backspace
-          if cur > 1 then buf = buf:sub(1, cur - 2) .. buf:sub(cur); cur = cur - 1 end
+          local p = units(buf).prevCol(buf, cur)
+          buf, cur = buf:sub(1, p - 1) .. buf:sub(cur), p
         elseif code == 211 then                         -- Delete
-          if cur <= #buf then buf = buf:sub(1, cur - 1) .. buf:sub(cur + 1) end
-        elseif code == 203 then cur = math.max(1, cur - 1)
-        elseif code == 205 then cur = math.min(#buf + 1, cur + 1)
+          buf = buf:sub(1, cur - 1) .. buf:sub(units(buf).nextCol(buf, cur))
+        elseif code == 203 then cur = units(buf).prevCol(buf, cur)
+        elseif code == 205 then cur = units(buf).nextCol(buf, cur)
         elseif code == 199 then cur = 1
         elseif code == 207 then cur = #buf + 1
         elseif code == 200 and not mask then            -- Up: history
@@ -311,6 +350,9 @@ function M.run(ctx)
           if completed ~= buf then buf = completed; cur = #buf + 1 end
         elseif ch and ch >= 32 and ch < 127 then
           insert(string.char(ch))
+        elseif ch and ch > 159 and not mask then
+          local typed = units("\255").typed
+          insert(typed and typed(ch) or "")
         end
         paint()
       elseif sig == "clipboard" and type(ch) == "string" then
@@ -332,6 +374,15 @@ function M.run(ctx)
         redraw()
         if refocused then refocused() end
         paint()
+      elseif sig == "tos_monitor" and idle and listed then
+        -- Ctrl+T with no Monitor on the disk, or no memory for it: the list,
+        -- and the line again below it (kernel/init.lua). (test_cli_refocus.lua)
+        cy = row
+        listed()
+        paint()
+      elseif sig == "screen_resized" then
+        local w, h = sizeNow()
+        if w ~= W or h ~= H then redraw(); paint() end
       elseif sig == "tos_interrupt" then
         -- ^C, by the kernel's name for it. The prompt waited for OpenOS's,
         -- "interrupted", which never comes.
@@ -389,7 +440,7 @@ function M.run(ctx)
       if okL and type(buf) == "table" then viewBuffer(buf, label) end
       -- It said "'watch " .. label .. "' repeats it here", and watch's label
       -- is "watch: ps": `watch ps` ended "'watch watch: ps' repeats it
-      -- here", a command that is not one. (test_cli_live_once.lua)
+      -- here", a command that is not one. (test_cli_prompt_lines.lua)
       o("(Once: a live view needs the full interface, 'tui'. Run it again to"
         .. " refresh.)", D.c("dim"))
     end,
@@ -399,8 +450,11 @@ function M.run(ctx)
     -- the CLI is honestly less capable, and it is a UI fact rather than
     -- a missing command.
     openEditTab    = function(path)
-      o("The editor needs the full interface. Type 'tui' then 'edit "
-        .. tostring(path) .. "'.", D.c("warning"))
+      if helpers.noPanels(o, "The editor", D.c("warning")) then return end
+      --! In quotes when it needs them: a&&mkdir x.txt, typed as advised, ran
+      --! the mkdir. (test_name_on_a_line.lua)
+      o("The editor needs the full interface. Type 'tui', then:  edit "
+        .. helpers.quoteWord(path), D.c("warning"))
     end,
     createTab      = function()
       o("Tabs need the full interface — type 'tui'.", D.c("warning"))
@@ -435,12 +489,17 @@ function M.run(ctx)
       end
       -- A choice stays a choice. A y/N here hid the buttons, so cluster-setup
       -- asked "What is this machine?" and offered only OK. Anything but a
-      -- listed number takes the last button, as Esc does on the framed one.
+      -- listed number takes the last button (or escIndex), as Esc does on the
+      -- framed one, and Enter the one that has the focus there, when the
+      -- caller names it.
       local buttons = opts.buttons
       if type(buttons) == "table" and #buttons > 0 then
         for i, label in ipairs(buttons) do o("  " .. i .. ". " .. tostring(label)) end
-        local pick = tonumber(readLine("Choice: ", false, 4, nil, opts.closeIf) or "")
-        return (pick and buttons[pick]) and pick or #buttons
+        local answer = readLine("Choice" .. (opts.default and " [" .. opts.default .. "]" or "") .. ": ",
+          false, 4, nil, opts.closeIf)
+        if answer == "" and opts.default then return opts.default end
+        local pick = tonumber(answer or "")
+        return (pick and buttons[pick]) and pick or opts.escIndex or #buttons
       end
       local a = readLine((opts.prompt or "OK?") .. " [y/N]: ", false, 4)
       return (a ~= nil and a:lower():sub(1, 1) == "y") and 1 or 2
@@ -514,8 +573,8 @@ function M.run(ctx)
   })
 
   -- ── CLI-local verbs ────────────────────────────────────────────
-  -- ONLY the three things that are properties of THIS SHELL rather than
-  -- commands: clearing its screen, and the two ways out of it.
+  -- ONLY the things that are properties of THIS SHELL rather than
+  -- commands: clearing its screen, and the ways out of it.
   -- Everything else must come from the registry, or the drift starts
   -- over. They are intercepted before dispatch rather than written into
   -- the command table, because the table is metatable-backed: a name it
@@ -525,6 +584,10 @@ function M.run(ctx)
   local LOCAL_VERBS = {
     tui   = function() leaving = "tui" end,
     exit  = function() leaving = "logout" end,
+    --! The registry has a `logout`, in the biggest command file there is: on
+    --! a 1 MB machine out of memory it "could not be loaded", and nobody could
+    --! leave the seat to somebody else. (test_no_shell_parts_as_programs.lua)
+    logout = function() leaving = "logout" end,
     cls   = function() redraw() end,
     clear = function() redraw() end,
   }
@@ -563,12 +626,13 @@ function M.run(ctx)
       o("This is a minimal install, so the full interface is not on this disk.",
         D.c("warning"))
     else
-      o("The full interface could not start: " .. tostring(ctx.tuiFailed), D.c("error"))
+      o(tostring(ctx.tuiFailed), D.c("error"))
       o("This is the command line instead · 'tui' tries again", D.c("dim"))
     end
   end
   o("")
 
+  listed = function() C.ps({}, o) end
   refocused = function()
     -- A program that printed and exited (`ttt help`) left its text here.
     if S.outLines then viewBuffer(S.outLines, nil); S.outLines = nil end
@@ -592,6 +656,9 @@ function M.run(ctx)
       (S._sudo and "[sudo] " or "") .. S.who .. ":" .. S.cwd .. "$ ")
     -- The profile's startup commands go first, as if they had been typed.
     local line = login.startup and table.remove(login.startup, 1)
+    --! HELPER does not learn from these: at the command line it took them for
+    --! the person's own, the first thing done in every session.
+    S.notTyped = line and true or nil
     if line then o(prompt .. line, D.c("dim")) else line = readLine(prompt, false, nil, showNotice) end
     if line == nil then
       -- Interrupted (^C). Treat as a blank
@@ -649,6 +716,7 @@ function M.run(ctx)
       -- process, so a swapped principal would otherwise follow the
       -- operator across the handoff.
       if S.sudoDrop then pcall(S.sudoDrop) end
+      if S.commandsEnd then pcall(S.commandsEnd) end
       login.cwd = S.cwd                          -- `tui` opens in this folder
       D.clear(D.c("bg"))
       return leaving

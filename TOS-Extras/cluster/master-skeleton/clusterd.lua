@@ -79,6 +79,7 @@ local _running = false
 local _timer_heartbeat_sweep  -- timer id: scan for stale Managers
 local _timer_state_snapshot   -- timer id: write /var/cluster/status.dat
 local _timer_store_repair     -- timer id: a storage pool's shared/ repair
+local _timer_store_keep       -- timer id: keep what jobs have on Public storage
 local _timer_scheduler_tick   -- timer id: run scheduler pass
 local _net_listeners = {}     -- net.on() ids to tear down on stop
 local _greeted = {}           -- [manager] = answered since this start
@@ -263,6 +264,13 @@ function clusterd.start()
       "clusterd.storerepair")
   end
 
+  -- What jobs keep on the Public tier expires in four hours: extended now,
+  -- after however long this machine was off, and every half hour.
+  state.onForget = function(id, job) jobs.releaseStored(id, job, true) end
+  jobs.keepStored(state)
+  _timer_store_keep = event.interval(1800,
+    function() pcall(jobs.keepStored, state) end, "clusterd.storekeep")
+
   -- 4. Expose the in-process API for the CLI.
   api.bind(state, scheduler, jobs, clusterd)
 
@@ -278,6 +286,7 @@ function clusterd.stop()
   if _timer_heartbeat_sweep then event.cancelTimer(_timer_heartbeat_sweep); _timer_heartbeat_sweep = nil end
   if _timer_scheduler_tick  then event.cancelTimer(_timer_scheduler_tick);  _timer_scheduler_tick  = nil end
   if _timer_state_snapshot  then event.cancelTimer(_timer_state_snapshot);  _timer_state_snapshot  = nil end
+  if _timer_store_keep      then event.cancelTimer(_timer_store_keep);      _timer_store_keep      = nil end
   if _timer_store_repair    then event.cancelTimer(_timer_store_repair);    _timer_store_repair    = nil end
 
   netmod.unregister(_net_listeners)
@@ -336,12 +345,8 @@ function clusterd._onHeartbeatSweep()
   end
 end
 
-function clusterd._onSchedulerTick()
-  state.flush()
-  if not cfg then return end
-  local now = computer.uptime()
-
-  -- 1. Dispatch pending assignments.
+-- Give out what waits: once a second, and when a result makes a place free.
+local function dispatchPending(now)
   local pending = jobs.pendingAssignments(state)
   local ctx = {
     compute_bound_in_flight = state.computeBoundInFlight(),
@@ -352,29 +357,35 @@ function clusterd._onSchedulerTick()
     -- Refresh ctx.compute_bound_in_flight after each dispatch so the cap
     -- is enforced within a single tick as well as across ticks.
     ctx.compute_bound_in_flight = state.computeBoundInFlight()
-    local addr, reason = scheduler.pickDomain(a, state._data.managers, ctx)
+    -- Still waiting: a send can let another packet's handler in between.
+    local addr, reason
+    if a.state == "pending" then addr, reason = scheduler.pickDomain(a, state._data.managers, ctx) end
     if addr then
       local ok_d, derr = jobs.dispatch(a, addr, state, netmod)
       if not ok_d then
         log.warn(LOG_TAG, string.format("dispatch %d failed: %s",
           a.assignment_id or -1, tostring(derr)))
       end
-    elseif reason and reason ~= "thread_budget_saturated" then
-      -- Noisy reasons are expected in steady state; log only the first
-      -- occurrence per minute would be nicer but good-enough for now.
     end
+    a.waiting = not addr and reason or nil       -- `cluster jobs <id>` shows it
   end
+end
 
-  -- 2. Enforce deadlines on running assignments.
+function clusterd._onSchedulerTick()
+  state.flush()
+  if not cfg then return end
+  local now = computer.uptime()
+
+  -- 1. Dispatch pending assignments.
+  dispatchPending(now)
+
+  -- 2. End the tries that have taken longer than their job allows. Counted
+  -- from the dispatch, so every try has the whole of it.
   for _, job in pairs(state._data.jobs) do
     for aid, a in pairs(job.assignments) do
-      if a.state == "running" and a.deadline and a.deadline > 0 then
-        -- deadline stored as absolute seconds-since-epoch-style number.
-        -- We keep parity with the spec (§4.3) and compare against the
-        -- uptime equivalent the Manager computed.
-        if now > a.deadline then
-          pcall(jobs.onAssignmentTimeout, aid, state, netmod)
-        end
+      if a.state == "running" and (a.timeout or 0) > 0
+         and now - (a.dispatched_at or now) > a.timeout then
+        pcall(jobs.onAssignmentTimeout, aid, state, netmod)
       end
     end
   end
@@ -558,6 +569,7 @@ function clusterd._onResult(packet, from)
   -- Whatever became of it: a duplicate, or one nobody knows any more, is not
   -- worth sending again either.
   pcall(netmod.sendResultAck, from, p.assignment_id)
+  if cfg then dispatchPending(computer.uptime()) end
 end
 
 function clusterd._onResultChunk(packet, from)
@@ -570,7 +582,10 @@ function clusterd._onResultChunk(packet, from)
                                 p.data, p.final_stats, state, p.whole, from, p.attempt)
     end)
   end
-  if ok or why ~= "incomplete" then pcall(netmod.sendResultAck, from, p.assignment_id) end
+  if ok or why ~= "incomplete" then
+    pcall(netmod.sendResultAck, from, p.assignment_id)
+    if cfg then dispatchPending(computer.uptime()) end
+  end
 end
 
 function clusterd._onAssignAck(packet, from)

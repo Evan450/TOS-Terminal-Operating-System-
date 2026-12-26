@@ -70,8 +70,10 @@ end
 do
   test("BIOS uses the parser-feature probe (5.4-compatible)",
     biosSrc:find('load("return 1<<1")', 1, true) ~= nil)
+  -- _VERSION may be SHOWN (the POST line names the interpreter); what must
+  -- never come back is a decision made on it.
   test("BIOS does not version-compare the architecture",
-    biosSrc:find("_VERSION", 1, true) == nil
+    not biosSrc:find("_VERSION%s*[~=<>:]") and not biosSrc:find("[~=<>]=?%s*_VERSION")
     and biosSrc:find("getArchitecture", 1, true) == nil)
   local initSrc = findUp("init.lua")
   test("init.lua readable", initSrc ~= nil)
@@ -226,13 +228,44 @@ end
 --                       string → returned as a bare event name
 --                       number → clock jump: advance uptime, return nil
 --                     Exhausting the queue raises (loud, not a hang).
+--   opts.early        what is already queued as the machine starts, read by
+--                     POST's pullSignal(0) (a key held through a reboot)
+--   opts.tick         seconds each uptime() call takes (0.05: a quick POST
+--                     is several calls, all inside half a second)
+--   opts.energy       0..1 of the buffer (full)
+--   opts.screen       true: a 50x16 one-colour GPU; log.rows is what it shows
+--                     and log.row1 every state its first line went through
 -- Returns ok, err, log { setData = {...}, shutdowns = n, data = <live field> }
+local function fakeGpu(log)
+  local W, H, rows, hist = 50, 16, {}, {}
+  log.rows, log.row1 = rows, hist
+  for y = 1, H do rows[y] = "" end
+  return {
+    bind = function() return true end,
+    maxResolution = function() return W, H end,
+    setResolution = function() return true end,
+    getDepth = function() return 1 end,
+    setBackground = function() end, setForeground = function() end,
+    fill = function(_, y, _, h) for i = y, y + h - 1 do rows[i] = "" end end,
+    set = function(x, y, s)
+      assert(x == 1 and y >= 1 and y <= H, "drawn off the screen")
+      assert(#s <= W, "wider than the screen: " .. s)
+      rows[y] = s
+      if y == 1 then hist[#hist + 1] = s end
+    end,
+  }
+end
 local function runBios(opts)
   local log = { setData = {}, shutdowns = 0, beeps = 0, tones = {} }
   local comps = opts.components or {}
   comps["eeee-0000"] = { type = "eeprom", proxy = {} }
   local signals = opts.signals or {}
-  local sigIdx = 0
+  local early = opts.early or {}
+  if opts.screen then
+    comps["gggg-0000"] = { type = "gpu", proxy = fakeGpu(log) }
+    comps["ssss-0000"] = { type = "screen", proxy = {} }
+  end
+  local sigIdx, earlyIdx = 0, 0
   local clock = 0
   -- The data field is STATEFUL: SRM Basic reads it, edits one line and
   -- writes it back, so a stub that always returned the original value would
@@ -266,12 +299,26 @@ local function runBios(opts)
     end,
   }
   local computer = {
-    uptime = function() clock = clock + 0.05; return clock end,
+    uptime = function() clock = clock + (opts.tick or 0.05); return clock end,
+    totalMemory = function() return 196608 end,
+    maxEnergy = function() return 500 end,
+    energy = function() return 500 * (opts.energy or 1) end,
+    pushSignal = function(...)
+      log.pushed = log.pushed or {}
+      log.pushed[#log.pushed + 1] = table.pack(...)
+      return true
+    end,
     -- Record the TONE, not just the count: SRM Basic beeps its fault code
     -- (one long 400 Hz, then <digit> short 900 Hz) so a screenless box is
     -- still diagnosable, and that contract needs pinning.
     beep = function(f) log.beeps = log.beeps + 1; log.tones[#log.tones + 1] = f or 0 end,
-    pullSignal = function()
+    pullSignal = function(t)
+      -- A zero wait only takes what is queued already.
+      if t == 0 then
+        earlyIdx = earlyIdx + 1
+        if early[earlyIdx] then return table.unpack(early[earlyIdx]) end
+        return nil
+      end
       sigIdx = sigIdx + 1
       local s = signals[sigIdx]
       if s == nil then error("TEST: signal queue underflow", 0) end
@@ -406,6 +453,149 @@ do
     not ok and tostring(err):find("SHUTDOWN%-SENTINEL") ~= nil)
   eq("timeout: nothing booted", nil, _G._TEST_BOOTED)
   eq("timeout: EEPROM NOT rewritten", 0, #log.setData)
+end
+
+-- ── 4b. The POST line ──────────────────────────────────────────────
+-- One line that fills in: a dot for each thing that is really done, so a
+-- stop in the middle shows how far it came, and "POST: OK" when it was over
+-- before anyone could have seen the dots.
+do
+  local function tosDisk()
+    return { ["fsss-3333-4444"] = { type = "filesystem", proxy = fakeManagedFS({
+      ["/init.lua"] = "-- TOS init.lua\n_G._TEST_BOOTED = 'TOS-OK'",
+      ["/tos/kernel/init.lua"] = "-- present",
+    }) } }
+  end
+  local ok, err, log = runBios({ eepromData = "fsss-3333-4444", screen = true,
+    components = tosDisk() })
+  test("POST line: booted", ok, err)
+  local seen = {}
+  for _, s in ipairs(log.row1) do seen[#seen + 1] = s:match("^POST%.*") end
+  eq("POST line: a dot for each thing done, in order",
+    "POST. POST.. POST... POST.... POST..... POST...... POST",
+    table.concat(seen, " "))
+  eq("POST line: a quick one ends without the dots",
+    "POST: OK  " .. _VERSION .. "  192K  Booting fakehd", log.rows[1])
+  eq("POST line: the only line on the screen", "", log.rows[2])
+  eq("POST line: init.lua starts on the row under it", 2, _G._BIOS_CY)
+
+  ok, err, log = runBios({ eepromData = "fsss-3333-4444", screen = true, tick = 1,
+    components = tosDisk() })
+  eq("POST line: a slow one keeps its dots",
+    "POST......OK  " .. _VERSION .. "  192K  Booting fakehd", log.rows[1])
+
+  -- A label is whatever its owner wrote, of any length.
+  local disk = tosDisk()
+  disk["fsss-3333-4444"].proxy.getLabel = function() return string.rep("x", 90) end
+  ok, err, log = runBios({ eepromData = "fsss-3333-4444", screen = true, components = disk })
+  test("POST line: a long label is cut at the edge, not an error", ok and #log.rows[1] == 50, err)
+
+  -- A label that cannot be read is not worth a crash.
+  disk = tosDisk()
+  disk["fsss-3333-4444"].proxy.getLabel = function() error("no such component") end
+  ok, err, log = runBios({ eepromData = "fsss-3333-4444", screen = true, components = disk })
+  test("POST line: no label, the start of the address",
+    ok and log.rows[1]:find("Booting fsss-333", 1, true) ~= nil, err)
+
+  -- A failure ends the same line, with its name under it.
+  ok, err, log = runBios({ eepromData = "fsss-3333-4444", screen = true,
+    components = { ["fsss-3333-4444"] = { type = "filesystem",
+      proxy = fakeManagedFS({ ["/init.lua"] = "-- TOS init.lua" }) } },
+    signals = { "key_down" } })
+  eq("fault: the line says where it stopped", "POST.....FAILED", log.rows[1])
+  eq("fault: named beneath", "SRM K4: /tos/kernel/init.lua is missing", log.rows[2])
+  eq("fault: what to do", "Any key reboots. Then run 'srm'", log.rows[3])
+  eq("fault: and the other disk", "d: other disk", log.rows[4])
+  ok, err, log = runBios({ eepromData = "", screen = true, components = {}, signals = { "key_down" } })
+  eq("no disk: three things were done", "POST...FAILED", log.rows[1])
+
+  -- Low power is said, once, under the line.
+  ok, err, log = runBios({ eepromData = "fsss-3333-4444", screen = true, energy = 0.05,
+    components = tosDisk() })
+  eq("low power: said under the line", "Low power: this machine may stop", log.rows[2])
+  eq("low power: init.lua starts under that", 3, _G._BIOS_CY)
+  test("low power: it still boots", ok and _G._TEST_BOOTED == "TOS-OK", err)
+
+  -- No screen at all: the same boot, in silence.
+  ok, err, log = runBios({ eepromData = "fsss-3333-4444", components = tosDisk() })
+  test("no screen: boots", ok and _G._TEST_BOOTED == "TOS-OK", err)
+end
+
+-- ── 4c. d picks another disk, without having to fail first ─────────
+do
+  local function boots(tag)
+    return { type = "filesystem", proxy = fakeManagedFS({
+      ["/init.lua"] = "_G._TEST_BOOTED = '" .. tag .. "'" }) }
+  end
+  local function three()
+    return { ["aaaa-1111"] = boots("A"), ["bbbb-2222"] = boots("B"), ["cccc-3333"] = boots("C") }
+  end
+  local d, y = { "key_down", "kb", 100, 32 }, { "key_down", "kb", 121, 21 }
+  local u = { "key_up", "kb", 100, 32 }
+
+  local ok, err, log = runBios({ eepromData = "aaaa-1111", components = three(), screen = true,
+    early = { { "screen_resized", "s", 50, 16 }, d }, signals = { y } })
+  test("d at POST: ran", ok, err)
+  eq("d at POST: the next disk is asked about, and boots", "B", _G._TEST_BOOTED)
+  eq("d at POST: Y saved it", "bbbb-2222", log.data)
+
+  -- #SEC H1: the key chooses a QUESTION, never a disk.
+  ok, err, log = runBios({ eepromData = "aaaa-1111", components = three(), screen = true,
+    early = { d }, signals = { { "key_down", "kb", 110, 49 }, "key_down" } })
+  test("d at POST: nothing boots without an answer", not ok and _G._TEST_BOOTED == nil)
+  eq("d at POST: nothing was saved either", 0, #log.setData)
+
+  ok, err, log = runBios({ eepromData = "aaaa-1111", components = three(), screen = true,
+    early = { d }, signals = { u, d, u, y } })
+  eq("d at the question: on to the one after it", "C", _G._TEST_BOOTED)
+  -- A key held down is pressed again and again, as far as a computer can
+  -- tell. Held through the start it must not turn the question down too, and
+  -- the next one, and go round and round until it is let go.
+  ok, err, log = runBios({ eepromData = "aaaa-1111", components = three(), screen = true,
+    early = { d, d, d }, signals = { d, d, d, u, y } })
+  eq("d held down: one step, however long", "B", _G._TEST_BOOTED)
+  ok, err, log = runBios({ eepromData = "", components = three(), screen = true,
+    signals = { d, d, d, u, y } })
+  eq("d held down at the question: one step", "B", _G._TEST_BOOTED)
+  ok, err, log = runBios({ eepromData = "", components = three(), screen = true,
+    signals = { d, u, d, u, d, u, y } })
+  eq("d past the last: round to the first again", "A", _G._TEST_BOOTED)
+  -- The address is on the question whatever the label claims.
+  ok, err, log = runBios({ eepromData = "", components = three(), screen = true,
+    signals = { { "key_down", "kb", 110, 49 }, "key_down" } })
+  eq("question: address and label", "Boot drive changed: aaaa-111 fakehd", log.rows[2])
+  eq("question: the answer takes its second row", "Boot cancelled", log.rows[3])
+
+  ok, err, log = runBios({ eepromData = "aaaa-1111", early = { d }, screen = true,
+    components = { ["aaaa-1111"] = boots("ONLY") }, signals = { y } })
+  eq("d with one disk: it is offered, not lost to D2", "ONLY", _G._TEST_BOOTED)
+
+  -- Any other key goes back for init.lua's own screen (DEL, S, R).
+  local del = { "key_down", "kb", 127, 211 }
+  ok, err, log = runBios({ eepromData = "aaaa-1111", components = three(), early = { del } })
+  eq("another key at POST: boots the saved disk", "A", _G._TEST_BOOTED)
+  test("another key at POST: handed on, whole", log.pushed and #log.pushed == 1
+    and log.pushed[1][1] == "key_down" and log.pushed[1][4] == 211)
+end
+
+-- ── 4d. What the BIOS leaves behind ────────────────────────────────
+-- The BIOS's own frame used to stay under everything for as long as the
+-- machine ran, and with it the source of /init.lua as one string: 23 KB of
+-- a small machine's memory. A tail call gives the frame up.
+do
+  _G._TEST_LEVELS = nil
+  local ok, err = runBios({ eepromData = "fsss-3333-4444", components = {
+    ["fsss-3333-4444"] = { type = "filesystem", proxy = fakeManagedFS({
+      ["/init.lua"] = [[
+        local n = 0
+        for l = 1, 20 do
+          local i = debug.getinfo(l, "S")
+          if i and i.source == "=bios.lua" then n = n + 1 end
+        end
+        _G._TEST_LEVELS = n]] }) } } })
+  test("handoff: init.lua ran", ok, err)
+  eq("handoff: no BIOS frame is left under it", 0, _G._TEST_LEVELS)
+  _G._TEST_LEVELS = nil
 end
 
 -- ── 5. SRM Basic — POST faults are named, parked and beeped ────────
@@ -593,6 +783,19 @@ do
   faultCase("init unreadable", "I5", {
     eepromData = "fsss-3333-4444",
     components = { ["fsss-3333-4444"] = { type = "filesystem", proxy = base } },
+  })
+  -- The disk goes away half way through, and a file that is there and empty:
+  -- the first was a raw machine error, the second "booted" nothing at all.
+  base = fakeManagedFS({ ["/init.lua"] = "-- pulled", ["/tos/kernel/init.lua"] = "-- present" })
+  base.read = function() error("no such component") end
+  faultCase("disk pulled while reading", "I5", {
+    eepromData = "fsss-3333-4444",
+    components = { ["fsss-3333-4444"] = { type = "filesystem", proxy = base } },
+  })
+  faultCase("empty init.lua", "I5", {
+    eepromData = "fsss-3333-4444",
+    components = { ["fsss-3333-4444"] = { type = "filesystem",
+      proxy = fakeManagedFS({ ["/init.lua"] = "" }) } },
   })
 end
 

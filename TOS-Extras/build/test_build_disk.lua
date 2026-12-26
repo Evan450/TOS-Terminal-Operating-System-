@@ -66,7 +66,7 @@ local EXPECTED = { "tetris", "tape", "rc-pilot", "mouse",
                    "blockfs", "mail", "calc", "snake", "ttt",
                    "stock", "printer", "write", "intercom", "selftest", "warhead",
                    "web", "rbmk-control", "cluster-storage", "pic", "webproxy",
-                   "ai-exec", "ai-uplink", "logwall" }
+                   "ai-exec", "ai-uplink", "logwall", "helper", "foreman" }
 
 -- The other half of the same guarantee. build-disk.lua's SKIP table holds
 -- packages below 1.0.0 back off the public pack, and an exclusion is only
@@ -506,19 +506,31 @@ do
       web = "1.2.1 reads a KNOWN proxy's cache, and its links work",
       webproxy = "1.0.2 sends a kept page whole",
       logwall = "1.0.0 is new",
-      ["rbmk-control"] = "1.0.2 tries a SCRAM that did not work again",
-      write = "1.1.3 keeps the document when a save fails",
-      calc = "2.0.3 exports the real numbers and never costs the old file",
-      printer = "1.0.2 finds a real printer's methods",
-      tape = "2.3.4 writes over nothing unasked",
+      helper = "1.0.0 is new",
+      foreman = "1.0.0 is new",
+      ["rc-pilot"] = "1.3.1 leaves pilot mode at Ctrl+C",
+      ["rbmk-control"] = "1.1.0 adds reactor-guard, tries a failed SCRAM again, "
+        .. "and Ctrl+C leaves its panel",
+      tetris = "1.1.3 does not say it crashed at Ctrl+C",
+      write = "1.1.3 keeps the document when a save fails, and takes a plain name",
+      calc = "2.0.3 exports the real numbers, never costs the old file, and opens "
+        .. "a plain name where you are",
+      printer = "1.0.2 finds a real printer's methods, takes a plain name, and is not "
+        .. "set aside in the middle of a job",
+      tape = "2.3.4 writes over nothing unasked, and takes a plain name",
       blockfs = "1.2.3 has one record per open file",
-      pic = "1.0.2 converts to the path you give",
-      mail = "1.0.2 keeps a full mailbox",
+      pic = "1.0.2 converts to the path you give, or a plain name",
+      mail = "1.0.2 keeps a full mailbox, replies reach the writer, Ctrl+C leaves it, and "
+        .. "its tab has a menu",
+      intercom = "1.0.3 has a menu, and its keys on the bottom row",
       selftest = "1.0.2 takes the newline term.read answers with",
-      ["cluster-master"] = "1.2.2 reads its state back at any size, and jobs end",
-      ["cluster-manager"] = "1.4.2 sends a result until the Master has it",
-      ["cluster-storage"] = "1.1.1 reads its index back at any size",
-      ["ai-exec"] = "1.0.1 fits a turn into one packet",
+      ["cluster-master"] = "1.3.1 reads its state back at any size, jobs end, and a "
+        .. "program can forget its own",
+      ["cluster-manager"] = "1.5.0 sends a result until the Master has it",
+      ["cluster-storage"] = "1.2.0 reads its index back at any size",
+      ["ai-exec"] = "1.2.0 can ask a reactor-guard for a rod level, and knows a person "
+        .. "the Foreman vouches for",
+      ["ai-uplink"] = "1.0.1 drops a number that is not one",
     }
 
     if nShipped == 0 then

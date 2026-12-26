@@ -172,7 +172,7 @@ do
   m.disk.capacity = 1e9
   lan:run(3)
   test("when there is room again it is saved after all",
-    m.disk.files[STATE]:find('"job_id"] = ' .. id, 1, true) ~= nil)
+    ((m.require("kernel.serialize").decode(m.disk.files[STATE]) or {}).jobs or {})[id] ~= nil)
 
   -- The power goes between removing the old file and naming the new one.
   m = again(lan, m)
@@ -188,13 +188,14 @@ do
   assert(m.d.start())
   local id = m.state.createJob({ tasks = { { code = "return 1" } } })
   local up = m.require("computer").uptime
-  local aid = m.state.addAssignment(id, { tasks_inline = {}, deadline = up() + 60 })
+  local aid = m.state.addAssignment(id, { tasks_inline = {}, timeout = 60, state = "running",
+    assigned_to = "x", dispatched_at = up() })
   m = again(lan, m, 5)
   assert(m.d.start())
   up = m.require("computer").uptime
   local a = m.state.getJob(id).assignments[aid]
-  test("a deadline a minute away is still a minute away after a restart",
-    math.abs(a.deadline - up() - 60) < 2, a.deadline - up())
+  test("work with a minute to run still has it after a restart",
+    a.timeout == 60 and math.abs(a.dispatched_at - up()) < 2, a.dispatched_at - up())
   test("...and the job was not submitted in the future", m.state.getJob(id).submitted_at <= up())
 end
 
@@ -327,6 +328,63 @@ do
   test("a list too long for a packet is cut to one that fits", kept ~= false and got and #got.keys > 20,
     got and #got.keys)
   test("...and says there are more", got and got.truncated == true)
+end
+
+print("\n-- how many ended jobs a Master of a size remembers --")
+for _, size in ipairs({ { "2 MB", 2e6 }, { "16 MB", 16e6 } }) do
+  local lan, m = master()
+  m.require("computer").totalMemory = function() return size[2] end
+  assert(m.d.start())
+  local last
+  for _ = 1, 130 do last = endedJob(m, 600) end
+  local text, n = 0, count(m.state._data.jobs)
+  for _, j in pairs(m.state._data.jobs) do text = text + #m.require("kernel.serialize").compact(j) end
+  if size[2] == 2e6 then
+    test("2 MB: no more than 1/48 of its memory, as text", text <= 2e6 / 48 and n >= 20, n .. " jobs, " .. text .. " bytes")
+    test("...with the last one", m.state.getJob(last) ~= nil)
+  else
+    test("16 MB: a hundred", n == 100, n .. " jobs, " .. text .. " bytes")
+  end
+end
+do
+  local lan, m = master()
+  assert(m.d.start())
+  local id = m.state.createJob({ tasks = { { code = ("x"):rep(3000) } }, submitted_by = "t" })
+  local aid = m.state.addAssignment(id, { tasks_inline = { { code = ("x"):rep(3000) } }, inputs_inline = { ("y"):rep(3000) } })
+  local a = m.state.getJob(id).assignments[aid]
+  test("a job keeps its tasks while it runs", a.tasks_inline ~= nil and a.inputs_inline ~= nil)
+  m.state.setAssignmentState(id, aid, "failed", { result = { status = "failed" } })
+  m.state.setJobState(id, "failed")
+  test("...and not after: only how many there were", a.tasks_inline == nil and a.inputs_inline == nil and a.task_count == 1)
+  test("...and can still be retried", (m.state.jobSpec(id) or {}).tasks ~= nil)
+end
+
+print("\n-- what a Master that starts again finds in its file --")
+do
+  local lan, m = master()
+  assert(m.d.start())
+  -- As a version before 1.3.1 left an ended job: with all its tasks.
+  local old = endedJob(m, 100)
+  local _, a = next(m.state.getJob(old).assignments)
+  a.tasks_inline, a.inputs_inline = { { code = ("x"):rep(3000) }, { code = "return 2" } }, { ("y"):rep(3000) }
+  local id = m.state.createJob({ tasks = { { code = "return 1" } }, submitted_by = "t", compute_profile = "compute_bound" })
+  local one = m.state.addAssignment(id, { tasks_inline = { { code = "return 1" } } })
+  local two = m.state.addAssignment(id, { tasks_inline = { { code = "return 1" } } })
+  local three = m.state.addAssignment(id, { tasks_inline = { { code = "return 1" } } })
+  m.state.setAssignmentState(id, one, "running", { assigned_to = WA })
+  m.state.setAssignmentState(id, two, "running", { assigned_to = WA })
+  test("two of three tasks that take a whole core are out", m.state.computeBoundInFlight() == 2)
+  assert(m.state.save())
+  m = again(lan, m)
+  assert(m.d.start())
+  test("it still counts them, so no more go out than the host has cores for", m.state.computeBoundInFlight() == 2,
+    m.state.computeBoundInFlight())
+  m.state.setAssignmentState(id, one, "completed", {})
+  test("...and one less when one is done", m.state.computeBoundInFlight() == 1, m.state.computeBoundInFlight())
+  _, a = next(m.state.getJob(old).assignments)
+  test("an ended job's tasks are not kept in memory and written again", a.tasks_inline == nil and a.inputs_inline == nil and a.task_count == 2)
+  a = m.state.getJob(id).assignments[three]
+  test("...one that has not run keeps its own", a.tasks_inline ~= nil)
 end
 
 print()

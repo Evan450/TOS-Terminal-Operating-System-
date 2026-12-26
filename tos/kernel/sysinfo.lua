@@ -197,11 +197,19 @@ function sysinfo.gather(deps, overrides, onProgress)
 
   -- getDeviceInfo() gives richer, non-hardcoded hardware detail when the OC
   -- build supports it (vendor/product/class/clock). Optional everywhere.
+  -- It takes a second (OpenComputers pauses the machine for it), which is
+  -- why the first step is announced before it and the answer is handed to
+  -- the hardware layer, which would otherwise ask again.
+  onProgress("Detecting processor and memory")
   local deviceInfo = deps.deviceInfo
   if deviceInfo == nil then
     pcall(function()
       if computer.getDeviceInfo then deviceInfo = computer.getDeviceInfo() end
     end)
+    if deviceInfo and not deps.computer then
+      local h = hal()
+      if h and h.noteDeviceInfo then h.noteDeviceInfo(deviceInfo) end
+    end
   end
 
   local inv = {
@@ -213,7 +221,6 @@ function sysinfo.gather(deps, overrides, onProgress)
   }
 
   -- Processor / architecture + tier (detected / overridden / unknown).
-  onProgress("Detecting processor and memory")
   local arch = "Lua 5.3"
   pcall(function()
     if computer.getArchitecture then arch = computer.getArchitecture() end
@@ -222,11 +229,11 @@ function sysinfo.gather(deps, overrides, onProgress)
 
   -- Memory
   local total = (computer.totalMemory and computer.totalMemory()) or 0
-  local free  = (computer.freeMemory  and computer.freeMemory())  or 0
+  local h = hal()
+  local free  = h and h.freeMemory and h.freeMemory() or 0
   inv.memory.totalKB = math.floor(total / 1024)
   inv.memory.freeKB  = math.floor(free / 1024)
   inv.memory.tier    = memTier(inv.memory.totalKB)
-  local h = hal()
   -- Honest module count. A stick is not a component (component.list
   -- "memory" is always empty); each one is a "Memory bank" in deviceInfo.
   inv.memory.modules = h and h.ramBanks and h.ramBanks(deviceInfo) or 0

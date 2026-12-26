@@ -74,12 +74,29 @@ end
 print("=== o() breaks a message at its newlines ===")
 do
   local at = src:find("local function o(text, color)", 1, true)
-  local body = at and src:sub(at, (src:find("\n  end\n", at, true) or at)) or ""
-  local split = body:find('gmatch("([^\\n]*)\\n")', 1, true)
-  local wrap = body:find("helpers.wrapLine(part, W)", 1, true)
+  local body = at and src:sub(at, (src:find("\n  end\n", at, true) or at) + 6) or ""
   test("found the CLI's o()", at ~= nil)
-  test("it splits on newlines", split ~= nil)
-  test("and wraps each line on its own", wrap ~= nil and split ~= nil and split < wrap)
+  -- Run for real, on a 20-column screen that keeps the rows it is given.
+  package.path = "tos/?.lua;" .. package.path
+  package.loaded["computer"] = package.loaded["computer"] or { uptime = function() return 0 end }
+  package.loaded["component"] = package.loaded["component"] or { list = function() return function() end end }
+  local rows = {}
+  local o = assert(load([[
+    local helpers, D, W, scroll, cy = ...
+    ]] .. body .. [[ return o]], "=o"))(require("shell.panels.helpers"),
+    { c = function() end, fill = function(_, y) rows[y] = "" end, set = function(_, y, s) rows[y] = s end },
+    20, function() end, 1)
+  local function shown(text)
+    local from = #rows + 1
+    o(text)
+    return table.concat(rows, "|", from)
+  end
+  test("it splits on newlines", shown("a\nb\n\nc") == "a|b||c", rows[#rows])
+  test("\\r\\n is one of them", shown("a\r\nb\r") == "a|b\r", rows[#rows])
+  test("and wraps each line on its own", shown("This is destructive.\nIt cannot be undone, so think")
+    == "This is destructive.|It cannot be|undone, so think", rows[#rows])
+  test("nothing is an empty line", shown(nil) == "" and #rows > 0)
+  test("a newline at the end leaves one", shown("a\n") == "a|")
 end
 
 print()

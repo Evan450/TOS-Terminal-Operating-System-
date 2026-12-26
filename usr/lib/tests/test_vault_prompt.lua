@@ -123,8 +123,10 @@ run({ "decrypt-in-place", "/inplace.txt" }, { "pw" })
 test("decrypt-in-place asks once and restores it", asked == 1 and files["/inplace.txt"] == "keep this")
 
 -- `vault tape` hands the passphrase to the tape command in-process.
+--! In the shell `tape` is another command file's, and this file's own table
+--! has it only once that one is loaded: "Tape module not installed".
 local handed
-C.tape = function(args) handed = args end
+deps.command = function(n) return n == "tape" and function(args) handed = args end or nil end
 run({ "tape", "encrypt" }, { "tapepw", "tapepw" })
 test("vault tape encrypt asks twice and hands over what was typed",
   asked == 2 and handed and handed[1] == "encrypt" and handed[2] == "tapepw")

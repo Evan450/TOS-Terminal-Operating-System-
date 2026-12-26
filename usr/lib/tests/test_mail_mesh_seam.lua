@@ -96,17 +96,14 @@ end
 for i = #outA, 1, -1 do outA[i] = nil end   -- the hellos trust raised
 for i = #outB, 1, -1 do outB[i] = nil end
 
--- A machine's own files, with the real mail.lua on its net.
+-- A machine's own files, with the real mail.lua on its net and the real
+-- kernel.fs on a disk of its own.
+local LAN = dofile("usr/lib/tests/fixture_lan.lua")
 local function machine(net)
-  local files, logs = {}, {}
-  local fs = setmetatable({
-    exists = function(p) return files[p] ~= nil end,
-    readFile = function(p) return files[p] end,
-    writeFile = function(p, c) files[p] = c; return true end,
-    writeFileAtomic = function(p, c) files[p] = c; return true end,
-    makeDirectory = function(p) files[p] = files[p] or ""; return true end,
-    isDirectory = function() return false end,
-  }, { __index = function() return function() return true end end })
+  local disk, logs = LAN.disk(), {}
+  local files = disk.files
+  local fs = dofile("tos/kernel/fs.lua")
+  fs.init(disk.proxy)
   package.loaded["kernel.net"] = net
   package.loaded["kernel.fs"] = fs
   package.loaded["kernel.serialize"] = dofile("tos/kernel/serialize.lua")

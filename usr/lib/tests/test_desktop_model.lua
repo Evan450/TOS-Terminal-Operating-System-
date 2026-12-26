@@ -118,7 +118,9 @@ local withMy = desktop.buildApps({
 local myTile = findApp(withMy, "my:Reactor SCRAM")
 test("personal: ~/.launcher.cfg entry becomes a tile", myTile ~= nil)
 eq("personal: tile carries the command", "redstone set 3 off", myTile and myTile.cmd)
-test("personal: label fitted to tile width", myTile and #myTile.label <= 12)
+-- Whole: the tile cuts it where it is drawn, by characters. Cut to 12 bytes
+-- here, the list of a tier-1 screen lost words it had room for.
+eq("personal: the label is whole", "Reactor SCRAM", myTile and myTile.label)
 test("personal: resolves as a cmd action", desktop.resolveApp(withMy,
   (function() for i, a in ipairs(withMy) do if a.id == "my:Door" then return i end end end)()).type == "cmd")
 test("personal: tiles come before pkg tiles", (function()
@@ -144,6 +146,22 @@ local pkgCount = 0
 for _, a in ipairs(capped) do if a.pkg then pkgCount = pkgCount + 1 end end
 eq("cap: at most 24 pkg tiles", 24, pkgCount)
 eq("cap: dropped count reported", 6, dropped)
+do
+  local some, left = desktop.buildApps({
+    entry = function() return nil end, needMet = function() return true end, needs = {},
+    pkgCommands = many, userTier = 3,
+    known = { ["pkg:tool30"] = { at = 3 }, ["pkg:tool01"] = { hidden = true }, ["pkg:tool02"] = { hidden = true } },
+  })
+  local n = 0
+  for _, a in ipairs(some) do if a.pkg then n = n + 1 end end
+  test("cap: one somebody placed is there, whatever its name", findApp(some, "pkg:tool30") ~= nil)
+  eq("cap: and a hidden one takes no room", 26, n)
+  eq("cap: the rest is still counted", 4, left)
+end
+do
+  local twins = desktop.buildApps({ personal = { { label = "A", run = "x" }, { label = "A", run = "y" } } })
+  test("personal: two of one name are two tiles", findApp(twins, "my:A").cmd == "x" and findApp(twins, "my:A'").cmd == "y")
+end
 
 -- ── A pkg command that shadows a builtin cmd isn't duplicated ──────
 local shadow = desktop.buildApps({

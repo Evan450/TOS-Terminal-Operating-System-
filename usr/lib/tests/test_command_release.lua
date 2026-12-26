@@ -61,10 +61,11 @@ for cat, name in pairs(NAMES) do
   end
 end
 
-local C = M.build({ T = {}, K = {} }, {})
+local S = { T = {}, K = {} }
+local C = M.build(S, {})
 test("dispatcher builds", type(C) == "table")
 test("release is reachable for the shell to call",
-  type(M._releaseCategories) == "function")
+  type(S.releaseCommands) == "function")
 
 -- ── Loading is lazy, and stays that way ────────────────────────────
 local _ = C.ls
@@ -74,7 +75,7 @@ local _ = C.flash
 test("touching an admin command loads admin too", loads.admin == 1)
 
 -- ── Eviction ───────────────────────────────────────────────────────
-local freed = M._releaseCategories("admin")
+local freed = S.releaseCommands("admin")
 test("evicting returns how many categories went (" .. tostring(freed) .. ")", freed >= 1)
 test("the evicted category leaves package.loaded",
   package.loaded["shell.panels.commands.core"] == nil)
@@ -101,8 +102,8 @@ test("...because the category reloaded exactly once more", loads.core == 2)
 test("the kept category did NOT reload", loads.admin == 1)
 
 -- ── Idempotence: releasing twice must not error or double-count ────
-M._releaseCategories("core")
-local okAgain = pcall(M._releaseCategories, "core")
+S.releaseCommands("core")
+local okAgain = pcall(S.releaseCommands, "core")
 test("releasing again is safe", okAgain)
 test("core survives being the keep target", package.loaded["shell.panels.commands.core"] ~= nil)
 
@@ -154,7 +155,8 @@ else
       return function(tbl) tbl[name] = function() return #payload end end
     end
   end
-  local C2 = M.build({ T = {}, K = {} }, {})
+  local S2 = { T = {}, K = {} }
+  local C2 = M.build(S2, {})
   -- Touch each WITHOUT keeping a reference: holding one in a local pins
   -- its payload and the measurement reads 0 for the wrong reason.
   do local f = C2.ls;    if f then end end
@@ -162,7 +164,7 @@ else
   do local f = C2.disk;  if f then end end
   collectgarbage("collect"); collectgarbage("collect")
   local before = collectgarbage("count")
-  M._releaseCategories("admin")
+  S2.releaseCommands("admin")
   collectgarbage("collect"); collectgarbage("collect")
   local freedKB = before - collectgarbage("count")
   local expectKB = (BALLAST * 2) / 1024

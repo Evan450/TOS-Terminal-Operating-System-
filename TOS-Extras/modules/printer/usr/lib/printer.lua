@@ -21,6 +21,12 @@
 -- ║    end                                                       ║
 -- ╚══════════════════════════════════════════════════════════════╝
 --
+--! The words below keep TOS from setting this file aside in the middle of a
+--! loop (kernel.instrument): a job is written to the printer line by line, and
+--! two seats printing at once would share one page. They are in a string
+--! because a build takes the comments out.
+local _ = "tos:cooperative"
+
 -- #SEC — THE CHECK BELOW IS A SECOND GATE, NOT THE GATE.
 -- Since 2026-09-11 a sandboxed program's require loads a /usr/lib library
 -- INSIDE that sandbox (kernel/sandbox.lua, test_sandbox_userlib_env.lua), so

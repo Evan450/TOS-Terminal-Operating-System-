@@ -92,7 +92,7 @@ local DESCRIPTIONS = {
 local RESERVED = {
   ["^B"] = "background the current program (kernel)",
   ["^T"] = "switch tasks / open the Monitor (kernel)",
-  ["^C"] = "interrupt the foreground program (kernel)",
+  ["^C"] = "interrupt the foreground program, twice to stop it (kernel)",
 }
 
 -- ============================================================
@@ -372,6 +372,17 @@ function keys.isQuit(ch, code, typing, who, mods)
   return keys.is("quit", ch, code, who, mods)
 end
 
+--- The key press `name` stands for: the character, the scancode and the
+--- modifiers held, or nil. `name` is an action of the table above, and then it
+--- is the key bound to it, or a key's own name. A menu entry presses one.
+function keys.press(name, who)
+  local bind = keys.load(who)[name]
+  local m = bind and bind[1] or keys.parse(({ PgUp = "PageUp", PgDn = "PageDown", Del = "Delete" })[name] or name)
+  if not m then return nil end
+  return m.ch or 0, m.code or 0,
+    { shift = m.needShift or false, ctrl = m.needCtrl or false, alt = m.needAlt or false, at = 0 }
+end
+
 --- The quit key's short name for a one-line hint: "^Q", or "F4" after
 --- `keys set quit F4`. Never empty.
 function keys.quitHint(who)
@@ -430,5 +441,8 @@ function keys.isReserved(name)
 end
 
 keys.DEFAULTS = DEFAULTS
+--! In the table, but no program of ours looks them up yet, so `keys set` says
+--! so instead of a bare "save is now ^W". Take one out when a program does.
+keys.UNREAD = { help = true, save = true, find = true, refresh = true }
 
 return keys

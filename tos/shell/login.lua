@@ -22,6 +22,8 @@ local computer = require("computer")
 -- flows, off-box tests) where there is no scheduler to yield to.
 local function pull(timeout)
   if coroutine.isyieldable and coroutine.isyieldable() then
+    local P = package.loaded["kernel.process"]
+    if P and P.promptWait then return P.promptWait() end
     return coroutine.yield()
   end
   return computer.pullSignal(timeout or 0.5)
@@ -460,7 +462,41 @@ local function tryTutorial(token)
   end
 end
 
+--- For who starts the full interface: call what this returns when it has
+--- ended. What it loaded, about 350 KB, goes when memory is short and nobody
+--- at another seat may be using it.
+function login.roomKeeper()
+  local before = {}
+  for name in pairs(package.loaded) do before[name] = true end
+  return function()
+    local hal, room, seats = package.loaded["kernel.hal"], 512 * 1024, 0
+    if not hal or hal.freeMemory(room) >= room then return end
+    for _ in pairs(_G._TOS and _G._TOS.shellPIDs or {}) do seats = seats + 1 end
+    for name in pairs(package.loaded) do
+      if seats < 2 and not before[name] and name:find("^shell%.") then package.loaded[name] = nil end
+    end
+  end
+end
+
+--- The command files the last shell left loaded, up to 300 KB of them. A shell
+--- gives its own back when memory is short, on a timer that ends with it, and a
+--- machine left at the login screen is a server that wants the room.
+--- (test_logout_gives_room.lua)
+--! The dispatcher stays: helpers.lua keeps a copy of it, so taken out of
+--! package.loaded it only lived on beside the next one.
+local function dropCommandFiles()
+  if next(_G._TOS and _G._TOS.shellPIDs or {}) then return end    -- another seat's
+  --! With 1 MB, all of the interface goes: what is left loaded of it is what
+  --! the next login's command line is short of. (Headless machine, 2026-12-25.)
+  local hal, room = package.loaded["kernel.hal"], 256 * 1024
+  local all = hal and hal.freeMemory(room) < room
+  for name in pairs(package.loaded) do
+    if name:find("^shell%.panels%.commands%.") or all and name:find("^shell%.panels") then package.loaded[name] = nil end
+  end
+end
+
 function login.run(modules)
+  dropCommandFiles()
   display = modules.display
   event   = modules.event
   usermod = modules.users

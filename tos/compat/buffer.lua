@@ -9,40 +9,53 @@
 
 local buffer = {}
 
+-- What was read ahead is readBuf from readPos on.
+--! By position, not by cutting the front off: every line taken left a new
+--! copy of the rest of the 4 KB behind. (test_compat_long_text.lua)
+local function ahead(self) return #self.readBuf - self.readPos + 1 end
+
 --- Read one more chunk ahead. True; nil at the end; nil and why on an error.
 local function fill(self, n)
   local chunk, why = self.stream:read(n or 4096)
   if not chunk then return nil, why end
-  self.readBuf = self.readBuf .. chunk
+  self.readBuf = ahead(self) > 0 and self.readBuf:sub(self.readPos) .. chunk or chunk
+  self.readPos = 1
   return true
 end
 
 -- Take the first n bytes of what was read ahead.
 local function take(self, n)
-  local s = self.readBuf:sub(1, n)
-  self.readBuf = self.readBuf:sub(n + 1)
-  return s
+  local at = self.readPos
+  self.readPos = math.min(at + n, #self.readBuf + 1)
+  return self.readBuf:sub(at, at + n - 1)
 end
 
 -- A line ends at \n, \r\n or \r, as OpenOS reads it. `keep` leaves the end on.
+--! Two plain finds and no pattern: OpenComputers runs a pattern on a text this
+--! long in Lua, and a program spent a second there for every 180 KB it read.
 local function readLine(self, keep)
-  local from = 1
+  local seen = 0   -- bytes read ahead that hold no end of a line
   while true do
-    local i = self.readBuf:find("[\r\n]", from)
-    local cr = i ~= nil and self.readBuf:byte(i) == 13
-    -- A \r that is the last thing read so far may be half of a \r\n.
-    if i and (not cr or i < #self.readBuf) then
-      local last = (cr and self.readBuf:byte(i + 1) == 10) and i + 1 or i
-      local line = take(self, last)
-      return keep and line or line:sub(1, i - 1)
+    local buf, from = self.readBuf, self.readPos
+    local i = buf:find("\n", from + seen, true)
+    -- A \r only counts before the \n, and one that is the last thing read so
+    -- far may be half of a \r\n.
+    local cr = buf:find("\r", from + seen, true)
+    if cr and i and cr > i then cr = nil end
+    if i or (cr and cr < #buf) then
+      i = cr or i
+      local last = (cr and buf:byte(i + 1) == 10) and i + 1 or i
+      self.readPos = last + 1
+      return buf:sub(from, keep and last or i - 1)
     end
-    from = i or #self.readBuf + 1
+    seen = cr and cr - from or #buf - from + 1
     local ok, why = fill(self)
     if not ok then
       if why then return nil, why end
-      if #self.readBuf == 0 then return nil end
-      local rest = take(self, #self.readBuf)
-      return keep and rest or (rest:gsub("\r$", ""))
+      if ahead(self) == 0 then return nil end
+      local rest = take(self, ahead(self))
+      if not keep and rest:byte(-1) == 13 then rest = rest:sub(1, -2) end
+      return rest
     end
   end
 end
@@ -54,30 +67,29 @@ end
 --! ("1e"), so a caller that tries again does not meet it for ever. (#SEC M26)
 local function readNumber(self)
   while true do
-    local at = self.readBuf:find("%S")
-    if at then take(self, at - 1) break end
-    self.readBuf = ""
+    local at = self.readBuf:find("%S", self.readPos)
+    if at then self.readPos = at break end
+    self.readBuf, self.readPos = "", 1
     local ok, why = fill(self, 256)
     if not ok then return nil, why end
   end
   local n = 0
   while true do
-    if n == #self.readBuf then
+    if n == ahead(self) then
       local ok, why = fill(self, 256)
       if not ok then
         if why then return nil, why end
         break
       end
     end
-    if not tonumber(self.readBuf:sub(1, n + 1) .. "0") then break end
+    if not tonumber(self.readBuf:sub(self.readPos, self.readPos + n) .. "0") then break end
     n = n + 1
   end
   return tonumber(take(self, n))
 end
 
 local function readAll(self)
-  local parts = { self.readBuf }
-  self.readBuf = ""
+  local parts = { take(self, ahead(self)) }
   while true do
     local chunk, why = self.stream:read(4096)
     if not chunk then
@@ -90,15 +102,21 @@ end
 
 local function readBytes(self, want)
   want = math.max(want, 0)
+  -- Gathered and joined once: a file read whole came in 2 KB at a time, and
+  -- each piece made a new copy of all those before it.
+  local parts, have, why = nil, ahead(self), nil
   -- read(0) asks whether anything is left.
-  while #self.readBuf < math.max(want, 1) do
-    local ok, why = fill(self, math.max(want - #self.readBuf, 1))
-    if not ok then
-      if why then return nil, why end
-      break
-    end
+  while have < math.max(want, 1) do
+    local chunk
+    chunk, why = self.stream:read(math.max(want - have, 1))
+    if not chunk then break end
+    parts = parts or { take(self, have) }
+    parts[#parts + 1] = chunk
+    have = have + #chunk
   end
-  if #self.readBuf == 0 then return nil end
+  if parts then self.readBuf, self.readPos = table.concat(parts), 1 end
+  if why then return nil, why end
+  if have == 0 then return nil end
   return take(self, want)
 end
 
@@ -118,6 +136,7 @@ function buffer.new(mode, stream)
     mode = mode or "r",
     stream = stream,
     readBuf = "",
+    readPos = 1,
     closed = false,
   }
 
@@ -159,6 +178,13 @@ function buffer.new(mode, stream)
 
   function buf:lines(...)
     local want = table.pack(...)
+    if want.n == 0 then
+      return function()
+        local line, why = self:read()
+        if line == nil and why ~= nil then error(why, 2) end
+        return line
+      end
+    end
     return function()
       local r = table.pack(self:read(table.unpack(want, 1, want.n)))
       if r[1] == nil and r[2] ~= nil then error(r[2], 2) end
@@ -169,7 +195,11 @@ function buffer.new(mode, stream)
   function buf:close()
     if self.closed then return nil, "closed" end
     self.closed = true
-    if self.stream.close then self.stream:close() end
+    if self.stream.close then
+      -- As write: a share's last block goes out here, and may not fit.
+      local ok, why = self.stream:close()
+      if ok == false or (ok == nil and why ~= nil) then return nil, why or "close failed" end
+    end
     return true
   end
 
@@ -180,10 +210,10 @@ function buffer.new(mode, stream)
       error("bad argument #1 (set, cur or end expected, got " .. tostring(whence) .. ")", 2)
     end
     -- The stream stands further on than the program: by what was read ahead.
-    if whence == "cur" then offset = offset - #self.readBuf end
+    if whence == "cur" then offset = offset - ahead(self) end
     local at, why = self.stream:seek(whence, offset)
     if not at then return nil, why end
-    self.readBuf = ""
+    self.readBuf, self.readPos = "", 1
     return at
   end
 

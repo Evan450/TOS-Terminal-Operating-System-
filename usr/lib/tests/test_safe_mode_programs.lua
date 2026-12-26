@@ -34,6 +34,8 @@ package.preload["kernel.pkg"] = function()
     ownerOfFile = function(p) return OWNED[p] end,
     capsForFile = function(p) if OWNED[p] then return {}, OWNED[p] end end,
     getCommand = function() return nil end,       -- dispatch is off in Safe Mode
+    ownerOfCommand = function(n) return n == "snake" and "snake" or nil end,
+    commandFailure = function(n) return n == "snake" and "its entry has no such command" or nil end,
   }
 end
 
@@ -96,6 +98,14 @@ test("...and the refusal says why", S.lastFailure and tostring(S.lastFailure.tex
   S.lastFailure and S.lastFailure.text)
 exec("mine")
 test("Safe Mode: a program no package owns runs", ran.mine == true)
+
+-- A command is refused by pkg's dispatch, which gave no reason, and the shell
+-- blamed the package and the memory (headless, 2026-12-24).
+S.lastFailure = nil
+exec("snake")
+local said = S.lastFailure and tostring(S.lastFailure.text) or ""
+test("Safe Mode: a package's command says why too", said:find("'snake' belongs to the package 'snake'", 1, true) ~= nil
+  and said:find("E-404", 1, true) ~= nil, said)
 
 _G._TOS = {}
 ran.plain = nil

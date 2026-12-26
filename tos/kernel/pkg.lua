@@ -27,7 +27,7 @@ local pkg = {}
 -- stayed loaded. Now the operations load the first time anything asks
 -- pkg for one of them (OPS_NAMES, at the end of this file). Callers see one
 -- module either way. (test_pkg_split.lua)
-local attachOps, opsAttached, OPS_NAMES, opsOwn, opsPreloaded
+local attachOps, opsAttached, OPS_NAMES, opsOwn, opsPreloaded, repoNotes
 -- Loaded by the operations and used by nothing else: pkg.release drops them.
 local OPS_ONLY_MODULES = { "kernel.pkgops", "kernel.pkgsign", "kernel.ed25519",
   "kernel.sha512", "kernel.pkgremote" }
@@ -150,7 +150,7 @@ local function targetKey(p) return (tostring(p):lower()) end
 -- target /tos, /etc, /boot, etc. Roots are matched on a normalized,
 -- segment-boundary basis so "/usr-evil/x" can't masquerade as "/usr".
 local PKG_WRITE_ROOTS = { "/usr/", "/var/pkg/" }
---! #SEC (pentest, Sep 2026) — /var/pkg/ is package space, but three trees in
+--! #SEC (pentest, Sep 2026) — /var/pkg/ is package space, but some trees in
 --! it belong to the package MANAGER, and files[] could name any of them:
 --!   /var/pkg/installed/<name>/  every package's manifest: its commands, its
 --!       capabilities, and the signature verdict pkg.scan believes because
@@ -160,6 +160,14 @@ local PKG_WRITE_ROOTS = { "/usr/", "/var/pkg/" }
 --!   /var/pkg/secrets/<name>     each package's crypto.secret(), read back
 --!       raw: plant or overwrite one and that package's key is the writer's.
 --!   /var/pkg/remote/            the remote-fetch staging area.
+--!   /var/pkg/archive/           what `pkg compact` makes. Boot lays every
+--!       archive there under /usr, so one could hold the targets every check
+--!       on files[] exists to refuse: /usr/lib/selftest/x.lua (the kernel
+--!       runs it), /usr/lib/mail.lua (the shell does, unsandboxed). Missed
+--!       until 2026-12-24.
+--!   /var/pkg/undo/              a library's old version while an install
+--!       that replaces it is not finished: what is there gets PUT BACK.
+--!   /var/pkg/known-repos.cfg    the repos packages named, each with its URL.
 --! And /usr/repo, the first root an install by name and every dependency
 --! is looked up in, ahead of any disk or repository. It is for an ADMIN who
 --! copies a repo there. A package that shipped /usr/repo/<other>/ would
@@ -167,6 +175,7 @@ local PKG_WRITE_ROOTS = { "/usr/", "/var/pkg/" }
 --! Refused case-folded, like every other target comparison (targetKey).
 --! (test_pkg_reserved_targets.lua)
 local PKG_RESERVED_ROOTS = { "/var/pkg/installed", "/var/pkg/secrets", "/var/pkg/remote",
+                             "/var/pkg/archive", "/var/pkg/undo", "/var/pkg/known-repos.cfg",
                              "/usr/repo" }
 local function isReservedTarget(p)
   local key = targetKey(p)
@@ -312,7 +321,7 @@ local function validateManifest(m)
     end
     if isReservedTarget(p) then   -- #SEC (pentest, Sep 2026) — see PKG_RESERVED_ROOTS
       return false, "files[" .. i .. "] is the package manager's own space (" .. p
-        .. "): installed manifests, package secrets, remote staging and the local repo "
+        .. "): installed manifests, secrets, archives, remote staging and the local repo "
         .. "are not a package's to write"
     end
     -- #SEC CR-4 — confine writes to package-owned roots, plus the narrow
@@ -794,6 +803,24 @@ function pkg.ownerOfCommand(name)
   return nil
 end
 
+--- Is `name` a command of an installed package that is switched off? Returns
+--- the package and what turns it on.
+--! "Unknown command: logwall", right after "Installed: logwall": a package
+--! whose service starts switched off has its commands off as well.
+--! (test_package_print.lua)
+function pkg.switchedOffCommand(name)
+  if type(name) ~= "string" then return nil end
+  for pkgName, m in pairs(installed) do
+    if type(m.commands) == "table" and type(m.commands[name]) == "string"
+       and not pkg.isEnabled(pkgName) then
+      local svc = type(m.service) == "table" and m.service.defaultState == "disabled"
+        and pkg.serviceStems(pkgName)[1]
+      return pkgName, svc and ("service start " .. svc) or ("pkg enable " .. pkgName)
+    end
+  end
+  return nil
+end
+
 -- ── Command execution (the kernel.modules pivot) ─────────────
 -- Load a package's entry once, in a sandbox built from its declared
 -- capabilities + the current session, and cache the returned module table.
@@ -819,9 +846,8 @@ local pkgUse, pkgUseTick = {}, 0
 -- Root's, in memory, so a reboot ends it: sandbox.buildAudit says what it is.
 local auditing = {}
 local function lowMemory()
-  local okC, comp = pcall(require, "computer")
-  return okC and type(comp) == "table" and type(comp.freeMemory) == "function"
-    and comp.freeMemory() < PKG_LOW_MEM
+  local hal = package.loaded["kernel.hal"]
+  return hal and hal.freeMemory(PKG_LOW_MEM) < PKG_LOW_MEM
 end
 local function trimCache(limit)
   local names = {}
@@ -1151,9 +1177,13 @@ local function loadPkgEntry(pkgName, m, entryPath)
   -- pkgName scopes the crypto cap's per-package machine secret. It comes
   -- from the validated manifest (validName), never from the entry code.
   local env
+  -- Never set aside in the middle of a loop: a package that shares its files
+  -- with a service of its own, unless it says otherwise, and one that asks.
+  local gently = m.cooperative == true or (m.cooperative == nil and m.kind == "service")
   local audit = auditing[pkgName]
   if audit and sandbox.buildAudit then
-    env = sandbox.buildAudit({ caps = caps, pkgName = pkgName }, function(cap, name)
+    env = sandbox.buildAudit({ caps = caps, pkgName = pkgName, liveCwd = true,
+      cooperative = gently }, function(cap, name)
       local key = cap .. " " .. name
       local first = audit.uses[key] == nil
       audit.uses[key] = (audit.uses[key] or 0) + 1
@@ -1163,9 +1193,9 @@ local function loadPkgEntry(pkgName, m, entryPath)
       end
     end)
   else
-    env = sandbox.build({ caps = caps, pkgName = pkgName })
+    env = sandbox.build({ caps = caps, pkgName = pkgName, liveCwd = true, cooperative = gently })
   end
-  local fn, lerr = load(source, "=pkg:" .. pkgName, "t", env)
+  local fn, lerr = sandbox.load(source, "=pkg:" .. pkgName, env)
   if not fn then return entryFailed(pkgName, tostring(lerr)) end
   local ok, result = pcall(fn)
   if not ok or type(result) ~= "table" then return entryFailed(pkgName, tostring(result)) end
@@ -1232,11 +1262,31 @@ function pkg.setDispatchEnabled(on)
 end
 function pkg.dispatchEnabled() return dispatchEnabled end
 
+--! The sandbox asks the running process which folder it is in, and an add-on's
+--! command runs in the shell's own, which stands where it was started. So
+--! `printer file notes.txt` looked for /notes.txt whatever the prompt said.
+--! Put back afterwards: a program from OpenOS may go elsewhere, and the shell
+--! does not go along. (test_addon_folder.lua)
+local function inFolder(run, cwd)
+  return function(...)
+    local okP, procMod = pcall(require, "kernel.process")
+    local me = okP and type(procMod) == "table" and procMod.current and procMod.current()
+    if not me then return run(...) end
+    local was = me.cwd
+    me.cwd = cwd
+    local r = table.pack(pcall(run, ...))
+    me.cwd = was
+    if not r[1] then error(r[2], 0) end
+    return table.unpack(r, 2, r.n)
+  end
+end
+
 --- Resolve a shell command name to a callable provided by an enabled
 --- package, or nil. The package entry (returning { commands = { name = fn } })
 --- is loaded once and cached. The shell's command dispatcher calls this as a
---- fallback after its built-ins.
-function pkg.getCommand(name)
+--- fallback after its built-ins. With `cwd` it is the command to be run in
+--- that folder.
+function pkg.getCommand(name, cwd)
   if not dispatchEnabled then return nil end
   if type(name) ~= "string" then return nil end
   for pkgName, m in pairs(installed) do
@@ -1246,7 +1296,7 @@ function pkg.getCommand(name)
         local mod = loadPkgEntry(pkgName, m, entryPath)
         if mod and type(mod.commands) == "table"
            and type(mod.commands[name]) == "function" then
-          return mod.commands[name]
+          return cwd and inFolder(mod.commands[name], cwd) or mod.commands[name]
         end
       end
     end
@@ -1496,7 +1546,9 @@ end
 --- already-installed packages and packages-available-to-install.
 --- Returns (order, err) where `order` is an array of package names
 --- in the order they should be installed. Cycles cause an error.
-function pkg.resolveInstallOrder(targetName, lookup)
+--- `replacing` names installed packages that a newer copy (lookup's answer)
+--- will take the place of, so they and what they require are in the order.
+function pkg.resolveInstallOrder(targetName, lookup, replacing)
   local order = {}
   local visiting = {}   -- name -> true while in DFS stack (cycle detection)
   local visited  = {}
@@ -1529,8 +1581,10 @@ function pkg.resolveInstallOrder(targetName, lookup)
           --! installed at all unless the library was somewhere to hand
           --! ("resolve failed: unknown package"). One that IS available
           --! is still installed with it. (test_pkg_optional_requires.lua)
-          if not findProvider(depName) and not (optional and not lookup(depName, req, name)) then
-            local ok, err = visit(depName, req, name)
+          local have = findProvider(depName)
+          local moves = have and replacing and replacing[have.name]
+          if moves or not have and not (optional and not lookup(depName, req, name)) then
+            local ok, err = visit(moves and have.name or depName, req, name)
             if not ok then return false, err end
           end
         end
@@ -1671,7 +1725,7 @@ pkg.PKG_WRITE_ROOTS      = PKG_WRITE_ROOTS
 OPS_NAMES = {}
 for n in ([[
 DEFAULT_REPO_ROOTS _loadAnyManifest _protectedTargetRefusal
-_serviceInstallGate _signGate
+_serviceInstallGate _settleUndo _signGate
 _verificationGate addRepo checkSignature compact computeLicenseHash
 describeConflicts describeContradictions discoveredPolicy expand exportDisk
 findConflicts findInRepos foreignDefaultCaps forgetModules forgetRepo
@@ -1720,6 +1774,7 @@ function attachOps()
     users = users, targetKey = targetKey,
     validRepoHint = validRepoHint, validateManifest = validateManifest,
     fs = fs, log = log, serialize = serialize, installed = installed,
+    repoNotes = repoNotes,
   })
   opsOwn = {}
   for k in pairs(OPS_NAMES) do
@@ -1745,6 +1800,13 @@ function pkg.release()
   -- put on `pkg` (an off-box stub) stays.
   for k, v in pairs(opsOwn or {}) do if rawget(pkg, k) == v then rawset(pkg, k, nil) end end
   opsOwn, opsAttached = nil, false
+  -- Which repos were seen to be behind is worth its few bytes to the next
+  -- command; the indexes that said so are not (pkgremote.disagreements).
+  local rm = package.loaded["kernel.pkgremote"]
+  if type(rm) == "table" and rm.disagreements then
+    local ok, notes = pcall(rm.disagreements)
+    repoNotes = ok and notes or nil
+  end
   for _, m in ipairs(OPS_ONLY_MODULES) do
     if not (opsPreloaded and opsPreloaded[m]) then package.loaded[m] = nil end
   end
@@ -1755,6 +1817,18 @@ function pkg.release()
   return true
 end
 
+--! These answer with a list, or say how things stand, so "false, why" is no
+--! failure to their callers: `pkg upgrade --all` on a 2 MB machine looped
+--! over it and said "attempt to index a boolean value", `pkg install --all`
+--! said "Nothing to install" with a full disk in the drive, and `pkg info`
+--! left out that a package runs outside the sandbox. They raise the reason,
+--! which the command prints. (test_pkg_split.lua, test_pkg_low_memory.lua)
+local ANSWERS = {}
+for n in ([[
+listAllAvailable listRemoteAvailable searchRemote outdated repos knownRepos
+listRepo repoRoots trustList trustRequired discoveredPolicy outsideSandbox
+]]):gmatch("%S+") do ANSWERS[n] = true end
+
 -- A name the operations define loads them. If they cannot load -- out of
 -- memory, most likely -- the caller gets an ordinary failure, ok=false and
 -- the reason, instead of calling nil; nothing is cached, so the next call
@@ -1764,8 +1838,10 @@ setmetatable(pkg, { __index = function(t, k)
   local ok, err = pcall(attachOps)
   if ok then return rawget(t, k) end
   if k:match("^[%u_]+$") then return nil end   -- a constant, not a function
+  local why = "the package manager's operations could not load: " .. tostring(err)
   return function()
-    return false, "the package manager's operations could not load: " .. tostring(err)
+    if ANSWERS[k] then error(why, 0) end
+    return false, why
   end
 end })
 
@@ -1796,6 +1872,14 @@ do
     if pcall(pkg.init, {
       fs = T.fs, log = T.logObj, event = T.event, users = T.users,
     }) then
+      --! Here and not at the next install, which may be a long way off: until
+      --! then everything that uses the library an interrupted upgrade was
+      --! moving would fail for want of files that are all on the disk.
+      --! (test_pkg_shared_upgrade.lua)
+      if T.fs.exists("/var/pkg/undo") then
+        pcall(function() return pkg._settleUndo() end)
+        pcall(pkg.release)
+      end
       pcall(pkg.syncCriticalBackup)
     end
   end

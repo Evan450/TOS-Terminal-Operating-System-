@@ -389,6 +389,11 @@ local function handleProgress(addr, frame)
   local w = workers[addr]
   if not w then return end
   heard(addr, w)
+  -- A worker says this when a long task pauses: it is there and at work, so
+  -- its silence counts from now. The job's own `timeout` is what ends a task
+  -- that takes too long.
+  local t = tasks[tonumber(frame.task_id)]
+  if t and t.worker_addr == addr then t.sent_at = computer.uptime() end
   -- Progress is informational; we don't surface it by default. Logging
   -- at debug keeps the signal available without spamming the console.
   logf("debug", "Worker %s task %s: progress=%s %s",
@@ -516,6 +521,8 @@ local function timeoutTick()
   for _, tid in ipairs(late) do
     local t = tasks[tid]
     if t then
+      -- It may only be slow to say so, and a task that pauses hears this.
+      sendFrame(t.worker_addr, { op = "CANCEL", task_id = tid })
       -- Synthesize a timeout result and hand it to the caller.
       local w = workers[t.worker_addr]
       if w and w.current_task == tid then

@@ -464,8 +464,9 @@ local RESERVED_LIB_NAMESPACES = {
   system_manifest = true,
 }
 local KERNEL_CONTEXT_LIBS = {   -- module (first segment) -> packages that may ship it
-  mail = { mail = true }, mailapp = { mail = true },
+  mail = { mail = true }, mailapp = { mail = true }, mailui = { mail = true },
   intercom = { intercom = true }, intercomapp = { intercom = true },
+  helper = { helper = true }, helperapp = { helper = true },
   blockfs = { blockfs = true }, mouse = { mouse = true },
   ["cluster-manager"] = { ["cluster-manager"] = true },
   cluster = { ["cluster-manager"] = true, ["cluster-master"] = true,
@@ -741,12 +742,32 @@ local function requirementContradictions(pname, req, provider, providerKey, wher
   return out
 end
 
+local function providesName(m, name)
+  for _, p in ipairs(type(m.provides) == "table" and m.provides or {}) do
+    if p == name then return true end
+  end
+  return false
+end
+
 --- Installed packages whose requirements `m` would not meet if it were
 --- installed as it stands, signed by `key`: the reverse of the check above.
 --- Sorted by the dependent's name, so a refusal reads the same every time.
-local function brokenDependents(m, key)
+--- `instead` maps installed names to the manifests the same install puts in
+--- their place: those are the ones that count.
+local function brokenDependents(m, key, instead)
   local out, names = {}, {}
   local answers = { [m.name] = true }
+  --! A name the installed version provided and this one does not, with nobody
+  --! else to answer it. An upgrade that dropped one went in, and left what
+  --! needed it without. (test_pkg_plan.lua)
+  local cur = installed[m.name]
+  local function dropped(dep)
+    if answers[dep] or not cur or not providesName(cur, dep) or installed[dep] then return false end
+    for n, other in pairs(installed) do
+      if n ~= m.name and providesName(instead and instead[n] or other, dep) then return false end
+    end
+    return true
+  end
   -- A name m `provides` counts only while no package of that name is
   -- installed, the same rule findProvider applies.
   for _, p in ipairs(type(m.provides) == "table" and m.provides or {}) do
@@ -755,10 +776,15 @@ local function brokenDependents(m, key)
   for dname in pairs(installed) do names[#names + 1] = dname end
   table.sort(names)
   for _, dname in ipairs(names) do
-    local d = installed[dname]
+    local d = instead and instead[dname] or installed[dname]
     if dname ~= m.name and type(d.requires) == "table" then
       for _, req in ipairs(d.requires) do
-        local dep = parseRequire(req)
+        local dep, _, optional = parseRequire(req)
+        if dep and not optional and dropped(dep) then
+          out[#out + 1] = { kind = "breaks", name = dep, id = "breaks|" .. dname .. "|missing|" .. dep,
+            text = string.format("the installed %s requires '%s', which %s %s does not provide",
+              dname, dep, m.name, tostring(m.version)) }
+        end
         if dep and answers[dep] then
           for _, c in ipairs(requirementContradictions("the installed " .. dname, req, m, key,
               "the " .. tostring(m.name) .. " being put in")) do
@@ -795,7 +821,9 @@ end
 --- Packages with a newer version available: on a mounted disk, or, with an
 --- internet card, in a configured repo (`opts.remote = false` skips repos).
 --- A repo's copy carries remote = true and its repo's name. Pure w.r.t. side
---- effects, the repo indexes aside.
+--- effects, the repo indexes aside. The second result is the configured repos
+--- that list an older version of an installed package than another one does
+--- (pkgremote.behind, each with name =).
 --- @return { { name=, from=, to=, dir=, root= | repo=, remote= }, ... }, by name
 function pkg.outdated(opts)
   opts = opts or {}
@@ -816,13 +844,20 @@ function pkg.outdated(opts)
   --! at mounted disks only, and `pkg upgrade` could not fetch. Configured
   --! repos only, the same ones `pkg remote` lists.
   local rm = opts.remote ~= false and remoteMod() or nil
+  local late = {}
   if rm and rm.online and rm.online() then
     for _, e in ipairs(pkg.listRemoteAvailable() or {}) do
       offer(e, { repo = e.repo, remote = true })
     end
+    for name in pairs(installed) do
+      for _, b in ipairs(rm.behind(name)) do b.name = name; late[#late + 1] = b end
+    end
+    table.sort(late, function(a, b)
+      return a.repo < b.repo or a.repo == b.repo and a.name < b.name
+    end)
   end
   table.sort(out, function(a, b) return a.name < b.name end)
-  return out
+  return out, late
 end
 
 --- Upgrade from a configured repo: fetch to staging, then the ordinary upgrade
@@ -830,6 +865,13 @@ end
 --- publisher, contradictions), and the staging gone afterwards. Configured
 --- repos only: one nobody configured is held to the floor in installRemote,
 --- which an upgrade does not have, so fetch is not given discoveredPolicy.
+--! `pkg outdated` offers the newest copy any configured repo lists, and this
+--! fetched from the first repo that had the package at all: with an old
+--! mirror first in the list the answer was "already at 1.0.0", for good. The
+--! repos whose index has been read are tried newest first now. One whose copy
+--! is not what its index says, not this publisher's, or damaged gives way to
+--! the next, so it can not keep the others' update from arriving.
+--! (test_pkg_mirrors.lua)
 --- @tier admin
 function pkg.upgradeRemote(name, opts)
   opts = opts or {}
@@ -838,14 +880,46 @@ function pkg.upgradeRemote(name, opts)
   if not installed[name] then return false, "not installed: " .. tostring(name) end
   local rm, rmErr = remoteMod()
   if not rm then return false, rmErr end
-  local dir, err = rm.fetch(name, {})
-  if not dir then return false, "could not fetch " .. tostring(name) .. ": " .. tostring(err) end
-  local o = {}
-  for k, v in pairs(opts) do o[k] = v end
-  o._candidate = { dir = dir, root = dir:match("^(.*)/[^/]+$") }
-  local ok, res = pkg.upgrade(name, o)
-  rm.cleanup(dir)
-  return ok, res
+  local cur = installed[name]
+  local key, from = installedKey(cur), {}
+  local function newer(v) return pkg.compareVersion(v or "0.0.0", cur.version or "0.0.0") > 0 end
+  for i, l in ipairs(rm.listed(name)) do
+    if newer(l.version) and not (key and l.key and l.key ~= key) then
+      l.at = i; from[#from + 1] = l
+    end
+  end
+  table.sort(from, function(a, b)
+    local d = pkg.compareVersion(a.version, b.version)
+    return d > 0 or d == 0 and a.at < b.at
+  end)
+  if #from == 0 then from[1] = {} end        -- the first repo that has it, as a fetch does
+  local first
+  for i, l in ipairs(from) do
+    local dir, err = rm.fetch(name, { repo = l.repo })
+    local ok, res = false, "could not fetch " .. tostring(name) .. ": " .. tostring(err)
+    local unfit = not dir
+    if dir then
+      local m, _, mpath = loadAnyManifest(dir)
+      unfit = l.repo and (not m or m.name ~= name or not newer(m.version) or key and claimedKey(mpath) ~= key)
+      if not unfit or not first and i == #from then
+        local o = {}
+        for k, v in pairs(opts) do o[k] = v end
+        o._candidate = { dir = dir, root = dir:match("^(.*)/[^/]+$") }
+        ok, res = pkg.upgrade(name, o)
+        -- E-608 a damaged file, E-609 a bad signature: the copy's own fault.
+        unfit = installed[name] == cur and tostring(res):find("%[E%-60[89]") ~= nil
+      else
+        res = "the copy in repo '" .. l.repo .. "' is not a newer " .. name .. " by the same publisher"
+        rm.disbelieve(l.repo, name)
+      end
+      rm.cleanup(dir)
+    end
+    if ok then return ok, res end
+    first = first or res
+    if not unfit then return ok, res end
+    if log then log.warn("pkg", "upgrade of " .. name .. " from " .. tostring(l.repo) .. ": " .. tostring(res)) end
+  end
+  return false, first
 end
 
 --- Turn a package's files under /usr into one archive (kernel/pkgfs.lua).
@@ -879,6 +953,153 @@ function pkg.expand(name, opts)
 end
 
 local upgradeRefusal   -- below, beside the reader install() shares with it
+
+-- ============================================================
+-- The old version, until the new one has proved itself
+-- ============================================================
+--! pkg.upgrade checks what it can before it removes anything, and that is
+--! enough when the upgrade is the whole job. When it is one step of an
+--! install (pkg.plan moved a shared library up), a LATER step can still
+--! fail: the application's own files are damaged, the disk fills up. Then a
+--! library nobody asked about would have changed for nothing. So its old
+--! files are copied to /var/pkg/undo/<name> first and go back if anything
+--! after that does not work out. A power cut in between leaves them there,
+--! and the next use of the package manager puts back what is missing.
+--! (test_pkg_shared_upgrade.lua)
+local UNDO_ROOT = "/var/pkg/undo"
+
+local function dropTree(path)
+  if fs.isDirectory(path) then
+    for _, n in ipairs(fs.list(path) or {}) do dropTree(fs.join(path, (n:gsub("/$", "")))) end
+  end
+  pcall(fs.remove, path)
+end
+
+-- Only when it is empty: the disk removes a folder with all that is in it.
+local function dropUndoRoot()
+  local left, why = fs.list(UNDO_ROOT)
+  if left and #left == 0 and not why then pcall(fs.remove, UNDO_ROOT) end
+end
+
+--- Keep installed package `name` as it is now. Returns what putBack wants,
+--- or nil and why. Settings somebody edited are not copied: an upgrade
+--- leaves them where they are, or moves them and says where.
+local function keepOld(name)
+  local cur = installed[name]
+  local dir = fs.join(UNDO_ROOT, name)
+  local rec = { m = cur, at = {}, off = {}, state = fs.readFile(fs.join(PKG_ROOT, name, "state")) }
+  for _, t in ipairs(cur.files or {}) do rec.at[#rec.at + 1] = t end
+  for _, t in pairs(type(cur._configNew) == "table" and cur._configNew or {}) do rec.at[#rec.at + 1] = t end
+  for _, stem in ipairs(pkg.serviceStems(name)) do
+    rec.off[stem] = fs.exists("/etc/rc.d/" .. stem .. ".disabled")
+  end
+  dropTree(dir)
+  fs.makeDirectory(dir)
+  local ok, why = true, nil
+  for i, t in ipairs(rec.at) do
+    if ok and fs.exists(t) and not isEdited(cur, t) then
+      ok, why = fs.copyFile(t, fs.join(dir, tostring(i)))
+    end
+  end
+  if ok then ok, why = serialize.saveFile(fs, fs.join(dir, "record.lua"), rec) end
+  if not ok then dropTree(dir); return nil, tostring(why) end
+  rec.dir = dir
+  return rec
+end
+
+--- Undo an upgrade: the version `rec` holds is installed again, with its
+--- files, state, boot markers and settings as keepOld found them.
+local function putBack(rec, opts)
+  local m, dir = rec.m, rec.dir
+  local held = {}         -- its files: true with a copy here, false for an edited setting
+  for i, t in ipairs(rec.at) do held[t] = fs.exists(fs.join(dir, tostring(i))) end
+  -- Installed as this very version, it never went, or only some of its files
+  -- did: those come back, and nothing else is touched.
+  local half, gone = installed[m.name] and installed[m.name].version == m.version, {}
+  if installed[m.name] and not half then
+    local keep = {}
+    for _, t in ipairs(installed[m.name].files or {}) do
+      if isSettings(t) and held[t] == false then keep[t] = {} end
+    end
+    pkg.uninstall(m.name, { session = opts.session, _internalUpgrade = true, _keep = keep })
+  end
+  for _, s in ipairs(rec.moved or {}) do
+    if not fs.exists(s.path) then pcall(fs.rename, s.now, s.path) end
+  end
+  for i, t in ipairs(rec.at) do
+    gone[t] = held[t] and not (half and fs.exists(t)
+      and (isSettings(t) or fs.size(t) == fs.size(fs.join(dir, tostring(i)))))
+  end
+  -- What says that a service stays off goes back before the service does.
+  for stem, off in pairs(rec.off) do
+    local marker = "/etc/rc.d/" .. stem .. ".disabled"
+    if half and not gone["/etc/rc.d/" .. stem .. ".lua"] then -- it is as it was
+    elseif off then fs.writeFile(marker, "1") else pcall(fs.remove, marker) end
+  end
+  local home = fs.join(PKG_ROOT, m.name)
+  fs.makeDirectory(home)
+  if rec.state and not (half and fs.exists(fs.join(home, "state"))) then
+    fs.writeFile(fs.join(home, "state"), rec.state)
+  end
+  local lost = {}
+  for i, t in ipairs(rec.at) do
+    if gone[t] then
+      local from = fs.join(dir, tostring(i))
+      fs.makeDirectory(t:match("^(.+)/[^/]*$"))
+      if fs.exists(t) then pcall(fs.remove, t) end
+      -- /usr is a layer of its own once a package is compact, and a rename
+      -- does not cross that. One at a time, so it never needs much room.
+      if not fs.rename(from, t) and not fs.copyFile(from, t) then lost[#lost + 1] = t end
+      pcall(fs.remove, from)
+    end
+  end
+  if not half and not serialize.saveFile(fs, fs.join(home, "package.lua"), m) then
+    lost[#lost + 1] = "its manifest"
+  end
+  installed[m.name] = m
+  pkg.flushCommandCache()
+  pkg.forgetModules(m.files)
+  pkg.syncCriticalBackup()
+  dropTree(dir)
+  local any = not half
+  for _, back in pairs(gone) do any = any or back end
+  if log and any then
+    log.warn("pkg", "Put " .. m.name .. " " .. tostring(m.version) .. " back"
+      .. (#lost > 0 and (", without " .. table.concat(lost, ", ")) or ""))
+  end
+  return #lost == 0 and (m.name .. " is back at " .. tostring(m.version))
+    or ("could not put back all of " .. m.name .. " " .. tostring(m.version) .. ": "
+        .. table.concat(lost, ", "))
+end
+
+--! The manifest is the last thing an uninstall removes, so a package that is
+--! still listed can have lost any of its files. Taken for a finished one, its
+--! copies here were thrown away, and they were the only ones left.
+--! (test_pkg_shared_upgrade.lua)
+--- What a power cut left in UNDO_ROOT: a package that is gone, or still at its
+--- old version, gets back what it lost. At the new one it had finished moving.
+local function settleUndo(opts)
+  if not fs.exists(UNDO_ROOT) then return end
+  for _, n in ipairs(fs.list(UNDO_ROOT) or {}) do
+    local name = n:gsub("/$", "")
+    local dir = fs.join(UNDO_ROOT, name)
+    local rec, why = serialize.loadFile(fs, fs.join(dir, "record.lua"))
+    if type(rec) == "table" and type(rec.m) == "table" and rec.m.name == name
+       and (not installed[name] or installed[name].version == rec.m.version) then
+      rec.dir = dir
+      putBack(rec, opts)
+    elseif rec == nil and why then       -- short of memory, perhaps: another time
+      if log then log.warn("pkg", "Cannot read what was kept of " .. name .. ": " .. tostring(why)) end
+    else dropTree(dir) end
+  end
+  dropUndoRoot()
+end
+
+-- For kernel.pkg, when it is first used after a boot.
+function pkg._settleUndo()
+  settleUndo({})
+end
+
 --- Upgrade one installed package to the newest version on offer.
 --- opts.force            proceed past conflicts / allow a downgrade
 --- opts.allowUnverified  same meaning as install's
@@ -888,6 +1109,7 @@ function pkg.upgrade(name, opts)
   opts = opts or {}
   local g, gErr = adminGate(opts)  -- #SEC CR-5
   if not g then return false, gErr end
+  if not opts._undo then settleUndo(opts) end
   local cur = installed[name]
   if not cur then return false, "not installed: " .. tostring(name) end
 
@@ -904,6 +1126,13 @@ function pkg.upgrade(name, opts)
   end
   local m, source, manifestPath, manifestBytes = loadAnyManifest(pkgDir)
   if not m then return false, "unreadable manifest for " .. name end
+  --! findInRepos holds a disk to this. A repo's copy (_candidate) was not,
+  --! and one of another name removed this package and put that in.
+  --! (test_pkg_fetch_identity.lua)
+  if m.name ~= name then
+    return false, "refusing to upgrade '" .. name .. "': the copy in " .. tostring(pkgDir)
+      .. " is '" .. tostring(m.name) .. "'"
+  end
 
   local cmp = pkg.compareVersion(m.version or "0.0.0", cur.version or "0.0.0")
   if cmp == 0 and not opts.force then
@@ -937,6 +1166,9 @@ function pkg.upgrade(name, opts)
   if not svcOk then return false, "refusing to upgrade '" .. name .. "': " .. svcErr end
   local prot = protectedTargetRefusal(m)
   if prot then return false, "refusing to upgrade '" .. name .. "': " .. prot .. "  [E-612 ERR_PKG_PROTECTED_TARGET]" end
+  -- And what it needs to run, which only install() asked.
+  local rt = pkg.runtimeRefusal(m)
+  if rt and not opts.force then return false, "refusing to upgrade '" .. name .. "': " .. rt end
   --! The signature gate, too. It lived only in install(), which runs AFTER
   --! the old version is removed, so a candidate whose signature did not
   --! verify -- or an unsigned one under `pkg trust require on` -- deleted
@@ -954,7 +1186,11 @@ function pkg.upgrade(name, opts)
   --! notices exist (federated repos slice 4). expectKey makes install()
   --! hold the same line against the bytes IT reads. (finding 2;
   --! test_pkg_upgrade_identity.lua)
-  local expectKey
+  local expectKey = opts.expectKey     -- a pin of the package it is upgraded for
+  if expectKey and verifiedKey(sigVerdict) ~= expectKey then
+    return false, "refusing to upgrade '" .. name .. "': it must be signed by "
+      .. describeKey(expectKey) .. "  [E-611 ERR_PKG_WRONG_PUBLISHER]"
+  end
   local curKey = type(cur._sigKey) == "string" and cur._sigKey:lower() or nil
   if curKey then
     local newKey = verifiedKey(sigVerdict)
@@ -1005,7 +1241,7 @@ function pkg.upgrade(name, opts)
           end
         end
       end
-      for _, c in ipairs(brokenDependents(pm, key)) do out[#out + 1] = c end
+      for _, c in ipairs(brokenDependents(pm, key, opts._instead)) do out[#out + 1] = c end
       return out
     end
     local already = {}
@@ -1059,9 +1295,11 @@ function pkg.upgrade(name, opts)
   if cannot then return false, "refusing to upgrade '" .. name .. "': " .. cannot end
 
   local upOk, upErr = pkg.uninstall(name, { session = opts.session,
-                                            _internalUpgrade = true, _keep = keep })
+                                            _internalUpgrade = true, _keep = keep,
+                                            _keepMarkers = true })
   if not upOk then return false, "could not remove the old version: " .. tostring(upErr) end
   local movedAway = upErr.settings
+  if opts._undo then opts._undo.moved = movedAway end
 
   local inOk, inErr = pkg.install(pkgDir, {
     session = opts.session, upgrading = true, force = opts.force,
@@ -1072,6 +1310,7 @@ function pkg.upgrade(name, opts)
     _keep = keep,
   })
   if not inOk then
+    if opts._undo then return false, inErr end      -- the caller puts it all back
     for t in pairs(keep) do movedAway[#movedAway + 1] = { path = t, now = setAside(t) } end
     local where = {}
     for _, s in ipairs(movedAway) do where[#where + 1] = s.now end
@@ -1088,6 +1327,7 @@ function pkg.upgrade(name, opts)
   pcall(pkg.setEnabled, name, wasEnabled, { session = opts.session })
   for stem, wasDisabled in pairs(markers) do
     local marker = "/etc/rc.d/" .. stem .. ".disabled"
+    if not fs.exists("/etc/rc.d/" .. stem .. ".lua") then wasDisabled = false end   -- dropped
     if wasDisabled and not fs.exists(marker) then pcall(fs.writeFile, marker, "1")
     elseif not wasDisabled and fs.exists(marker) then pcall(fs.remove, marker) end
   end
@@ -1547,6 +1787,28 @@ function pkg.install(srcDir, opts)
   if cErr then return false, cErr end
   reclaimIfLow()
 
+  -- Default state. Services with defaultState="disabled" start off;
+  -- everything else defaults to enabled.
+  -- #SVC — enforce "disabled by default" at the rc layer too. The package
+  -- `state` byte below is pkg-internal; the rc.d loader (kernel.rc) never
+  -- reads it, so without this it would auto-START the freshly installed
+  -- daemon on the very next boot — exactly what defaultState=disabled is
+  -- meant to prevent. Drop a sibling `<svc>.disabled` marker next to each
+  -- rc.d script; rc.runAll registers but does NOT start a marked service,
+  -- and `service start <svc>` clears the marker to persist the enable.
+  --! Before the script, not at the end: after a power cut in between, the
+  --! next boot started a daemon nobody had switched on. (test_pkg_half_done.lua)
+  local startsOff = type(m.service) == "table" and m.service.defaultState == "disabled"
+  local marked = {}
+  for _, target in ipairs(startsOff and m.files or {}) do
+    local stem = tostring(target):match("^/etc/rc%.d/(.+)%.lua$")
+    local marker = stem and "/etc/rc.d/" .. stem .. ".disabled"
+    if marker and not fs.exists(marker) then
+      marked[#marked + 1] = marker
+      pcall(fs.writeFile, marker, "1")
+    end
+  end
+
   local copied = {}
   --! The file being written counts too. It is on the disk from the moment it
   --! is opened, and one left under /etc made every later install refuse:
@@ -1554,6 +1816,7 @@ function pkg.install(srcDir, opts)
   local function rollBack(partial)
     if partial then pcall(fs.remove, partial) end
     for _, p in ipairs(copied) do pcall(fs.remove, p) end
+    for _, p in ipairs(marked) do pcall(fs.remove, p) end
   end
   for _, target in ipairs(m.files) do
     local data, why = readSource(m, srcDir, target, cryptoMod)
@@ -1626,28 +1889,10 @@ function pkg.install(srcDir, opts)
     return false, "manifest write failed: " .. tostring(saveErr)
   end
 
-  -- Default state. Services with defaultState="disabled" start off;
-  -- everything else defaults to enabled.
-  local defaultEnabled = "e"
-  if type(m.service) == "table" and m.service.defaultState == "disabled" then
-    defaultEnabled = "d"
-    -- #SVC — enforce "disabled by default" at the rc layer too. The package
-    -- `state` byte above is pkg-internal; the rc.d loader (kernel.rc) never
-    -- reads it, so without this it would auto-START the freshly installed
-    -- daemon on the very next boot — exactly what defaultState=disabled is
-    -- meant to prevent. Drop a sibling `<svc>.disabled` marker next to each
-    -- rc.d script; rc.runAll registers but does NOT start a marked service,
-    -- and `service start <svc>` clears the marker to persist the enable.
-    for _, target in ipairs(m.files) do
-      local stem = tostring(target):match("^/etc/rc%.d/(.+)%.lua$")
-      if stem then
-        pcall(fs.writeFile, "/etc/rc.d/" .. stem .. ".disabled", "1")
-      end
-    end
-  end
-  fs.writeFile(fs.join(destDir, "state"), defaultEnabled)
+  fs.writeFile(fs.join(destDir, "state"), startsOff and "d" or "e")
 
   installed[m.name] = m
+  pkg.flushCommandCache()     -- a loaded command may use what just arrived
 
   -- The repos it names become KNOWN: learned, not configured, not
   -- trusted (federated repos slice 2). Best-effort -- the package is
@@ -1732,6 +1977,87 @@ function pkg.describeContradictions(list)
   return table.concat(out, "; ")
 end
 
+--- What putting `going` in would run into: every requirement of every package
+--- in it, in `order`, against whatever would answer it, then the reverse --
+--- installed packages that the one going in would no longer satisfy.
+--- `going` maps names to { m =, dir =, path = the manifest's }; `up` holds the
+--- ones among them that take an installed package's place. Returns a plan (see
+--- pkg.plan).
+local function examine(order, going, up)
+  local plan = { order = order, dirs = {}, expectKey = {}, contradictions = {},
+                 ties = {}, upgrades = {}, instead = {} }
+  local function contradiction(kind, name, text)
+    plan.contradictions[#plan.contradictions + 1] =
+      { kind = kind, name = name, text = text, id = kind .. "|" .. tostring(name) }
+  end
+  for _, n in ipairs(order) do
+    if going[n] then
+      plan.dirs[n] = going[n].dir
+      if up[n] then plan.instead[n] = going[n].m end
+    end
+  end
+  local pinned = {}   -- dependency -> { key =, by = } (the first pin met)
+  for _, pname in ipairs(order) do
+    local it = going[pname]
+    local pm = it and it.m
+    for _, req in ipairs(pm and type(pm.requires) == "table" and pm.requires or {}) do
+      local dep, _, _, key = parseRequire(req)
+      if dep and key then
+        local first = pinned[dep]
+        if not first then
+          pinned[dep] = { key = key, by = pname }
+        elseif first.key ~= key then
+          contradiction("pins", dep, string.format(
+            "%s requires '%s' signed by %s, but %s requires it signed by %s",
+            first.by, dep, describeKey(first.key), pname, describeKey(key)))
+        end
+      end
+      local have = dep and findProvider(dep)
+      local found = {}
+      if have and not up[have.name] then
+        found = requirementContradictions(pname, req, have, installedKey(have),
+          "the installed " .. tostring(have.name))
+      else
+        dep = have and have.name or dep
+        local new = dep and going[dep]
+        if new then
+          local ck = claimedKey(new.path)
+          found = requirementContradictions(pname, req, new.m, ck, "the copy in " .. tostring(new.dir))
+          if key and ck == key and not plan.expectKey[dep] then plan.expectKey[dep] = key end
+        end
+      end
+      for _, c in ipairs(found) do
+        c.of = have and have.name
+        plan.contradictions[#plan.contradictions + 1] = c
+      end
+    end
+    if pm then
+      local cur, already = up[pname] and installed[pname], {}
+      if cur then
+        plan.upgrades[pname] = { from = cur.version, to = pm.version, dir = it.dir, usedBy = {} }
+        for _, c in ipairs(brokenDependents(cur, installedKey(cur))) do already[c.id] = true end
+      end
+      for _, c in ipairs(brokenDependents(pm, claimedKey(it.path), plan.instead)) do
+        if not already[c.id] then plan.contradictions[#plan.contradictions + 1] = c end
+      end
+      if cur or not installed[pname] then
+        local rt = pkg.runtimeRefusal(pm)
+        if rt then contradiction("runtime", pname, rt) end
+      end
+    end
+  end
+  for n, u in pairs(plan.upgrades) do
+    for dname, d in pairs(installed) do
+      for _, req in ipairs(dname ~= n and type(d.requires) == "table" and d.requires or {}) do
+        local dep = parseRequire(req)
+        if dep and findProvider(dep) == installed[n] then u.usedBy[#u.usedBy + 1] = dname; break end
+      end
+    end
+    table.sort(u.usedBy)
+  end
+  return plan
+end
+
 --- Work out an install of `targetName` without doing any of it. Sources
 --- are searched as installWithDeps describes. No side effects.
 --- @return plan | nil, err
@@ -1739,6 +2065,8 @@ end
 ---   plan.dirs            name -> the package directory chosen for it
 ---   plan.expectKey       name -> the publisher key install() must verify
 ---   plan.contradictions  { { kind=, name=, text= }, ... } in the order met
+---   plan.upgrades        installed name -> { from=, to=, dir=, usedBy= }: a
+---                        shared library a newer copy takes the place of
 function pkg.plan(repoDir, targetName, opts)
   opts = opts or {}
   if type(repoDir) ~= "string" or repoDir == "" then
@@ -1766,15 +2094,17 @@ function pkg.plan(repoDir, targetName, opts)
   end
   -- Enumerating the other roots walks the mount table. If that fails,
   -- resolution falls back to repoDir alone, which is what it always was.
-  local okR, known = pcall(pkg.repoRoots)
-  if okR and type(known) == "table" then
-    for _, r in ipairs(known) do addRoot(r) end
+  if not opts._only then
+    local okR, known = pcall(pkg.repoRoots)
+    if okR and type(known) == "table" then
+      for _, r in ipairs(known) do addRoot(r) end
+    end
   end
 
   -- Cache loaded manifests so the resolver can call lookup() many
   -- times without re-reading the same package.lua. chosenDir remembers
   -- WHICH root answered, so the install reads the same copy.
-  local manifestCache, chosenDir, chosenPath, pinMiss = {}, {}, {}, {}
+  local manifestCache, chosenDir, chosenPath, pinMiss
 
   --! THE WINNER ORDER (federated repos slice 3). With several acceptable
   --! copies of a dependency the first root to have one used to win, so
@@ -1793,7 +2123,8 @@ function pkg.plan(repoDir, targetName, opts)
   --! dependency shipped beside it there.
   --! (test_pkg_winner_order.lua)
   local wantedBy = {}         -- dependency -> { constraint = true, ... }
-  local ties = {}             -- dependency -> { chosen = dir, over = { dirs } }
+  local up = {}               -- installed name -> the copy that replaces it
+  local ties                  -- dependency -> { chosen = dir, over = { dirs } }
   --! The passes below re-run lookup, so without this the operator would be
   --! asked the same question once per pass. Kept across passes on purpose:
   --! the same name between the same copies is the same question.
@@ -1901,8 +2232,12 @@ function pkg.plan(repoDir, targetName, opts)
   end
 
   local function lookup(name, req, requirer)
-    if installed[name] then return installed[name] end
     if manifestCache[name] then return manifestCache[name] end
+    if up[name] then
+      manifestCache[name], chosenDir[name], chosenPath[name] = up[name].m, up[name].dir, up[name].path
+      return up[name].m
+    end
+    if installed[name] then return installed[name] end
     local _, constraint, _, want = parseRequire(req)
     -- A copy of the right publisher at the wrong version is kept as a
     -- fallback: if nothing better turns up it is chosen, and the plan
@@ -1964,107 +2299,161 @@ function pkg.plan(repoDir, targetName, opts)
     return nil
   end
 
-  -- The first pass learns every constraint on every dependency; the next
-  -- re-chooses with all of them known, so one copy that satisfies everyone
-  -- beats the first that satisfied whoever asked first. A third pass only if
-  -- the re-chosen copies brought requirements of their own.
-  local order, resolveErr
-  for _ = 1, 3 do
-    order, resolveErr = pkg.resolveInstallOrder(targetName, lookup)
-    if not order then break end
-    local changed = false
+  --! THE SHARED COPY MOVES UP (federated repos slice 3). An installed
+  --! library at the wrong version used to end the plan, though a newer copy
+  --! that suits everybody was on the next disk. One takes its place when it
+  --! is newer, answers every name and every constraint of the installed
+  --! packages that use it AND of the ones going in, comes from the same
+  --! publisher, and runs here. Only then, only for a library that does not
+  --! do as it is, and installWithDeps asks first. Ranked like any other
+  --! copy. (test_pkg_shared_upgrade.lua)
+  --- The copy that can take the place of installed `cur`, or nil and why a
+  --- newer one cannot.
+  local function upgradeFor(cur, going)
+    if cur.name == "tos-core" then return nil end
+    local curKey, needs = installedKey(cur), {}
+    local function lean(pm, there)
+      for _, req in ipairs(pm.name ~= cur.name and type(pm.requires) == "table" and pm.requires or {}) do
+        local dep, c, _, key = parseRequire(req)
+        if dep and findProvider(dep) == cur then
+          -- What the installed copy does not give an installed package is
+          -- not the new one's to repair.
+          if there and c and not pkg.satisfiesConstraint(cur.version or "0.0.0", c) then c = nil end
+          if there and key ~= curKey then key = nil end
+          needs[#needs + 1] = { dep = dep, c = c, key = key, by = pm.name, there = there }
+        end
+      end
+    end
+    for _, n in ipairs(going) do if manifestCache[n] then lean(manifestCache[n]) end end
+    for n, pm in pairs(installed) do if not up[n] then lean(pm, true) end end
+    local why
+    local function fits(m, path, dir)
+      if pkg.compareVersion(m.version or "0.0.0", cur.version or "0.0.0") <= 0 then return false end
+      local key = claimedKey(path)
+      local copy = m.name .. " " .. m.version .. " in " .. dir
+      for _, there in ipairs({ false, true }) do
+        if there and curKey and key ~= curKey then
+          why = why or (copy .. " is signed by another key")
+          return false
+        end
+        for _, n in ipairs(needs) do
+          if (n.there or false) == there and not ((n.dep == m.name or providesName(m, n.dep))
+              and (not n.c or pkg.satisfiesConstraint(m.version, n.c))
+              and (not n.key or key == n.key)) then
+            if there then
+              why = why or (copy .. " would do, but the installed " .. n.by .. " needs "
+                .. n.dep .. (n.c and " " .. n.c or ""))
+            end
+            return false
+          end
+        end
+      end
+      local rt = pkg.runtimeRefusal(m)
+      if rt then why = why or rt end
+      return not rt and validateManifest(m)
+    end
+    local cands = {}
+    for i, root in ipairs(roots) do
+      local dir = fs.join(root, cur.name)
+      if fs.exists(dir) then
+        local m, _, path, bytes = loadAnyManifest(dir)
+        if m and m.name == cur.name and type(m.version) == "string" and fits(m, path, dir) then
+          cands[#cands + 1] = { m = m, dir = dir, path = path, bytes = bytes }
+          if i == 1 then break end        -- beside the target: what it was built with
+        end
+      end
+    end
+    if #cands == 0 then return nil, why end
+    return pick(cur.name, cands)
+  end
+
+  local function resolve()
+    -- The first pass learns every constraint on every dependency; the next
+    -- re-chooses with all of them known, so one copy that satisfies everyone
+    -- beats the first that satisfied whoever asked first. Another whenever the
+    -- re-chosen copies brought requirements of their own.
+    --! It stopped after three and threw the third's choices away, leaving a
+    --! plan that named no copy and had checked nothing. What is left when the
+    --! passes run out has to be the last answer. (test_pkg_winner_order.lua)
+    local order, resolveErr
+    for _ = 1, 16 do
+      manifestCache, chosenDir, chosenPath, pinMiss, ties = {}, {}, {}, {}, {}
+      order, resolveErr = pkg.resolveInstallOrder(targetName, lookup, up)
+      if not order then break end
+      local changed = false
+      for _, pname in ipairs(order) do
+        local pm = manifestCache[pname] or installed[pname]
+        if type(pm) == "table" and type(pm.requires) == "table" then
+          for _, req in ipairs(pm.requires) do
+            local dep, c = parseRequire(req)
+            if dep and type(c) == "string" and c ~= "" then
+              wantedBy[dep] = wantedBy[dep] or {}
+              if not wantedBy[dep][c] then wantedBy[dep][c] = true; changed = true end
+            end
+          end
+        end
+      end
+      if not changed then break end
+    end
+    if not order then
+      local missing = tostring(resolveErr):match("^unknown package: (.+)$")
+      local miss = missing and pinMiss[missing]
+      if miss then
+        return nil, string.format("%s requires '%s' signed by %s; no copy signed by that "
+          .. "key was found (the one in %s has %s)", tostring(miss.by), missing,
+          describeKey(miss.want), miss.dir, miss.have and describeKey(miss.have) or "no signature")
+      end
+      return nil, "resolve failed: " .. tostring(resolveErr)
+    end
+
+    -- Everything this plan would install must be a valid manifest. install()
+    -- checks each one again, but only when its turn comes: a bad manifest
+    -- third in line used to be found after the first two were written.
     for _, pname in ipairs(order) do
-      local pm = manifestCache[pname] or installed[pname]
-      if type(pm) == "table" and type(pm.requires) == "table" then
-        for _, req in ipairs(pm.requires) do
-          local dep, c = parseRequire(req)
-          if dep and type(c) == "string" and c ~= "" then
-            wantedBy[dep] = wantedBy[dep] or {}
-            if not wantedBy[dep][c] then wantedBy[dep][c] = true; changed = true end
-          end
-        end
+      local pm = manifestCache[pname]
+      if pm then
+        local okV, vErr = validateManifest(pm)
+        if not okV then return nil, "invalid manifest for '" .. pname .. "': " .. tostring(vErr) end
       end
     end
-    if not changed then break end
-    for k in pairs(manifestCache) do manifestCache[k] = nil end
-    for k in pairs(chosenDir) do chosenDir[k] = nil end
-    for k in pairs(chosenPath) do chosenPath[k] = nil end
-    for k in pairs(ties) do ties[k] = nil end
-  end
-  if not order then
-    local missing = tostring(resolveErr):match("^unknown package: (.+)$")
-    local miss = missing and pinMiss[missing]
-    if miss then
-      return nil, string.format("%s requires '%s' signed by %s; no copy signed by that "
-        .. "key was found (the one in %s has %s)", tostring(miss.by), missing,
-        describeKey(miss.want), miss.dir, miss.have and describeKey(miss.have) or "no signature")
-    end
-    return nil, "resolve failed: " .. tostring(resolveErr)
+    local going = {}
+    for n, m in pairs(manifestCache) do going[n] = { m = m, dir = chosenDir[n], path = chosenPath[n] } end
+    local plan = examine(order, going, up)
+    plan.ties = ties
+    return plan
   end
 
-  -- Everything this plan would install must be a valid manifest. install()
-  -- checks each one again, but only when its turn comes: a bad manifest
-  -- third in line used to be found after the first two were written.
-  for _, pname in ipairs(order) do
-    local pm = manifestCache[pname]
-    if pm then
-      local okV, vErr = validateManifest(pm)
-      if not okV then return nil, "invalid manifest for '" .. pname .. "': " .. tostring(vErr) end
+  local plan, err = resolve()
+  local first, firstErr = plan, err
+  local why = {}              -- installed name -> why no newer copy will do
+  for _ = 1, 8 do
+    local moved = false
+    for _, c in ipairs(plan and plan.contradictions or {}) do
+      local cur = c.of and installed[c.of]
+      if cur then
+        local cand, no = upgradeFor(cur, plan.order)
+        why[c.of] = no
+        if cand and not (up[c.of] and up[c.of].dir == cand.dir) then up[c.of], moved = cand, true end
+      end
     end
+    if not moved then break end
+    plan, err = resolve()
   end
-
-  local plan = { order = order, dirs = chosenDir, expectKey = {}, contradictions = {},
-                 ties = ties }
-  local function contradiction(kind, name, text)
-    plan.contradictions[#plan.contradictions + 1] =
-      { kind = kind, name = name, text = text, id = kind .. "|" .. tostring(name) }
+  -- Upgrades that do not get the install any further are not made.
+  if first and next(up) and (not plan or #plan.contradictions >= math.max(1, #first.contradictions)) then
+    local copy, n = next(up)
+    if not plan then why[copy] = n.m.name .. " " .. n.m.version .. " in " .. n.dir .. ": " .. tostring(err) end
+    up = {}
+    plan, err = resolve()
   end
-
-  -- Every requirement of every package this plan would install, in plan
-  -- order, against whatever would answer it -- then the reverse: installed
-  -- packages that the one going in would no longer satisfy.
-  local pinned = {}   -- dependency -> { key =, by = } (the first pin met)
-  for _, pname in ipairs(order) do
-    local pm = manifestCache[pname]
-    if pm and type(pm.requires) == "table" then
-      for _, req in ipairs(pm.requires) do
-        local dep, _, _, key = parseRequire(req)
-        if dep and key then
-          local first = pinned[dep]
-          if not first then
-            pinned[dep] = { key = key, by = pname }
-          elseif first.key ~= key then
-            contradiction("pins", dep, string.format(
-              "%s requires '%s' signed by %s, but %s requires it signed by %s",
-              first.by, dep, describeKey(first.key), pname, describeKey(key)))
-          end
-        end
-        local have = dep and findProvider(dep)
-        local found = {}
-        if have then
-          found = requirementContradictions(pname, req, have, installedKey(have),
-            "the installed " .. tostring(have.name))
-        elseif dep and manifestCache[dep] then
-          local ck = claimedKey(chosenPath[dep])
-          found = requirementContradictions(pname, req, manifestCache[dep], ck,
-            "the copy in " .. tostring(chosenDir[dep]))
-          if key and ck == key and not plan.expectKey[dep] then plan.expectKey[dep] = key end
-        end
-        for _, c in ipairs(found) do plan.contradictions[#plan.contradictions + 1] = c end
-      end
-    end
-    if pm then
-      for _, c in ipairs(brokenDependents(pm, claimedKey(chosenPath[pname]))) do
-        plan.contradictions[#plan.contradictions + 1] = c
-      end
-      if not installed[pname] then
-        local rt = pkg.runtimeRefusal(pm)
-        if rt then contradiction("runtime", pname, rt) end
-      end
-    end
+  if not plan then return nil, err or firstErr end
+  for _, c in ipairs(plan.contradictions) do
+    if c.of and why[c.of] and not up[c.of] then c.text = c.text .. " (" .. why[c.of] .. ")" end
   end
   return plan
 end
+
+local runPlan              -- below: does what a plan says
 
 --- FEAT-7 — install a package and all its dependencies in resolved
 --- order. `repoDir` is a directory containing one subdir per package
@@ -2076,10 +2465,12 @@ end
 --- A dependency is looked for in `repoDir` first, then in
 --- opts.extraRoots, then in every root pkg.repoRoots() knows. The whole
 --- install is planned first (pkg.plan); a plan with contradictions is
---- refused before anything is written, unless opts.force.
+--- refused before anything is written, unless opts.force. One that upgrades
+--- an installed library needs opts.upgradeShared (see runPlan).
 ---
---- Returns (true, { installed = {names}, skipped = {names} }) on
---- success, or (false, err) on resolution / install failure.
+--- Returns (true, { installed = {names}, skipped = {names}, upgraded =
+--- { { name=, from=, to= }, ... } }) on success, or (false, err) on
+--- resolution / install failure.
 --! Dependencies used to be looked for in `repoDir` ONLY. A package on one
 --! floppy that needed a library on another could not be installed, even
 --! with both disks in and `pkg.findInRepos` finding the library, and
@@ -2091,6 +2482,7 @@ function pkg.installWithDeps(repoDir, targetName, opts)
   local g, gErr = adminGate(opts)  -- #SEC CR-5
   if not g then return false, gErr end
 
+  settleUndo(opts)
   local plan, planErr = pkg.plan(repoDir, targetName, opts)
   if not plan then return false, planErr end
   if #plan.contradictions > 0 then
@@ -2100,10 +2492,56 @@ function pkg.installWithDeps(repoDir, targetName, opts)
     end
     if log then log.warn("pkg", "Installing '" .. targetName .. "' past contradictions (force): " .. why) end
   end
+  return runPlan(plan, repoDir, targetName, opts)
+end
+
+--- Do what `plan` says, all of it or nothing.
+--! A shared library is not upgraded on the quiet: other packages use it, and
+--! the operator asked for this one. opts.upgradeShared(list, target) is asked
+--! and answers yes or no; `true` is a yes given beforehand. A caller with
+--! neither is refused, and told how to agree.
+function runPlan(plan, repoDir, targetName, opts)
+  local moving = {}
+  for _, n in ipairs(plan.order) do
+    local u = plan.upgrades[n]
+    if u then moving[#moving + 1] = { name = n, from = u.from, to = u.to, dir = u.dir, usedBy = u.usedBy } end
+  end
+  if #moving > 0 and opts.upgradeShared ~= true then
+    local what = {}
+    for _, u in ipairs(moving) do what[#what + 1] = u.name .. " " .. tostring(u.from) .. " -> " .. tostring(u.to) end
+    if type(opts.upgradeShared) ~= "function" then
+      return false, "installing '" .. targetName .. "' would also upgrade " .. table.concat(what, ", ")
+        .. (", which nobody agreed to. `pkg %s %s` asks; `pkg %s %s --yes` agrees"):format(
+          opts._verb or "install", targetName, opts._verb or "install", targetName)
+    end
+    if not opts.upgradeShared(moving, targetName) then
+      local stays = {}
+      for _, u in ipairs(moving) do stays[#stays + 1] = u.name .. " stays at " .. tostring(u.from) end
+      return false, "not installed: " .. table.concat(stays, ", ")
+    end
+  end
 
   local installedList, skippedList = {}, {}
+  local steps = {}            -- what was done, for undoing: a name, or keepOld's record
+  --! Undo: the last one first. In the order they went in, every one but the
+  --! last is still required by the next and its uninstall is refused.
+  local function undo(err, at)
+    local back = {}
+    for i = #steps, 1, -1 do
+      local s = steps[i]
+      if type(s) == "table" then
+        local okB, said = pcall(putBack, s, opts)
+        table.insert(back, 1, okB and said or ("could not put " .. s.m.name .. " back: " .. tostring(said)))
+      else
+        pcall(pkg.uninstall, s, { session = opts.session })
+      end
+    end
+    dropUndoRoot()
+    return false, err .. (#back > 0 and " (" .. table.concat(back, "; ") .. ")" or ""), at
+  end
   for _, name in ipairs(plan.order) do
-    if installed[name] then
+    local isUp = plan.upgrades[name]
+    if installed[name] and not isUp then
       skippedList[#skippedList + 1] = name
     else
       local pkgSrc = plan.dirs[name] or fs.join(fs.normalize(repoDir), name)
@@ -2125,25 +2563,43 @@ function pkg.installWithDeps(repoDir, targetName, opts)
       -- is what install's conflict check reads: `--force overrides
       -- either` (MANUAL 7.3) held for a path install and never for one by
       -- name. (test_pkg_flags.lua)
-      local ok, err = pkg.install(pkgSrc, { licenseKey = perPkgKey, session = opts.session,
+      local how = { licenseKey = perPkgKey, session = opts.session,
         allowUnverified = opts.allowUnverified, allowUnsigned = opts.allowUnsigned,
-        force = opts.force, expectKey = plan.expectKey[name] })
-      if not ok then
-        --! Roll back: uninstall what we installed in this transaction, the
-        --! last one first. In the order they went in, every one but the last
-        --! is still required by the next and its uninstall is refused.
-        for i = #installedList, 1, -1 do
-          pcall(pkg.uninstall, installedList[i], { session = opts.session })
+        force = opts.force, expectKey = plan.expectKey[name] }
+      local ok, err
+      if isUp then
+        local rec, why = keepOld(name)
+        if rec then
+          steps[#steps + 1] = rec
+          how._candidate = { dir = pkgSrc, root = pkgSrc:match("^(.*)/[^/]+$") }
+          how._undo, how._instead = rec, plan.instead
+          ok, err = pkg.upgrade(name, how)
+        else
+          err = why
         end
-        return false, "install of " .. name .. " failed: " .. tostring(err)
+        if not ok and (tostring(err):find("space", 1, true) or tostring(err):find("room", 1, true)) then
+          err = tostring(err) .. ". Its old version is kept until all of this is done; `pkg upgrade "
+            .. name .. "` on its own does not need that room"
+        end
+      else
+        ok, err = pkg.install(pkgSrc, how)
       end
-      installedList[#installedList + 1] = name
+      if not ok then
+        return undo((isUp and "upgrade of " or "install of ") .. name .. " failed: " .. tostring(err), name)
+      end
+      if not isUp then
+        steps[#steps + 1] = name
+        installedList[#installedList + 1] = name
+      end
     end
   end
+  for _, u in ipairs(moving) do dropTree(fs.join(UNDO_ROOT, u.name)) end
+  dropUndoRoot()
 
   -- ties: a dependency more than one copy could have answered, equal on
   -- every rule, and which one went in (pkg.plan's plan.ties).
-  return true, { installed = installedList, skipped = skippedList, ties = plan.ties or {} }
+  return true, { installed = installedList, skipped = skippedList, ties = plan.ties or {},
+                 upgraded = moving }
 end
 
 --- Uninstall a package by name.
@@ -2235,7 +2691,8 @@ function pkg.uninstall(name, opts)
     end
   end
   for _, stem in ipairs(stems) do
-    pcall(fs.remove, "/etc/rc.d/" .. stem .. ".disabled")     -- the installer's own marker
+    -- The installer's own marker. An upgrade leaves it for the new script.
+    if not (opts and opts._keepMarkers) then pcall(fs.remove, "/etc/rc.d/" .. stem .. ".disabled") end
     --! Starting a service whose file is gone is how rc is told to forget it.
     --! Only one it has by this very name: rc takes "rshd" for "20-rshd", and
     --! would start that.
@@ -2249,8 +2706,11 @@ function pkg.uninstall(name, opts)
   for _, target in ipairs(m.files or {}) do
     local d = tostring(target):match("^(.*)/[^/]*$")
     while d and select(2, d:gsub("/", "")) > 2 do
-      local list = fs.isDirectory(d) and fs.list(d)
-      if not list or #list > 0 then break end
+      --! With a reason beside it an empty listing is one that failed, and the
+      --! disk removes a folder with all that is in it. (test_pkg_half_done.lua)
+      local list, why = {}, "not a directory"
+      if fs.isDirectory(d) then list, why = fs.list(d) end
+      if why or #list > 0 then break end
       pcall(fs.remove, d)
       d = d:match("^(.*)/[^/]*$")
     end
@@ -2277,6 +2737,10 @@ function pkg.uninstall(name, opts)
   rmrf(destDir)
 
   installed[name] = nil
+  --! Every loaded command, not only this package's: one keeps the libraries
+  --! it required. Nobody called this, so a command ran its old code after an
+  --! upgrade, until a reboot. (test_pkg_fresh_code.lua)
+  pkg.flushCommandCache()
 
   -- Critical-files set may have shrunk; sync the backup.
   pkg.syncCriticalBackup()
@@ -2521,6 +2985,7 @@ function pkg.installByName(targetName, opts)
     extraRoots      = opts.extraRoots,  -- deps are searched for here too
     force           = opts.force,       -- past the plan's contradictions and file conflicts
     chooseCopy      = opts.chooseCopy,  -- asks which copy wins a tie (pkg.plan)
+    upgradeShared   = opts.upgradeShared,  -- asks before an installed library moves up
   })
 end
 
@@ -2582,10 +3047,13 @@ function pkg.listAllAvailable(opts)
   for _, root in ipairs(mountedRepoRoots()) do addFrom(root) end
 
   if opts.includeRemote then
+    local at, m = {}, remoteMod()
     for _, e in ipairs(pkg.listRemoteAvailable(opts)) do
       if not seen[e.name] then
-        seen[e.name] = true
+        seen[e.name], at[e.name] = true, #out + 1
         out[#out + 1] = e
+      elseif at[e.name] and m.answers(e.name) == e.repo then
+        out[at[e.name]] = e          -- the repo pkg fetch would take it from
       end
     end
   end
@@ -2709,7 +3177,8 @@ end
 --- panels shell). The caller (`pkg install`) treats ANY failure — load
 --- error, no usable front-end — as a signal to fall back to the
 --- prompt-based installFromFloppy path. Returns (true) if the picker ran,
---- or (false, reason).
+--- with { failed = { { name =, why = }, ... } } if it installed anything, or
+--- (false, reason).
 function pkg.runInstaller(opts)
   -- #MEM — the OpenOS compat layer now loads on first use rather than at
   -- boot, and the picker reads the `io` GLOBAL (compat.init is what sets
@@ -2737,7 +3206,7 @@ function pkg.runInstaller(opts)
   -- success. The shell returns early when the picker "ran", so reporting
   -- success here is what turned an empty disk into no output at all.
   if res == false then return false, why or "no installable packages found" end
-  return true
+  return true, type(res) == "table" and res or nil
 end
 
 -- tos-core is the OS itself (shipped by `deploy`), never an add-on; always
@@ -2776,7 +3245,7 @@ function pkg.exportDisk(targetDir, opts)
     for _, n in ipairs(opts.only) do only[n] = true end
   end
 
-  local exported, fileCount, problems = {}, 0, {}
+  local exported, fileCount, problems, tried = {}, 0, {}, 0
   local okC, crypto = pcall(require, "kernel.crypto")
   local hashOf = okC and type(crypto) == "table" and crypto.hash or nil
   --! The manifest that goes on the disk. The installed one says where each
@@ -2811,6 +3280,7 @@ function pkg.exportDisk(targetDir, opts)
   for _, name in ipairs(names) do
     local m = installed[name]
     if not SELF_PKG[name] and (not only or only[name]) then
+      tried = tried + 1
       local pkgDir = fs.join(targetDir, name)
       local onDisk = forDisk(name, m)
       local okM, mErr = serialize.saveFile(fs, fs.join(pkgDir, "package.lua"), onDisk)
@@ -2860,6 +3330,14 @@ function pkg.exportDisk(targetDir, opts)
         problems[#problems + 1] = n .. ": is the OS core, not an add-on (skipped)"
       end
     end
+  end
+
+  --! Nothing went on it, so its list stays as it was: a misspelt name put an
+  --! empty one over a full disk's and said "Built add-on disk".
+  --! (test_package_print.lua)
+  if tried == 0 then
+    return false, #problems > 0 and table.concat(problems, "; ")
+      or "no add-ons are installed on this machine"
   end
 
   -- The disk carries a SET MANIFEST (what's on it, and where) and a short
@@ -2955,7 +3433,10 @@ function remoteMod()
   if not ok or type(m) ~= "table" then return nil, "remote package support unavailable" end
   -- validRepoHint goes with it: the store of learned repos reads back
   -- through the rule a manifest was held to, not a second copy of it.
-  if m.init then pcall(m.init, { log = log, validRepoHint = validRepoHint }) end
+  if m.init then
+    pcall(m.init, { log = log, validRepoHint = validRepoHint, compareVersion = pkg.compareVersion,
+      noted = C.repoNotes })
+  end
   return m
 end
 
@@ -3136,10 +3617,12 @@ end
 --! staged and every requirement resolved BEFORE anything is installed, so
 --! a dependency no repo has refuses the fetch instead of leaving half of
 --! it on disk. Installed and satisfying: left alone. Installed but too
---! old, or a repo copy that does not meet the constraint: refused, with
---! the fix (re-choosing a shared copy is slice 3). Optional requirements
+--! old: a newer one is staged to take its place, from a configured repo
+--! only, because an upgrade has no floor. The set is then checked as a plan
+--! for disks is (examine) and done as one is (runPlan): asked before an
+--! installed library moves, and undone as a whole. Optional requirements
 --! are not fetched. Bounded in depth and count; a cycle is not followed
---! twice. (test_pkgremote_deps.lua)
+--! twice. (test_pkgremote_deps.lua, test_pkg_fetch_upgrade.lua)
 local MAX_FETCH_DEPTH, MAX_FETCH_PACKAGES = 8, 16
 
 -- A dependency refusal carries ONE code, its own: the inner message's tag
@@ -3165,6 +3648,11 @@ function pkg.installRemote(name, opts)
   if not g then return false, gErr end
   local m, mErr = remoteMod()
   if not m then return false, mErr end
+  settleUndo(opts)
+  if installed[name] then
+    return false, name .. " " .. tostring(installed[name].version)
+      .. " is already installed. `pkg upgrade " .. name .. "` takes a newer one"
+  end
 
   -- opts plus a few fields for one call, without changing the caller's.
   local function with(extra)
@@ -3227,11 +3715,13 @@ function pkg.installRemote(name, opts)
   end
 
   local staged, order, seen = {}, {}, {}
+  local going, up = {}, {}       -- what examine() takes
   local function cleanupAll()
     for _, s in ipairs(staged) do m.cleanup(s.dir) end
   end
-  -- hints: the repos the requirement names; pin: the key it pins.
-  local function stage(n, depth, wanted, by, hints, pin)
+  -- hints: the repos the requirement names; pin: the key it pins; cur: the
+  -- installed package this copy is to take the place of.
+  local function stage(n, depth, wanted, by, hints, pin, cur)
     if seen[n] then return true end
     local who = by and ("dependency '" .. tostring(n) .. "' of '" .. by .. "': ") or ""
     if depth > MAX_FETCH_DEPTH then
@@ -3241,7 +3731,28 @@ function pkg.installRemote(name, opts)
       return false, depRefusal("the fetch would bring in more than " .. MAX_FETCH_PACKAGES .. " packages")
     end
     seen[n] = true
-    local dir, err, meta = m.fetch(n, with({ hints = hints, discoveredPolicy = policy }))
+    local function wants(v)
+      return (not wanted or pkg.satisfiesConstraint(v or "0.0.0", wanted))
+        and (not cur or pkg.compareVersion(v or "0.0.0", cur.version or "0.0.0") > 0)
+    end
+    local how = cur and { wants = wants, key = installedKey(cur) }
+      or { hints = hints, discoveredPolicy = policy, wants = wants, key = pin }
+    local dir, err, meta = m.fetch(n, with(how))
+    if dir and meta.passed then
+      -- A newer copy than the first repo's, on the word of an index.
+      local _, _, mpath, mbytes = loadAnyManifest(dir)
+      local ps = withSign()
+      if not ps or verifiedKey(ps.verifyManifest(mpath, mbytes)) ~= meta.signer then
+        if log then
+          log.warn("pkg", "repo '" .. tostring(meta.repo) .. "' says it has a newer '" .. n
+            .. "' by the same publisher, and it is not; taking the one in '" .. meta.passed .. "'")
+        end
+        m.cleanup(dir)
+        m.disbelieve(meta.repo, n)
+        how.repo = meta.passed
+        dir, err, meta = m.fetch(n, with(how))
+      end
+    end
     if not dir then
       if by then
         return false, depRefusal(who .. tostring(err) .. " (if you have it on a disk, `pkg install "
@@ -3253,10 +3764,19 @@ function pkg.installRemote(name, opts)
     staged[#staged + 1] = entry
     local man, _, mpath, mbytes = loadAnyManifest(dir)
     if type(man) ~= "table" then return false, who .. "no readable manifest" end
+    if man.name ~= n then     -- see pkg.upgrade
+      return false, who .. "repo " .. tostring(meta and meta.repo) .. " sent '" .. tostring(man.name)
+        .. "' when it was asked for '" .. n .. "'"
+    end
     if meta and meta.discovered then
       local okF, fErr = floor(n, man, mpath, mbytes, meta.discovered, by)
       if not okF then return false, by and depRefusal(who .. fErr) or fErr end
     end
+    if cur and installedKey(cur) and claimedKey(mpath) ~= installedKey(cur) then
+      return false, depRefusal(who .. "the copy in " .. tostring(meta and meta.repo)
+        .. " is signed by another key than the installed one")
+    end
+    going[n], up[n] = { m = man, dir = dir, path = mpath }, cur
     if wanted and not pkg.satisfiesConstraint(man.version or "0.0.0", wanted) then
       return false, depRefusal(who .. "needs " .. wanted .. ", and the repo has "
         .. tostring(man.version or "no version"))
@@ -3266,9 +3786,13 @@ function pkg.installRemote(name, opts)
       if rn and not optional then
         local have = findProvider(rn)
         if have then
-          if rc and not pkg.satisfiesConstraint(have.version or "0.0.0", rc) then
-            return false, depRefusal(("'%s' needs %s %s, and %s is installed -- `pkg upgrade %s` first"):format(
-              n, rn, rc, tostring(have.version or "?"), rn))
+          if rc and not pkg.satisfiesConstraint(have.version or "0.0.0", rc) and not up[have.name] then
+            local ok, e = stage(have.name, depth + 1, rc, n, nil, nil, have)
+            if not ok then
+              return false, depRefusal(("'%s' needs %s %s, and %s is installed; no repo an admin added "
+                .. "has one to take its place (%s). If a disk does, `pkg upgrade %s` first"):format(
+                n, rn, rc, tostring(have.version or "?"), tostring(e), have.name))
+            end
           end
         else
           local rHints = type(req) == "table" and type(req.repos) == "table" and req.repos or nil
@@ -3291,26 +3815,33 @@ function pkg.installRemote(name, opts)
   --! requires the operator to have said --allow-unverified. Remote
   --! provenance is not a reason to relax that — it is the reason it exists.
   --! A requirement's key pin goes to install as expectKey.
-  local done, meta = {}, nil
+  local names = {}
+  for i, s in ipairs(order) do names[i] = s.name end
+  local plan = examine(names, going, up)
+  for _, s in ipairs(order) do plan.expectKey[s.name] = s.expectKey or plan.expectKey[s.name] end
+  if #plan.contradictions > 0 and not opts.force then
+    cleanupAll()
+    return false, depRefusal("refusing to fetch '" .. name .. "': " .. pkg.describeContradictions(plan.contradictions))
+  end
+  local ok, res, at = runPlan(plan, nil, name, with({ _verb = "fetch" }))
+  if not ok then
+    cleanupAll()
+    return false, at and at ~= name and depRefusal(res) or res
+  end
+  local done, meta, late = {}, nil, {}
   for _, s in ipairs(order) do
-    local ok, iErr = pkg.install(s.dir, s.expectKey and with({ expectKey = s.expectKey }) or opts)
-    if not ok then
-      cleanupAll()
-      local msg = (s.name ~= name and ("dependency '" .. s.name .. "': ") or "") .. tostring(iErr)
-        .. (#done > 0 and (" (installed before it stopped: " .. table.concat(done, ", ") .. ")") or "")
-      return false, s.name ~= name and depRefusal(msg) or msg
-    end
+    for _, b in ipairs(m.behind(s.name)) do b.name = s.name; late[#late + 1] = b end
     if log then
       log.info("pkg", "Installed '" .. tostring(s.name) .. "' from "
         .. (s.meta and s.meta.discovered and (tostring(s.meta.discovered) .. ", a repo nobody configured")
             or ("repo '" .. tostring(s.meta and s.meta.repo) .. "'"))
         .. (s.name ~= name and (" as a dependency of '" .. name .. "'") or ""))
     end
-    if s.name == name then meta = s.meta else done[#done + 1] = s.name end
+    if s.name == name then meta = s.meta elseif not up[s.name] then done[#done + 1] = s.name end
   end
   cleanupAll()
   meta = meta or {}
-  meta.dependencies = done
+  meta.dependencies, meta.upgraded, meta.behind = done, res.upgraded, late
   return true, meta
 end
 end

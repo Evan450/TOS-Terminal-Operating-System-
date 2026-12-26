@@ -49,7 +49,7 @@ local adam  = { user = "adam",  tier = T.ADMIN, home = "/home/adam" }
 
 local SEGS = { "..", ".", "", "etc", "users.dat", "trust.dat", "elevate.dat", "home", "alice",
   "bob", "tos", "kernel", "init.lua", "var", "log", "kernel.log", "tmp", "usr", "lib",
-  "users.dat.tos-tmp", "x" }
+  "users.dat.tos-tmp", "users.dat.tos-part", "x" }
 local SEPS = { "/", "//", "\\", "/./", "/../" }
 local seed = 4242
 local function rnd(n) seed = (seed * 1103515245 + 12345) % 2147483648; return seed % n end
@@ -64,7 +64,8 @@ local function randomPath()
 end
 
 local SECRETS = { ["/etc/users.dat"] = true, ["/etc/trust.dat"] = true, ["/etc/elevate.dat"] = true,
-  ["/var/log/kernel.log"] = true, ["/etc/users.dat.tos-tmp"] = true }
+  ["/var/log/kernel.log"] = true, ["/etc/users.dat.tos-tmp"] = true,
+  ["/etc/users.dat.tos-part"] = true }
 local function kernelPath(n) return n == "/init.lua" or n == "/tos" or (n and n:sub(1, 5) == "/tos/") end
 
 print("=== path/ACL properties over 4000 spellings ===")
@@ -120,6 +121,7 @@ print("-- 5. a spelling the disk may fold never gets more than the path it folds
 -- Windows host drops a trailing dot or space. Each variant may BE the file.
 local CANON = { "/etc/users.dat", "/etc/trust.dat", "/etc/elevate.dat", "/var/log/kernel.log",
   "/var/pkg/secrets/key", "/var/mail/bob", "/home/bob/notes", "/root/x", "/etc/users.dat.tos-tmp",
+  "/etc/users.dat.tos-part", "/var/foreman/log/head", "/var/pkg/secrets/foreman",
   "/tos/kernel/init.lua", "/init.lua", "/etc/passwd" }
 local function variants(c)
   local out = { c:upper(), (c:gsub("^/(%a)", function(a) return "/" .. a:upper() end)) }
@@ -155,6 +157,22 @@ test("an ordinary mixed-case name in your own home still works",
 local carol = { user = "Carol", tier = T.USER, home = "/home/Carol" }
 test("a mixed-case account still owns its home", users.canAccessAs(carol, "/home/Carol/x", "w"))
 test("...and not another's", not users.canAccessAs(carol, "/home/alice/x", "r"))
+
+print()
+print("-- 6. the cluster Foreman's files are root's: an ADMIN goes through the Foreman --")
+local root = { user = "root", tier = T.ROOT, home = "/root" }
+for _, p in ipairs({ "/var/foreman", "/var/foreman/people.dat", "/var/foreman/people.dat.tos-tmp",
+                     "/var/foreman/log/000000001.log", "/var/pkg/secrets/foreman" }) do
+  test("an ADMIN neither reads nor writes " .. p,
+    not users.canAccessAs(adam, p, "r") and not users.canAccessAs(adam, p, "w"))
+  test("...and root may read it", users.canAccessAs(root, p, "r") and true or false)
+end
+test("what people must show to sign on is root's to change",
+  not users.canAccessAs(adam, "/etc/foreman.cfg", "w") and users.canAccessAs(adam, "/etc/foreman.cfg", "r") and true or false)
+test("...and root can, without `protect off`", not securefs._isProtectedTarget("/etc/foreman.cfg", root))
+test("the log cannot be written over by root by accident", securefs._isProtectedTarget("/var/foreman/log/head", root) and true or false)
+test("a name that only begins the same is not caught", users.canAccessAs(adam, "/var/foremanx", "r")
+  and users.canAccessAs(adam, "/var/pkg/secrets/foreman2", "r") and true or false)
 
 print()
 print(string.format("Results: %d passed, %d failed", passed, failed))

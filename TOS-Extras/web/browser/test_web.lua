@@ -49,6 +49,8 @@ eq("an unknown entity is an honest ? , never a dropped/blank glyph",
   "a ? b", render.decodeEntities("a &zzznosuch; b"))
 eq("a numeric reference outside printable ASCII is also ?",
   "?", render.decodeEntities("&#8364;"))   -- Euro sign
+eq("a name with a number in it", "1/2 cup", render.decodeEntities("&frac12; cup"))
+eq("what is decoded is not decoded again", "&lt; &A;", render.decodeEntities("&amp;lt; &&#65;;"))
 
 -- ── Paragraphs + wrapping ────────────────────────────────────────────
 do

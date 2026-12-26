@@ -148,6 +148,52 @@ do
     and b.disk.data(HOME .. "big.txt") == nil, out)
 end
 
+--! A folder a disk cannot list (a share whose machine is gone, a pool with a
+--! disk out) reads as an empty one with a reason beside it, and the reason was
+--! dropped here: `mv` made an empty folder, counted nothing missing, said
+--! Moved, and deleted the original with all that was in it.
+print()
+print("=== a folder that cannot be listed ===")
+do
+  local other = bench.newDisk({})
+  other.put("/docs/a.txt", "AAA"); other.put("/docs/sub/b.txt", "BBB")
+  local b = bench.new({ user = "root", put = { ["/public/bak"] = true },
+    before = function(B) assert(B.fs.mount("/public/other", other)) end })
+  local list, short = other.list, "/docs"
+  other.list = function(p)
+    if p == short then return {}, "timeout" end
+    return list(p)
+  end
+  local out = b.cmd("mv /public/other/docs /public/bak")
+  test("mv of it deletes nothing", other.data("/docs/a.txt") == "AAA" and other.data("/docs/sub/b.txt") == "BBB", out)
+  test("...does not say Moved", not has(out, "Moved"), out)
+  test("...says why", has(out, "timeout"), out)
+  test("...and leaves no empty folder behind", b.disk.data("/public/bak/docs") == nil)
+  out = b.cmd("cp /public/other/docs /public/bak")
+  test("cp of it does not say Copied", not has(out, "Copied:") and has(out, "timeout"), out)
+  short = "/docs/sub"
+  out = b.cmd("mv /public/other/docs /public/bak")
+  test("a folder further in, likewise", other.data("/docs/sub/b.txt") == "BBB" and not has(out, "Moved"), out)
+  b.disk.put("/public/bak/docs/a.txt", "old"); b.disk.put("/public/bak/docs/sub/c.txt", "c")
+  out = b.cmd("cp -f /public/other/docs /public/bak")
+  test("cp -f onto a folder that is there says it is not all", has(out, "Not all of it was copied")
+    and has(out, "timeout"), out)
+  short = "/docs"
+  out = b.cmd("ls /public/other/docs")
+  test("ls says that this is not all", has(out, "timeout"), out)
+  short = nil
+  -- Copied whole, and then the disk will not let the original go.
+  local remove = other.remove
+  other.remove = function() return nil, "locked" end
+  out = b.cmd("mv /public/other/docs/a.txt /public/bak/a.txt")
+  other.remove = remove
+  test("a move that could only copy says that it copied, and why the rest is not done",
+    has(out, "Copied to /public/bak/a.txt") and has(out, "could not be removed: locked")
+    and not has(out, "Moved") and b.disk.data("/public/bak/a.txt") == "AAA" and other.data("/docs/a.txt") == "AAA", out)
+  out = b.cmd("mv /public/other/docs /public/bak/new")
+  test("back again, it moves", b.disk.data("/public/bak/new/sub/b.txt") == "BBB" and other.data("/docs") == nil, out)
+end
+
 print()
 print("=== the file browser ===")
 do
@@ -195,6 +241,18 @@ do
   said = during(FB.doCopy, "y")
   test("F5 twice in the same folder keeps the file", b.disk.data(HOME .. "keep.txt") == "keep me", said)
   test("...and does not say Pasted", not has(said, "Pasted"), said)
+
+  -- A disk that answers with a reason instead of names.
+  local list = b.disk.list
+  b.disk.list = function(p) if p == HOME .. "docs" then return {}, "timeout" end return list(p) end
+  S.lastOut = nil
+  FB.navigateInto(S, "docs")
+  test("a folder that cannot be listed does not pass for an empty one", has(S.lastOut and S.lastOut[1], "timeout"),
+    S.lastOut and S.lastOut[1])
+  b.disk.list = list
+  S.lastOut = nil
+  FB.navigateUp(S); FB.navigateInto(S, "docs"); FB.navigateUp(S)
+  test("...and an empty one says nothing", S.lastOut == nil, S.lastOut and S.lastOut[1])
 
   b.select("keep.txt")
   said = during(FB.doMove, ".\n", "y")

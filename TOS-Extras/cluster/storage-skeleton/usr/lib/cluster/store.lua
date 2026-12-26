@@ -503,6 +503,32 @@ function store.release(key, lease_id)
   return { key = key, released = true }
 end
 
+-- ── A whole job at once ─────────────────────────────────────────────
+-- What is too big for one packet is kept in parts, a key each, so one job
+-- can own a hundred keys. Its Master names them by what they begin with, and
+-- needs no lease: job-<id>/ is the Master's to write anyway (§4.6).
+
+local function each(prefix, fn)
+  local keys = {}
+  for key in pairs(_index) do
+    if key:sub(1, #prefix) == prefix then keys[#keys + 1] = key end
+  end
+  for _, key in ipairs(keys) do fn(key, _index[key]) end
+  if #keys > 0 then _dirty = not store.saveIndex() end
+  return #keys
+end
+
+--- Delete every key that begins with `prefix`. Returns how many.
+function store.releasePrefix(prefix) return each(prefix, store._delete) end
+
+--- Keep every key that begins with `prefix` for `seconds` from now.
+function store.extendPrefix(prefix, seconds)
+  local till = clampExpiry(now(), seconds or DEFAULT_TTL)
+  return each(prefix, function(_, rec)
+    rec.expires_at = math.max(rec.expires_at or 0, till)
+  end)
+end
+
 function store.stats()
   local n = 0
   for _ in pairs(_index) do n = n + 1 end

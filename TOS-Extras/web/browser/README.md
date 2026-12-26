@@ -40,7 +40,7 @@ A bare host gets `http://` assumed. Inside:
 | `b` | back to the previous page |
 | F10 or Ctrl+Q | quit |
 
-Every link in the text gets a bracketed ordinal (`[12]`) inline and is listed again at the bottom under "References:" with its full URL, so you always know where a number actually goes before you follow it. A link relative to its page is worked out the way a browser does it, `<base>` included. The internet card does not say when a server sent it on to another address, so on such a page relative links are worked out from the address you asked for.
+Every link in the text gets a bracketed ordinal (`[12]`) inline and is listed again at the bottom under "References:" with its full URL, so you always know where a number actually goes before you follow it. A link relative to its page is worked out the way a browser does it, `<base>` included. A site that answers "that page has moved" from `http` to `https`, as most do, is followed, up to five times, and the page then stands under its new address, which its links start from. A move that stays `http` or stays `https` is followed inside the internet card, which does not say so: on such a page relative links are worked out from the address you asked for.
 
 When a page cannot be read, the one you were on stays, with the reason under it.
 

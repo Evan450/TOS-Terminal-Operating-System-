@@ -197,8 +197,8 @@ function strip.strip(deps, name, opts)
   for _, p in ipairs(paths) do
     local dir = p:match("^(.+)/[^/]+$")
     if dir and dir ~= "" and fs.exists(dir) and fs.list then
-      local okL, list = pcall(fs.list, dir)
-      if okL and type(list) == "table" and #list == 0 then
+      local okL, list, why = pcall(fs.list, dir)
+      if okL and type(list) == "table" and #list == 0 and not why then
         fs.remove(dir)
         rep.freed = rep.freed + 512
       end

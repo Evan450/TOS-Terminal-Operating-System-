@@ -54,6 +54,50 @@ end
 -- Job spec validation
 -- ============================================================
 
+-- Jobs that have not ended, at most: each is in every save, with its tasks,
+-- and past a hundred small ones a 2 MB Master has no memory for that.
+local MAX_OPEN = 100
+
+-- What the work of the jobs that wait may take of the machine's memory: this
+-- part of it.
+--! A job that waits is in memory with all it brought, and twice more while a
+--! save is made. Twenty of 28 KB each filled a 2 MB Master until no command
+--! could be loaded, `cluster cancel` among them. (test_cluster_spread.lua)
+local WAITING_PART = 32
+
+--- About how many bytes `v` takes: its text, and a little for each value.
+local function weigh(v)
+  if type(v) == "string" then return #v + 24 end
+  if type(v) ~= "table" then return 16 end
+  local n = 56
+  for k, x in pairs(v) do n = n + weigh(x) + (type(k) == "string" and 32 or 0) end
+  return n
+end
+
+--- Is there room for one more job? nil and why not when there is none.
+local function roomFor(spec)
+  local open, waiting = 0, 0
+  for _, j in pairs(_state._data.jobs) do
+    if j.state == "pending" or j.state == "running" then
+      open = open + 1
+      for _, a in pairs(j.assignments or {}) do
+        if a.state == "pending" then waiting = waiting + weigh(a.tasks_inline) + weigh(a.inputs_inline) end
+      end
+    end
+  end
+  if open >= MAX_OPEN then
+    return nil, ("queue_full: %d jobs are waiting or running; let some of them end"):format(open)
+  end
+  -- One that has nothing in front of it is taken whatever it weighs.
+  if waiting > 1024 and not _scheduler.hasAnyActiveCapacity(_state._data.managers) then
+    local okT, total = pcall(function() return computer.totalMemory() end)
+    if okT and tonumber(total) and waiting + weigh(spec.tasks) + weigh(spec.inputs) > total / WAITING_PART then
+      return nil, ("queue_full: %d KB of work is waiting already, and every worker is busy"):format(waiting // 1024)
+    end
+  end
+  return true
+end
+
 local VALID_PROFILES = { compute_bound = true, io_bound = true, mixed = true }
 local VALID_POLICIES = { safe = true, once = true, none = true }
 local VALID_SINKS    = { inline = true, public = true }
@@ -72,11 +116,23 @@ local function _validateJobSpec(spec)
   if spec.result_sink and not VALID_SINKS[spec.result_sink] then
     return false, "invalid_result_sink: " .. tostring(spec.result_sink)
   end
+  if spec.inputs_ref ~= nil then
+    return false, "invalid_spec: inputs_ref is the Master's to set; give the job its inputs"
+  end
   if spec.priority ~= nil then
     local p = tonumber(spec.priority)
     if not p or p < 0 or p > 9 then
       return false, "invalid_priority: must be 0..9"
     end
+  end
+  if spec.timeout ~= nil then
+    local t = spec.timeout
+    if type(t) ~= "number" or not (t >= 0 and t < math.huge) then
+      return false, "invalid_timeout: must be a number of seconds; 0 is no limit"
+    end
+  end
+  if spec.deadline ~= nil and spec.deadline ~= 0 then
+    return false, "invalid_spec: deadline is no more; timeout = <seconds> says how long each try may take"
   end
   return true
 end
@@ -181,6 +237,21 @@ function api.getJob(job_id)
   return out
 end
 
+--- A result that is on the Public tier, as text: the outputs, serialized.
+--- It waits for a Storage Node to answer, about a quarter of a second for
+--- each of result.output_parts.
+function api.resultText(job_id, assignment_id)
+  _requireBound()
+  local job = _state.getJob(tonumber(job_id))
+  if not job then return nil, "no_such_job" end
+  local a = job.assignments[tonumber(assignment_id)]
+  if not a then return nil, "no_such_assignment" end
+  local r = a.result or {}
+  if not r.output_ref then return nil, "wrong_state: its result is not on Public storage" end
+  local base = r.output_ref:gsub("^public://", "")
+  return require("cluster.store_client").get(base, r.output_parts, r.output_addrs)
+end
+
 --- The Public tier: { kind = "pool", members = { {address, free_bytes} } },
 --- { kind = "node", address, used_bytes, capacity_bytes, last_seen }, or
 --- bare nil when none is configured (absence, not failure: §2 of
@@ -206,11 +277,12 @@ end
 --- is reserved first because a stored slice's key names its job.
 local function _submitPlanned(jobSpec)
   local job_id = _state.withLock(_state.reserveJobId)
-  local okP, planned = pcall(_jobs.planAssignments, job_id, jobSpec)
+  local okP, planned, why = pcall(_jobs.planAssignments, job_id, jobSpec)
   if not okP then
-    -- A slice already written expires with its lease's TTL.
+    -- What was already written expires.
     return nil, "submit_failed: " .. tostring(planned)
   end
+  if not planned then return nil, why end
   _state.withLock(function()
     _state.createJob(jobSpec, job_id)
     _jobs.addPlanned(job_id, planned, _state)
@@ -223,16 +295,18 @@ function api.submit(jobSpec)
   local ok, err = _validateJobSpec(jobSpec)
   if not ok then return nil, err end
 
-  -- Fast refusal if there's no capacity at all.
-  if not _scheduler.hasAnyActiveCapacity(_state._data.managers) then
-    return nil, "no_eligible_manager: no active managers with free workers"
+  --! Refused when nobody is there to do it, not when they are busy: then it
+  --! waits its turn. This asked for a free worker, and since the Master counts
+  --! what it gives out, that said no from the moment every worker had
+  --! something. (test_cluster_spread.lua)
+  if not _scheduler.hasAnyWorkers(_state._data.managers) then
+    return nil, "no_eligible_manager: no Manager is up, or none has workers"
   end
+  local room, full = roomFor(jobSpec)
+  if not room then return nil, full end
 
-  local bad, size, limit = _jobs.oversizedTask(jobSpec)
-  if bad then
-    return nil, string.format("task_too_large: task %d is %d bytes; the most one can be is %d",
-      bad, size, limit)
-  end
+  local refusal = _jobs.refusal(jobSpec)
+  if refusal then return nil, refusal end
 
   -- Fill in who submitted this for audit, if caller didn't set it.
   local okUsers, users = pcall(require, "users")
@@ -265,10 +339,23 @@ function api.cancelJob(job_id)
           { completed_at = computer.uptime() })
       end
     end
+    pcall(_jobs.releaseStored, job_id, job)
     _state.setJobState(job_id, "cancelled")
     _state.dropJobSpec(job_id)
   end)
   return true
+end
+
+--- Drop a job that has ended from the list, with its results. For a program
+--- that runs many small jobs of its own and has read their answers: the
+--- Master remembers a hundred ended jobs, and they would push out people's.
+function api.forgetJob(job_id)
+  _requireBound()
+  job_id = tonumber(job_id)
+  if not job_id then return false, "missing_argument: job_id" end
+  local done, why
+  _state.withLock(function() done, why = _state.forgetJob(job_id) end)
+  return done, why
 end
 
 function api.retryJob(job_id)
@@ -444,7 +531,7 @@ local TIER_NAME = { [0] = "GUEST", [1] = "USER", [2] = "ADMIN", [3] = "ROOT" }
 local ACCESS = {
   now = ADMIN, status = ADMIN, listManagers = ADMIN, getManager = ADMIN,
   listJobs = ADMIN, getJob = ADMIN, storageStatus = ADMIN, recentEvents = ADMIN,
-  getConfig = ADMIN,
+  getConfig = ADMIN, resultText = ADMIN,
   submit = ROOT, cancelJob = ROOT, retryJob = ROOT, drainManager = ROOT,
   undrainManager = ROOT, forgetManager = ROOT, startPairing = ROOT,
   closePairing = ROOT, pairingInfo = ROOT, setConfig = ROOT,
@@ -464,9 +551,19 @@ end
 --- The endpoint's handler. Answers true then what the call returned, or
 --- false and why it was not made, so a CLI can tell the two apart.
 --- may(fn) asks without calling: `cluster submit` runs the job file before
---- it can submit it, and must not do that for someone who may not.
+--- it can submit it, and must not do that for someone who may not. A yes to
+--- "submit" also collects this machine's garbage first: a job file builds
+--- long texts (string.rep, table.concat), and those fail on memory that only
+--- a collection would free (kernel.hal's reclaim says why).
 function api.endpoint(caller, fn, ...)
-  if fn == "may" then return allowed(caller, (...)) end
+  if fn == "may" then
+    local yes, why = allowed(caller, (...))
+    if yes and (...) == "submit" then
+      local okH, hal = pcall(require, "kernel.hal")
+      if okH and type(hal) == "table" and hal.reclaim then pcall(hal.reclaim) end
+    end
+    return yes, why
+  end
   local ok, why = allowed(caller, fn)
   if not ok then return false, why end
   -- Who asked is known here and only here; a spec cannot name someone else.

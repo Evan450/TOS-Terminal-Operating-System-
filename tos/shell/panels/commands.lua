@@ -36,8 +36,6 @@ local M = {}
 -- names (without .lua extension) under shell.panels.commands.
 --
 -- Keep in sync with the actual C.* assignments in each subfile.
--- A self-test in M.preloadAll fires every category to surface a
--- registration error before users hit it via the shell.
 
 -- ─────────────────────────────────────────────────────────────
 -- Unified registry (CORE 5)
@@ -114,7 +112,7 @@ local REGISTRY = {
   mem      = { category = "core", tier = 0, help = "Memory report: RAM + swap usage, tier, danger zone" },
   hw       = { category = "core", tier = 0, help = "Hardware inventory: tiers, data card, components" },
   hardware = { category = "core", tier = 0, help = "Hardware inventory", alias = "hw" },
-  ps       = { category = "core", tier = 0, help = "List processes (-v for caps)" },
+  ps       = { category = "core", tier = 0, help = "List processes (-t as a tree, -v for caps, or one PID)" },
   monitor  = { category = "core", tier = 0, help = "Live System Monitor: processes, services, memory (also Ctrl+T)" },
   top      = { category = "core", tier = 0, help = "Live System Monitor", alias = "monitor" },
   watch    = { category = "core", tier = 0, help = "Open a live, self-updating tab for a command (e.g. watch ps)" },
@@ -129,9 +127,10 @@ local REGISTRY = {
   -- the tape toolbox lives on as `tape-menu`. The launcher ENGINE
   -- stays in shell/launcher.lua for kiosk mode.)
   ["tape-menu"] = { category = "core", tier = 1, help = "Personal command menu from your identity tape (keycard)" },
-  desktop  = { category = "core", tier = 0, help = "Open the Desktop: app tiles for built-ins + installed packages" },
+  desktop  = { category = "core", tier = 0, help = "The Desktop: open it, make shortcuts, arrange the tiles ('desktop help')" },
   clip     = { category = "core", tier = 0, help = "Show, set or clear the text clipboard" },
   settings = { category = "core", tier = 0, help = "Open the Settings app (theme, status bar, desktop, system)" },
+  actions  = { category = "core", tier = 0, help = "Find what can be done and do it, without knowing the command" },
   lang     = { category = "core", tier = 0, help = "Show or set the UI language (data catalogs in /usr/lang)" },
   tree     = { category = "core", tier = 0, help = "Show directory tree" },
   whoami   = { category = "core", tier = 0, help = "Show current user" },
@@ -163,7 +162,7 @@ local REGISTRY = {
   set      = { category = "core", tier = 0, help = "Set an environment variable", alias = "export" },
 
   -- ── admin: privileged commands ───────────────────────────
-  kill     = { category = "admin", tier = 2, help = "Kill a process by PID" },
+  kill     = { category = "admin", tier = 2, help = "Kill a process by PID (-t: and what it started)" },
   fg       = { category = "admin", tier = 2, help = "Bring a process to foreground" },
   -- srm is the front door over doctor + verify + the boot fixer pass, and the
   -- only command that can report a POST fault the EEPROM half caught. Tier 1
@@ -177,7 +176,7 @@ local REGISTRY = {
   install  = { category = "pkg", tier = 2, help = "Install a package (shortcut for 'pkg install')", alias = "pkg" },
   uninstall = { category = "pkg", tier = 2, help = "Remove a package (shortcut for 'pkg uninstall')", alias = "pkg" },
   diag     = { category = "admin", tier = 1, help = "Runtime health", alias = "doctor" },
-  optimize = { category = "admin", tier = 1, help = "Optimizations: power profile, display buffer, disk swap" },
+  optimize = { category = "admin", tier = 1, help = "Optimizations: power profile, display buffer, time slices, disk swap" },
   --! `swap` came BACK as a command after v1.4.0, when an operator used the
   --! folded-in form and reported it reads wrong ("optimize swap status"
   --! parses as optimising a status). Same function, two names; the
@@ -232,13 +231,14 @@ local REGISTRY = {
   deploy   = { category = "extras", tier = 3, slow = true, help = "Create install disk from running system" },
   chat     = { category = "extras", tier = 1, help = "Network chat" },
   mail     = { category = "extras", tier = 1, help = "Mesh email (needs the 'mail' add-on): 'mail' opens the inbox; mail send/read/delete" },
+  helper   = { category = "extras", tier = 0, help = "What you usually do now, to run at one key (needs the 'helper' add-on; learns as you use it)" },
   intercom = { category = "extras", tier = 1, help = "Announcement system (needs the 'intercom' add-on): say/play a tape cue + broadcast it" },
   -- Base-image wizard, present whether or not either cluster package is: its
   -- first job is telling you WHICH one this machine needs. Not named
   -- `cluster` — a registry name shadows /usr/bin, which would break the
   -- Master's own CLI once cluster-master is installed.
   ["cluster-setup"] = { category = "extras", tier = 3, help = "Set this machine up as a cluster Master or Manager (guided; works before anything is installed)" },
-  rbmk     = { category = "extras", tier = 1, help = "RBMK reactor supervisor (needs the 'rbmk-control' add-on): survey/status/limits/scram/skala/wall" },
+  rbmk     = { category = "extras", tier = 1, help = "RBMK reactor supervisor (needs the 'rbmk-control' add-on): survey/status/limits/scram/skala/wall/guard" },
   rsh      = { category = "extras", tier = 2, help = "Remote shell client" },
   scp      = { category = "extras", tier = 2, help = "Network file copy" },
   -- Second names, and tier 2 like the commands they name. These were
@@ -278,9 +278,10 @@ local NEEDS = {
   -- tile, no help row, nothing. Both tokens: the package to exist, the
   -- network to carry it.
   mail = { "module:mail", "net" },
+  helper = "module:helper",
   -- The Intercom needs the mesh to tell anyone; a tape drive only adds the
-  -- voice, so `net` (not the drive) is what gates the command being useful.
-  intercom = "net",
+  -- voice, so it is `net` (not the drive) that it wants besides the package.
+  intercom = { "module:intercom", "net" },
   -- `swap` is a command again (post-1.4.0), so it keys a real name once more:
   -- the row is hidden on a box with no swap store rather than advertising
   -- a command whose every subcommand answers "Swap not available".
@@ -344,6 +345,11 @@ function M.needMet(token)
   end
   local mod = token:match("^module:(.+)$")
   if mod then
+    --! Only where a package could be: reading a field of TOS.pkg loads the
+    --! package manager, about 116 KB that stays. Every look at the tiles and
+    --! every `help` paid that for the word "mail". (test_no_pkg_for_typos.lua)
+    local okH, helpers = pcall(require, "shell.panels.helpers")
+    if okH and helpers.mayHavePackages and not helpers.mayHavePackages() then return false end
     return (TOS.pkg and TOS.pkg.info and TOS.pkg.info(mod)) ~= nil
   end
   return true
@@ -449,14 +455,29 @@ function M.build(S, deps)
   --!
   --! `keep` is the category we are trying to make room FOR, so evicting
   --! never throws away the thing being asked for.
+  --! A file another seat's shell loaded, or one that has ended, goes as well:
+  --! nobody else gives that one back. (test_logout_gives_room.lua)
+  --!
+  --! With them go the modules only they use, and what only the boot and the
+  --! login used. Those stayed: on a 1 MB machine `pkg list` left 155 KB free
+  --! with every category gone, `core` needs more than that to load, and every
+  --! command in it was out of reach until a reboot (headless, 2026-12-25).
+  --! Only modules that keep nothing between two calls may be named here:
+  --! whoever is in one goes on with it, and the next caller gets another copy.
+  local COMPANIONS = { "shell.filemove", "kernel.monitor", "kernel.pipe",
+                       "shell.tutorial", "kernel.sysinfo", "kernel.diag",
+                       "shell.panels.home", "shell.panels.ui" }
   local function releaseCategories(keep)
     local freed = 0
-    for cat in pairs(loaded) do
-      if cat ~= keep then
-        loaded[cat] = nil
-        package.loaded["shell.panels.commands." .. cat] = nil
-        freed = freed + 1
+    for name in pairs(package.loaded) do
+      local cat = name:match("^shell%.panels%.commands%.(%w+)$")
+      if cat and cat ~= keep then
+        package.loaded[name] = nil
+        loaded[cat] = loaded[cat] or false
       end
+    end
+    for cat in pairs(loaded) do
+      if cat ~= keep then loaded[cat] = nil; freed = freed + 1 end
     end
     --! The command table itself still holds every function the evicted
     --! module registered, and those closures are what pin the chunk in
@@ -465,20 +486,89 @@ function M.build(S, deps)
       for name, cat in pairs(CATEGORY) do
         if cat ~= keep and not loaded[cat] then C[name] = nil end
       end
-      nudgeGC()
     end
+    local came = false
+    --! `help` asks the Home screen what its keys are called, at the command
+    --! line too, and those 35 KB then stayed. Not while a seat has the full
+    --! interface up: that is its screen, and a second copy would cost more.
+    for _, name in ipairs(COMPANIONS) do
+      if package.loaded[name] and not (package.loaded["shell.panels"] and name:find("panels")) then
+        package.loaded[name], came = nil, true
+      end
+    end
+    if freed > 0 or came then nudgeGC() end
     return freed
   end
-  M._releaseCategories = releaseCategories
-  -- ...and on this seat's state, for a command that runs short loading a
-  -- module of its own (helpers.requireRoomy): M's copy is the LAST seat
-  -- built, and each seat evicts from its own table.
+  --! Nor only when something has already failed. On a cluster Master with the
+  --! most memory OpenComputers allows, typing `pkg`, `net` and `service` once
+  --! each left a third of it holding command files until the next reboot. With
+  --! clusterd running 90 KB was free, and `cluster submit` could not evaluate
+  --! a 9 KB job file (headless, 2026-12-24). So they go when memory is short:
+  --! before a program starts (S.roomForProgram, the executor), and when nobody
+  --! has typed a command for a while, for the services that go on working.
+  --! (test_commands_give_room.lua)
+  local IDLE = 10                                 -- seconds
+  local function short()
+    local okC, c = pcall(require, "computer")
+    if not (okC and type(c) == "table" and c.freeMemory and c.totalMemory) then return false end
+    local eighth = c.totalMemory() / 8            -- 256 KB of 2 MB
+    return require("kernel.hal").freeMemory(eighth) < eighth
+  end
+  function S.roomForProgram()
+    return short() and releaseCategories() or 0
+  end
+  local watching
+  local function watch()
+    local E = package.loaded["kernel.event"]
+    if watching or not (type(E) == "table" and E.interval and E.cancelTimer) then return end
+    watching = E.interval(IDLE, function()
+      local idle = require("computer").uptime() - (S.lastCommandAt or 0)
+      if next(loaded) and idle >= IDLE and short() then releaseCategories() end
+      if not next(loaded) then E.cancelTimer(watching); watching = nil end
+    end, "shell.commands")
+  end
+  -- On this seat's state, for a command that runs short loading a module of
+  -- its own (helpers.requireRoomy).
+  --! #MEM: and nowhere else. This module had a copy too, and with it the last
+  --! seat's commands, state and tabs until the next shell started: 670 KB
+  --! after an editor ran out of memory, held while the login tried to come
+  --! back. (test_crash_recovers_login.lua)
   S.releaseCommands = releaseCategories
+  --- This interface ends, and another may follow in the same session.
+  --! The timer above held the whole of the last one, commands and all, until
+  --! nobody had typed for ten seconds: on 1 MB, 220 KB that `tui` was short
+  --! of. (Headless machine, 2026-12-25; test_commands_give_room.lua)
+  function S.commandsEnd()
+    local E = package.loaded["kernel.event"]
+    if watching and E then E.cancelTimer(watching) end
+    watching = nil
+    local hal, room = package.loaded["kernel.hal"], 512 * 1024
+    if hal and hal.freeMemory(room) < room then releaseCategories() end
+  end
 
   local function loadCategory(cat)
     if loaded[cat] then return end
-    local ok, mod = pcall(require, "shell.panels.commands." .. cat)
-    if not ok and isOOM(mod) then
+    --! Not only after it has failed: on 1 MB, `log` after `mem` read a second
+    --! file into the last 20 KB, and that did not fail as an error here but
+    --! stopped the machine ("Unrecoverable Error: not enough memory"; headless,
+    --! 2026-12-25). Loaded, a file takes 1.6 times its size as the machine
+    --! counts (140 KB for core), and more while it is read; with less than
+    --! that it is not tried at all.
+    local fs = _G._TOS and _G._TOS.fs
+    local okS, size = pcall(function() return fs.size("/tos/shell/panels/commands/" .. cat .. ".lua") end)
+    local hal = package.loaded["kernel.hal"]
+    local ok, mod = true, nil
+    if okS and type(size) == "number" and hal then
+      local need = math.floor(2.4 * size) + 48 * 1024
+      if hal.freeMemory(need) < need then
+        releaseCategories(cat)
+        need = math.floor(1.6 * size)
+        if hal.freeMemory(need) < need then ok, mod = false, "not enough memory" end
+      end
+    end
+    local tried = ok
+    if tried then ok, mod = pcall(require, "shell.panels.commands." .. cat) end
+    if not ok and tried and isOOM(mod) then
       --! Out of memory, and the likeliest thing holding it is the OTHER
       --! command categories -- which are reloadable. Give them back
       --! before retrying, so a low-memory box loses a reload rather than
@@ -487,7 +577,7 @@ function M.build(S, deps)
       releaseCategories(cat)
       ok, mod = pcall(require, "shell.panels.commands." .. cat)
     end
-    if not ok and isOOM(mod) then
+    if not ok and tried and isOOM(mod) then
       -- Still short: nothing left to evict, so fall back to the GC nudge.
       nudgeGC()
       ok, mod = pcall(require, "shell.panels.commands." .. cat)
@@ -513,7 +603,9 @@ function M.build(S, deps)
         -- (test_global_leaks.lua)
         local okC, computer = pcall(require, "computer")
         if okC and computer and computer.freeMemory then
-          kb = string.format(" (%dKB free)", math.floor(computer.freeMemory() / 1024))
+          -- Without the garbage the failed load has just made: "1KB free" with 156 free.
+          local left = hal and hal.freeMemory() or computer.freeMemory()
+          kb = string.format(" (%dKB free)", math.floor(left / 1024))
         end
         -- Below TOS's floor no amount of closing tabs frees enough: say what
         -- will help. (bootcfg.FLOOR_KB, test_below_floor.lua)
@@ -522,6 +614,7 @@ function M.build(S, deps)
         local advice = have
           and string.format(" — this machine has %d KB and TOS needs %d KB: add memory.",
             have, bcfg.FLOOR_KB)
+          or not S.isCLI and " — type 'cli': the command line leaves room for them."
           or " — free RAM (close tabs / reboot) and they'll load on next use."
         S.lastOut = { "'" .. cat .. "' commands need more memory than is free" .. kb
           .. advice, (S.T and S.T.error) or nil }
@@ -539,6 +632,7 @@ function M.build(S, deps)
       end
     end
     loaded[cat] = true
+    watch()
   end
 
   --! RESCUE COMMANDS -- the escape hatch must not need the thing that broke.
@@ -615,6 +709,9 @@ function M.build(S, deps)
     end
 
     RESCUE.reboot   = function(_, o) power(o, true) end
+    RESCUE.cli = function(_, o)
+      if S.isCLI then dim(o, "You are already at the command line.") else S._exitTo = "cli" end
+    end
     RESCUE.shutdown = function(_, o) power(o, false) end
 
     -- The registry is a plain table in this file, so `help` can list every
@@ -646,7 +743,8 @@ function M.build(S, deps)
       if not (okC and computer and computer.freeMemory) then
         err(o, "Memory figures unavailable."); return
       end
-      local free  = computer.freeMemory()
+      local hal   = package.loaded["kernel.hal"]
+      local free  = hal and hal.freeMemory() or computer.freeMemory()
       local total = computer.totalMemory and computer.totalMemory() or 0
       o(string.format("Free: %dK of %dK  (rescue reading)",
         math.floor(free / 1024), math.floor(total / 1024)),
@@ -654,7 +752,7 @@ function M.build(S, deps)
     end
   end
 
-  return setmetatable({}, {
+  local all = setmetatable({}, {
     __index = function(_, name)
       local cat = CATEGORY[name]
       if not cat then return nil end
@@ -686,6 +784,12 @@ function M.build(S, deps)
       return pairs(C)
     end,
   })
+  --! For a command that runs another by name. The table a category is handed
+  --! holds only what has been loaded: `watch net peers`, the example in
+  --! watch's own help, was an unknown command until some admin command had
+  --! been typed. (test_watch_no_questions.lua)
+  deps.command = function(name) return all[name] end
+  return all
 end
 
 -- ============================================================
@@ -700,21 +804,6 @@ function M.commandNames()
   for name in pairs(CATEGORY) do out[#out + 1] = name end
   table.sort(out)
   return out
-end
-
--- ============================================================
--- M.preloadAll(S, deps) — convenience for tests / verification
--- ============================================================
--- Forces every category to load. Lets tests assert that the
--- registration of each subfile actually succeeds at runtime.
-
-function M.preloadAll(S, deps)
-  local C = M.build(S, deps)
-  -- Touching one command per category is enough to trigger load.
-  local _ = C.help     -- core
-  _ = C.flash          -- admin
-  _ = C.deploy         -- extras
-  return C
 end
 
 return M

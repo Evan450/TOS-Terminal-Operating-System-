@@ -106,6 +106,26 @@ local function outranks(targetRec, actorTier)
     and type(actorTier) == "number" and targetRec.tier > actorTier
 end
 
+--! #SEC M-20 — true when no other account could stand in for `rec`: unlocked,
+--! and of its tier or above. Demoting, locking or deleting the last one is
+--! refused. It used to count every ADMIN, so `usermod root lock` went through
+--! on any machine that had an admin, and an admin can neither unlock root nor
+--! make another: nobody could manage accounts, lift `protect` or use the REPL
+--! again. (test_last_root.lua)
+local function noOtherLike(name, rec)
+  for other, u in pairs(userDB) do
+    if other ~= name and type(u.tier) == "number"
+       and u.tier >= rec.tier and not u.locked then
+      return false
+    end
+  end
+  return true
+end
+local function lastOf(rec)
+  return rec.tier >= TIER.ROOT and "the last usable root account"
+    or "the last usable administrator"
+end
+
 --! #SEC (sudo) — the tier an account-management call is authorised at.
 --! A real session carries it (sudo elevation may have raised it: password-
 --! verified, capped); kernel and login pseudo-sessions name their actor, so
@@ -608,6 +628,27 @@ end
 -- User management
 -- ============================================================
 
+--- Whether `username` may be given to a new account; false and why not.
+function users.nameFree(username)
+  if type(username) ~= "string" or #username < 2 or #username > 20 then
+    return false, "Username must be 2-20 characters"
+  end
+  if username:match("[^%w_%-]") then
+    return false, "Username can only contain letters, numbers, _ and -"
+  end
+  --! #SEC (pentest, Sep 2026) — nor another case of an existing name.
+  --! On a Windows or macOS host the disk folds case, so "Alice" and
+  --! "alice" would share /home/alice and /var/mail/alice, each the
+  --! other's owner by every rule in checkAccess.
+  local folded = username:lower()
+  for existing in pairs(userDB) do
+    if type(existing) == "string" and existing:lower() == folded then
+      return false, "Username already exists"
+    end
+  end
+  return true
+end
+
 --- Create a new user account
 -- @param creator string: Username of who's creating (must be admin/root)
 -- @param username string: New username
@@ -645,26 +686,8 @@ function users.create(creator, username, password, tier)
     and (sess.tier or 0) or creatorUser.tier
   if effTier < TIER.ADMIN then return false, "Insufficient privileges" end
 
-  -- Validate username
-  if not username or #username < 2 or #username > 20 then
-    return false, "Username must be 2-20 characters"
-  end
-  if username:match("[^%w_%-]") then
-    return false, "Username can only contain letters, numbers, _ and -"
-  end
-  if userDB[username] then
-    return false, "Username already exists"
-  end
-  --! #SEC (pentest, Sep 2026) — nor as another case of an existing name.
-  --! On a Windows or macOS host the disk folds case, so "Alice" and
-  --! "alice" would share /home/alice and /var/mail/alice, each the
-  --! other's owner by every rule in checkAccess.
-  local folded = username:lower()
-  for existing in pairs(userDB) do
-    if type(existing) == "string" and existing:lower() == folded then
-      return false, "Username already exists"
-    end
-  end
+  local okName, nameErr = users.nameFree(username)
+  if not okName then return false, nameErr end
 
   -- Validate password (#SEC L — centralized policy)
   local okPw, pwErr = validatePassword(password)
@@ -738,6 +761,11 @@ function users.delete(actor, username)
   end
   if outranks(userDB[username], effTier) then
     return false, "Cannot delete an account that outranks you"
+  end
+  -- The same rule as setLocked: with `root` locked, this one is all there is.
+  if type(userDB[username].tier) == "number" and userDB[username].tier >= TIER.ADMIN
+     and not userDB[username].locked and noOtherLike(username, userDB[username]) then
+    return false, "Refusing to delete " .. lastOf(userDB[username])
   end
 
   -- Invalidate sessions BEFORE saving the DB: even if saveDB fails,
@@ -868,21 +896,7 @@ function users.changePassword(actor, username, oldPassword, newPassword)
   return true, rekeyKeychain(username, user.home, actor == username, oldPassword, newPassword)
 end
 
--- #SEC M-20 — count OTHER accounts that can still administer the system
--- (tier >= ADMIN and not locked), excluding `excludeName`. Used to refuse
--- the last-admin foot-gun: demoting or locking the final usable privileged
--- account would lock out all administration with no recovery short of the
--- emergency shell.
-local function otherUsablePrivileged(excludeName)
-  local n = 0
-  for name, u in pairs(userDB) do
-    if name ~= excludeName and type(u.tier) == "number"
-       and u.tier >= TIER.ADMIN and not u.locked then
-      n = n + 1
-    end
-  end
-  return n
-end
+
 
 --- Set a user's access tier
 function users.setTier(actor, username, newTier)
@@ -916,10 +930,9 @@ function users.setTier(actor, username, newTier)
     return false, "Only root can grant root access"
   end
 
-  -- #SEC M-20 — refuse to demote the last usable administrator.
-  if user.tier >= TIER.ADMIN and newTier < TIER.ADMIN
-     and otherUsablePrivileged(username) == 0 then
-    return false, "Refusing to demote the last administrator"
+  -- #SEC M-20 — refuse to demote the last usable administrator, or root.
+  if user.tier >= TIER.ADMIN and newTier < user.tier and noOtherLike(username, user) then
+    return false, "Refusing to demote " .. lastOf(user)
   end
 
   local oldTier = user.tier
@@ -958,12 +971,10 @@ function users.setLocked(actor, username, locked)
   if outranks(user, effTier) then
     return false, "Cannot lock or unlock an account that outranks you"
   end
-  -- #SEC M-20 — refuse to lock the last usable administrator (this
-  -- includes locking root when it is the only unlocked privileged
-  -- account), which would otherwise lock out all administration.
+  -- #SEC M-20 — refuse to lock the last usable administrator, or root.
   if locked and type(user.tier) == "number" and user.tier >= TIER.ADMIN
-     and not user.locked and otherUsablePrivileged(username) == 0 then
-    return false, "Refusing to lock the last usable administrator"
+     and not user.locked and noOtherLike(username, user) then
+    return false, "Refusing to lock " .. lastOf(user)
   end
   local oldLocked, oldFA, oldLF = user.locked, user.failedAttempts, user.lastFailedAt
   user.locked = locked
@@ -1435,9 +1446,17 @@ local SHADOW_PATHS = {
 --! a service package a ROOT act; see pkg.lua's serviceInstallGate).
 --!   /etc/selftest.on  arms the boot battery, which runs every check on a
 --!                     mounted test disk INSIDE the kernel (kernel/selftest.lua)
+--!   /etc/foreman.cfg  what a person must show to sign on at the cluster's
+--!                     Foreman, which root enrolls people for
 local ROOT_WRITE_PATHS = {
   ["/etc/selftest.on"] = true,
+  ["/etc/foreman.cfg"] = true,
 }
+--! And these are root's to read as well: the Foreman's roster (salted code
+--! hashes), its log of who did what, and the key that log is signed with. An
+--! ADMIN reads the log through the Foreman, which decides how much of it, and
+--! a program some admin runs reads none of it.
+local ROOT_TREES = { "/var/foreman", "/var/pkg/secrets/foreman" }
 
 --! #SEC (pentest, Sep 2026) — secrets at rest that the generic rule below
 --! ("/etc and /var: read OK for any session") handed to every logged-in
@@ -1465,11 +1484,11 @@ local ADMIN_READ_PATHS = {
 --!   /var/lib/mesh     mesh messages awaiting delivery; one sent with
 --!                     allowPlaintext is stored as it was written
 local ADMIN_READ_TREES = { "/var/log", "/var/crash", "/var/swap", "/var/pkg/secrets", "/var/lib/mesh" }
---! fs.writeFileAtomic stages every save as <path>.tos-tmp. The staged copy
---! holds the same bytes, so it takes the same rule: it sits there for the
---! whole write, and after a crash until the next boot repairs it. So does
---! the <path>.bad that fs.setAside leaves.
-local ATOMIC_TMP_SUFFIX = "%.tos%-tmp$"
+--! fs.writeFileAtomic stages every save as <path>.tos-tmp, or .tos-part when
+--! it is the first one. The staged copy holds the same bytes, so it takes the
+--! same rule: it sits there for the whole write, and after a crash until the
+--! next boot repairs it. So does the <path>.bad that fs.setAside leaves.
+local ATOMIC_TMP_SUFFIX = "%.tos%-%a+$"
 local SET_ASIDE_SUFFIX  = "%.bad%d*$"
 
 --! #SEC (pentest, Sep 2026) — the rules below match exact strings, and the
@@ -1535,7 +1554,10 @@ local function decide(session, path, mode, user)
     return session.tier >= TIER.ROOT, "Shadow file (root required)"
   end
   if mode == "w" and ROOT_WRITE_PATHS[basePath] then
-    return session.tier >= TIER.ROOT, "Grants kernel authority (root required)"
+    return session.tier >= TIER.ROOT, "Root's to decide (root required)"
+  end
+  for _, tree in ipairs(ROOT_TREES) do
+    if pathUnder(path, tree) then return session.tier >= TIER.ROOT, "Root access required" end
   end
 
   -- #SEC (pentest, Sep 2026) — secrets at rest; see ADMIN_READ_PATHS.

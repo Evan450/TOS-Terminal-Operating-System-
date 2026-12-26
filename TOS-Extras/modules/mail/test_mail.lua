@@ -28,7 +28,7 @@ end
 
 -- ── Resolve paths: package libs + the base kernel's serialize ──────
 local HERE = "modules/mail/usr/lib/"
-package.path = HERE .. "?.lua;" .. package.path
+package.path = HERE .. "?.lua;../TOS-Dev/tos/?.lua;../tos/?.lua;" .. package.path   -- the add-on, then TOS
 
 local serialize
 for _, p in ipairs({ "../TOS-Dev/tos/kernel/serialize.lua", "../tos/kernel/serialize.lua",
@@ -48,10 +48,25 @@ local FS = {}            -- path -> content (in-memory disk)
 local dirs = {}
 package.loaded["kernel.fs"] = {
   exists = function(p) return FS[p] ~= nil or dirs[p] == true end,
-  readFile = function(p) return FS[p] end,
-  writeFile = function(p, d) FS[p] = d; return true end,
-  writeFileAtomic = function(p, d) FS[p] = d; return true end,
   recoverAtomic = function() return 0, 0 end,
+  open = function(p, mode)
+    if mode == "r" and not FS[p] then return nil, p end
+    if mode == "w" then FS[p] = "" end
+    local at = 0
+    return {
+      read = function(_, n)
+        local s = FS[p]:sub(at + 1, at + math.min(n, 2048))     -- a disk's most per read
+        at = at + #s
+        return s ~= "" and s or nil
+      end,
+      write = function(_, d) FS[p] = FS[p] .. d; return true end,
+      close = function() end,
+    }
+  end,
+  remove = function(p) FS[p] = nil; return true end,
+  rename = function(a, b) FS[a], FS[b] = nil, FS[a]; return true end,
+  size = function(p) return #(FS[p] or "") end,
+  lastModified = function() return 0 end,
   makeDirectory = function(p) dirs[p] = true; return true end,
 }
 package.loaded["kernel.log"] = {
@@ -188,7 +203,8 @@ do
     ts = 99, sealed = true, readable = true, how = "sealed",
   }
   eq("delivery stores and reports ACK-worthy", true, mail._onMeshMail(msg))
-  eq("a re-flood of the same id is NOT re-stored", false, mail._onMeshMail(msg))
+  eq("a re-flood of the same id is acknowledged", true, mail._onMeshMail(msg))
+  eq("...and NOT re-stored", 1, #mail.inboxBox("alice"):list())
 
   local box = mail.inboxBox("alice")
   local m = box and box:get(1)
@@ -380,6 +396,79 @@ eq("delete removed one", 1, #mail.inboxBox("root"):list())
 local okC = pcall(mailApp.handleKey, S, tab, 99, nil)   -- c = compose (^Q cancels)
 test("compose with immediate ^Q cancels without error", okC)
 eq("still in list mode after cancel", "list", tab.mode)
+
+do
+  -- Written at the keyboard, in a coroutine as in the real shell, which is
+  -- resumed with nothing many times a second.
+  local mailui = require("mailui")
+  local shown
+  local function seat()
+    shown = {}
+    local s = newS()
+    s.D.set = function(_, y, text) shown[y] = text; shown[#shown + 1] = text end
+    return s
+  end
+  local function keys(co, ...)
+    for _, k in ipairs({ ... }) do
+      if k == "" then coroutine.resume(co, "key_down", "kb", 13, 28)
+      elseif k == "<" then coroutine.resume(co, "key_down", "kb", 8, 14)
+      else for _, c in utf8.codes(k) do coroutine.resume(co, "key_down", "kb", c, 0) end end
+    end
+  end
+  local S2 = seat()
+  local t2 = mailApp.open(S2)
+  local realSend, sent = mail.send, nil
+  mail.send = function(m) sent = m; return nil, "no shared secret with that machine" end
+  local function write(...)
+    local level
+    local co = coroutine.create(function() level = mailApp.handleKey(S2, t2, 99, 46) end)
+    coroutine.resume(co)
+    keys(co, ...)
+    for _ = 1, 40 do coroutine.resume(co) end
+    return level
+  end
+  local level = write("bravo", "", "Привет!", "<", "", "добрый день", "", "вторая", "", "")
+  test("a mail can be written in Russian", sent and sent.subject == "Привет" and sent.body == "добрый день\nвторая")
+  mailApp.draw(S2, t2)
+  test("a mail that was refused says so where one reads on (" .. tostring(shown[3]) .. ")",
+    level == 3 and tostring(shown[3]):find("C has your text.*no shared secret") ~= nil and #tostring(shown[3]) < 70)
+  sent = nil
+  mail.send = function(m) sent = m; return "m1", true end
+  write("", "", "", "<", "ю", "", "")
+  test("...and what was written is there to send again", sent and sent.to == "bravo"
+    and sent.subject == "Привет" and sent.body == "добрый день\nвтораю")
+  mailApp.draw(S2, t2)
+  test("one that went says so too (" .. tostring(shown[3]) .. ")", tostring(shown[3]):find("Queued", 1, true) ~= nil)
+  mailApp.handleKey(S2, t2, 0, 200)
+  mailApp.draw(S2, t2)
+  test("...until the next key", not tostring(shown[3]):find("Queued", 1, true))
+  sent = nil
+  write("alice", "", "new", "", "x", "", "")
+  test("the next mail is an empty one", sent and sent.subject == "new" and sent.body == "x")
+
+  -- The same at the command line.
+  sent = nil
+  local D = { clear = function() end, fill = function() end, set = function(_, _, text) shown[#shown + 1] = text end,
+    getSize = function() return 80, 25 end, getTheme = function() return S.T end }
+  local co = coroutine.create(function() mailui.run({ display = D, me = "root" }) end)
+  coroutine.resume(co)
+  keys(co, "c", "bravo", "", "Привет!", "<", "", "день", "", "")
+  test("...and so it can at the command line", sent and sent.subject == "Привет" and sent.body == "день")
+
+  -- A long line of a Russian mail is folded between two letters.
+  mail.send = realSend
+  mail._onMeshMail({ id = "t9", from = "aaaa1111", fromUser = "alice", user = "root",
+    payload = { subject = "long", body = ("я"):rep(100) } })
+  mailApp.refresh(S2, t2)
+  local n = #mail.inboxBox("root"):list()
+  for i, m in ipairs(mail.inboxBox("root"):list()) do if m.subject == "long" then t2.sel = i end end
+  mailApp.handleKey(S2, t2, 13, 28)
+  local rows = {}
+  for _, l in ipairs(t2.bodyLines) do if l[1]:find("я", 1, true) then rows[#rows + 1] = utf8.len(l[1]) end end
+  eq("a long Russian line is folded at the edge", "79 21", table.concat(rows, " "))
+  mailApp.handleKey(S2, t2, 100, 32)
+  eq("(and deleted)", n - 1, #mail.inboxBox("root"):list())
+end
 
 do
   -- An inbox that will not load must not look like an empty one.

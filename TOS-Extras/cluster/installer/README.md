@@ -83,26 +83,25 @@ cluster-manager status
 ## Where the Master's task code may run (`task_execution`)
 
 An assignment carries Lua source. It comes from the Master you paired with,
-so this is not about hostile code — it is about what a **runaway** costs.
-Stopping a task mid-run needs `debug.sethook`, which OpenComputers does not
-give guest code, so a task that never returns cannot be interrupted: run
-inline, it holds a kernel timer callback until OC's watchdog reboots the
-whole computer, taking every seat on it with it.
+so this is not about hostile code — it is about what a **heavy** one costs.
+A task that runs here has the machine for half a second at a time, and
+nobody sitting at it gets a key in meanwhile. A cancel, or the end of the
+job's time, ends even a task that would never stop by itself; on a TOS from
+before 2026-12-25 it does not, and such a task stops the whole computer.
 
-Pick how much of that you want to be exposed to, in
-`/etc/cluster-manager.cfg`:
+Pick how much of that you want, in `/etc/cluster-manager.cfg`:
 
 ```lua
-task_execution = "inline",   -- default: run tasks here (a runaway reboots this box)
+task_execution = "inline",   -- default: run tasks here (this box is slow meanwhile)
 task_execution = "bridge",   -- run them only on an OpenOS worker (see below)
 task_execution = "refuse",   -- run none; reject assignments that carry task code
 ```
 
 - **`inline`** is what every build before this one did, and what a dedicated
-  compute Manager wants. The daemon logs a warning at start saying the bound
-  is not there.
-- **`bridge`** keeps task code off this machine entirely. A runaway takes out
-  the OpenOS worker, which is a machine whose only job is running tasks.
+  compute Manager wants. On an older TOS the daemon warns at start that an
+  endless task cannot be ended.
+- **`bridge`** keeps task code off this machine entirely. An endless task takes
+  out the OpenOS worker, which is a machine whose only job is running tasks.
   Needs `worker_bridge_enabled` and at least one worker. An assignment
   arriving with no worker registered is *rejected*; while every worker is
   busy, tasks wait their turn. Nothing is quietly run here.
@@ -123,7 +122,13 @@ runs work inline perfectly well on its own.
 A worker's CPU must be on the **Lua 5.3 or 5.4** architecture, as TOS's is:
 the worker does not load on 5.2, and `cluster-worker-setup.lua` refuses one.
 
-1. **On the Manager**, add to `/etc/cluster-manager.cfg`:
+1. **On the Manager**, run `cluster-setup` (again, if it is already set up:
+   Enter keeps every answer) and pick workers when it asks where tasks should
+   run. It makes the shared secret, writes the settings below and prints what
+   each worker will ask for. New workers may join for three minutes after the
+   service starts; `service restart cluster-manager` opens that again.
+
+   By hand instead, add to `/etc/cluster-manager.cfg`:
 
    ```lua
    worker_bridge_enabled = true,

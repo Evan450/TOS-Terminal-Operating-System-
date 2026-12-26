@@ -32,6 +32,7 @@ do
   if f then f:close() else DEV = "../" end
 end
 package.path = DEV .. "tos/?.lua;" .. DEV .. "tos/?/init.lua;" .. package.path
+  .. ";cluster/ai-exec/usr/lib/?.lua;TOS-Extras/cluster/ai-exec/usr/lib/?.lua"      -- ai.guard
 
 local clock = 500
 local files = {}
@@ -82,12 +83,13 @@ state.updateManagerHeartbeat("mgr-b", { state = "active", workers_active = 2, wo
 local MASTER = "aaaaaaaa-0000-4000-8000-00000000000a"
 local UPLINK = "bbbbbbbb-0000-4000-8000-00000000000b"
 local MANAGER = "cccccccc-0000-4000-8000-00000000000c"
+local GUARD = "dddddddd-0000-4000-8000-00000000000d"
 
 -- ── The radio ─────────────────────────────────────────────────────
 -- Each side's net delivers to the other side's handler, with the packet
 -- serialized and decoded on the way as the wire would. `from` is the real
 -- sender, as OpenComputers sets it.
-local handlers = { [MASTER] = {}, [UPLINK] = {} }
+local handlers = { [MASTER] = {}, [UPLINK] = {}, [GUARD] = {} }
 local onAir = 0
 local function deliver(from, to, pkt)
   local wire = serialize.encode(pkt)
@@ -104,7 +106,7 @@ local function makeNet(me)
     on = function(t, cb) handlers[me][t] = cb; return t end,
     off = function(t) handlers[me][t] = nil end,
     getProtocol = function() return protocol end,
-    verifyPeer = function(addr) return addr == MASTER or addr == UPLINK or addr == MANAGER end,
+    verifyPeer = function(addr) return addr == MASTER or addr == UPLINK or addr == MANAGER or addr == GUARD end,
     waitFor = function(pred, timeout)
       local deadline = clock + timeout
       while not pred() do
@@ -150,7 +152,12 @@ local function fakeHttp(url, opts)
     local id = string.format("%016x", fakeSeq)
     local intent = "nil"
     local verb, n = text:lower():match("(%a+) (%d+)")
-    if verb == "drain" or verb == "undrain" or verb == "forget" then
+    local level = text:match("^setpoint ([%d%.]+)")
+    if level then
+      intent = string.format('{ verb = "setpoint", args = { level = %s }, rationale = "asked" }', level)
+    elseif text == "scram" then
+      intent = '{ verb = "scram", args = {}, rationale = "asked" }'
+    elseif verb == "drain" or verb == "undrain" or verb == "forget" then
       intent = string.format('{ verb = "%s", args = { domain_id = %s }, rationale = "asked" }', verb, n)
     elseif text:find("^!intent ") then
       intent = '{ verb = "lua", args = { code = "x" } }'
@@ -232,6 +239,44 @@ r = say('!intent {"verb": "lua", "args": {"code": "os.exit()"}}')
 test("a proposal to run lua is refused at the Master", r and r.outcome == "refused", r and r.outcome)
 
 print()
+print("=== a rod level, through both machines and out to a guard ===")
+r = say("setpoint 0.35")
+test("with no guard configured the Master refuses it", r and r.outcome == "refused"
+  and r.lines[#r.lines].text:find("no_guard", 1, true) ~= nil, r and r.outcome)
+-- The guard is a stand-in here: rbmk/test_reactor_guard.lua and
+-- ai-exec/test_ai_exec_guard.lua drive the real one.
+local asked = {}
+handlers[GUARD][protocol.TYPE.AI_REQ] = function(pkt, from)
+  local p = pkt.payload
+  asked[#asked + 1] = p
+  local a = { op = "guard", asked = p.op, nonce = p.nonce, ok = true }
+  if p.op == "setpoint" then a.id, a.requested, a.applied, a.reverts_in, a.hold_in = "a-1", p.level, p.level, 30, 1800 end
+  if p.op == "scram" then a.how = "pressAZ5: ok" end
+  if p.op == "guard_status" then
+    a.status = { controller = true, scram = "none", level = "ok", enabled = true, rods_now = 0.35, level_max = 0.8 }
+  end
+  deliver(GUARD, from, protocol.makePacket(protocol.TYPE.AI_RES, a, { to = from }))
+end
+exec.stop()
+files["/etc/ai-exec.cfg"] = serialize.encode({ uplink = UPLINK, guard = GUARD })
+local tickFn
+assert(exec.start({ net = makeNet(MASTER), api = api, state = state, fs = masterFs, serialize = serialize, log = log,
+  ipc = { register = function() end }, event = { interval = function(_, fn) tickFn = fn; return 1 end, cancelTimer = function() end } }))
+r = say("setpoint 0.35")
+local req = asked[#asked] or {}
+test("a level crosses with its fraction and reaches the guard", r and r.outcome == "ok" and req.op == "setpoint"
+  and math.abs((req.level or 0) - 0.35) < 1e-9, r and (r.err or r.outcome))
+test("...with who asked, and nothing else the model said", req.by == "alice" and req.rationale == nil)
+tickFn()
+r = say("how is the cluster?")
+test("the reactor is in the digest the proxy gets", httpLog[#httpLog - 1].body:find('"guard":{', 1, true) ~= nil
+  and httpLog[#httpLog - 1].body:find('"level":0.35', 1, true) ~= nil, httpLog[#httpLog - 1].body)
+r = say("scram")
+test("scram waits for a person", r and r.outcome == "needs_confirm", r and r.outcome)
+cok, cres = select(2, exec.endpoint(ROOT, "confirm", r and r.token))
+test("...and then goes to the guard", cok and cres.outcome == "ok" and asked[#asked].op == "scram", cres and cres.err)
+
+print()
 print("=== who may speak ===")
 -- A Manager on the network, TRUSTED and holding a secret, sends a turn to
 -- the uplink as if it were the Master.
@@ -259,6 +304,11 @@ test("a nested table inside params does not cross", shaped.args.params.deep == n
 test("a rationale is capped", #shaped.rationale == 300)
 test("a function does not cross", shaped.args.code == nil)
 test("a verb that is not a string is nothing", aid._shapeIntent({ verb = { 1 } }) == nil)
+shaped = aid._shapeIntent({ verb = "setpoint", args = { level = 0 / 0, up = math.huge, down = -math.huge, ok = 0.35,
+  params = { bad = 0 / 0 } } })
+test("NaN and infinity do not cross", shaped.args.level == nil and shaped.args.up == nil and shaped.args.down == nil
+  and shaped.args.params.bad == nil)
+test("...and a fraction does", shaped.args.ok == 0.35)
 test("JSON escapes control characters and quotes",
   aid.json({ t = 'a"b\n\1' }) == '{"t":"a\\"b\\n\\u0001"}', aid.json({ t = 'a"b\n\1' }))
 test("JSON writes a list as an array", aid.json({ 1, 2, 3 }) == "[1,2,3]")

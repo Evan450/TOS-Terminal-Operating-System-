@@ -186,6 +186,25 @@ do
   test("it is named instead", #s.skipped == 2, #(s.skipped or {}))
   test("and the rest comes back", okR and r.restored == 5, okR and r.restored)
 
+  --! A pool with a disk out lists what the other disks have and says that it
+  --! is not all. All of it was left out for that reason, so the backup held
+  --! none of the files that could still be read.
+  fresh()
+  tree["/root/bk/pool"] = true
+  tree["/root/bk/pool/here.txt"] = "still here"
+  realList = securefs.list
+  securefs.list = function(p)
+    if norm(p) == "/root/bk/pool" then return { "here.txt" }, "disk aaaa of the pool does not answer" end
+    return realList(p)
+  end
+  ok, s = snap("/root/bk", "/root/bk.bak")
+  securefs.list = realList
+  test("a directory listed in part is named", ok and s.skipped[1] and s.skipped[1].rel == "/pool"
+    and has(s.skipped[1].why, "does not answer"), ok and s.skipped[1] and s.skipped[1].why)
+  restore("/root/bk.bak", "/root/out")
+  test("...and what could be listed is in the backup", tree["/root/out/pool/here.txt"] == "still here",
+    tree["/root/out/pool/here.txt"])
+
   -- An empty directory that could not be made.
   fresh(); tree["/root/bk/hollow"] = true
   snap("/root/bk", "/root/bk.bak")

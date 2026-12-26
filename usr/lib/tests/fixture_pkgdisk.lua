@@ -99,10 +99,18 @@ return function()
     t.pos = t.pos + #chunk
     return chunk
   end
+  function disk.seek(h, whence, offset)
+    local t = handles[h]
+    local base = whence == "set" and 0 or whence == "end" and #files[t.path] or t.pos - 1
+    t.pos = base + (offset or 0) + 1
+    return t.pos - 1
+  end
   function disk.close(h) handles[h] = nil; return true end
 
   -- ── The kernel on it ───────────────────────────────────────
-  for _, m in ipairs({ "kernel.fs", "kernel.pkg", "kernel.pkgops", "kernel.rc" }) do package.loaded[m] = nil end
+  for _, m in ipairs({ "kernel.fs", "kernel.pkg", "kernel.pkgops", "kernel.pkgremote", "kernel.rc" }) do
+    package.loaded[m] = nil
+  end
   local fs = require("kernel.fs")
   fs.init(disk)
   D.fs = fs
@@ -115,6 +123,7 @@ return function()
   _G._TOS = { bootSession = D.root }
   -- Services load with the plain globals and D.world, where they can say what they did.
   D.world = {}
+  D.disk = disk
   package.loaded["kernel.sandbox"] = { build = function()
     return setmetatable({ world = D.world }, { __index = _G })
   end }
@@ -152,21 +161,102 @@ return function()
   function D.upgrade(name, o) return pkg.upgrade(name, with(o)) end
   function D.uninstall(name, o) return pkg.uninstall(name, with(o)) end
   --- Type `pkg ...` at the real shell command, as root. Returns what it said.
+  --- Every question is answered yes, unless D.answer(text) says otherwise.
   function D.shell(...)
     local C, lines = {}, {}
     local yes = function() return true end
+    local function confirm(text)
+      if D.answer then return D.answer(text) end
+      return true
+    end
     require("shell.panels.commands.pkg")(C, {
       T = setmetatable({}, { __index = function(_, k) return k end }),
       K = {}, E = { push = function() end }, P = {}, F = {}, D = {}, W = 80, H = 25,
       U = package.loaded["kernel.users"], tier = 3, cwd = "/", displayIdx = 1, tabs = {},
     }, {
-      rp = function(p) return p end, rootOnly = yes, adminOnly = yes, confirm = yes,
+      rp = function(p) return p end, rootOnly = yes, adminOnly = yes, confirm = confirm,
       confirmTyped = yes, canRead = yes, canWrite = yes, canAccess = yes,
       openViewTab = yes, openEditTab = yes, refreshBrowser = yes,
       promptInput = function() return "y" end, makeProgramEnv = function() return {} end,
     })
     C.pkg({ ... }, function(t) lines[#lines + 1] = tostring(t) end)
     return table.concat(lines, "\n")
+  end
+  local function hex(s) return (s:gsub(".", function(c) return ("%02x"):format(c:byte()) end)) end
+  local function signature(bytes, seed)
+    local ed = require("kernel.ed25519")
+    local pub = ed.publickey(seed)
+    return serialize.encode({ v = 1, alg = "ed25519", key = hex(pub), sig = hex(ed.sign(bytes, seed, pub)) }),
+      hex(pub)
+  end
+  --- Sign package `name` in the repository at `root` with a 32-byte seed.
+  --- Returns its public key.
+  function D.sign(root, name, seed)
+    local sig, key = signature(assert(fs.readFile(root .. "/" .. name .. "/package.lua")), seed)
+    fs.writeFile(root .. "/" .. name .. "/package.sig", sig)
+    return key
+  end
+  --- An internet card and a web to go with it. `repos` = { { name, url }, ... }
+  --- are the ones the admin added. Returns W: W.put(url, m, bodies, seed, as,
+  --- says) serves a package there (`as` the name in the index, when not its
+  --- own; `says` what else its index entry says, true for the signer's key),
+  --- W.asked is every URL asked for, W.down[url prefix] = true takes one away.
+  function D.web(repos)
+    local W = { served = {}, index = {}, asked = {}, down = {} }
+    local function get(url)
+      W.asked[#W.asked + 1] = url
+      for prefix in pairs(W.down) do if url:sub(1, #prefix) == prefix then return nil, "timed out", {} end end
+      if W.served[url] then return W.served[url] end
+      return nil, "HTTP 404 Not Found", { status = 404, bytes = 0 }
+    end
+    package.loaded["kernel.internet"] = {
+      available = function() return true end, status = function() return { ok = true } end,
+      parseUrl = function() return true end,
+      hostOf = function(u) return u:match("^https?://([^/:]+)") end,
+      get = get,
+      download = function(url, dest)
+        local body, why = get(url)
+        if not body then return false, why end
+        fs.writeFile(dest, body)
+        return true, nil, { bytes = #body }
+      end,
+    }
+    local list = {}
+    for _, r in ipairs(repos) do list[#list + 1] = { name = r[1], url = r[2] } end
+    fs.writeFile("/etc/pkg-repos.cfg", serialize.encode(list))
+    -- Not loaded here: the operations load it, and let go of it when a `pkg`
+    -- command ends, as they do on a machine.
+    function W.forget()
+      local r = package.loaded["kernel.pkgremote"]
+      if r then r.clearCache() end
+      D.pkg.release()
+    end
+    function W.put(url, m, bodies, seed, as, says)
+      local dir = as or m.name
+      m.files, m.hashes = {}, {}
+      local entry = { version = m.version, files = { [dir .. "/package.lua"] = "/" } }
+      for t, b in pairs(bodies) do
+        m.files[#m.files + 1], m.hashes[t] = t, sha.hex(b)
+        W.served[url .. "/" .. dir .. t] = b
+        entry.files[dir .. t] = "/"
+      end
+      table.sort(m.files)
+      local bytes = serialize.encode(m)
+      W.served[url .. "/" .. dir .. "/package.lua"] = bytes
+      W.served[url .. "/" .. dir .. "/package.sig"] = nil
+      if seed then
+        local sig, key = signature(bytes, seed)
+        W.served[url .. "/" .. dir .. "/package.sig"] = sig
+        entry.files[dir .. "/package.sig"] = "/"
+        if says == true then says = { key = key } end
+      end
+      for k, v in pairs(type(says) == "table" and says or {}) do entry[k] = v end
+      W.index[url] = W.index[url] or {}
+      W.index[url][dir] = entry
+      W.served[url .. "/programs.cfg"] = serialize.encode(W.index[url])
+      W.forget()
+    end
+    return W
   end
   --- The paths on the disk that contain `part`, outside the repository, sorted.
   function D.find(part)

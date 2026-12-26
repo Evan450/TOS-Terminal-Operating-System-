@@ -55,6 +55,24 @@ if pick then
   test("a shell running there again resets the count", tries[1] == nil)
 end
 
+print("=== a logout is not a crash ===")
+do
+  -- `exit` with nothing else running: the shell was the last process, and the
+  -- loop saw none left before it read the signal the shell had sent.
+  local idle = src:match("(local function nothingLeft.-\nend)\n")
+  test("nothingLeft can be lifted out of the kernel", idle ~= nil)
+  local nothingLeft = idle and assert(load(idle .. "\nreturn nothingLeft", "=left", "t"))()
+    or function() return nil end
+  test("something runs: nothing to do", nothingLeft(1, nil, 100) == false)
+  test("the shell has just ended by itself: its signal is on the way", nothingLeft(0, 99.9, 100) == false)
+  test("nothing ended by itself: recover", nothingLeft(0, nil, 100) == true)
+  test("a signal that never came: recover too", nothingLeft(0, 90, 100) == true)
+  test("the loop asks it", src:find("if nothingLeft(proc.count(), shellEndedAt, computer.uptime()) then", 1, true) ~= nil)
+  local body2 = src:match("local pid = proc%.spawn%(\"shell:\"(.-)push%(\"tos_shell_exited\", dIdx%)") or ""
+  test("a shell that crashed does not count as one that ended",
+    body2:find("if ok2 then shellEndedAt = computer.uptime()", 1, true) ~= nil)
+end
+
 print("=== how the kernel loop uses it ===")
 local loop = src:match("while running do(.-)\n    end\n") or ""
 local watch = loop:find("seatsWithoutLogin(", 1, true)

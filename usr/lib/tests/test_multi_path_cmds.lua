@@ -141,7 +141,7 @@ test("...and b, in order", said:find("beta", 1, true) ~= nil
 
 reset()
 said = run("cat", "a", "missing", "b")
-test("a missing file is named", said:find("Cannot read: missing", 1, true) ~= nil)
+test("a missing file is named", said:find("No such file: missing", 1, true) ~= nil)
 test("...and the files around it still print", said:find("alpha", 1, true) and said:find("beta", 1, true))
 
 -- Memory running short stops the whole command, not just the one file:

@@ -152,6 +152,24 @@ test("...while a real typo still is", tostring(S.lastFailure and S.lastFailure.t
 exec("xyzzy")
 test("...and the manager loads once, not per lookup", loads == 1, loads)
 
+-- ── What the tiles and `help` ask before they name `mail` ──────────
+-- _TOS.pkg is the kernel's stand-in: any field read loads kernel.pkg.
+do
+  local reads = 0
+  package.loaded["kernel.pkg"] = nil
+  files["/var/pkg/installed/fakegame/package.lua"] = nil
+  _G._TOS.pkg = setmetatable({}, { __index = function(_, k)
+    reads = reads + 1
+    return k == "info" and function(name) return name == "mail" and {} or nil end or nil
+  end })
+  local cmds = dofile("tos/shell/panels/commands.lua")
+  test("a machine with no packages has no mail, and does not load the manager to say so",
+    cmds.needMet("module:mail") == false and reads == 0, reads)
+  files["/var/pkg/installed/mail/package.lua"] = "return {}"
+  test("...and with it installed it has", cmds.needMet("module:mail") == true and reads > 0, reads)
+  _G._TOS.pkg = nil
+end
+
 -- ── Every other place that asked ───────────────────────────────────
 local function src(rel)
   local f = io.open(rel, "rb"); if not f then return "" end
@@ -162,7 +180,7 @@ test("the 'Running ...' check asks first", events:find("if helpers.mayHavePackag
 local executor = src("tos/shell/panels/executor.lua")
 local _, nExec = executor:gsub("if helpers.mayHavePackages%(%) then ok[%w]*, pkgMod = pcall%(require, \"kernel.pkg\"%)", "")
 test("the executor asks before both of its lookups (commands, /usr/bin caps)", nExec == 2, nExec)
-test("the Home launcher asks", src("tos/shell/panels/desktop.lua"):find("H.mayHavePackages()", 1, true) ~= nil)
+test("the Home launcher asks", src("tos/shell/panels/desktiles.lua"):find("H.mayHavePackages()", 1, true) ~= nil)
 test("the mouse driver asks", src("tos/shell/panels/mouse.lua"):find("H.mayHavePackages()", 1, true) ~= nil)
 
 _G._TOS = nil

@@ -31,7 +31,8 @@
 return {
   -- 1.1.3 — a save that fails keeps the document, on the screen and on the disk,
   -- and F2 saves it under another name. The first line of every sheet after the
-  -- first is on the screen, and a long line slides to where you are typing.
+  -- first is on the screen, and a long line slides to where you are typing. A
+  -- name without a folder is one in the folder you are in.
   -- (test_write_ui.lua)
   --
   name        = "write",

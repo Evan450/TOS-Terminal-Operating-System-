@@ -27,9 +27,12 @@
 -- test_intercom_mesh_seam.lua (TOS-Dev) drives the real transport. And a
 -- cue stops at its end on either Computronics: by the drive's position,
 -- not a clock at 4096 B/s (1.12 plays 6000, and ran ~46% past the end).
+--
+-- 1.0.3 — the tab has a menu of its own on a TOS whose tabs can have one, and
+-- its keys are on the bottom row, where another tab's used to be left standing.
 return {
   name        = "intercom",
-  version     = "1.0.2",
+  version     = "1.0.3",
   kind        = "service",
   category    = "network",
   description = "Announcement system: plays cataloged tape messages and broadcasts the same words to the network.",

@@ -130,6 +130,7 @@ local function makeParser(str, opts)
   local pos = 1
   local len = #str
   local depth = 0
+  local slashAt = 0          -- the next backslash, from the last search for one
   local budget  = opts and opts.maxCost
   local maxKeys = opts and opts.maxKeys
   local cost, keyCount, keySeen = 0, 0, nil
@@ -231,11 +232,18 @@ local function makeParser(str, opts)
     --! included, is decoded before its trust is checked. A string with no
     --! escapes is now one sub(); only an escape adds a part.
     --! (test_serialize_alloc.lua)
-    local stopAt = (quote == '"') and '["\\]' or "['\\]"
-    local parts = nil
+    --! Plain searches, not find('["\\]'): in a string of 500 characters or
+    --! more OC runs a pattern in a matcher written in Lua, some 540
+    --! instructions for every character it passes. An inbox of 292 KB took 158
+    --! million to decode, and half a million now. Both places are kept until
+    --! `pos` passes them, or many short strings, or one full of escapes, would
+    --! search the rest of the input over and over. (test_serialize_work.lua)
+    local parts, quoteAt = nil, 0
     while true do
-      local e = str:find(stopAt, pos)
-      if not e then pos = len + 1; break end
+      if quoteAt < pos then quoteAt = str:find(quote, pos, true) or len + 1 end
+      if slashAt < pos then slashAt = str:find("\\", pos, true) or len + 1 end
+      local e = math.min(quoteAt, slashAt)
+      if e > len then pos = len + 1; break end
       local run = (e > pos) and str:sub(pos, e - 1) or nil
       if str:byte(e) ~= 92 then                    -- the closing quote
         pos = e + 1

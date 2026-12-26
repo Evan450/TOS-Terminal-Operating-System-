@@ -19,7 +19,7 @@ The file browser:
 | Backspace | up one folder |
 | F3 | view the selected file |
 | F4 | edit it, or a new file when nothing is selected |
-| F5 | copy it |
+| F5 | copy it (a file; folders are not copied) |
 | F6 | move or rename it |
 | F7 | make a folder |
 | F8 | delete it, after asking |
@@ -27,6 +27,8 @@ The file browser:
 | F1 | help |
 | Tab or F2 | the next tab (same key TOS itself now uses; F2 still works too) |
 | F10 or Ctrl+Q | quit to OpenOS |
+
+At *Copy to* and *Move to* a name alone means the folder you are in, and a folder means into it. A name that is taken is asked about, and the file that is there stays until the new one is complete, so a full disk costs you nothing. The editor saves the same way. It does not open a file over 64 KB, because it could only save the part it had read; F3 shows the first 64 KB of one.
 
 The command line under the browser is always live: type a command and press Enter, and its output opens in a viewer tab. Up and Down recall earlier commands once you have started typing. `cd`, `clear` and `exit` are handled by PaneUI itself, and `themes` and `theme <name>` choose a theme.
 
@@ -44,7 +46,7 @@ It runs on OpenOS, so it cannot load TOS's code; it keeps copies instead. The te
 
 From `TOS-Extras/`:
 
-- `lua pane-ui/test_paneui_session.lua`: the real program on a fake OpenOS, keys in and screen out: help closes on ^Q, a save prompt can be cancelled, no way out skips an unsaved tab, and a full disk is not called saved
+- `lua pane-ui/test_paneui_session.lua`: the real program on a fake OpenOS, keys in and screen out: help closes on ^Q, a save prompt can be cancelled, no way out skips an unsaved tab, a full disk is not called saved, and copy, move and save keep the file they replace until the new one is whole
 - `lua pane-ui/test_paneui_grammar.lua`: PaneUI's glyphs and visual grammar match TOS's own `tos/shell/panels/ui.lua`
 - `lua pane-ui/test_paneui_themes.lua`: its nine themes are TOS's nine themes
 - `lua pane-ui/test_paneui_syntax_utf8.lua`: the highlighter never splits a multi-byte character

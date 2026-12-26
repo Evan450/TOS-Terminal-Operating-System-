@@ -60,6 +60,16 @@ do
   test("so does an interrupted read", (dialog(opts, nil)) == 3)
 end
 
+print("=== a caller that says what Enter means ===")
+do
+  local opts = { title = "Where?", buttons = { "Here", "There", "Everywhere" }, default = 2, escIndex = 1 }
+  local pick, _, asked = dialog(opts, "")
+  test("Enter takes the default", pick == 2, pick)
+  test("...which the prompt shows", asked == "Choice [2]: ", asked)
+  test("a number still picks", (dialog(opts, "3")) == 3)
+  test("an interrupted read takes what Esc does", (dialog(opts, nil)) == 1)
+end
+
 print("=== a plain question is still y/N ===")
 do
   local pick, _, asked = dialog({ title = "Sure?", text = "Really." }, "y")

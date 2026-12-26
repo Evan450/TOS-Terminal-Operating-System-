@@ -18,6 +18,19 @@ return function(t)
   t.ok("free memory > 32K after boot (" .. math.floor(free / 1024) .. "K)",
     free > 32 * 1024)
 
+  --! Garbage counts as in use, and OpenComputers gives no collectgarbage. The
+  --! gates that decide on free memory ask hal.freeMemory, which has to get a
+  --! collection here all the same, from the kernel, without a wait.
+  local okH, hal = pcall(require, "kernel.hal")
+  if okH and type(hal) == "table" and hal.freeMemory then
+    local clean, n = hal.freeMemory(), 0
+    for i = 1, 1000 do n = n + #(tostring(i) .. ("y"):rep(60)) end
+    local dirty = computer.freeMemory()
+    local again = hal.freeMemory()
+    t.ok(string.format("free memory is read without the garbage (%dK, %dK littered, %dK)",
+      clean // 1024, dirty // 1024, again // 1024), dirty < clean - 32 * 1024 and again > clean - 16 * 1024)
+  end
+
   -- The seat actually bound a display. A headless boot is legal, so this
   -- skips rather than fails when there is no GPU.
   local okC, component = pcall(require, "component")

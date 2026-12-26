@@ -77,6 +77,7 @@ local function buildPkg(manifestCaps, cfgText)
   }
   local lastCaps
   package.loaded["kernel.sandbox"] = {
+    load = function(src, name, env) return load(src, name, "t", env) end,
     build = function(opts) lastCaps = opts and opts.caps or {}; return {} end,
   }
   package.loaded["kernel.users"] = { currentSession = function() return nil end }

@@ -126,9 +126,8 @@ every file it names has a real implementation.
   slices to `job-<id>/tasks/assignment-<n>` and sends a pointer, and
   `finalizeJob` releases those keys — which is also the job-completion
   signal §5.1's eviction tier 2 needs. `inputs_ref` and
-  `result_sink="public"` are still dead fields; see
-  [storage-spec-draft.md](storage-spec-draft.md) §9 step 5 for why each
-  needs its own change. Design in [storage-spec-draft.md](storage-spec-draft.md): one
+  `result_sink="public"` followed on 2026-12-23
+  ([storage-spec-draft.md](storage-spec-draft.md) §9 step 5). Design in [storage-spec-draft.md](storage-spec-draft.md): one
   `STORE_*` surface with two back ends — a dedicated node (primary) and a
   distributed pool built from contributed node storage over a new `netfs`
   remote-filesystem proxy (fallback). `jbod.makePool` turns out to be

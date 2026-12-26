@@ -30,20 +30,24 @@ package.loaded["computer"] = {
 }
 package.loaded["component"] = { list = function() return function() end end, proxy = function() end }
 
+-- One process, on the real scheduler: `monitor` asks the kernel, not the shell.
+local proc = require("kernel.process")
+proc.spawn("shell:root@1", function() coroutine.yield() end, { principal = { user = "root", tier = 3 }, display = 1, inherit = false })
+
 local opened = {}
 for mod, name in pairs({ ["shell.panels.monitorapp"] = "monitor", ["shell.panels.settingsapp"] = "settings",
                          ["shell.panels.desktop"] = "desktop", ["shell.panels.chatapp"] = "chat" }) do
   package.loaded[mod] = { open = function() opened[name] = true end }
 end
 
+local onDisk = false
 local function machine(isCLI)
   local S = {
     T = setmetatable({}, { __index = function(_, k) return k end }),
-    F = { exists = function() return false end, join = function(a, b) return a .. "/" .. b end },
+    F = { exists = function() return onDisk end, join = function(a, b) return a .. "/" .. b end },
     K = {}, E = {}, D = {}, W = 80, H = 25, st = "tok", isCLI = isCLI,
     NM = {},  -- a network, so chat gets as far as its tab
-    P = { getForeground = function() return 1 end,
-          list = function() return { { pid = 1, name = "shell", state = "running", user = "root" } } end },
+    P = proc,
     U = { getSession = function() return { user = "root", tier = 3 } end },
     tabs = { { type = "shell", label = "CLI" } },
   }
@@ -53,6 +57,7 @@ local function machine(isCLI)
   assert(loadfile("tos/shell/panels/commands/core.lua"))()(C, S, deps)
   assert(loadfile("tos/shell/panels/commands/extras.lua"))()(C, S, deps)
   return function(name, ...)
+    onDisk = ... == "all there"
     local out = {}
     C[name]({ ... }, function(line) out[#out + 1] = tostring(line) end)
     return table.concat(out, "\n")
@@ -69,9 +74,11 @@ for _, name in ipairs({ "monitor", "settings", "desktop", "chat" }) do
   test(name .. " makes no tab nobody will see", not opened[name])
 end
 local mon = cli("monitor")
-test("monitor shows the processes instead", mon:find("PID", 1, true) ~= nil and mon:find("shell", 1, true) ~= nil, mon)
+test("monitor shows the processes instead", mon:find("PID", 1, true) ~= nil and mon:find("Shell — root", 1, true) ~= nil, mon)
+test("...and says what shows them live, where it is on the disk",
+  not mon:find("Ctrl+T", 1, true) and cli("monitor", "all there"):find("Ctrl+T shows them live", 1, true) ~= nil)
 local widest = 0
-for line in mon:gmatch("[^\n]+") do widest = math.max(widest, #line) end
+for line in mon:gmatch("[^\n]+") do widest = math.max(widest, utf8.len(line)) end
 test("no line of it is wider than 80 columns", widest <= 80, widest)
 
 -- The two add-ons whose bare command is a tab have a text form, which the
@@ -99,6 +106,38 @@ test("...and makes no tab nobody will see", not opened.mail)
 local mu = cli("mail", "ui")
 test("mail ui, which asks for the tab, says it is a full-screen app",
   mu:find("Type 'tui' for the full interface, then 'mail'", 1, true) ~= nil and not opened.mail, mu)
+
+--! The minimal system has no `tui` to type: `edit` sent people to it, and it
+--! sent them back ("the full interface is not on this disk").
+print("=== on the minimal system ===")
+do
+  local minimal = true
+  local kernel = _G._TOS
+  _G._TOS = { fs = { exists = function(p) return not (minimal and p == "/tos/shell/panels.lua") end } }
+  for _, name in ipairs({ "settings", "monitor" }) do
+    local out = cli(name)
+    test(name .. " does not send anybody to `tui`", not out:find("'tui'", 1, true), out)
+    test("..." .. name .. " says the minimal system leaves it out", out:find("minimal system", 1, true) ~= nil, out)
+  end
+  local h = assert(io.open("tos/shell/cli.lua", "rb"))
+  local src = h:read("a"):gsub("\r\n", "\n"); h:close()
+  local from = src:find("openEditTab    = function(path)", 1, true)
+  local to = from and src:find("\n    end,\n", from, true)
+  test("(found the command line's editor answer)", to ~= nil)
+  local function edit()
+    local out = {}
+    local env = { o = function(s) out[#out + 1] = s end, D = { c = function() return 0 end },
+                  helpers = require("shell.panels.helpers"), tostring = tostring }
+    assert(load("return " .. src:sub(from, to + 7):gsub("^openEditTab%s*=%s*", ""):gsub(",%s*$", ""),
+      "=openEditTab", "t", env))()("/root/a.txt")
+    return table.concat(out, "\n")
+  end
+  local out = edit()
+  test("nor does edit", not out:find("'tui'", 1, true) and out:find("minimal system", 1, true) ~= nil, out)
+  minimal = false
+  test("the full system still says to type tui", edit():find("Type 'tui', then:  edit /root/a.txt", 1, true) ~= nil, edit())
+  _G._TOS = kernel
+end
 
 print("=== in the full interface ===")
 local tui = machine(false)

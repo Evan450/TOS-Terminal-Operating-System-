@@ -154,16 +154,18 @@ function cluster.payload.assign(info)
     assignment_id = info.assignment_id,
     job_id        = info.job_id,
     priority      = info.priority or 5,
-    deadline      = info.deadline or 0,
+    timeout       = info.timeout or 0,
     retry_policy  = info.retry_policy or "safe",
     tasks_inline  = info.tasks_inline,
     tasks_ref     = info.tasks_ref,
+    tasks_parts   = info.tasks_parts,   -- more than one: the keys are <ref>/1, <ref>/2 ...
     store_addr    = info.store_addr,
     store_addrs   = info.store_addrs,   -- every member holding tasks_ref, in order
     inputs_inline = info.inputs_inline,
     inputs_ref    = info.inputs_ref,
+    inputs_parts  = info.inputs_parts,
     result_sink   = info.result_sink or "inline",
-    result_prefix = info.result_prefix,
+    result_pass   = info.result_pass,   -- signs writes under the job's results/
   }
 end
 
@@ -175,6 +177,9 @@ function cluster.payload.result(info)
     status        = info.status or "ok",
     output_inline = info.output_inline,
     output_ref    = info.output_ref,
+    output_parts  = info.output_parts,
+    output_addrs  = info.output_addrs,  -- the members that took all of it
+    output_bytes  = info.output_bytes,
     errors        = info.errors or {},
     stats         = info.stats or {},
   }
@@ -451,7 +456,7 @@ function cluster.canWrite(writer, key)
 end
 
 -- ============================================================
--- Lightweight (non-TOS) read protocol on port 2100 (§3.2)
+-- Lightweight (non-TOS) protocol on port 2100 (§3.2)
 -- ============================================================
 
 cluster.PUB_MAGIC = "PUB"
@@ -469,12 +474,17 @@ end
 function cluster.validatePubRequest(msg)
   if type(msg) ~= "table" then return false, "not a table" end
   if msg.magic ~= cluster.PUB_MAGIC then return false, "bad magic" end
-  if msg.op ~= "GET" and msg.op ~= "LIST" then
+  if msg.op ~= "GET" and msg.op ~= "LIST" and msg.op ~= "PUT" then
     return false, "unknown op: " .. tostring(msg.op)
   end
   if msg.op == "GET" then
     if type(msg.key) ~= "string" or msg.key == "" then
       return false, "GET needs key"
+    end
+  elseif msg.op == "PUT" then
+    -- The one write here: a result, signed with its job's pass (§4.6).
+    if type(msg.key) ~= "string" or type(msg.data) ~= "string" or type(msg.sig) ~= "string" then
+      return false, "PUT needs key, data and sig"
     end
   else
     if type(msg.prefix) ~= "string" then return false, "LIST needs prefix" end

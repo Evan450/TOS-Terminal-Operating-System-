@@ -137,13 +137,48 @@ end
 -- OC sandboxes do not always expose it, and calling it bare where it is
 -- absent panics rather than erroring.
 print()
-print("-- and it survives a host with no collectgarbage --")
+print("-- OpenComputers gives no collectgarbage: the machine collects by itself --")
+--! What was here is a reading that never collected on the only machine it is
+--! for: at the end of a boot with 1 MB it said 19 KB and 434 KB were free.
+--! (Headless machine, 2026-12-25; 10-boot.lua of the self test asks there.)
+do
+  local kept, realLoad, tried = _G.collectgarbage, load, 0
+  _G.collectgarbage = nil
+  heap.live, heap.dirty = 700 * 1024, 600 * 1024
+  -- An allocation that cannot fit: Lua collects, tries again and gives up.
+  _G.load = function(src, name, ...)
+    local fn, why = realLoad(src, name, ...)
+    if name ~= "=collect" then return fn, why end
+    test("Lua takes the expression", type(fn) == "function")
+    local _, pieces = src:gsub("a%.%.", "")
+    return function(a)
+      tried = #a * (pieces + 1)
+      heap.dirty = 0
+      error("not enough memory", 0)
+    end
+  end
+  eq("the honest number all the same", 700 * 1024, (hal.freeMemory()))
+  test("by asking for more than a machine holds, whose own figure is scaled down 1.8 times",
+       tried > 2 * 2 * 1024 * 1024 and tried < 16 * 1024 * 1024, tried)
+  heap.dirty = 600 * 1024
+  test("hal.reclaim says it had one", hal.reclaim() == true and heap.dirty == 0)
+  tried, heap.dirty = 0, 100 * 1024
+  hal.freeMemory(300 * 1024)
+  eq("nothing is asked for when the first reading will do", 0, tried)
+  _G.load, _G.collectgarbage = realLoad, kept
+end
+
+print()
+print("-- and it survives a host with neither --")
 do
   heap.live, heap.dirty = 500 * 1024, 200 * 1024
   local saved = _G.collectgarbage
   _G.collectgarbage = nil
+  local pc = package.loaded["computer"]
+  local total = pc.totalMemory
+  pc.totalMemory = nil
   local ok, free = pcall(hal.freeMemory, 999 * 1024)
-  _G.collectgarbage = saved
+  _G.collectgarbage, pc.totalMemory = saved, total
   test("it does not throw", ok)
   eq("...and falls back to the raw reading", 300 * 1024, free)
 end
@@ -154,6 +189,43 @@ end
 -- isolation while the gate goes on reading raw is not a fix.
 -- ══════════════════════════════════════════════════════════════════
 print()
+print("-- nor what a relay holds, what a tab costs, and what is shown --")
+do
+  local function set(live, dirty) heap.live, heap.dirty, heap.collects = live, dirty, 0 end
+  local meshctl = require("kernel.net.meshctl")
+  local ctl = meshctl.new({ myAddr = "here", clock = function() return 1 end, freeMemory = hal.freeMemory })
+  set(400 * 1024, 390 * 1024)                                   -- 10 KB by the raw reading
+  test("a relay with 400 KB does not drop what it holds", ctl:_memoryLow() == false)
+  set(400 * 1024, 390 * 1024)
+  test("...and takes a copy more", ctl:_canHold(4096) == true)
+  set(10 * 1024, 0)
+  test("one that is really full does neither", ctl:_memoryLow() and not ctl:_canHold(4096))
+
+  -- And that is the reading a machine's relay is given.
+  local n = assert(loadfile(base .. "fixture_lan.lua") or loadfile("usr/lib/tests/fixture_lan.lua"))().new():node("relay", "aaaa-1")
+  test("the network asks the kernel, not the raw reading",
+    n.net._meshctl and n.net._meshctl.freeMemory == n.require("kernel.hal").freeMemory)
+
+  local tabs = require("shell.panels.tabs")
+  set(1024 * 1024, 1000 * 1024)
+  test("a tab is not paged out for garbage", tabs.underPressure() == false)
+  set(60 * 1024, 0)
+  test("...but is for real pressure", tabs.underPressure() == true)
+
+  local clock = 100
+  package.loaded["computer"].uptime = function() return clock end
+  local shown = require("shell.panels.helpers").freeShown
+  set(434 * 1024, 415 * 1024)
+  eq("the bars say what is free", "434K", shown())
+  eq("...after one collection", 1, heap.collects)
+  heap.dirty = 415 * 1024
+  shown(); shown()
+  eq("...and drawn again at once, they do not collect again", 1, heap.collects)
+  clock, heap.live = 101, 300 * 1024
+  eq("a second later they look again", "300K", shown())
+end
+print()
+
 print("-- the shadow gate is not decided by garbage --")
 do
   local fixture

@@ -91,13 +91,15 @@ do
   -- helpList walks the live REGISTRY; mail is registered (the stub is base),
   -- so this is the honest end-to-end check that the gate reaches help too.
   local groups = commands.helpList(3)
-  local found = false
+  local found = {}
   for _, g in pairs(groups) do
-    for _, row in ipairs(g) do
-      if row.name == "mail" or row.name:match("^mail%s") then found = true end
-    end
+    for _, row in ipairs(g) do found[row.name:match("^%S+")] = true end
   end
-  eq("mail is absent from the command reference", false, found)
+  --! The Intercom went by the network alone for as long as Mail had, and
+  --! nobody had looked at the other packages with a stub in the base image.
+  for _, name in ipairs({ "mail", "intercom", "helper", "tape" }) do
+    eq(name .. " is absent from the command reference", nil, found[name])
+  end
 end
 
 print()

@@ -14,8 +14,13 @@
 -- caps and no others, so each has to be declared here to work at all.
 -- A blueprint is data: it is parsed by hand and never executed.
 return {
+  -- 0.7.2 — on the command line a name without a folder is one in the folder
+  -- you are in; it asked for the full path. compile, export and csv leave a
+  -- file that is there alone. (test_prefab_save.lua) What to load names the
+  -- slots a block really has ("1, 4-5", where it said "1-5").
+  --
   name        = "prefab",
-  version     = "0.7.1",
+  version     = "0.7.2",
   kind        = "command",
   category    = "control",
   description = "Base designer: assemble bases from hallways and rooms, or draw blueprints in slices, and have a robot build them.",

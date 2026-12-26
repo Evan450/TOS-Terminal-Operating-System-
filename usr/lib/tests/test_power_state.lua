@@ -189,6 +189,63 @@ do
   test("a directory that is not there is no trouble", 0, (fs.sweepAtomic({ "/nope" }, true)))
 end
 
+-- ── A save cut off while it was being written ──────────────────────
+--! The sweep took a temp without its file for a finished one. That is what a
+--! save stopped at the rename leaves, and also what the FIRST save of a file
+--! leaves when it is stopped half way: half a users.dat got its real name,
+--! and the machine had accounts nobody could read instead of none.
+do
+  --- Run `save` with the power going at the call that would put `after` bytes
+  --- in one write; from then on nothing answers.
+  local function cutDuring(save)
+    local was, dead = {}, false
+    for k, v in pairs(mem) do
+      if type(v) == "function" then
+        was[k] = v
+        mem[k] = function(...)
+          if dead then error("no power", 0) end
+          if k == "write" then
+            local h, data = ...
+            was.write(h, data:sub(1, #data // 2))
+            was.close(h)
+            dead = true
+            error("no power", 0)
+          end
+          return v(...)
+        end
+      end
+    end
+    pcall(save)
+    for k, v in pairs(was) do mem[k] = v end
+  end
+  local function names(prefix)
+    local out = {}
+    for k in pairs(mem._files) do if k:sub(1, #prefix) == prefix then out[#out + 1] = k end end
+    table.sort(out)
+    return table.concat(out, " ")
+  end
+
+  cutDuring(function() fs.writeFileAtomic("/etc/first.dat", "0123456789") end)
+  local r, c = fs.sweepAtomic({ "/etc" })
+  test("half of a file that was never there does not get its name", nil, mem._files["/etc/first.dat"])
+  test("...and is taken away", "", names("/etc/first"))
+  test("...as a leftover, not a recovery", "0 1", r .. " " .. c)
+
+  mem._files["/etc/second.dat"] = "old"
+  cutDuring(function() fs.writeFileAtomic("/etc/second.dat", "0123456789") end)
+  fs.sweepAtomic({ "/etc" })
+  test("half of a new version leaves the old one", "old", mem._files["/etc/second.dat"])
+  test("...with nothing beside it", "/etc/second.dat", names("/etc/second"))
+
+  test("a first save still works", true, (fs.writeFileAtomic("/etc/third.dat", "3")))
+  test("...and leaves only the file", "/etc/third.dat", names("/etc/third"))
+  local rename = mem.rename
+  mem.rename = function() return false end
+  test("one the disk will not rename is a failure", false, (fs.writeFileAtomic("/etc/fourth.dat", "4")))
+  mem.rename = rename
+  test("...that leaves nothing", "", names("/etc/fourth"))
+end
+
 -- ── Dirty-bit marker convention ────────────────────────────────────
 -- Mirrors the logic inlined in kernel/init.lua (kernel.boot): the first
 -- byte of /var/run/pwrstate is 'C' for a clean shutdown; anything else

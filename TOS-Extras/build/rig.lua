@@ -197,7 +197,8 @@ local KEY = { enter = { 13, 28 }, back = { 8, 14 }, del = { 127, 211 }, tab = { 
   f6 = { 0, 64 }, f7 = { 0, 65 }, f10 = { 0, 68 }, esc = { 27, 1 } }
 
 --- A booted machine. opts: cap (bytes), W, H, session (the caller; default
---- the root account), components = { [type] = proxy, ... }.
+--- the root account), components = { [type] = proxy, ... }, noFolder (a TOS
+--- from before a command was told which folder it runs in).
 function rig.machine(opts)
   opts = opts or {}
   local m = { disk = opts.disk or rig.disk(opts.cap), screen = rig.screen(opts.W or 80, opts.H or 25) }
@@ -308,6 +309,15 @@ function rig.machine(opts)
   local pkg = require("kernel.pkg")
   pkg.init({ fs = fs, users = users })
   m.pkg = pkg
+  if opts.noFolder then
+    local sandbox = require("kernel.sandbox")
+    local build = sandbox.build
+    sandbox.build = function(o)
+      local env = build(o)
+      if env.fs then env.fs.resolve = function(p) return securefs.resolve(p, o.session) end end
+      return env
+    end
+  end
 
   --- What a disk or the disk's bytes hold at `path`.
   function m.raw(p) return m.disk.files[clean(p)] end
@@ -338,10 +348,10 @@ function rig.machine(opts)
     return man
   end
 
-  --- Run an installed command. Returns what it printed, and the error that
-  --- stopped it (nil when it returned).
+  --- Run an installed command in the folder m.cwd (default the top). Returns
+  --- what it printed, and the error that stopped it (nil when it returned).
   function m.run(name, ...)
-    local fn = assert(pkg.getCommand(name), "no command " .. name .. ": " .. tostring(pkg.commandFailure(name)))
+    local fn = assert(pkg.getCommand(name, m.cwd), "no command " .. name .. ": " .. tostring(pkg.commandFailure(name)))
     local out = {}
     local ok, err = pcall(fn, { ... }, function(t) out[#out + 1] = tostring(t) end)
     return table.concat(out, "\n"), not ok and tostring(err) or nil

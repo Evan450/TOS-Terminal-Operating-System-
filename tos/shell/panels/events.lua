@@ -13,8 +13,9 @@ local drawMod   = require("shell.panels.draw")
 local fbMod     = require("shell.panels.filebrowser")
 local editorMod = require("shell.panels.editor")
 local ctxMod    = require("shell.panels.context")
-local menusMod  = require("shell.panels.menus")
 local mouseMod  = require("shell.panels.mouse")
+local uiMod     = require("shell.panels.ui")
+local widgetsMod= require("shell.panels.widgets")
 local appsMod   = require("shell.panels.apps")   -- app-tab registry (Stage 2)
 local homeMod   = require("shell.panels.home")   -- the merged Home surface
 local keysMod   = require("shell.keys")           -- bindings + modifier state
@@ -65,6 +66,8 @@ local EDIT_NAV_KEYS = { [200]=true, [208]=true, [203]=true, [205]=true,
 
 local function pullSignal()
   if coroutine.isyieldable and coroutine.isyieldable() then
+    local P = package.loaded["kernel.process"]
+    if P and P.promptWait then return P.promptWait() end
     return coroutine.yield()
   end
   -- 0.1s = 2 OC ticks. Anything shorter than one tick (50 ms) just busy-yields
@@ -92,6 +95,7 @@ function M.run(S, deps)
 
   -- ── Drawing helpers (delegate to draw module) ──
   local function drawAll()        drawMod.all(S, widgetDefs) end
+  S.drawAll = drawAll             -- for a file that is loaded when it is used
   local function drawTopBar()     drawMod.topBar(S) end
   local function drawRail()       drawMod.rail(S) end
   local function drawSumRail()    drawMod.sumRail(S) end
@@ -122,6 +126,15 @@ function M.run(S, deps)
   local function drawEditTab(tab) drawMod.editTab(S, tab) end
   local function drawMenuDropdown() drawMod.menuDropdown(S) end
   local function drawContextMenu()  drawMod.contextMenu(S) end
+  -- Home's widgets as one line, for the tabs whose bottom row has room for
+  -- them (ui.statusRow): made at most once a second, whoever asks.
+  S.widgetLine = function()
+    local now = computer.uptime()
+    if not S._wLine or now - S._wLineAt >= 1 then
+      S._wLine, S._wLineAt = widgetsMod.line(S, widgetDefs, "view"), now
+    end
+    return S._wLine
+  end
 
   -- Convenience accessors
   local function closeTab(idx)    return tabsMod.close(S, idx) end
@@ -138,7 +151,8 @@ function M.run(S, deps)
   -- they no longer do the same thing. Dirs/".." are navigated by the caller.
   local function viewSelected()
     local fpath, f = selPath()
-    if not (fpath and f) or f.dir then return end
+    if not (fpath and f) then S.lastOut = { "Nothing selected", T.warning }; return end
+    if f.dir then S.lastOut = { f.name .. " is a folder: Enter opens it in the file list", T.warning }; return end
     if not canRead(fpath) then return end
     -- Streamed, with a memory floor (#MEM — see helpers.readLinesCapped).
     local vbuf = { { " Viewing: " .. f.name, T.title } }
@@ -272,12 +286,14 @@ function M.run(S, deps)
   -- require("mouse"), is installed — see shell.panels.mouse). The deps
   -- table hands the handler the same state-mutating closures the
   -- keyboard paths use, so click and keypress stay behavior-identical.
+  -- What a menu entry may need. menubar.lua is loaded by the first menu.
+  local menuDeps = { exec = exec, drawAll = drawAll, widgetDefs = widgetDefs, viewFile = viewSelected }
+  local function menubar() return require("shell.panels.menubar") end
   local mouseDeps = {
-    menuDefs = S.menuDefs or drawMod.menuDefs,
-    menuExecute = function(item)
-      return menusMod.execute(S, item.action, {
-        exec = exec, drawAll = drawAll, widgetDefs = widgetDefs })
-    end,
+    menus = function() return drawMod.menus(S) end,
+    ownMenus = function() return select(2, drawMod.menuPlace(S)) end,
+    openMenu = function(idx) drawMod.menus(S, true); menubar().open(S, idx) end,
+    menuExecute = function(item) return select(2, menubar().choose(S, item, menuDeps)) end,
     ctxExecute = function(action) return ctxMod.execute(S, action, makeProgramEnv, exec) end,
     openContextMenu = openContextMenu,
     viewFile        = viewSelected,   -- left-click quick action (open/view)
@@ -343,21 +359,20 @@ function M.run(S, deps)
       elseif level >= 3 then
         drawAll()  -- M.shell renders the output area (incl. S.outLines)
       end
-      if S.menuOpen then drawMenuDropdown() end
-      if S.ctxOpen then drawContextMenu() end
     elseif tab.type == "view" or tab.type == "output" then
       drawTopBar(); drawViewTab(tab)
     elseif tab.type == "edit" then
       drawTopBar(); drawEditTab(tab)
     else
       -- Registered app tab (Desktop/Settings/…): draw via the registry.
-      -- ensureBuiltins is idempotent and only parses the app modules the
-      -- first time a non-core tab is actually shown (preserves the lazy
-      -- load that keeps tight boxes from paying for Desktop/Settings).
-      appsMod.ensureBuiltins()
-      local app = appsMod.get(tab.type)
+      -- `need` parses that one module, the first time one is shown.
+      local app = appsMod.need(tab.type)
       if app and app.draw then drawTopBar(); app.draw(S, tab) end
     end
+    -- Over whatever tab it is, unless that was a program and has the screen now.
+    if S.suspendIdleDraw then return end
+    if S.menuOpen or S.menuFocused then drawMenuDropdown() end
+    if S.ctxOpen then drawContextMenu() end
   end
 
   -- The profile's startup commands (shell/init.lua), with the screen up in
@@ -372,6 +387,11 @@ function M.run(S, deps)
   end
 
   while true do
+    --! Read again each time round: `screen res`, or a broken screen block,
+    --! moves the last row. "Save? [y]es [n]o" went to the old one, below the
+    --! glass on a smaller screen, so ^Q in the editor seemed to do nothing and
+    --! an n typed next threw the work away. (test_live_resize.lua)
+    W, H = S.W, S.H
     -- A command can ask the shell to hand the seat over — today only
     -- `cli`, which drops to the command-line shell. It is a FLAG rather
     -- than a return value because command bodies return nothing: they
@@ -381,10 +401,20 @@ function M.run(S, deps)
     if S._exitTo then
       local dest = S._exitTo
       S._exitTo = nil
-      return dest
+      if dialogsMod.mayLeave(S) then return dest end
+      drawAll()
     end
 
-    local sig, a2, ch, co, e5 = pullSignal()
+    -- A menu entry, or a click on a key of the bottom row, that does what a
+    -- key does presses it: the tab hears it like any other, with the modifiers
+    -- it is written with. (menubar.lua, test_tab_menus.lua)
+    local sig, a2, ch, co, e5, held
+    if S._press then
+      ch, co, held = keysMod.press(S._press, S.who)
+      S._press = nil
+      if ch then sig, held, S.mods = "key_down", S.mods, held end
+    end
+    if not sig then sig, a2, ch, co, e5 = pullSignal() end
     local draw = 0
 
     -- ── Screen blanking: wake ────────────────────────────────────────
@@ -429,6 +459,7 @@ function M.run(S, deps)
     -- (Previously it was wiped by ANY key/touch/scroll, so moving the cursor or
     -- clicking with no mouse driver erased the last command's output.)
     local hadOutLines       = S.outLines ~= nil
+    local linesBefore, saidBefore = S.outLines, S.lastOut
     local prevSel    = S.browser and S.browser.sel
     local prevScroll = S.browser and S.browser.scroll
     local tab = S.tabs[S.activeTab]
@@ -443,37 +474,20 @@ function M.run(S, deps)
     end
 
     if sig == "key_down" and not isModKey then
-      if S.ctxOpen then
-        if co == 200 then ctxMod.nextItem(S, -1)
-        elseif co == 208 then ctxMod.nextItem(S, 1)
-        elseif co == 28 then
-          local item = S.ctxItems[S.ctxSel]
-          if item and not item.sep then ctxMod.execute(S, item.action, makeProgramEnv, exec) end
-        elseif isQuit(ch, co, true) then S.ctxOpen = false end
-        draw = 3
-      elseif S.menuOpen then
-        local menuDefs = S.menuDefs or drawMod.menuDefs
-        if co == 200 then menusMod.menuNextItem(S, -1)
-        elseif co == 208 then menusMod.menuNextItem(S, 1)
-        elseif co == 28 then
-          local item = menuDefs[S.menuOpen].items[S.menuSel]
-          if item and not item.sep then
-            local result = menusMod.execute(S, item.action, {
-              exec = exec, drawAll = drawAll, widgetDefs = widgetDefs })
-            if result then return result end
-          end
-        elseif isQuit(ch, co, true) then S.menuOpen = nil; S.menuFocused = false
-        elseif co == 203 then S.menuOpen = S.menuOpen > 1 and S.menuOpen - 1 or #menuDefs; S.menuSel = 1
-        elseif co == 205 then S.menuOpen = S.menuOpen < #menuDefs and S.menuOpen + 1 or 1; S.menuSel = 1
-        end
-        draw = 3
-      elseif S.menuFocused then
-        local menuDefs = S.menuDefs or drawMod.menuDefs
-        if co == 203 then S.menuIdx = S.menuIdx > 1 and S.menuIdx - 1 or #menuDefs
-        elseif co == 205 then S.menuIdx = S.menuIdx < #menuDefs and S.menuIdx + 1 or 1
-        elseif co == 28 then S.menuOpen = S.menuIdx; S.menuSel = 1
-        elseif isQuit(ch, co, true) then S.menuFocused = false end
-        draw = 3
+      if tab and tab.carry then
+        -- A tile is being carried: every key is the move's, F2 and F10 too,
+        -- so that nothing happens behind it. (deskedit.lua)
+        draw = homeMod.act(S, "key", { ch = ch, co = co }, tab)
+      elseif S.ctxOpen then
+        local result
+        draw, result = menubar().contextKey(S, ch, co, function(item)
+          return ctxMod.execute(S, item.action, makeProgramEnv, exec)
+        end)
+        if result then return result end
+      elseif S.menuOpen or S.menuFocused then
+        local result
+        draw, result = menubar().key(S, ch, co, menuDeps)
+        if result then return result end
       else
         local handled = false
         -- ── The `view` action (F2 by default) ────────────────────
@@ -520,9 +534,10 @@ function M.run(S, deps)
           end
           handled = true
         elseif co == KEYS.menu then
-          if tab and tab.type ~= "shell" then S.activeTab = 1 end
-          S.menuFocused = not S.menuFocused
-          if not S.menuFocused then S.menuOpen = nil end
+          -- To Home, unless this tab's app has menus of its own (draw.menuPlace).
+          if tab and tab.type ~= "shell" and not select(2, drawMod.menuPlace(S)) then S.activeTab = 1 end
+          S.menuFocused = true
+          S.menuIdx = math.min(S.menuIdx or 1, #drawMod.menus(S, true))
           draw = 3; handled = true
         elseif co == KEYS.quit then
           S.activeTab = 1; drawAll()
@@ -539,11 +554,13 @@ function M.run(S, deps)
                 if not okPwr then
                   D.fill(1, S.OUT_ROW, W, 1, " ", T.fg, T.bg)
                   D.set(1, S.OUT_ROW, reason:sub(1, W), T.error, T.bg)
+                elseif not dialogsMod.mayLeave(S) then break
                 else
                   if _G._TOS.audio then _G._TOS.audio.shutdown() end
                   if c2 == 49 then K.reboot() else K.shutdown() end
                   return "exit"
                 end
+              elseif (c2 == 51 or c2 == 52) and not dialogsMod.mayLeave(S) then break
               elseif c2 == 51 then if _G._TOS.audio then _G._TOS.audio.shutdown() end; helpers.logout(S); return "exit"
               elseif c2 == 52 then return "cli"
               elseif isQuit(c2, k2, true) then S.lastOut = nil; break end
@@ -576,8 +593,8 @@ function M.run(S, deps)
             local selDraw = nil
             if not clipDraw and shiftHeld() and S.cmdline ~= "" then
               local cur = S.cmdCursor or (#S.cmdline + 1)
-              if co == 203 then cmdMove(cur - 1); selDraw = 1
-              elseif co == 205 then cmdMove(cur + 1); selDraw = 1
+              if co == 203 then cmdMove(tc.prevCol(S.cmdline, cur)); selDraw = 1
+              elseif co == 205 then cmdMove(tc.nextCol(S.cmdline, cur)); selDraw = 1
               elseif co == 199 then cmdMove(1); selDraw = 1
               elseif co == 207 then cmdMove(#S.cmdline + 1); selDraw = 1
               end
@@ -642,10 +659,10 @@ function M.run(S, deps)
               -- Left: move the cmdline cursor while typing (no-op otherwise).
               -- cmdMove drops the selection, which is what an unshifted
               -- arrow has to mean.
-              if S.cmdline ~= "" then cmdMove((S.cmdCursor or (#S.cmdline + 1)) - 1); draw = 1 end
+              if S.cmdline ~= "" then cmdMove(tc.prevCol(S.cmdline, S.cmdCursor or (#S.cmdline + 1))); draw = 1 end
             elseif co == 205 then
               -- Right: move the cmdline cursor while typing.
-              if S.cmdline ~= "" then cmdMove((S.cmdCursor or (#S.cmdline + 1)) + 1); draw = 1 end
+              if S.cmdline ~= "" then cmdMove(tc.nextCol(S.cmdline, S.cmdCursor or (#S.cmdline + 1))); draw = 1 end
             elseif co == 199 then
               -- Home jumps the cmdline cursor to the start when typing; else the browser top.
               if S.cmdline ~= "" then cmdMove(1); draw = 1
@@ -662,15 +679,16 @@ function M.run(S, deps)
                 cmdDropSel(); draw = 1
               elseif cur > 1 then
                 -- Backspace deletes the char BEFORE the cursor (not the line tail).
-                S.cmdline = S.cmdline:sub(1, cur - 2) .. S.cmdline:sub(cur)
-                S.cmdCursor = cur - 1; draw = 1
+                local at = tc.prevCol(S.cmdline, cur)
+                S.cmdline = S.cmdline:sub(1, at - 1) .. S.cmdline:sub(cur)
+                S.cmdCursor = at; draw = 1
               elseif S.cmdline == "" and not tiles then navigateUp(); draw = 3 end
             elseif co == 211 and S.cmdSel then
               cmdDropSel(); draw = 1
             elseif co == 211 then
               -- Delete removes the char AT the cursor (forward delete).
               local cur = S.cmdCursor or (#S.cmdline + 1)
-              if cur <= #S.cmdline then S.cmdline = S.cmdline:sub(1, cur - 1) .. S.cmdline:sub(cur + 1); draw = 1 end
+              if cur <= #S.cmdline then S.cmdline = S.cmdline:sub(1, cur - 1) .. S.cmdline:sub(tc.nextCol(S.cmdline, cur)); draw = 1 end
             elseif co == 28 then
               if S.cmdline ~= "" then
                 local input = S.cmdline; S.cmdline = ""; S.cmdCursor = 1; S.cmdHistIdx = 0; S.cmdSel = nil
@@ -719,7 +737,7 @@ function M.run(S, deps)
                     if okP and pkgMod and pkgMod.getCommand and pkgMod.getCommand(name) then return true end
                   end
                   if F and F.exists and F.join then
-                    for _, dir in ipairs({ "/bin", "/usr/bin", "/tos/shell" }) do
+                    for _, dir in ipairs(helpers.SYSTEM_BIN_DIRS) do
                       if F.exists(F.join(dir, name .. ".lua")) or F.exists(F.join(dir, name)) then return true end
                     end
                   end
@@ -787,12 +805,12 @@ function M.run(S, deps)
                 S.lastOut = { (#matches .. " matches: " .. table.concat(matches, "  ")):sub(1, W), T.dim }
               end
               draw = 1
-            elseif ch and ch >= 32 and ch < 127 then
+            elseif tc.typed(ch) then
               -- Insert the typed char AT the cursor (not always at the end),
               -- replacing the selection if there is one.
               local cur = S.cmdSel and cmdDropSel() or (S.cmdCursor or (#S.cmdline + 1))
-              S.cmdline = S.cmdline:sub(1, cur - 1) .. string.char(ch) .. S.cmdline:sub(cur)
-              S.cmdCursor = cur + 1; S.cmdHistIdx = 0; draw = 1
+              S.cmdline, S.cmdCursor = selMod.insert(S.cmdline, cur, tc.typed(ch))
+              S.cmdHistIdx = 0; draw = 1
             end
 
           elseif tab.type == "view" or tab.type == "output" then
@@ -840,12 +858,14 @@ function M.run(S, deps)
               elseif co == 199 then tab.offset = 0; draw = 1
               elseif co == 207 then tab.offset = math.max(0, #content - viewH); draw = 1
               else draw = 1 end
+            elseif co == 15 then cycleTab(1); draw = 3           -- as the bottom row says
             elseif tab.live and (ch == 114 or ch == 82) then    -- r/R: refresh a live tab now
               editorMod.refreshLiveTab(S, tab); tab.lastRefresh = computer.uptime(); draw = 3
-            elseif ch == 6 then
+            elseif ch == 6 or co == 61 then                      -- ^F, F3 for the next one
               -- From the top line on; past it when it is the one found last,
               -- or ^F and Enter find that same line for ever.
-              local term, quit = promptSearch(tab.searchTerm)
+              local term, quit = tab.searchTerm, nil
+              if ch == 6 or not term then term, quit = promptSearch(term) end
               if quit then term = nil end
               local top = tab.offset + 1
               if term and term == tab.searchTerm and tab.foundAt == top then top = top + 1 end
@@ -1046,13 +1066,13 @@ function M.run(S, deps)
                     if tab.path then
                       local normPath = (F.normalize and F.normalize(tab.path)) or tab.path
                       if canWrite(normPath) then
-                        local okS, why = editorMod.save(F, normPath, editorMod.textOf(tab))
+                        local okS, why = editorMod.saveTab(F, normPath, tab)
                         if okS then
                           saved = true
                           refreshBrowser()
                         else
-                          S.lastOut = { "Save failed: " .. tostring(why)
-                            .. " -- not closed, your text is still here", T.error }
+                          helpers.fail(S, "Save failed: " .. tostring(why)
+                            .. " -- not closed, your text is still here", nil, "edit " .. tab.path)
                           -- lastOut is not drawn while the editor is up; the
                           -- status line is, until the next key.
                           tab.flash = "NOT SAVED, not closed: " .. tostring(why)
@@ -1087,20 +1107,21 @@ function M.run(S, deps)
               if tab.path then
                 local normPath = (F.normalize and F.normalize(tab.path)) or tab.path
                 if canWrite(normPath) then
-                  local okS, why = editorMod.save(F, normPath, editorMod.textOf(tab))
+                  local okS, why = editorMod.saveTab(F, normPath, tab)
                   if okS then
                     tab.path = normPath
                     tab.modified = false
                     S.lastOut = { "Saved: " .. tab.label, T.highlight }
                     refreshBrowser()
                   else
-                    S.lastOut = { "Save failed: " .. tostring(why), T.error }
+                    helpers.fail(S, "Save failed: " .. tostring(why), nil, "edit " .. tab.path)
                     tab.flash = "NOT SAVED: " .. tostring(why)   -- the status line, seen
                   end
                 end
               elseif not tab.path then S.lastOut = { "No path set", T.error } end; draw = 1
-            elseif ch == 6 then
-              local term, quit = promptSearch(tab.searchTerm)
+            elseif ch == 6 or co == 61 then                      -- ^F, F3 for the next one
+              local term, quit = tab.searchTerm, nil
+              if ch == 6 or not term then term, quit = promptSearch(term) end
               if quit then                    -- backed out: stay here
               elseif term and #term > 0 then
                 tab.searchTerm = term; local found = false
@@ -1126,65 +1147,50 @@ function M.run(S, deps)
               if find and #find > 0 then
                 local repl = promptInput("Replace with: ", 40)
                 if repl then
-                  -- #SEC H30 — guard against malformed/over-aggressive
-                  -- patterns. `Find: .  Replace: foo` would gsub every
-                  -- char in the file with "foo" — almost never the
-                  -- user's intent and a hand-grenade if they meant a
-                  -- literal dot. Use plain-string match: escape Lua
-                  -- pattern magic chars in `find`, and escape `%` in
-                  -- `repl` so back-references can't fire accidentally.
-                  -- A power user can paste a regex into a future
-                  -- "advanced replace" prompt if we add one.
-                  local function escPat(s)
-                    return (s:gsub("([%%%(%)%.%+%-%*%?%[%]%^%$])", "%%%1"))
-                  end
-                  local function escRepl(s)
-                    return (s:gsub("%%", "%%%%"))
-                  end
-                  local pat = escPat(find)
-                  local rep = escRepl(repl)
-                  -- Also pcall-guard the actual gsub so even an edge
-                  -- case (e.g. an enormous line) drops a readable
-                  -- error instead of crashing the panels event loop.
+                  -- #SEC H30 — plain text for plain text (editor.replaceIn).
+                  -- `Find: .  Replace: foo` as a pattern would turn every
+                  -- character of the file into "foo". The pcall is for a
+                  -- line too long for the memory there is: what was already
+                  -- replaced is put back.
                   local count = 0
                   pushUndo()
                   local okRepl = true
                   for i = 1, #lines do
-                    local ok, newLine, subs = pcall(string.gsub, lines[i], pat, rep, nil)
+                    local ok, newLine, subs = pcall(editorMod.replaceIn, lines[i], find, repl)
                     if not ok then okRepl = false; break end
                     if subs > 0 then lines[i] = newLine; count = count + subs end
                   end
                   if not okRepl then
-                    S.lastOut = { "Replace failed (pattern error)", T.error }
-                    if tab.undoStack and #tab.undoStack > 0 then tab.undoStack[#tab.undoStack] = nil end
+                    S.lastOut = { "Not replaced: not enough memory", T.error }
+                    tab.lines = editorMod.popUndo(tab).lines; lines = tab.lines
                   elseif count > 0 then tab.modified = true; S.lastOut = { "Replaced " .. count .. " occurrence(s)", T.highlight }
-                  else S.lastOut = { "Not found: " .. find, T.warning }
-                    if tab.undoStack and #tab.undoStack > 0 then tab.undoStack[#tab.undoStack] = nil end end
+                  else S.lastOut = { "Not found: " .. find, T.warning }; editorMod.popUndo(tab) end
                 end
               end; draw = 1
             elseif ch == 26 then
               if tab.undoStack and #tab.undoStack > 0 then
-                local st = table.remove(tab.undoStack); tab.lines = st.lines; lines = tab.lines
+                local st = editorMod.popUndo(tab); tab.lines = st.lines; lines = tab.lines
                 tab.curRow = st.row; tab.curCol = st.col; tab.modified = true; clampEdit()
                 S.lastOut = { "Undo", T.dim }
               else S.lastOut = { "Nothing to undo", T.dim } end; draw = 1
-            elseif ch and ch >= 32 and ch < 127 then
+            elseif tc.typed(ch) then
               -- Typing over a selection replaces it.
               if tab.selAnchor then
                 pushUndo(); tab.run = "type"
                 editorMod.dropSelection(tab)
               else typing() end
-              local l = lines[tab.curRow]; lines[tab.curRow] = l:sub(1, tab.curCol-1) .. string.char(ch) .. l:sub(tab.curCol)
-              tab.curCol = tab.curCol + 1; tab.modified = true; draw = 1
+              lines[tab.curRow], tab.curCol = selMod.insert(lines[tab.curRow], tab.curCol, tc.typed(ch))
+              tab.modified = true; draw = 1
             end
 
           else
             -- Any other tab type is a registered app (Desktop, Settings,
             -- and — as later stages land — Monitor/Chat/Mail). Dispatch the
             -- key to its onKey; the (draw, result) contract is unchanged.
-            appsMod.ensureBuiltins()
-            local app = appsMod.get(tab.type)
-            if app and app.onKey then
+            local app = appsMod.need(tab.type)
+            if app and app.onPaste and isAction("paste", ch, co) then
+              draw = app.onPaste(S, tab, clipMod.line(clipSeat()) or "")
+            elseif app and app.onKey then
               local dl, res = app.onKey(S, tab, { ch = ch, co = co, exec = exec })
               if res then return res end
               draw = dl or 0
@@ -1225,6 +1231,11 @@ function M.run(S, deps)
       elseif tab and tab.type == "edit" then
         editorMod.pastePlayer(tab, ch); draw = 1
         tab.viewTop = math.max(tab.viewTop, tab.curRow - (H - 2) + 1)
+      else
+        local app = tab and appsMod.need(tab.type)
+        if app and app.onPaste then
+          draw = app.onPaste(S, tab, (ch:gsub("[\r\n]+$", ""):gsub("[\r\n]+", " ")))
+        end
       end
     elseif sig == "tos_focus" then
       T = D.getTheme(); S.T = T; draw = 3
@@ -1280,11 +1291,21 @@ function M.run(S, deps)
       draw = 3
     end
 
+    if held then S.mods = held end             -- what the person really holds
+
     -- Clear the inline output overlay once the browser has moved under it, so
     -- the file list it covered repaints. Editing the command line or a no-op
     -- click leaves the output in place. Floor the draw so the list is repainted.
     if hadOutLines and S.outLines and S.browser
         and (S.browser.sel ~= prevSel or S.browser.scroll ~= prevScroll) then
+      S.outLines = nil
+      if draw < 2 then draw = 2 end
+    end
+    --! ...and when a key had something to say. The block is drawn in place of
+    --! the one-line message, so after any command of two lines F5's "Marked",
+    --! F6, F7 and F8's results and "Cannot read" were never seen.
+    --! (test_message_over_output.lua)
+    if linesBefore and S.outLines == linesBefore and S.lastOut and S.lastOut ~= saidBefore then
       S.outLines = nil
       if draw < 2 then draw = 2 end
     end
@@ -1440,6 +1461,7 @@ function M.run(S, deps)
         local okF, fg = pcall(k.isForeground)
         if okF and fg then S.suspendIdleDraw = nil; drawAll() end
       end
+    elseif S.menuFocused then           -- the last row names the menu's keys
     elseif curTab and (curTab.type == nil or curTab.type == "shell")
        and not S.menuOpen and not S.ctxOpen then
       local now = computer.uptime()
@@ -1497,6 +1519,13 @@ function M.run(S, deps)
           if dl and dl > 0 then applyDraw(dl) end
         end
       end
+    end
+    -- The widgets at the end of a tab's bottom row, as Home's bar has them.
+    local row = S._row
+    if row and row.wide and row.tab == curTab and not S.menuFocused and not S.menuOpen and not S.ctxOpen
+       and not S._blanked and not S.suspendIdleDraw
+       and computer.uptime() - (S._wLineAt or 0) >= ((pol and pol.idleSeconds()) or 1) then
+      uiMod.statusRow(S, row.facts, row.keys)
     end
   end
 end

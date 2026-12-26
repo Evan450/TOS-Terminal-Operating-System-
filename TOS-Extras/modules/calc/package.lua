@@ -35,7 +35,8 @@ return {
   -- 2.0.3 — a CSV carries the real numbers, not the four digits the grid had
   -- room for. A failed save keeps the old file and the open worksheet, a save
   -- asks before it replaces a file it did not open, an import that does not all
-  -- fit says so, and large whole numbers no longer wrap round.
+  -- fit says so, and large whole numbers no longer wrap round. `calc book` opens
+  -- the book in the folder you are in, not always the one in your home.
   --
   name        = "calc",
   version     = "2.0.3",

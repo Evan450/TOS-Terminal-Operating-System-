@@ -67,7 +67,8 @@ package.loaded["kernel.pkgsign"] = pkgsign
 local tooBig = false
 package.preload["kernel.sandbox"] = function()
   if tooBig then error("not enough memory", 0) end
-  return { build = function() return setmetatable({}, { __index = _G }) end }
+  return { build = function() return setmetatable({}, { __index = _G }) end,
+    load = function(src, name, env) return load(src, name, "t", env) end }
 end
 
 local pkg = dofile("tos/kernel/pkg.lua")

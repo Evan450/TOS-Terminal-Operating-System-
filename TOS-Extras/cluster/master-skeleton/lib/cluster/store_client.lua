@@ -45,6 +45,8 @@ local store_client = {}
 local RPC_TIMEOUT = 10       -- seconds to wait for STORE_PUT_ACK
 local WRITE_PORT  = 2101     -- §2.1: writes are TOS protocol, TRUSTED
 local LIST_LIMIT  = 128      -- rows per member per STORE_LIST
+local READ_AT_ONCE = 8       -- parts of a value asked for at once
+local READ_TIMEOUT = 5       -- seconds without any of them
 --! repair() runs on the Master's own timer, and a wait there holds up the
 --! scheduler, so a member that does not answer has to cost seconds, not
 --! RPC_TIMEOUT. It is retried on the next sweep anyway.
@@ -127,11 +129,11 @@ local function rpc(addr, kind, payload, key, timeout)
     done, errReason = true, p.reason or "store_error"
   end)
 
-  local sent = net.send(addr, protocol.makePacket(kind, payload, { to = addr }),
+  local sent, why = net.send(addr, protocol.makePacket(kind, payload, { to = addr }),
     WRITE_PORT)
   if sent == false then
     for _, e in ipairs(ids) do pcall(net.off, e.t, e.id) end
-    return nil, "send_failed"
+    return nil, tostring(why):find("too large", 1, true) and "too_large" or "send_failed"
   end
 
   if net.waitFor then net.waitFor(function() return done end, timeout or RPC_TIMEOUT) end
@@ -424,28 +426,152 @@ function store_client.dropShared(key)
 end
 
 -- ============================================================
--- Key naming (§4.6)
+-- What a job keeps here (§4.6)
 -- ============================================================
--- The convention is the spec's, not ours: assignment task lists and
--- collected results live under job-<id>/ rather than domain-<id>/,
--- "so that if a Manager dies mid-assignment the task list survives and
--- Master can redistribute to a replacement Manager without copying."
+-- job-<id>/tasks/<n>          a slice of its task list
+-- job-<id>/inputs             what every task of it is given
+-- job-<id>/pass               lets its Managers write results (cluster-storaged)
+-- job-<id>/results/<a>-<try>  what an assignment gave, written by its Manager
+--
+-- Under job-<id>/ rather than domain-<id>/, "so that if a Manager dies
+-- mid-assignment the task list survives and Master can redistribute to a
+-- replacement Manager without copying." All of one job is on the same
+-- members, so an assignment names them once.
+--
+--! A value over one packet is kept in parts, <key>/1, <key>/2 and so on. A
+--! STORE_PUT of 5 KB does not leave a machine without a data card: sealing
+--! makes it longer than a packet may be. Every slice between 4 and 5 KB was
+--! one, so a cluster WITH a Storage Node failed jobs that one without ran.
+--! How much longer depends on what is in it: 3600 letters fit, 3600 spaces do
+--! not, and a job with a map for its inputs was refused with "send_failed".
+--! So a part that does not fit is sent again half as long.
+--! (test_cluster_stored_jobs.lua)
 
-function store_client.tasksKey(job_id, split_index)
-  return string.format("job-%d/tasks/assignment-%d", job_id, split_index)
+--! Lasts this long unless it is extended, and clusterd extends what is in
+--! use every half hour. It was one hour, never extended: a job that waited
+--! longer than that for a Manager could not read its own tasks.
+local JOB_TTL = 4 * 3600
+
+local PART = 3600
+
+local function jobKey(job_id, name) return string.format("job-%d/%s", job_id, name) end
+
+--- Keep `blob` as job-<id>/<name>, on every member that must hold it.
+--- @return { ref, parts, addrs } | nil, err. What did land is not taken back:
+---   the caller gives up on the whole job's keys (releaseJob).
+function store_client.putJob(job_id, name, blob)
+  if not store_client.available() then return nil, "no_storage_node" end
+  local p, perr = plan(jobKey(job_id, "all"))
+  if not p then return nil, perr end
+  local base, parts, at, size = jobKey(job_id, name), 0, 1, PART
+  repeat
+    local part = blob:sub(at, at + size - 1)
+    local key = parts == 0 and #part == #blob and base or (base .. "/" .. parts + 1)
+    local tooLarge, took = false, {}
+    for _, addr in ipairs(p.addrs) do
+      local ack, err = rpc(addr, protocol.TYPE.STORE_PUT,
+        { key = key, data = part, ttl = JOB_TTL, overwrite = true }, key)
+      tooLarge = err == "too_large" and size > 400
+      if tooLarge then break end
+      if not ack then return nil, short(addr) .. ": " .. tostring(err) end
+      took[addr] = ack.lease_id
+    end
+    if tooLarge then
+      size = size // 2
+      -- Each member has its own secret, so it may have fitted for one: it can
+      -- not hold <base> and <base>/1 both, the one is a folder there.
+      if key == base then store_client.releaseAll(base, took) end
+    else parts, at = parts + 1, at + #part end
+  until at > #blob
+  return { ref = "public://" .. base, parts = parts, addrs = p.addrs }
 end
 
-function store_client.inputsKey(job_id, split_index)
-  return string.format("job-%d/inputs/assignment-%d", job_id, split_index)
+--- Let the Managers given a part of this job write its results: a random
+--- word they sign each write with. @return { pass, addrs } | nil, err
+function store_client.grantResults(job_id)
+  local crypto = firstRequire("kernel.crypto")
+  if not crypto then return nil, "no_crypto" end
+  local pass = crypto.salt(32)
+  local kept, err = store_client.putJob(job_id, "pass", pass)
+  if not kept then return nil, err end
+  return { pass = pass, addrs = kept.addrs }
 end
 
-function store_client.resultsPrefix(job_id)
-  return string.format("public://job-%d/results/", job_id)
+-- Nobody waits for an answer to these: a release that is lost costs the
+-- node some room until JOB_TTL, and an extension is asked for again.
+local function wholeJob(kind, job_id, under, extra)
+  if not store_client.available() then return false end
+  local p = plan(jobKey(job_id, "all"))
+  for _, addr in ipairs(p and p.addrs or {}) do
+    local payload = { key = jobKey(job_id, under), prefix = true }
+    for k, v in pairs(extra or {}) do payload[k] = v end
+    net.send(addr, protocol.makePacket(kind, payload, { to = addr }), WRITE_PORT)
+  end
+  return true
+end
+
+--- Delete what a job keeps whose name begins with `under` ("" for all of it).
+function store_client.releaseJob(job_id, under)
+  return wholeJob(protocol and protocol.TYPE.STORE_RELEASE, job_id, under)
+end
+
+--- Keep all of it for another JOB_TTL.
+function store_client.extendJob(job_id)
+  return wholeJob(protocol and protocol.TYPE.STORE_LEASE_EXTEND, job_id, "", { extend_by = JOB_TTL })
+end
+
+--- Read what is kept under `base`, whole or in `parts` parts: each part from
+--- the first of `addrs` that has it. @return string | nil, err
+--! Several parts for one asking. One at a time, a part cost the whole way there
+--! and back, and a relay passes on one packet in a quarter of a second, in both
+--! directions together: 40 KB of results took 19 seconds to show. Eight fit
+--! in a relay, which has room for 20. (test_cluster_stored_jobs.lua)
+function store_client.get(base, parts, addrs)
+  if not store_client.available() then return nil, "no_storage_node" end
+  parts = parts or 1
+  local name, got, missing = {}, {}, parts
+  for i = 1, parts do name[i] = parts > 1 and base .. "/" .. i or base end
+  local why = "no_such_key"
+  for _, addr in ipairs(addrs or store_client.members()) do
+    local refused, silent = {}, 0
+    -- A packet can be lost, so what did not come is asked for again.
+    while missing > 0 and silent < 2 do
+      local asked, list = {}, {}
+      for i = 1, parts do
+        if not got[i] and not refused[i] and #list < READ_AT_ONCE then
+          list[#list + 1], asked[name[i]] = i, i
+        end
+      end
+      if #list == 0 then break end
+      local open, came = #list, 0
+      local id = net.on(protocol.TYPE.STORE_LIST_RES, function(pkt, from)
+        local p = pkt.payload or {}
+        local i = from == addr and asked[p.prefix]
+        if not i then return end
+        asked[p.prefix], open, came = nil, open - 1, came + 1
+        if type(p.data) == "string" then got[i], missing = p.data, missing - 1
+        else refused[i], why = true, short(addr) .. ": no_such_key" end
+      end)
+      local sent = net.send(addr, protocol.makePacket(protocol.TYPE.STORE_LIST,
+        { prefix = base, data = true, parts = parts > 1 and list or nil }, { to = addr }), WRITE_PORT)
+      while sent ~= false and open > 0 do
+        local before = came
+        if not net.waitFor(function() return came > before end, READ_TIMEOUT) then break end
+      end
+      pcall(net.off, protocol.TYPE.STORE_LIST_RES, id)
+      if open > 0 then why = short(addr) .. ": " .. (sent == false and "send_failed" or "timeout") end
+      silent = came == 0 and silent + 1 or 0
+    end
+    if missing == 0 then break end
+  end
+  if missing > 0 then return nil, why end
+  return table.concat(got)
 end
 
 store_client._internal = {
   WRITE_PORT  = WRITE_PORT,
   RPC_TIMEOUT = RPC_TIMEOUT,
+  JOB_TTL     = JOB_TTL,
   REPAIR_TIMEOUT = REPAIR_TIMEOUT,
   rpc         = function(...) return rpc(...) end,
   listAt      = function(...) return listAt(...) end,

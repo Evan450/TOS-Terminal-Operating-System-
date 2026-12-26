@@ -285,6 +285,38 @@ do
   clip.clearAll()
 end
 
+print("=== nobody finds the last operator's copy ===")
+do
+  -- The panels cleared it on their way out of their loop, and a typed
+  -- `logout` or the Log out tile never gets there: the kernel ends the shell
+  -- where it stands. The command line's `exit` did not clear it at all. This
+  -- runs the kernel's own function that puts a login screen on a seat, which
+  -- every one of those comes to.
+  local here = ((arg and arg[0]) or ""):gsub("[^/\\]*$", "")
+  local fh = assert(io.open(here .. "../../../tos/kernel/init.lua", "rb"))
+  local src = fh:read("a"):gsub("\r\n", "\n"); fh:close()
+  local fn = src:match("\n  local function spawnLoginProcess(%(dIdx%).-\n  end)\n")
+  local env = setmetatable({
+    screenMod = { displayProxy = function(i) return i <= 2 and {} or nil end },
+    proc = { spawn = function() return 7 end, setForeground = function() end },
+  }, { __index = _G })
+  local spawnLogin = assert(load("return function" .. fn, "=spawnLoginProcess", "t", env))()
+  clip.set("hunter2", 1); clip.set("theirs", 2)
+  pcall(spawnLogin, 1)
+  test("a login screen on a seat clears that seat's", clip.text(1) == nil)
+  test("...and not the next one's", clip.text(2) == "theirs")
+  package.loaded["kernel.clipboard"] = nil
+  test("a machine that never loaded it does not load it for this",
+    pcall(spawnLogin, 1) ~= nil and package.loaded["kernel.clipboard"] == nil)
+  package.loaded["kernel.clipboard"] = clip
+
+  -- Going to the command line is not leaving.
+  local bench = dofile(here .. "fixture_shell.lua")
+  local b = bench.new({ ui = "panels", user = "alice" })
+  b.type("clip set kept"); b.key("enter"); b.type("cli"); b.key("enter")
+  test("`cli` keeps it", require("kernel.clipboard").text(1) == "kept")
+end
+
 print()
 print(string.format("Results: %d passed, %d failed", passed, failed))
 if failed > 0 then print("*** TESTS FAILED ***"); os.exit(1)

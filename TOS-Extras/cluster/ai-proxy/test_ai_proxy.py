@@ -160,6 +160,51 @@ def test_submit_params_become_typed_scalars():
     assert i["args"] == {"template": "sum-squares", "params": {"n": 100, "fast": True, "mode": "a"}}
 
 
+def test_a_level_keeps_its_fraction():
+    i = ai_proxy.intent_from_answer(blank(verb="setpoint", level=0.35, domain_id=3))
+    assert i == {"verb": "setpoint", "args": {"level": 0.35}, "rationale": ""}
+    assert "level = 0.35" in ai_proxy.lua_data(i)
+
+
+def test_a_level_of_zero_is_a_level():
+    """0 means 'not given' for the whole-number fields. For a level it is
+    rods fully in, which is also the safe way to be wrong."""
+    assert ai_proxy.intent_from_answer(blank(verb="setpoint", level=0))["args"] == {"level": 0}
+
+
+@pytest.mark.parametrize("bad", [float("nan"), float("inf"), "0.4", True, None])
+def test_what_is_not_a_level_is_left_out_for_the_master_to_refuse(bad):
+    """Never turned into a number here: lua_value writes NaN as 0."""
+    assert ai_proxy.intent_from_answer(blank(verb="setpoint", level=bad))["args"] == {}
+
+
+def test_only_setpoint_carries_a_level():
+    assert ai_proxy.intent_from_answer(blank(verb="scram", level=0.5))["args"] == {}
+    assert ai_proxy.intent_from_answer(blank(verb="guard_status", level=0.5))["args"] == {}
+
+
+def test_every_argument_a_verb_takes_has_a_field_in_the_schema():
+    names = {a.rstrip("?") for v in ai_proxy.VERBS.values() for a in v["args"]}
+    assert names <= set(ai_proxy.ANSWER_SCHEMA["properties"])
+    assert set(ai_proxy.ANSWER_SCHEMA["required"]) == set(ai_proxy.ANSWER_SCHEMA["properties"])
+
+
+def test_the_prompt_says_which_way_a_level_goes_and_when_there_is_a_reactor():
+    p = ai_proxy.SYSTEM_PROMPT.format(verbs=ai_proxy.verb_table())
+    assert "0 is rods fully in" in p and "1 is fully out" in p
+    assert "only when the digest has a guard" in p
+
+
+def test_the_rules_backend_knows_the_guard_verbs():
+    b = ai_proxy.RulesBackend()
+    def intent(text):
+        return ai_proxy.intent_from_answer(b.answer({"text": text}, []))
+    assert intent("setpoint 0.4")["args"] == {"level": 0.4}
+    assert intent("set the rods to 0.25")["args"] == {"level": 0.25}
+    assert intent("scram")["verb"] == "scram"
+    assert intent("how is the reactor?")["verb"] == "guard_status"
+
+
 def test_a_verb_off_the_list_is_no_intent():
     assert ai_proxy.intent_from_answer(blank(verb="lua")) is None
 

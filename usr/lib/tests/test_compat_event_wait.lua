@@ -159,6 +159,15 @@ do
   local at = clock
   eq("a wait with no limit ends", nil, (event.pull("touch")))
   eq("...within three seconds", true, clock - at <= 3)
+  -- kernel.event.pull comes back for every timer that is due, and some timer
+  -- of the machine's is always due.
+  local ticks = 0
+  local id = kEvent.interval(0.25, function() ticks = ticks + 1 end)
+  at = clock
+  eq("a timed wait gives up", nil, (event.pull(2, "touch")))
+  eq("...when its time is over, not at the next timer", 2, clock - at)
+  eq("...and the timers ran meanwhile", true, ticks >= 7)
+  kEvent.cancelTimer(id)
 end
 
 print(string.format("\nResults: %d passed, %d failed", passed, failed))

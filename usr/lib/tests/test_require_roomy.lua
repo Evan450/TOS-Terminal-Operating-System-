@@ -147,9 +147,10 @@ do
     test("admin: " .. name .. " makes room",
       admin:find('helpers.requireRoomy(S, "' .. name .. '", "admin")', 1, true) ~= nil)
   end
-  for _, name in ipairs({ "shell.tutorial", "kernel.vault" }) do
+  local vaultCmd = readSrc("tos/shell/panels/vaultcmd.lua")        -- started by core.lua
+  for name, src in pairs({ ["shell.tutorial"] = core, ["kernel.vault"] = vaultCmd }) do
     test("core: " .. name .. " makes room",
-      core:find('helpers.requireRoomy(S, "' .. name .. '", "core")', 1, true) ~= nil)
+      src:find('helpers.requireRoomy(S, "' .. name .. '", "core")', 1, true) ~= nil)
   end
   test("pkg says it needs more RAM only when the machine has less",
     pkgCmd:find("if total < PKG_MIN_KB then", 1, true) ~= nil)

@@ -107,6 +107,50 @@ do
 end
 
 print()
+print("=== a module this install does not have ===")
+print()
+do
+  -- The real message: init.lua's own loader over a disk with nothing on it.
+  local err = "Module not found: kernel.swap\nSearched:\n  /tos/kernel/swap.lua\n  /usr/lib/kernel/swap.lua"
+  local loader = findUp("init.lua")
+  test("the loader still says it that way",
+    loader:find('error("Module not found: " .. name .. "\\nSearched:\\n  "', 1, true) ~= nil)
+
+  local body = lift(init, "local function unavailable(what, err)")
+  test("found unavailable", body ~= nil)
+  local manifest, said, leftOut
+  local function report(what, e)
+    said, leftOut = {}, {}
+    local fn = assert(load((body or "local function unavailable() end")
+      .. "\nreturn unavailable", "=unavailable", "t", setmetatable({
+      leftOut = leftOut,
+      fs = { readFile = function(p) return p == "/tos/system_manifest.lua" and manifest or nil end },
+      log = { warn = function(_, m) said[#said + 1] = m end },
+    }, { __index = _G })))()
+    fn(what, e)
+  end
+  manifest = 'return { { path = "/tos/kernel/fs.lua", critical = true }, }'
+  report("Swap", err)
+  test("one the installer left out is no warning", #said == 0, said[1])
+  test("...and is named at the end of the boot", leftOut[1] == "Swap", leftOut[1])
+  manifest = 'return { { path = "/tos/kernel/swap.lua", critical = false }, }'
+  report("Swap", err)
+  test("one that should be there is", #said == 1 and #leftOut == 0, #said)
+  test("...on one line, with the file", said[1] == "Swap not available: /tos/kernel/swap.lua is missing from this disk",
+    said[1])
+  report("Network", "Module not found: kernel.net\nSearched:\n  /tos/kernel/net.lua")
+  test("a module in a folder of its own is looked for there too", #said == 0 and leftOut[1] == "Network", said[1])
+  manifest = nil
+  report("Swap", err)
+  test("with no list of files to ask, it is a warning", #said == 1, #said)
+  report("Swap", "/tos/kernel/swap.lua:3: syntax error")
+  test("any other reason is passed on", said[1] == "Swap not available: /tos/kernel/swap.lua:3: syntax error", said[1])
+
+  test("what a minimal install leaves out goes through it", select(2, init:gsub("\n%s+unavailable%(\"", "")) == 5,
+    select(2, init:gsub("\n%s+unavailable%(\"", "")))
+end
+
+print()
 print(string.format("Results: %d passed, %d failed", passed, failed))
 if failed > 0 then print("*** TESTS FAILED ***"); os.exit(1) end
 print("All tests passed.")

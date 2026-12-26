@@ -102,7 +102,7 @@ A range lays out the same way for every destination, so the preview is what you 
 
 A `.calc` file is plain text: a `TOSCALC2` line, then one cell per line as `A1`, a tab, and what you typed (tabs and newlines inside a cell escaped), then the settings, each on a line starting with `#`: formats, widths, range names, recalculation, and the print, graph and sort settings. You can read it, diff it and fix it by hand; loading one only ever puts text into cells and validated values into settings. A calc 1 sheet (`TOSCALC1`) opens with its meaning intact: text that 1-2-3's rules would now read as a formula, like `(note)` or `5 apples`, is given the `'` that keeps it a label.
 
-A file name without a directory is taken in your home directory; `/File Directory` changes that.
+On the command line, a file name without a directory is one in the folder you are in (on an older TOS, in your home directory). In calc's own prompts it is taken in your home directory; `/File Directory` changes that.
 
 ## Why the formulas are parsed, not run
 

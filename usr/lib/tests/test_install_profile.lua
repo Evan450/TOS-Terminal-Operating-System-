@@ -89,6 +89,72 @@ do
 end
 
 print()
+print("=== the list it leaves behind, on a drive that is full ===")
+print()
+-- A 1 MB drive with OpenOS on it has about 4 KB left when the copy is done.
+do
+  local body = src:match("(local function trimManifest.-end)%s*%-%-%[%[/TEST%-EXTRACT%]%]")
+  test("found trimManifest", body ~= nil)
+  local PATH = "/mnt/a/tos/system_manifest.lua"
+  local whole, trimmed = ("w"):rep(24000), ("t"):rep(5400)
+
+  --- Run it on a drive with `room` bytes left beside the whole list, which
+  --- never takes `refuse` if that is given. Returns what it answered and what
+  --- is on the drive.
+  local function run(room, refuse)
+    local files = { [PATH] = whole }
+    local cap = #whole + 512 + room
+    local function used()
+      local n = 0
+      for _, d in pairs(files) do n = n + #d + 512 end
+      return n
+    end
+    local fsx = {
+      exists = function(q) return files[q] ~= nil end,
+      size = function(q) return #(files[q] or "") end,
+      remove = function(q) local had = files[q] ~= nil; files[q] = nil; return had end,
+      rename = function(q, r) files[r], files[q] = files[q], nil; return true end,
+    }
+    local iox = { open = function(q, mode)
+      if mode:sub(1, 1) == "r" then
+        if not files[q] then return nil, "file not found" end
+        return { read = function() return files[q] end, close = function() end }
+      end
+      files[q] = ""
+      if used() > cap then files[q] = nil; return nil, "not enough space" end
+      local held = ""
+      -- As OpenOS: write() takes it into a buffer, the flush meets the drive.
+      local function flush(self)
+        if held == "" then return self end
+        if held == refuse or used() + #held > cap then return nil, "not enough space" end
+        files[q], held = files[q] .. held, ""
+        return self
+      end
+      return { write = function(self, d) held = held .. d; return self end,
+        flush = flush, close = function(self) flush(self) end }
+    end }
+    local fn = body and assert(load(body .. "\nreturn trimManifest", "=trimManifest", "t",
+      setmetatable({ fs = fsx, io = iox }, { __index = _G })))()
+    if not fn then return nil, files end
+    return fn(PATH, trimmed), files
+  end
+  local function only(files, want)
+    local n = 0
+    for _ in pairs(files) do n = n + 1 end
+    return n == 1 and files[PATH] == want
+  end
+
+  local okR, files = run(100000)
+  test("with room for both it is trimmed", okR == true and only(files, trimmed))
+  okR, files = run(3700)
+  test("with room for only one it is trimmed just the same", okR == true and only(files, trimmed),
+    tostring(okR) .. ", " .. #(files[PATH] or ""))
+  okR, files = run(3700, trimmed)
+  test("a drive that takes neither keeps the whole list, and nothing half written",
+    okR == false and only(files, whole), tostring(okR) .. ", " .. #(files[PATH] or ""))
+end
+
+print()
 print("=== the installer's flow ===")
 print()
 test("no drive fits: it offers the minimal system",

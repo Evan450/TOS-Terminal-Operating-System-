@@ -19,129 +19,20 @@
 -- ║                                                      ║
 -- ║  Keyboard-first: arrows/Enter, 1-9 quick-launch,     ║
 -- ║  Ctrl+Q jumps to the Shell tab. Mouse (optional      ║
--- ║  driver): click a tile to open it, scroll to move.   ║
+-- ║  driver): click a tile to open it, drag it to move   ║
+-- ║  it, right-click for its menu.                       ║
+-- ║                                                      ║
+-- ║  Home draws the same tiles with the functions here.  ║
+-- ║  Where each one stands is deskmodel.lua's to say,    ║
+-- ║  and changing it is deskedit.lua's: neither is       ║
+-- ║  loaded for somebody who never arranged anything.    ║
 -- ╚══════════════════════════════════════════════════════╝
 
+local tiles = require("shell.panels.desktiles")
 local ui = require("shell.panels.ui")
 local tabsMod = require("shell.panels.tabs")
 
-local M = {}
-
--- Show at most this many package-provided tiles; the footer says how
--- many more exist so the cap is never silent.
-local MAX_PKG_APPS = 24
-
--- ============================================================
--- App model (pure given deps — unit-tested off-box)
--- ============================================================
-
--- Built-in tiles, in display order. `cmd` entries dispatch through the
--- shell executor and are gated by the command registry's tier + needs;
--- `kind` entries are handled by the desktop itself.
-local BUILTINS = {
-  { id = "files",    label = "Files",    glyph = "≡", kind = "tab",
-    hint = "File browser and command prompt" },
-  { id = "monitor",  label = "Monitor",  glyph = "▒", cmd = "monitor",
-    hint = "Live processes, services, memory" },
-  { id = "chat",     label = "Chat",     glyph = "»", cmd = "chat",
-    hint = "Network chat" },
-  { id = "mail",     label = "Mail",     glyph = "@", cmd = "mail",
-    hint = "Mesh email inbox" },
-  -- (v1.4.0 consolidation: the Launcher tile is gone — the Desktop IS
-  -- the menu surface now. Its surviving unique feature, the keycard
-  -- menu, is the tape-menu tile below, auto-hidden without a drive.)
-  { id = "settings", label = "Settings", glyph = "§", kind = "settings",
-    hint = "Theme, status bar, desktop, system" },
-  { id = "tapemenu", label = "Tape Menu", glyph = "▓", cmd = "tape-menu",
-    hint = "Personal command menu from your identity tape" },
-  { id = "help",     label = "Help",     glyph = "?", cmd = "help",
-    hint = "Command reference" },
-  { id = "tutorial", label = "Tutorial", glyph = "¶", cmd = "tutorial",
-    hint = "Replay the welcome walkthrough" },
-  { id = "logout",   label = "Log Out",  glyph = "«", kind = "logout",
-    hint = "End this session" },
-}
-
---- Build the app list. deps = {
----   entry       = fn(name) -> { tier, help } | nil   (command registry)
----   needMet     = fn(token) -> bool                  (live availability)
----   needs       = { cmd = token, ... }
----   pkgCommands = { name = path, ... }               (installed pkg cmds)
----   userTier    = number
----   translate   = fn(key, default) -> string         (i18n.t; optional)
----   home        = bool   building for the MERGED Home surface
---- }
---- Returns (apps, droppedCount). Pure — no requires, no globals.
-function M.buildApps(deps)
-  deps = deps or {}
-  local entry    = deps.entry or function() return nil end
-  local needMet  = deps.needMet or function() return true end
-  local needs    = deps.needs or {}
-  local userTier = deps.userTier or 0
-  local tr       = deps.translate or function(_, default) return default end
-
-  local apps = {}
-  local builtinCmd = {}
-  for _, b in ipairs(BUILTINS) do
-    local keep = true
-    -- On Home the file browser is a VIEW, one F2 away and named in the
-    -- legend two rows below the grid. A tile for it would spend a tile
-    -- slot restating a key the operator can already see.
-    if deps.home and b.kind == "tab" then keep = false end
-    if keep and b.cmd then
-      builtinCmd[b.cmd] = true
-      local e = entry(b.cmd)
-      if e and (e.tier or 0) > userTier then keep = false end
-      if keep and not needMet(needs[b.cmd]) then keep = false end
-    end
-    if keep then
-      -- Clone (never hand out the shared BUILTINS row) with translated
-      -- label/hint; English defaults stay inline in BUILTINS.
-      apps[#apps + 1] = {
-        id = b.id, kind = b.kind, cmd = b.cmd, glyph = b.glyph,
-        label = tr("desktop." .. b.id, b.label),
-        hint  = tr("desktop." .. b.id .. ".hint", b.hint),
-      }
-    end
-  end
-
-  -- Personal tiles (v1.4.0: absorbed from the retired launcher) — flat
-  -- {label, run} entries from ~/.launcher.cfg become tiles, so an
-  -- operator's hand-built menu lives on the Desktop now. Validated and
-  -- bounded by the caller (launcher.normalizeMenu); submenu entries are
-  -- skipped (tiles are flat by design).
-  for i, e in ipairs(deps.personal or {}) do
-    if i > 12 then break end
-    apps[#apps + 1] = {
-      id = "my:" .. e.label, label = tostring(e.label):sub(1, 12), glyph = "◆",
-      cmd = e.run, personal = true,
-      hint = tr("desktop.my.hint", "From your ~/.launcher.cfg menu"),
-    }
-  end
-
-  -- Package-provided commands become tiles too — that's the point of a
-  -- desktop: an installed program should be visible, not memorized.
-  local names = {}
-  for name in pairs(deps.pkgCommands or {}) do
-    if type(name) == "string" and not builtinCmd[name] then
-      names[#names + 1] = name
-    end
-  end
-  table.sort(names)
-  local dropped = 0
-  for i, name in ipairs(names) do
-    if i <= MAX_PKG_APPS then
-      apps[#apps + 1] = {
-        id = "pkg:" .. name, label = name:sub(1, 12), glyph = "•",
-        cmd = name, pkg = true,
-        hint = tr("desktop.pkg.hint", "Installed package command"),
-      }
-    else
-      dropped = dropped + 1
-    end
-  end
-  return apps, dropped
-end
+local M = { buildApps = tiles.buildApps }
 
 --- Resolve what activating `apps[idx]` should do. Pure.
 --- Returns { type = "tab"|"settings"|"logout"|"cmd"|"none", cmd = ... }.
@@ -151,7 +42,7 @@ function M.resolveApp(apps, idx)
   if app.kind == "tab"      then return { type = "tab" } end
   if app.kind == "settings" then return { type = "settings" } end
   if app.kind == "logout"   then return { type = "logout" } end
-  if app.cmd then return { type = "cmd", cmd = app.cmd } end
+  if app.cmd then return { type = "cmd", cmd = app.cmd, asks = app.shortcut } end
   return { type = "none" }
 end
 
@@ -177,58 +68,54 @@ local function ufit(s, cols)
   return tostring(s or ""):sub(1, cols)
 end
 
-local function liveDeps(S)
-  local d = { userTier = S.userTier or 0 }
-  local okC, commandsMod = pcall(require, "shell.panels.commands")
-  if okC and commandsMod then
-    d.entry   = commandsMod.entry
-    d.needMet = commandsMod.needMet
-    d.needs   = commandsMod.NEEDS
+local function tr(key, default, ...)
+  local ok, i18n = pcall(require, "kernel.i18n")
+  if ok and i18n and i18n.t then return i18n.t(key, default, ...) end
+  return select("#", ...) > 0 and string.format(default, ...) or default
+end
+
+--- The columns and rows of tiles on the surface `tab` is on, nil for a list.
+function M.shape(S, tab)
+  local f = M.field(S, tab)
+  return not f.list and { f.g.cols, f.g.rows } or nil
+end
+
+--- Put the tiles in their places, when that has not been done for a screen of
+--- this shape yet. The tile that was selected stays it.
+function M.place(S, tab)
+  local g = M.shape(S, tab)
+  local shape = g and g[1] * 100 + g[2] or 0
+  if not tab.base or tab.placedOn == shape then return end
+  tab.placedOn = shape
+  tab.carry = nil                        -- its places were another screen's
+  local was = tab.apps and tab.apps[tab.sel or 1]
+  local okM, model = false, nil
+  if tab.cfg then okM, model = pcall(require, "shell.panels.deskmodel") end
+  if okM then tab.apps, tab.hidden = model.arrange(tab.cfg, tab.base, g)
+  else
+    tab.apps, tab.hidden = tab.base, nil
+    for i, a in ipairs(tab.apps) do a.at = i end
   end
-  local okI, i18nMod = pcall(require, "kernel.i18n")
-  if okI and i18nMod and i18nMod.t then d.translate = i18nMod.t end
-  -- Personal menu entries (~/.launcher.cfg): flat run-items become
-  -- tiles. normalizeMenu bounds/validates every field, so a malformed
-  -- or hostile file yields tiles or nothing — never code.
-  d.personal = {}
-  pcall(function()
-    local home = (S.who == "root") and "/root" or ("/home/" .. (S.who or ""))
-    local cfgPath = home .. "/.launcher.cfg"
-    if not (S.F and S.F.exists and S.F.exists(cfgPath)) then return end
-    local raw = S.F.readFile and S.F.readFile(cfgPath)
-    if not raw or #raw == 0 or #raw > 8192 then return end
-    local okSer, ser = pcall(require, "kernel.serialize")
-    local okL, L = pcall(require, "shell.launcher")
-    if not (okSer and ser and ser.decode and okL and L and L.normalizeMenu) then return end
-    local okD, parsed = pcall(ser.decode, raw, { maxBytes = 8192 })
-    if not okD then return end
-    local menu = L.normalizeMenu(parsed)
-    for _, item in ipairs(menu.items or {}) do
-      if item.run then d.personal[#d.personal + 1] = { label = item.label, run = item.run } end
-    end
-  end)
-  d.pkgCommands = {}
-  -- Only where a package could be installed (helpers.mayHavePackages).
-  local okH, H = pcall(require, "shell.panels.helpers")
-  local okP, pkgMod = false, nil
-  if not (okH and H.mayHavePackages) or H.mayHavePackages() then
-    okP, pkgMod = pcall(require, "kernel.pkg")
-  end
-  if okP and pkgMod and pkgMod.commands then
-    local okL, list = pcall(pkgMod.commands)
-    if okL and type(list) == "table" then d.pkgCommands = list end
-  end
-  return d
+  package.loaded["shell.panels.deskmodel"] = nil
+  tab.sel = math.max(1, math.min(tab.sel or 1, #tab.apps))
+  if was then M.select(tab, was.id) end
+end
+
+function M.select(tab, id)
+  for i, a in ipairs(tab.apps) do if a.id == id then tab.sel = i; return true end end
 end
 
 --- opts.home = true builds the merged Home tile set (no Files tile).
 function M.refresh(S, tab, opts)
-  local deps = liveDeps(S)
-  deps.home = opts and opts.home or false
-  local apps, dropped = M.buildApps(deps)
-  tab.apps = apps
-  tab.dropped = dropped
-  if not tab.sel or tab.sel > #apps then tab.sel = 1 end
+  local why
+  tab.base, tab.dropped, tab.cfg, why = tiles.gather(S, opts and opts.home)
+  tab.placedOn = nil
+  M.place(S, tab)
+  if why and S._deskWhy ~= why then
+    S._deskWhy = why                    -- once: the tiles are there either way
+    S.lastOut = { "Your Desktop is as shipped. " .. why .. ".  desktop reset starts over",
+      (S.T or {}).warning }
+  end
 end
 
 --- Find-or-create the Desktop tab. opts.background = true creates it
@@ -293,9 +180,66 @@ local function gridFor(S)
   return ui.tileGrid(region, { tileW = tileW, tileH = tileH })
 end
 
-local function perPage(S, tab)
-  if listMode(S) then return math.max(1, S.H - 6) end
-  return gridFor(S).perPage
+--- Where the tiles of `tab` go: { list=, top=, per=, cols=, g= }. Home has
+--- its own rows for them.
+function M.field(S, tab)
+  if tab.type ~= "desktop" then return require("shell.panels.home").field(S) end
+  if listMode(S) then return { list = true, top = 4, per = math.max(1, S.H - 6), cols = 1 } end
+  local g = gridFor(S)
+  return { g = g, per = g.perPage, cols = g.cols }
+end
+
+--- Which page is up: its number, how many there are, the place before its
+--- first one, and how many tiles are on it.
+function M.page(tab, per)
+  local apps, sel = tab.apps or {}, tab.sel or 1
+  local here = tab.carry and tab.carry.to or apps[sel] and apps[sel].at or sel
+  local last = math.max(here, #apps > 0 and apps[#apps].at or #apps, 1)
+  local page = math.floor((math.max(1, here) - 1) / per) + 1
+  local start, shown = (page - 1) * per, 0
+  for i, a in ipairs(apps) do
+    local at = a.at or i
+    if at > start and at <= start + per then shown = shown + 1 end
+  end
+  return page, math.ceil(last / per), start, shown
+end
+
+--- The tile at `place`, or nil: a place can be empty.
+function M.atPlace(tab, place)
+  for i, a in ipairs(tab.apps or {}) do if (a.at or i) == place then return i end end
+end
+
+--- Where a movement key takes the selection, or nil for another key. Left and
+--- right go to the next tile there is. Up and down go to the nearest one in
+--- the next row that has any, and the page keys to the nearest on the next
+--- page: an empty place cannot be selected.
+function M.step(tab, co, cols, per)
+  local apps, sel = tab.apps or {}, tab.sel or 1
+  local n = #apps
+  local function at(i) return apps[i].at or i end
+  if co == 199 then return 1
+  elseif co == 207 then return math.max(1, n)
+  elseif co == 203 then return math.max(1, sel - 1)
+  elseif co == 205 then return math.max(1, math.min(n, sel + 1)) end
+  local dir = (co == 200 or co == 201) and -1 or (co == 208 or co == 209) and 1
+  if not dir then return nil end
+  if not apps[sel] then return sel end
+  local size = (co == 201 or co == 209) and per or cols
+  local here = at(sel)
+  local band, want = math.floor((here - 1) / size), here + dir * size
+  local best, bestBand, bestOff
+  local i = sel + dir
+  while apps[i] do
+    local b = math.floor((at(i) - 1) / size)
+    if b ~= band then
+      if best and b ~= bestBand then break end
+      -- In the row it lands on, the column counts and not how far down it is.
+      local off = size == cols and math.abs((at(i) - 1) % cols - (here - 1) % cols) or math.abs(at(i) - want)
+      if not best or off < bestOff then best, bestBand, bestOff = i, b, off end
+    end
+    i = i + dir
+  end
+  return best or co == 201 and 1 or co == 209 and n or sel
 end
 
 -- ============================================================
@@ -316,77 +260,87 @@ function M.drawHeader(S, tab)
   }, { labelFg = T.title or T.fg })
 end
 
+--- One tile, or one row of the list, in slot `slot` of the page. `carried`:
+--- it is being moved (deskedit.lua).
+function M.drawOne(S, f, slot, app, selected, carried)
+  local D, T, W = S.D, S.T, S.W
+  if not f.list then
+    return ui.drawTile(D, T, ui.tileRect(f.g, slot),
+      { glyph = app.glyph, label = app.label, selected = selected, dim = app.pkg, carried = carried })
+  end
+  local y = f.top + slot - 1
+  local fg = selected and (T.sel_fg or T.bg) or T.fg
+  local bg = selected and (T.sel_bg or T.highlight) or T.bg
+  D.fill(1, y, W, 1, " ", fg, bg)
+  D.set(2, y, carried and "↑↓ " or slot <= 9 and "[" .. slot .. "] " or "    ",
+    selected and fg or (T.dim or T.fg), bg)
+  D.set(6, y, app.glyph or "•", selected and fg or (T.title or T.fg), bg)
+  D.set(8, y, ufit(tostring(app.label), W - 9), fg, bg)
+end
+
+--- The page of tiles that is up, on a field that has been cleared.
+function M.drawField(S, tab, f)
+  if tab.carry then return require("shell.panels.deskedit").drawField(S, tab, f) end
+  local apps = tab.apps or {}
+  if #apps == 0 then
+    S.D.set(3, (f.top or f.g.oy) + 1, ufit(tr("desktop.none",
+      "Every tile is hidden. F3 has them, and 'desktop show all'."), S.W - 3), S.T.dim or S.T.fg, S.T.bg)
+  end
+  local _, _, start = M.page(tab, f.per)
+  for i, app in ipairs(apps) do
+    local slot = (app.at or i) - start
+    if slot >= 1 and slot <= f.per then M.drawOne(S, f, slot, app, i == tab.sel) end
+  end
+end
+
+-- The keys that arrange the tiles, on both surfaces: what each does (a verb
+-- of deskedit.lua) and what the legend calls it.
+local KEYS = { [61] = "menu", [221] = "menu", [64] = "move", [65] = "new", [66] = "hide" }
+function M.verbFor(co) return KEYS[co] end
+M.menuOn = "tiles"                        -- the menus of this tab: Home's over the tiles
+function M.keyNames()
+  return { { tr("desk.key.tile", "F3 Tile"), "menu" }, { tr("desk.key.move", "F6 Move"), "move" },
+           { tr("desk.key.new", "F7 New"), "new" }, { tr("desk.key.hide", "F8 Hide"), "hide" } }
+end
+
 local function drawFooter(S, tab)
   local D, T, W, H = S.D, S.T, S.W, S.H
   local apps = tab.apps or {}
-  local pp = perPage(S, tab)
-  local pages = math.max(1, math.ceil(#apps / pp))
-  local page = math.floor(((tab.sel or 1) - 1) / pp) + 1
+  local page, pages = M.page(tab, M.field(S, tab).per)
+  if tab.carry then
+    ui.drawRail(D, T, H - 1, W, {})
+    ui.statusRow(S, {}, {}, require("shell.panels.deskedit").legend(S, tab):sub(2))
+    return
+  end
 
   -- Hint row: the selected app's one-liner (the tile-grid equivalent of
   -- the shell's idle F-key legend). Width-fitted, not byte-sliced —
   -- translated hints are multi-byte UTF-8.
-  local okI, i18nMod = pcall(require, "kernel.i18n")
-  local t = (okI and i18nMod and i18nMod.t)
-    or function(_, default, ...) return select("#", ...) > 0 and string.format(default, ...) or default end
   local app = apps[tab.sel]
   local hint = app and ((app.label or "") .. " — " .. (app.hint or "")) or ""
   if tab.dropped and tab.dropped > 0 then
-    hint = hint .. t("desktop.more", "   (+%d more via the prompt)", tab.dropped)
+    hint = hint .. tr("desktop.more", "   (+%d more via the prompt)", tab.dropped)
   end
+  if tab.flash then hint = tab.flash end    -- what the last key had to say
   local parts = (hint ~= "") and { { label = ufit(hint, W - 8) } } or {}
   ui.drawRail(D, T, H - 1, W, parts)
 
-  -- The catalogs say ^Q; the quit key is whatever `keys` says it is.
-  local keys = t("desktop.keys", "Enter Open · Arrows Move · 1-9 Quick · F2 Tabs · ^Q Shell")
-    :gsub("%^Q", (require("shell.keys").quitHint(S.who)))
-  local right = (pages > 1) and (page .. "/" .. pages) or nil
-  ui.drawRampBar(D, T, H, W, keys, right, T.statusbar_fg or T.bar_fg, T.statusbar_bg or T.bar_bg)
+  local all = { tr("desk.key.open", "Enter Open") }
+  for _, k in ipairs(M.keyNames()) do all[#all + 1] = k[1] end
+  all[#all + 1] = "F9 " .. tr("desk.key.menus", "Menus")
+  all[#all + 1] = "F2 " .. tr("desk.key.tabs", "Tabs")
+  all[#all + 1] = "1-9 " .. tr("desk.key.quick", "Quick")
+  all[#all + 1] = require("shell.keys").quitHint(S.who) .. " Shell"
+  ui.statusRow(S, { pages > 1 and page .. "/" .. pages or #apps .. (#apps == 1 and " tile" or " tiles") }, all)
 end
 
 function M.draw(S, tab)
   local D, T, W, H = S.D, S.T, S.W, S.H
   if not tab.apps then M.refresh(S, tab) end
-  local apps = tab.apps or {}
-
+  M.place(S, tab)                 -- the screen may have another size now
   D.fill(1, 2, W, H - 1, " ", T.fg, T.bg)
   M.drawHeader(S, tab)
-
-  local pp = perPage(S, tab)
-  local sel = tab.sel or 1
-  local pageStart = math.floor((sel - 1) / pp) * pp
-
-  if listMode(S) then
-    for slot = 1, pp do
-      local i = pageStart + slot
-      local app = apps[i]
-      if not app then break end
-      local y = 3 + slot
-      local selected = (i == sel)
-      local fg = selected and (T.sel_fg or T.bg) or T.fg
-      local bg = selected and (T.sel_bg or T.highlight) or T.bg
-      D.fill(1, y, W, 1, " ", fg, bg)
-      local num = (slot <= 9) and ("[" .. slot .. "] ") or "    "
-      D.set(2, y, num, selected and fg or T.dim, bg)
-      D.set(6, y, app.glyph or "•", selected and fg or (T.title or T.fg), bg)
-      D.set(8, y, ufit(tostring(app.label), W - 9), fg, bg)
-    end
-  else
-    local g = gridFor(S)
-    for slot = 1, g.perPage do
-      local i = pageStart + slot
-      local app = apps[i]
-      if not app then break end
-      local r = ui.tileRect(g, slot)
-      if r then
-        ui.drawTile(D, T, r, {
-          glyph = app.glyph, label = app.label,
-          selected = (i == sel), dim = app.pkg,
-        })
-      end
-    end
-  end
-
+  M.drawField(S, tab, M.field(S, tab))
   drawFooter(S, tab)
 end
 
@@ -406,6 +360,8 @@ local function activate(S, tab, idx, deps)
     if ok and settingsMod then settingsMod.open(S)
     else S.lastOut = { "Settings unavailable: " .. tostring(settingsMod), S.T.error } end
     return 3
+  elseif act.type == "logout" and not require("shell.panels.dialogs").mayLeave(S) then
+    return 3
   elseif act.type == "logout" then
     -- Lazily, like the settings app above: this file is loaded on demand
     -- and a hard require would drag kernel.computer in behind it, which
@@ -420,15 +376,22 @@ local function activate(S, tab, idx, deps)
     end
     return 3, "exit"
   elseif act.type == "cmd" then
+    -- A shortcut may leave something to ask: "edit {File}".
+    local cmd = act.cmd
+    if act.asks and cmd:find("{", 1, true) then
+      cmd = require("shell.panels.home").fill(S, tab.apps[idx].label, cmd)
+      if not cmd then return 3 end
+    end
     -- Land on the Shell tab FIRST so the command's output routing
     -- (inline lines, view tabs, screen-taking TUIs) behaves exactly as
     -- if the operator had typed it at the prompt.
     S.activeTab = shellTabIndex(S)
-    if deps and deps.exec then deps.exec(act.cmd) end
+    if deps and deps.exec then deps.exec(cmd) end
     return 3
   end
   return 0
 end
+M.activate = activate   -- Home's tiles open the same way
 
 -- ============================================================
 -- Input handling
@@ -436,73 +399,110 @@ end
 
 --- Keyboard. Returns (drawLevel[, result]).
 function M.handleKey(S, tab, ch, co, deps)
-  local apps = tab.apps or {}
-  if #apps == 0 then M.refresh(S, tab); apps = tab.apps end
-  local sel = tab.sel or 1
-  local pp = perPage(S, tab)
-  local cols = listMode(S) and 1 or gridFor(S).cols
+  if not tab.apps or #tab.apps == 0 then M.refresh(S, tab) end
+  M.place(S, tab)
+  local f = M.field(S, tab)
 
   if co == 28 or ch == 32 then                        -- Enter / Space
-    return activate(S, tab, sel, deps)
+    return activate(S, tab, tab.sel or 1, deps)
   elseif require("shell.keys").isQuit(ch, co, true, S.who) then  -- quit -> Shell tab
     S.activeTab = shellTabIndex(S)
     return 3
   elseif ch == 114 or ch == 82 then                   -- r / R: rescan apps
     M.refresh(S, tab)
     return 3
-  elseif co == 203 then                               -- Left
-    if sel > 1 then tab.sel = sel - 1; return 3 end
-  elseif co == 205 then                               -- Right
-    if sel < #apps then tab.sel = sel + 1; return 3 end
-  elseif co == 200 then                               -- Up
-    if sel - cols >= 1 then tab.sel = sel - cols; return 3 end
-  elseif co == 208 then                               -- Down
-    if sel + cols <= #apps then tab.sel = sel + cols; return 3 end
-  elseif co == 201 then                               -- PgUp
-    tab.sel = math.max(1, sel - pp); return 3
-  elseif co == 209 then                               -- PgDn
-    tab.sel = math.min(#apps, sel + pp); return 3
-  elseif co == 199 then tab.sel = 1; return 3         -- Home
-  elseif co == 207 then tab.sel = #apps; return 3     -- End
-  elseif ch and ch >= 49 and ch <= 57 then            -- 1..9: page slot
-    local pageStart = math.floor((sel - 1) / pp) * pp
-    local i = pageStart + (ch - 48)
-    if apps[i] then
+  elseif ch and ch >= 49 and ch <= 57 then            -- 1..9: that place on the page
+    local _, _, start = M.page(tab, f.per)
+    local i = M.atPlace(tab, start + ch - 48)
+    if i then
       tab.sel = i
       return activate(S, tab, i, deps)
     end
+    return 0
+  elseif M.verbFor(co) then                           -- F3, F6-F8: arranging
+    return require("shell.panels.home").act(S, M.verbFor(co), deps, tab)
   end
-  return 0
+  local to = M.step(tab, co, f.cols, f.per)
+  if not to or to == tab.sel then return 0 end
+  tab.sel = to
+  return 3
 end
 
---- Mouse click (optional driver). Returns (drawLevel[, result]).
+--- The slot of the page a screen cell is in, or nil.
+function M.slotAt(f, x, y)
+  if not f.list then return ui.tileHit(f.g, x, y) end
+  local slot = y - f.top + 1
+  return slot >= 1 and slot <= f.per and slot or nil
+end
+
+--- A press on the tiles, here and on Home. Returns (drawLevel[, result]).
+---
+--! It opened the tile there and then, so there was nothing left to drag. A tile
+--! opens when the button is let go on it now (M.release), and dragging it
+--! moves it. A screen block touched in the world sends the press and never the
+--! release: there a second press on the tile that is lit opens it, and from
+--! then on, until a release does come, the first one does.
+--! (test_panels_mouse.lua, test_desktop_arrange.lua)
 function M.handleClick(S, tab, ev, deps)
-  local apps = tab.apps or {}
-  local pp = perPage(S, tab)
-  local pageStart = math.floor(((tab.sel or 1) - 1) / pp) * pp
-  local hitIdx = nil
-
-  if listMode(S) then
-    local slot = ev.y - 3
-    if slot >= 1 and slot <= pp then hitIdx = pageStart + slot end
-  else
-    local slot = ui.tileHit(gridFor(S), ev.x, ev.y)
-    if slot then hitIdx = pageStart + slot end
+  local place = M.placeAt(S, tab, ev)
+  if not place then return 0 end
+  local hit = M.atPlace(tab, place)
+  if ev.button == 1 then                -- right-click: the menu, there
+    if hit then tab.sel = hit end
+    return require("shell.panels.home").act(S, hit and "menu" or "empty:" .. place,
+      { exec = deps and deps.exec, ev = ev }, tab)
   end
-  if not hitIdx or not apps[hitIdx] then return 0 end
-
-  tab.sel = hitIdx
-  if ev.button == 1 then return 3 end   -- right-click: select only
-  return activate(S, tab, hitIdx, deps) -- left-click: open
+  if not hit then return 0 end
+  local app, before = tab.apps[hit], S._tap
+  tab.sel = hit
+  S._tap = app.id
+  if before == app.id then S._noDrop = true end
+  if S._noDrop then
+    S._tap = nil
+    return M.openTile(S, tab, hit, deps)
+  end
+  S._drag = { kind = "tile", id = app.id, place = app.at or hit }
+  return 3
 end
 
---- Mouse scroll: move the selection like Up/Down. Returns drawLevel.
+--- The place under the pointer, whether a tile is on it or not.
+function M.placeAt(S, tab, ev)
+  local f = M.field(S, tab)
+  local slot = M.slotAt(f, ev.x, ev.y)
+  local _, _, start = M.page(tab, f.per)
+  return slot and start + slot or nil
+end
+
+--- The pointer moves with the button down. What carries a tile is loaded when
+--- one leaves its place, and not for a hand that shakes.
+function M.drag(S, tab, ev)
+  if not tab.carry then
+    local place = M.placeAt(S, tab, ev)
+    if not place or place == S._drag.place then return 0 end
+  end
+  return require("shell.panels.home").act(S, "drag", { ev = ev }, tab)
+end
+
+--- The button is let go: a carried tile is dropped, one that was only pressed
+--- opens.
+function M.release(S, tab, ev, deps)
+  if tab.carry then return require("shell.panels.home").act(S, "drop", { ev = ev }, tab) end
+  local place = M.placeAt(S, tab, ev)
+  local hit = place and M.atPlace(tab, place)
+  if not hit or tab.apps[hit].id ~= S._drag.id then return 0 end
+  return M.openTile(S, tab, hit, deps)
+end
+
+function M.openTile(S, tab, idx, deps)
+  if tab.type == "desktop" then return activate(S, tab, idx, deps) end
+  return require("shell.panels.home").activate(S, tab, idx, deps)
+end
+
+--- Mouse scroll: move the selection to the next tile. Returns drawLevel.
 function M.handleScroll(S, tab, ev)
-  local apps = tab.apps or {}
-  local delta = (ev.dir or 0) > 0 and -1 or 1
-  local newSel = math.max(1, math.min(#apps, (tab.sel or 1) + delta))
-  if newSel == tab.sel then return 0 end
-  tab.sel = newSel
+  local to = M.step(tab, (ev.dir or 0) > 0 and 203 or 205, 1, 1)
+  if to == (tab.sel or 1) then return 0 end
+  tab.sel = to
   return 3
 end
 

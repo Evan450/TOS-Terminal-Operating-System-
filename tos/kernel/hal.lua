@@ -73,11 +73,6 @@ local BAND_SIZES = { ["500"] = { 192, 256 }, ["1000"] = { 384, 512 },
                      ["1500"] = { 768, 1024 } }
 
 local function memoryBanks(deviceInfo)
-  if deviceInfo == nil then
-    local ok, di = pcall(function() return computer.getDeviceInfo() end)
-    if not ok then return nil end
-    deviceInfo = di
-  end
   if type(deviceInfo) ~= "table" then return nil end
   local banks = {}
   for _, d in pairs(deviceInfo) do
@@ -88,11 +83,39 @@ local function memoryBanks(deviceInfo)
   return banks
 end
 
+--! getDeviceInfo is not free: OpenComputers makes the machine wait a whole
+--! second for it (Machine.getDeviceInfo pauses the context, as iterating
+--! every node is expensive). A boot asked three times over -- the System
+--! Configuration screen, then twice for the kernel's one "RAM 2x T3.5" log
+--! line -- so what it said about memory is kept, for as long as the total
+--! stays the same: sticks can be changed under a running machine, and that
+--! moves the total. (test_boot_screen_and_ram.lua)
+local seenBanks, seenTotal
+local function totalNow()
+  local ok, t = pcall(function() return computer.totalMemory() end)
+  return ok and t or nil
+end
+
+--- Remember what a caller's OWN live getDeviceInfo() said. Never pass an
+--- injected table here.
+function hal.noteDeviceInfo(deviceInfo)
+  seenBanks, seenTotal = memoryBanks(deviceInfo), totalNow()
+end
+
+local function liveBanks()
+  local total = totalNow()
+  if seenBanks and total and seenTotal == total then return seenBanks end
+  local ok, di = pcall(function() return computer.getDeviceInfo() end)
+  if not ok then return nil end
+  hal.noteDeviceInfo(di)
+  return seenBanks
+end
+
 --- How many memory sticks are installed, or nil when the host can't say.
 --- Sticks are not components, so component.list("memory") is always empty;
 --- getDeviceInfo is the only place they appear.
 function hal.ramBanks(deviceInfo)
-  local banks = memoryBanks(deviceInfo)
+  local banks = (deviceInfo == nil) and liveBanks() or memoryBanks(deviceInfo)
   return banks and #banks or nil
 end
 
@@ -109,7 +132,7 @@ end
 --- likewise give nil. (test_boot_screen_and_ram.lua)
 --- @param deviceInfo table|nil  injected for tests; defaults to the live call
 function hal.ramSticks(deviceInfo)
-  local banks = memoryBanks(deviceInfo)
+  local banks = (deviceInfo == nil) and liveBanks() or memoryBanks(deviceInfo)
   if not banks or #banks == 0 then return nil end
   local pairsOf = {}
   for i, d in ipairs(banks) do
@@ -326,6 +349,32 @@ function hal.systemInfo()
   }
 end
 
+-- 160 of the argument end to end: one string that no machine has room for.
+-- (Lua nests a concatenation, and takes 200 levels.)
+local tooMuch
+local function overflow()
+  tooMuch = tooMuch or load("local a=... return #(" .. ("a.."):rep(159) .. "a)", "=collect")
+  local a = "................................"
+  -- Two and a half times what the machine says it has: on a 64-bit host that
+  -- number is scaled down, and what fits is 1.8 times as much.
+  while #a * 160 < 2.5 * computer.totalMemory() do a = a .. a end
+  tooMuch(a)
+end
+
+--- Collect all garbage, now, wherever this is called from. Returns true when
+--- a collection was had.
+--! OpenComputers gives no collectgarbage. Lua itself answers an ordinary
+--! allocation that fails with a full collection and one more try, so asking
+--! for a string that cannot fit gets one, and the error is caught. It has to
+--! be a concatenation: string.rep and the other buffers fail without
+--! collecting. (test_freemem_gates.lua)
+local function collect()
+  if type(collectgarbage) == "function" then return (pcall(collectgarbage, "collect")) end
+  if not computer.totalMemory then return false end
+  pcall(overflow)
+  return true
+end
+
 --- Free memory you can act on, rather than the first number offered.
 ---
 --- computer.freeMemory() counts UNCOLLECTED GARBAGE as used, so it only ever
@@ -354,9 +403,7 @@ function hal.freeMemory(need)
   end
   local free = read()
   if need and free >= need then return free, false end
-  -- OC sandboxes do not always expose collectgarbage, and calling it bare
-  -- where it is absent panics rather than erroring. Guarded, no-op otherwise.
-  if type(collectgarbage) == "function" then pcall(collectgarbage, "collect") end
+  collect()
   local after = read()
   return (after > free) and after or free, true
 end
@@ -373,23 +420,9 @@ end
 --- in the middle of `pkg install` (headless, 2026-11-22), while the same
 --- install worked four times out of five.
 ---
---- How: collectgarbage where the host gives it (an off-box test). On
---- OpenComputers it does not, but machine.lua runs a full collection every
---- 10 resumes, and every pass of the kernel's main loop is one resume, so a
---- PROCESS that yields a dozen times has been through one. Cooperative
---- yields (proc.pause), so no signal of the process's is taken meanwhile.
---- Kernel context cannot yield to the scheduler, so there it does nothing
---- and says so; callers treat it as best effort.
-function hal.reclaim()
-  if type(collectgarbage) == "function" then
-    pcall(collectgarbage, "collect")
-    return true
-  end
-  local P = package.loaded["kernel.process"]
-  if not (type(P) == "table" and P.inProcess and P.inProcess() and P.pause) then return false end
-  for _ = 1, 12 do P.pause(0) end
-  return true
-end
+--- `collect` above says how. Nothing yields, so a listener, a timer and the
+--- kernel's own loop may call it as a process may.
+function hal.reclaim() return collect() end
 
 function hal.componentCount()
   local count = 0

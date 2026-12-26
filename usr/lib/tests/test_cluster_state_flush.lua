@@ -81,6 +81,25 @@ test("then it lands", saves == base + 3, saves)
 state.flush()
 test("and is done", saves == base + 3, saves)
 
+print("=== a failure over garbage is tried again at once ===")
+do
+  local collected = 0
+  package.loaded["kernel.hal"] = { reclaim = function() collected = collected + 1 return true end }
+  failNext, warned, saves = 1, {}, 0
+  state.createJob({ tasks = {} })
+  test("the garbage goes and the same save lands", collected == 1 and saves >= 2 and #warned == 0,
+    collected .. " collections, " .. saves .. " saves, " .. #warned .. " warnings")
+  local after = saves
+  state.flush()
+  test("...so nothing waits for the next tick", saves == after, saves - after)
+
+  state.save = function() saves = saves + 1 return false, "write_failed: not enough space" end
+  collected = 0
+  state.createJob({ tasks = {} })
+  test("a full disk is not a matter of garbage", collected == 0 and #warned == 1, collected)
+  package.loaded["kernel.hal"] = nil
+end
+
 print()
 print(string.format("Results: %d passed, %d failed", passed, failed))
 if failed > 0 then print("*** TESTS FAILED ***"); os.exit(1) end

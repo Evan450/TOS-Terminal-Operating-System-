@@ -14,14 +14,122 @@ SemVer: MAJOR.MINOR.PATCH. Codenames are tracked in `Codenames.txt`.
 - **Networking:** two machines that trust each other agree a shared secret by themselves, and the mesh learns routes from its own traffic instead of always flooding. A reinstalled peer is flagged rather than silently failing.
 - **Packages:** a package is now its name and the key that signs it. Dependencies are found across disks and repositories, version constraints are enforced before anything is written, and `pkg fetch` brings what a package requires.
 - **Installing:** the installer asks which drive TOS goes on, checks that it fits first, can reconfigure a TOS on any drive, and stops at the first write that fails. It asks whether to trust the Optional Utilities key and who manages accounts, puts the old system in `/openos`, and cleans up its download.
-- **Add-ons:** a text-mode `web` browser, the `pic` picture viewer, the `warhead` nuke designer, a Lotus-style `calc` 2.0, `rbmk-control` bound to the real console, and a cluster `cluster-storage` node.
+- **Add-ons:** a text-mode `web` browser, the `pic` picture viewer, the `warhead` nuke designer, a Lotus-style `calc` 2.0, `rbmk-control` bound to the real console, a cluster `cluster-storage` node, and `foreman`, which signs people on at the cluster Master, starts work orders and logs who did what.
+- **Less to remember:** every tab has its own menus and a bottom row that says what matters in it, each entry shows its key and its command, and Actions lists everyday jobs in words and builds the command line for you.
+- **The Desktop is yours:** carry tiles where you want them, hide or rename them, and make shortcuts that run a command line of your own. `helper` learns what you usually do and offers it at one key.
+- **What the machine is doing:** the System Monitor and `ps -t` show everything that runs as a tree, under what started it. A program that never waits no longer holds up the other seats, and the checks at power-on are one line.
 - **Everyday use:** `open` picks the right program for a file, `keys set quit` is honoured everywhere, and `cron`, `trash restore`, pipes and the kiosk all do what the manual says. Commands print as they work, killing your own shell brings the login back instead of freezing the screen, `find` takes wildcards, lists show names whole, and `&&` and `||` chain commands as in other shells.
 - **Size and speed:** the release and add-ons ship minified with local variables renamed, and the render path does less work per frame.
 
 The details follow, newest first.
 
-Everything since v1.5.0, in 244 rounds of work:
+Everything since v1.5.0, in 349 rounds of work:
 
+- [An error in one tab stays in that tab](#an-error-in-one-tab-stays-in-that-tab)
+- [`why` knows about a line that was refused](#why-knows-about-a-line-that-was-refused)
+- [Ctrl+C ends a watch](#ctrlc-ends-a-watch)
+- [A file's name is only a name](#a-files-name-is-only-a-name)
+- [Type in your own language](#type-in-your-own-language)
+- [A mail that could not be sent keeps its text](#a-mail-that-could-not-be-sent-keeps-its-text)
+- [Boot Settings on a full disk](#boot-settings-on-a-full-disk)
+- [The tutorial fits a small screen](#the-tutorial-fits-a-small-screen)
+- [The minimal system says what it does not have](#the-minimal-system-says-what-it-does-not-have)
+- [Cluster: a job waits for a free worker](#cluster-a-job-waits-for-a-free-worker)
+- [Your status bar is yours](#your-status-bar-is-yours)
+- [Every tab has its own menus](#every-tab-has-its-own-menus)
+- [The bottom row says what matters in the tab](#the-bottom-row-says-what-matters-in-the-tab)
+- [Actions: what can be done, in words](#actions-what-can-be-done-in-words)
+- [The free memory you see is what is really free](#the-free-memory-you-see-is-what-is-really-free)
+- [The network install asks for 1.8 MB](#the-network-install-asks-for-18-mb)
+- [Small things on the screen](#small-things-on-the-screen)
+- [Foreman: sign on at the cluster Master, start work orders, and see who did what](#foreman-sign-on-at-the-cluster-master-start-work-orders-and-see-who-did-what)
+- [Cluster: work goes to every Manager that has a worker free](#cluster-work-goes-to-every-manager-that-has-a-worker-free)
+- [HELPER offers what you usually do now](#helper-offers-what-you-usually-do-now)
+- [A small machine keeps going when its memory runs out](#a-small-machine-keeps-going-when-its-memory-runs-out)
+- [Put the Desktop's tiles where you want them](#put-the-desktops-tiles-where-you-want-them)
+- [Make shortcuts of your own](#make-shortcuts-of-your-own)
+- [Log Out on Home asks about unsaved work](#log-out-on-home-asks-about-unsaved-work)
+- [The first seconds of a boot are one line](#the-first-seconds-of-a-boot-are-one-line)
+- [The System Monitor is a tree](#the-system-monitor-is-a-tree)
+- [`ps` as a tree, and `kill -t`](#ps-as-a-tree-and-kill--t)
+- [What you type while a command waits on the network is kept](#what-you-type-while-a-command-waits-on-the-network-is-kept)
+- [Long lines that are not plain English](#long-lines-that-are-not-plain-english)
+- [Cluster: a Manager can end a task that never would](#cluster-a-manager-can-end-a-task-that-never-would)
+- [Programs give way to the other seats](#programs-give-way-to-the-other-seats)
+- [`wc -l`, `history 5` and `alias ll="ls -l"`](#wc--l-history-5-and-alias-llls--l)
+- [The package picker asks, and gives the whole reason](#the-package-picker-asks-and-gives-the-whole-reason)
+- [Cluster: stored results show sooner](#cluster-stored-results-show-sooner)
+- [Cluster packages can be updated in any order](#cluster-packages-can-be-updated-in-any-order)
+- [A kiosk no longer takes its machine off the network](#a-kiosk-no-longer-takes-its-machine-off-the-network)
+- [`watch`, the tape menu and the kiosk show what an add-on prints](#watch-the-tape-menu-and-the-kiosk-show-what-an-add-on-prints)
+- [`sudo` works whatever you typed before it](#sudo-works-whatever-you-typed-before-it)
+- [Ctrl+C stops the rest of the line](#ctrlc-stops-the-rest-of-the-line)
+- [Long commands finish when memory is short](#long-commands-finish-when-memory-is-short)
+- [A power cut during an install costs nothing](#a-power-cut-during-an-install-costs-nothing)
+- [Keys typed during a wait cannot stop the machine](#keys-typed-during-a-wait-cannot-stop-the-machine)
+- [Cluster: long tasks, and many short ones](#cluster-long-tasks-and-many-short-ones)
+- [Running out of memory brings the login screen back](#running-out-of-memory-brings-the-login-screen-back)
+- [Editing a big file no longer loses what you typed](#editing-a-big-file-no-longer-loses-what-you-typed)
+- [Long files and long lines](#long-files-and-long-lines)
+- [`verify` takes seconds instead of a minute](#verify-takes-seconds-instead-of-a-minute)
+- [`compress`, `decompress` and `vault` leave a file that is there alone](#compress-decompress-and-vault-leave-a-file-that-is-there-alone)
+- [Leaving asks about work that is not saved](#leaving-asks-about-work-that-is-not-saved)
+- [Logging out ends what you left open](#logging-out-ends-what-you-left-open)
+- [The next person at a screen starts clean](#the-next-person-at-a-screen-starts-clean)
+- [A guest starts in /public](#a-guest-starts-in-public)
+- [The last root account cannot be locked](#the-last-root-account-cannot-be-locked)
+- [Both shells follow the screen when its size changes](#both-shells-follow-the-screen-when-its-size-changes)
+- [A misspelt `bootsettings` no longer takes the boot screen away](#a-misspelt-bootsettings-no-longer-takes-the-boot-screen-away)
+- [The menu bar's command does what it says](#the-menu-bars-command-does-what-it-says)
+- [Commands answer what you typed](#commands-answer-what-you-typed)
+- [Naming a peer that is not known](#naming-a-peer-that-is-not-known)
+- [Mail and chat between machines](#mail-and-chat-between-machines)
+- [Safe Mode says why a command or a service is off](#safe-mode-says-why-a-command-or-a-service-is-off)
+- [Package commands show what they print](#package-commands-show-what-they-print)
+- [The kiosk's `ls` works](#the-kiosks-ls-works)
+- [`tape restore` keeps your files](#tape-restore-keeps-your-files)
+- [Prefab: the robot's slots, and blueprints you drew](#prefab-the-robots-slots-and-blueprints-you-drew)
+- [`watch` works for every command](#watch-works-for-every-command)
+- [File shares, `scp` and `rsh` no longer stop the machine while they check who is asking](#file-shares-scp-and-rsh-no-longer-stop-the-machine-while-they-check-who-is-asking)
+- [More memory for programs](#more-memory-for-programs)
+- [`intercom cue add` and `intercom cue rm`](#intercom-cue-add-and-intercom-cue-rm)
+- [Cluster: a time limit counts for each try](#cluster-a-time-limit-counts-for-each-try)
+- [Cluster: small results come straight back](#cluster-small-results-come-straight-back)
+- [`cluster-setup` keeps your settings, and sets up OpenOS workers](#cluster-setup-keeps-your-settings-and-sets-up-openos-workers)
+- [A repo that has fallen behind is named](#a-repo-that-has-fallen-behind-is-named)
+- [Installing a package can upgrade a library it shares](#installing-a-package-can-upgrade-a-library-it-shares)
+- [`pkg fetch` installs everything or nothing](#pkg-fetch-installs-everything-or-nothing)
+- [`pkg upgrade --all` gets the order right](#pkg-upgrade---all-gets-the-order-right)
+- [Upgraded commands run their new version straight away](#upgraded-commands-run-their-new-version-straight-away)
+- [Safer refusals](#safer-refusals)
+- [A tablet keeps watching its battery](#a-tablet-keeps-watching-its-battery)
+- [One bad line in cron.dat no longer stops the machine](#one-bad-line-in-crondat-no-longer-stops-the-machine)
+- [Disks go by the name you see](#disks-go-by-the-name-you-see)
+- [Programs that pause with os.sleep(0) keep running](#programs-that-pause-with-ossleep0-keep-running)
+- [The installer asks again](#the-installer-asks-again)
+- [sudo and live views](#sudo-and-live-views)
+- [Add-ons work in the folder you are in](#add-ons-work-in-the-folder-you-are-in)
+- [PaneUI keeps the file it replaces](#paneui-keeps-the-file-it-replaces)
+- [Ctrl+C twice no longer logs you out](#ctrlc-twice-no-longer-logs-you-out)
+- [A disk that does not answer is not an empty disk](#a-disk-that-does-not-answer-is-not-an-empty-disk)
+- [Faster programs](#faster-programs)
+- [Keys typed while a service checks who is asking are kept](#keys-typed-while-a-service-checks-who-is-asking-are-kept)
+- [A reactor's rods go back in after a power cut, whatever else is broken](#a-reactors-rods-go-back-in-after-a-power-cut-whatever-else-is-broken)
+- [An old order cannot move a reactor's rods](#an-old-order-cannot-move-a-reactors-rods)
+- [The reactor controller finds the right console, and notices rods that did not go in](#the-reactor-controller-finds-the-right-console-and-notices-rods-that-did-not-go-in)
+- [Withdrawn trust counts at once](#withdrawn-trust-counts-at-once)
+- [Ctrl+C on a waiting `ai` turn](#ctrlc-on-a-waiting-ai-turn)
+- [Ctrl+C works](#ctrlc-works)
+- [Disks, pools and the overlay](#disks-pools-and-the-overlay)
+- [Services, cron and swapped cards](#services-cron-and-swapped-cards)
+- [OpenOS programs](#openos-programs)
+- [A quieter log and installer](#a-quieter-log-and-installer)
+- [Web pages: long ones open, and sites that moved to https are followed](#web-pages-long-ones-open-and-sites-that-moved-to-https-are-followed)
+- [Web pages through a proxy: you hear why a page did not come](#web-pages-through-a-proxy-you-hear-why-a-page-did-not-come)
+- [Mail: big inboxes work, and mail is not reported lost when it arrived](#mail-big-inboxes-work-and-mail-is-not-reported-lost-when-it-arrived)
+- [Cluster: a bad task no longer blocks a Manager](#cluster-a-bad-task-no-longer-blocks-a-manager)
+- [Long texts in saved files](#long-texts-in-saved-files)
+- [Cluster jobs keep big inputs and results on a Storage Node](#cluster-jobs-keep-big-inputs-and-results-on-a-storage-node)
 - [The installer checks what it copied](#the-installer-checks-what-it-copied)
 - [The minimal system fits a 1 MB drive again](#the-minimal-system-fits-a-1-mb-drive-again)
 - [A machine is found by the start of its address](#a-machine-is-found-by-the-start-of-its-address)
@@ -267,13 +375,594 @@ Everything since v1.5.0, in 244 rounds of work:
 - [A failed write changes nothing](#a-failed-write-changes-nothing)
 - [Findable](#findable)
 
+### An error in one tab stays in that tab
+
+When Settings, Chat, HELPER or another tab hit an error, for example because the machine was short of memory, you were back at the login screen, and unsaved text in every other tab was gone. Now that tab alone says that it stopped, and why. Enter tries it again, and the quit key closes it.
+
+### `why` knows about a line that was refused
+
+After a line the shell itself turned down, such as `cat < nofile` or `echo hi > folder`, `why` said that nothing had failed, or explained an older failure. It now explains the line you just typed.
+
+### Ctrl+C ends a watch
+
+`watch run prog.lua` with a program that never ends: Ctrl+C twice stopped the program, and the tab started it again a second later. The tab now keeps what was printed, says that it was stopped, and does not run the command again.
+
+### A file's name is only a name
+
+A file whose name had a quote and `||` or `&&` in it could run a command as whoever opened it from a menu, root included, and anybody can leave a file in `/public`. **v1.5.0 has this too: update.** Until you have, leave files with a quote in their name alone. Windows does not allow such names on the server's disk, Linux and macOS do.
+
+Names with `$` in them opened another file for the same reason. The shell now reads quotes and backslashes the same way everywhere, so `echo a\|b` prints a bar and `"\$HOME"` a dollar.
+
+### Type in your own language
+
+The prompt, the editor, the question boxes, Chat and Mail took English letters only from the keyboard, though TOS itself speaks Russian: `edit "мой файл.txt"` made a file called ` .txt`. Every letter your keyboard has can be typed now, Backspace takes one whole letter, and the cursor and the mouse stand where the text is. Passwords stay English letters, digits and signs.
+
+### A mail that could not be sent keeps its text
+
+Sending to a machine that is not paired is refused, and the reason was wiped off the screen at once, together with everything you had written. The reason stays until you press a key now, and Write offers the text again.
+
+### Boot Settings on a full disk
+
+Saving from the screen you get with Del at power-on emptied the settings file when the disk was full, under a green "Saved." The old settings stay now, and the screen says why.
+
+### The tutorial fits a small screen
+
+On a 50 by 16 screen the last lines of its pages were missing, among them how to switch tabs and how to undo. What does not fit is on a page of its own.
+
+### The minimal system says what it does not have
+
+`edit`, `settings` and `chat` sent you to `tui`, which said that it is not on this disk; `backup` and `keychain` ended in a Lua error. Each says in one line now that it is the minimal system. On a 1 MB machine `help` no longer takes the memory that the commands after it need.
+
+### Cluster: a job waits for a free worker
+
+`cluster submit` refused a job while every worker was busy. The job now waits its turn, as long as the Master has the memory for it. A Master that restarts counts the heavy tasks that are still running, and no longer starts as many again beside them.
+
+### Your status bar is yours
+
+Ticking a widget in Settings, or in the Settings menu, changed the bottom bar for everybody on the machine, whoever did it. The choice is now kept in your own `~/.statusbar.cfg`. What the machine had before stays the bar of everyone who has picked none, and an administrator can give theirs to those people with a button on the same page.
+
+### Every tab has its own menus
+
+The menu bar shows what belongs to the tab in front, and then the general menus. The editor and a text in a tab have File, Edit and Search. Settings has Page and Theme, the System Monitor has Process and View, Chat has Chat, To and Groups, and Mail, the Intercom and HELPER have one each. F9 opens the bar as before, the arrows and letters choose, and the mouse works.
+
+Beside an entry are its key and, on a screen of 80 columns or more, the command that does the same. The last row of the screen says the command too. An entry that cannot be used now is grey, or in brackets on a one-colour screen, and the last row says why.
+
+Your own changes to the menu bar (`menu add`, `menu hide` and the rest) still apply to the general menus.
+
+### The bottom row says what matters in the tab
+
+In the editor it is the line and column, whether the text is saved, and its size. In Chat it is who hears what you type and how many lines are new below, in Settings whether what you see has been saved, and in Mail how many messages are unread. The keys follow, and can be clicked. On a screen of 100 columns or more the widgets you picked for Home's status bar are there as well.
+
+### Actions: what can be done, in words
+
+Actions is a list of everyday jobs by subject: accounts, files, disks, backups, the network, sharing, services and timed jobs, add-ons, your own settings and the machine. Open it with Help, Find an Action, with its tile, or with `actions`. It shows only what your account may do and this machine can.
+
+Type to search it, `trash` or `password` for example. Enter opens a box that asks for what the command needs and offers what there is to choose from, such as the accounts, the mounted disks, the services or the machines that were heard. The box shows the command line it makes, so the next time you can type it. Passwords are never asked for in the box: the command asks for its own.
+
+A short answer stands under the list, and a long one opens a tab. Put on the Desktop, in the tab's menu, makes a tile that opens that one box. The command for it is `actions open NAME`, and `actions list` prints the names. At the command line `actions disk` prints what to type for everything about disks.
+
+### The free memory you see is what is really free
+
+The figure at the top right, the status bar's memory widget, `diag` and the System Monitor counted memory that was waiting to be cleaned up as in use. A 1 MB machine with 434 KB free could say 19K.
+
+Two decisions were made on that number as well. A machine that passes on messages for others could refuse them, or drop those it held, with plenty of room, and a tab in the background could be written to the disk without need.
+
+### The network install asks for 1.8 MB
+
+It asked for 1.7 MB of free drive space, and TOS has grown a little.
+
+### Small things on the screen
+
+The Tab key works in a tab that shows a text. On a one-colour screen the theme page of Settings names the theme that is in use. The Intercom no longer leaves another tab's bottom row on the screen, and `help` lists it only where the add-on is installed. On a screen of 50 columns the free memory is no longer written over the word Help. Chat takes what you paste. The editor says how to save a file in `/etc`, where it cut the reason off. After the Lua prompt the command line has its own screen back, and the prompt takes letters of any language and wraps a long answer. The count on a live tab is right, where 5 looked like 51.
+
+### Foreman: sign on at the cluster Master, start work orders, and see who did what
+
+A new add-on, `foreman`, for the computer that runs the cluster Master. People sign on for a shift with an access code, the identity tape that tape-authenticator makes, or both. Root puts them on the roster with `foreman enroll NAME`, which asks for the code without showing it, and gives each a role: watch, work or manage. A shift ends with `foreman sign-off`, after 15 minutes without use, when that login ends, and at a restart. Signing on never allows more than the TOS account does.
+
+Everything done, refused, finished or failed is one line in a log, with who it presumably was and how they showed it. Each line is signed together with the one before, so `foreman log check` says where the log was altered. A code can be told and a tape can be copied, so the log does not prove who sat there.
+
+Work orders are jobs you write once as a file, with named parameters and bounds. `foreman orders` lists them, `foreman start count-primes n=200000` runs one, `foreman jobs` shows how they went and `foreman stop ID` ends one. `foreman schedule count-primes every 30m` runs one again and again in your name, until you are taken off the roster.
+
+Signing on shows what happened since your last shift: jobs done, failed or still running, Managers and Storage Nodes gone or back, refused sign-ons, what looks wrong now and what to do about it, with the reason. `foreman report` shows it again.
+
+The Foreman learns from finished runs how long an order takes. From the third run on it answers with the median. After 40 runs `foreman train` fits a model on your Managers, tests it on runs it never saw, and uses it only if it beats the median. `foreman model` shows both numbers. For the runs kept by default, `foreman train here` is much faster than using the Managers.
+
+If you run a language model with ai-exec, `foreman ask TEXT` talks to it for the person signed on. Your role limits what it may do for you, and what it proposes is yours to allow with `foreman confirm`.
+
+Also changed: ai-exec 1.2.0 lets a service ask for a named person. cluster-master 1.3.1 lets a program forget its own ended jobs.
+
+### Cluster: work goes to every Manager that has a worker free
+
+With two Managers standing idle, a batch of small jobs all went to one of them. The Master heard how busy a Manager is once every 5 seconds and sent everything that waited to whoever looked best at that moment. It counts what it hands out now, so the work is shared, and the next piece goes out as soon as a result comes back.
+
+The Master also saves its state at once when memory is short, where it used to put the save off by a second or more. A power cut in between lost it.
+
+### HELPER offers what you usually do now
+
+A new add-on, `helper`: the Heuristic Empathetic Learning Program for Efficient Routines. It remembers the commands you run and offers up to nine that fit the hour, the folder, the screen and what you just did. `helper` opens the list as a tab: a digit runs a line, typing looks for another, Tab takes a line to the prompt, F7 makes a Desktop tile of it, and Del leaves one out for now or for good. `helper why 2` says what put a line there.
+
+It is off until you say `helper on`. It keeps what it knows in your home folder, leaves out lines that could hold a password, and never offers anything that deletes.
+
+### A small machine keeps going when its memory runs out
+
+TOS counted memory as used that was only waiting to be cleaned up. On a 1 MB machine it saw 19 KB free where 434 KB were, and so refused commands, stopped programs and closed remote shells for nothing. It has the memory cleaned up before it looks now, which takes a thousandth of a second or two. `mem` shows the honest number.
+
+On 1 MB, the full interface could end at an emergency shell, and one command after another could stop the computer with "not enough memory". When the full interface runs out of memory you are back at the command line now, still logged in, and what it had loaded is given back. The largest commands may still say there is no room after a long session. Logging out or restarting makes room again.
+
+A 2 MB machine could also come up with "Low memory mode. Enter root password." at every start and let nobody else in, although nearly all of its memory was free.
+
+A file that could not be read for want of memory is read again after cleaning up.
+
+### Put the Desktop's tiles where you want them
+
+Press F6 on a tile and carry it with the arrows, then Enter to drop it. Places can stay empty between tiles, on any page. If a tile is already there, the two change places. With the mouse driver you can drag a tile instead. At the prompt it is `desktop move NAME PLACE`.
+
+New packages take the first empty place and leave the rest alone. On another size of screen the tiles keep their order and close up, and a small screen shows them as a list.
+
+F3 opens a menu for the selected tile, and so does a right-click with the mouse driver. F8 hides a tile. Hidden ones are under Desktop, Hidden Tiles. The commands are `desktop hide`, `desktop show`, `desktop rename` and `desktop sign`.
+
+`desktop reset` brings back the layout TOS came with, after a question, and keeps your shortcuts. `desktop reset all` removes those too. An admin can make their own Desktop the one people start with who have not arranged theirs: `desktop default`.
+
+### Make shortcuts of your own
+
+F7 on the Desktop makes a tile that runs a command line you choose. A word in braces is asked for when you open it: `edit {File}` asks for the file, `ping {Host}` for the host.
+
+"From Last Command" makes one of what you typed last, and "Make Shortcut" in the file list makes one of the selected file or folder. At the prompt: `desktop add NAME COMMAND`, `desktop last`, `desktop open NAME`. A shortcut runs with your own rights, as if you had typed it. Entries in ~/.launcher.cfg still work.
+
+### Log Out on Home asks about unsaved work
+
+The Log Out tile left without asking when a file had unsaved changes. It asks now, and ends sudo as the other ways out do.
+
+### The first seconds of a boot are one line
+
+The BIOS used to print a line for every check. Now it is one line that fills in while it works, `POST....`, and becomes `POST: OK  Lua 5.3  1024K  Booting <disk>`. When a check fails, the line says `POST.....FAILED`, and under it stand the fault, what to do about it, and the key that tries another disk. The kernel's log scrolls by as before.
+
+A boot is also shorter: the computer was asked three times for its list of parts, which takes a second each time. It is asked once now.
+
+### The System Monitor is a tree
+
+Ctrl+T or `monitor` shows everything that runs under what started it: a shell with its tabs, programs and background tasks under it. Admins also see the services, the scheduled jobs, the network, and the timers and listeners of the system itself.
+
+Left and Right close and open a branch, and a closed branch says how many it holds. A few lines at the bottom tell about the selected row: what it is doing or waiting for, who started it and when, its command line, and what it holds. D shows more of it. *now* is the share of the CPU since the last look.
+
+K on a process with others under it asks first: all of them, only that one, or none. The Monitor no longer says a process was killed when the kill was refused. At the command line, Ctrl+T shows the same tree on the whole screen. The minimal system leaves the tree out, to fit a 1 MB drive.
+
+### `ps` as a tree, and `kill -t`
+
+`ps -t` prints the tree, `ps -t -v` prints it with every branch open, and `ps 5` tells about process 5. `kill -t 5` ends process 5 and what it started. Plain `ps` and `ps -v` list what they did before.
+
+Below administrator, you still see only your own processes and the system's. A guest's `ps` now shows the guest's own processes; it showed none.
+
+### What you type while a command waits on the network is kept
+
+Keys pressed while a command such as `ping`, `scp` or `net scan` was waiting for another computer were lost, and the rest of the line ran without its beginning. They reach the prompt now when the command is done.
+
+### Long lines that are not plain English
+
+Long lines with accents, Russian letters or box characters are broken at the edge of the screen. They were broken much too early, sometimes in the middle of a letter.
+
+### Cluster: a Manager can end a task that never would
+
+A cluster task that computed for 5 seconds without calling `pause()` failed, and one that would never end held its Manager, every seat on it included, until OpenComputers stopped it. A cancel could not reach it.
+
+A Manager now pauses a task by itself about twice a second, in its loops and its functions. A task without a single `pause()` finishes however long it takes, short jobs get their turn beside it, and a cancel or the job's time limit ends it wherever it is. OpenOS workers can't do this, so a task that may land on one still calls `pause()`.
+
+### Programs give way to the other seats
+
+A program that computed without waiting held the whole machine: the other seats froze, no Ctrl+C reached it, and after 5 seconds OpenComputers ended it with "too long without yielding". OpenComputers gives an operating system no way to interrupt running code.
+
+TOS now puts a small countdown in every loop of a program while loading it. A program that has computed for 50 ms is set aside while the other seats, the network and the clock have their turn, and it can compute for as long as it needs. Pressing Ctrl+C twice ends even `while true do end`. Error messages still name the right line. A bare counting loop takes about five times as long and one that calls a function twice as long; programs that do more in their loops barely notice.
+
+Where a program can't be given countdowns (too little free memory, for one), it is loaded as it was written, and yields when it chooses to. That is still how the kernel, the shell and services work, and the commands of a package that has a service. `optimize slices off` turns it off, and a package says `cooperative = true` when it must not be set aside.
+
+Commands from another machine over `rsh` now have the limit the manual once promised: 2 seconds, and not the machine's last memory. Until now such a command could stop the machine.
+
+### `wc -l`, `history 5` and `alias ll="ls -l"`
+
+`wc -l notes.txt` answered "No such file: -l". `wc` takes `-l`, `-w` and `-c` now, for a file and at the end of a pipe: `ls | wc -l`. `history 5` shows the last five commands; it showed them all. `alias ll="ls -l"`, the way other systems write it, does the same as `alias ll ls -l`. And `cron add` says so when the script you name is a folder.
+
+### The package picker asks, and gives the whole reason
+
+- **`pkg install` without a name asks before it upgrades a package that others use.** It could not ask, so the package you picked failed instead.
+- **What did not go in is listed with its reason when the picker closes.** The picker has room for 15 characters of a reason, and that was all you got to see.
+
+### Cluster: stored results show sooner
+
+`cluster result` asked for one 2 KB part at a time and waited for each. 39 KB through a relay took about 16 seconds, and takes about 8 now. One request now brings up to eight parts, and a part lost on the way is asked for again.
+
+A job whose inputs were mostly spaces, a map or a screen for example, was refused with "send_failed" on machines without a data card. Sealing makes such text longer than a packet may be, so it goes in smaller parts now.
+
+### Cluster packages can be updated in any order
+
+- With the Managers updated first and the Master after them, every job with big tasks, inputs or stored results waited for good, for a Manager that was new enough. The Master takes it from the Managers' heartbeat now.
+- `pkg upgrade cluster-storage` alone could leave a node beside an older `cluster-manager` that dropped its requests without a word. The package says which version it needs, and `pkg` brings both or refuses.
+
+### A kiosk no longer takes its machine off the network
+
+The kiosk, the tutorial, the tape menu and the package picker stopped the whole machine while they waited for a key. Nothing answered a ping, no service ran, and a second screen stood still. A kiosk waits for a key all day. All four let the machine go on now, and the System Monitor (Ctrl+T) opens over them.
+
+### `watch`, the tape menu and the kiosk show what an add-on prints
+
+They showed an empty tab, "(no output)" or nothing for an add-on's command. The kiosk also starts a program in the right folder now, and no longer reports one you stopped with Ctrl+C as an error.
+
+### `sudo` works whatever you typed before it
+
+`sudo hostname newname` was refused with "requires admin" after the right password if any command of the same kind had been typed before. `net`, `ping`, `config`, `battery` and `audio` did the same. The other way round, an admin could be refused those commands without `sudo` until the next login, and `useradd` then logged the wrong name.
+
+### Ctrl+C stops the rest of the line
+
+After `backup && rm notes.txt` with the backup stopped half way, `rm` still ran. After `report > list.txt`, half a report replaced the list. A program you stop now ends its line, and a file it was to write is left as it was.
+
+### Long commands finish when memory is short
+
+`pkg uninstall a b c` could stop after `a`, `srm full` after its first check and `inventory` at the second side, each with "attempt to call a nil value". It took a machine with less than an eighth of its memory free and a first part of more than ten seconds.
+
+### A power cut during an install costs nothing
+
+- Cut while a shared library was being upgraded, the library could be left without some of its files, and the next `pkg` command deleted the only copies. The files come back the first time you use `pkg` after the restart.
+- Cut while a service was being installed or upgraded, a service that was to stay off could start at the next boot.
+- Cut in the first save of a mailbox, mail reported the box as damaged. Nothing was lost, and it no longer says so.
+
+### Keys typed during a wait cannot stop the machine
+
+Keys typed while a service waits are kept and handed out afterwards. A few seconds of a held key, with a long command on another screen, kept the machine from its turn so long that OpenComputers stopped it.
+
+### Cluster: long tasks, and many short ones
+
+A Manager that ran a job's tasks itself ran all of them, up to 40, in one go. OpenComputers allows a machine 5 seconds of work without a pause, so they shared those 5 seconds: of twelve tasks that took a second each, seven failed. Each has its own time now.
+
+A task that needs longer can call `pause()` in its loops, as often as it likes, and take minutes, on a Manager and on an OpenOS worker. The machine goes on with everything else at each pause, short jobs do not wait for long ones, and `cluster cancel` and a job's `timeout` stop a task at its next pause. Copy the new `cluster-worker.lua` to your OpenOS workers for it.
+
+### Running out of memory brings the login screen back
+
+When a shell ran out of memory and ended, a machine with plenty to give back still went to the emergency shell, because the dead shell's memory was counted as used. TOS waits for that memory now and shows the login screen. A shell that stops on an error also ends the programs left open in it, drops an elevation that was still on, and Chat stops answering for you.
+
+### Editing a big file no longer loses what you typed
+
+Every step for ^Z was a copy of the whole file. On a 2 MB machine, about 40 new lines in a 60 KB file used up the memory, and the shell ended with everything typed. A step keeps only what changed now, so the same edit takes a tenth of the memory and a 200 KB file can be edited and saved. If there is ever too little memory to save, the editor says so and keeps your text on the screen.
+
+### Long files and long lines
+
+`wc < big.txt` with a 200 KB file stopped the machine with "too long without yielding", and so did `cat`, `grep`, `head` and `tail` behind a pipe. They take a fraction of a second now, whatever the length of the lines, and need much less memory.
+
+`cat`, `more` and View stopped part way through a long file, saying memory was low when it was not. In a pipe that note counted as a line, and `cat big.txt > copy.txt` wrote a third of the file with the note at its end. They show the whole file now, and when memory really does run out the note goes to the screen and never into the copy.
+
+A program that reads a file line by line takes far less of the machine's time: 0.05 seconds for 200 KB, where it was 0.82. A long text wrapped by a program no longer has an empty line after every paragraph.
+
+### `verify` takes seconds instead of a minute
+
+With a data card in the machine, checking a file over 8 KB stopped the whole computer for a second each time. `verify` took 67 seconds on a test machine and takes 11 now, and `srm baseline --full` went from 11.5 to 3.7. Hashing without a data card is about twice as fast too, which also shortens the login.
+
+### `compress`, `decompress` and `vault` leave a file that is there alone
+
+`decompress notes.txt.tcz` wrote the archived copy over a newer `notes.txt` and said "restored". `compress`, `vault encrypt` and `vault decrypt` did the same to whatever had the name of their result. They refuse now, as `cp` and `mv` do, and `-f` replaces. On a server whose disk ignores upper and lower case, `compress n.txt N.TXT` could delete the file altogether; that is refused too.
+
+### Leaving asks about work that is not saved
+
+Closing an editor tab with changes always asked first, but F10, the menus, the Log out tile, and `reboot`, `shutdown`, `logout` and `cli` typed at the prompt closed everything without a word. A box names the unsaved files and the programs still open now, with Stay as the first answer.
+
+### Logging out ends what you left open
+
+A program left running with ^B went on after you logged out, holding its memory, where the next person could neither see its tab nor stop it. Chat went on answering "received" to messages nobody would read. Both end with the session now. A script started with `bg` still runs on, and the manual says so.
+
+### The next person at a screen starts clean
+
+What you copied is cleared from the seat however your session ends. Somebody without a theme or language of their own gets the machine's, not the last person's: `theme color fg 0x000000` used to leave the login screen black on black for everyone until a restart. `lang en` is remembered on a machine set to another language. A guest's choice for the status bar lasts until they log out and is not written into the machine's settings.
+
+### A guest starts in /public
+
+The guest account's folder is `/public`, but its session started in `/`, which a guest may not list, so the first thing a guest saw was an empty list or an error. `passwd` says a guest has no password instead of asking for the current one, and the delete box no longer promises a guest the trash, which guests do not have.
+
+### The last root account cannot be locked
+
+`usermod root lock` was refused only while no other admin was left. On a machine with one admin it went through, and that admin could not unlock root, make another one or manage accounts. Locking, demoting and deleting now ask for another unlocked account of the same level. `useradd` checks the name before it asks for a password twice, and says so when an old home folder of that name is still there.
+
+### Both shells follow the screen when its size changes
+
+After `screen res 50x16` the prompt was drawn below the bottom of the screen, which looked like a frozen machine, and so was the editor's question about saving. Both shells use the new size at once now. A size too small to read anything at, such as `5x5`, is refused, and a machine left at one comes back at its next start.
+
+### A misspelt `bootsettings` no longer takes the boot screen away
+
+`bootsettings showconfig yes` answered "Saved." and turned the boot screen off, and with it Boot Settings, Safe Mode and the recovery menu. Only `on` and `off` count now. `overlay` says what the next boot will do when that differs from this one.
+
+### The menu bar's command does what it says
+
+`menu hide Help` answered "Hidden: Help" and the menu stayed. A menu is hidden by its name now, in upper or lower case, and a name that is not on the bar is refused instead of being kept without effect.
+
+### Commands answer what you typed
+
+Going through the manual's commands on a running machine turned up many answers that said something other than what had happened. Among them:
+
+- `cat`, `more`, `wc`, `grep`, `run`, `bg`, `tree`, `find` and `open` say whether a file is missing, is a folder, or is not yours to read.
+- `hostname ""` left the machine without a name on the network, and `hostname my box` called it "my". Both are refused.
+- `mkdir` of a folder that is there counts as an error, so `mkdir x && ...` stops. `mkdir -p` is still a yes.
+- `cron add` names a script file that is not there, `keychain remove` a key it does not have, and `keys set` an action nothing uses yet.
+- `theme nord` sets the theme, as the manual says.
+- `open notes.txt` shows an ordinary user the file instead of "Permission denied", and `edit my file.txt` asks for quotes instead of opening an empty "my".
+- `drive defrag` refuses an option it does not know instead of starting. The manual and the README said to put it in a `cron` job, which cannot work; `profile startup add` can.
+- `jbod destroy` with an ordinary disk's name no longer unmounts that disk, and a disk can no longer be in two pools, or twice in one.
+- In the panels, what F5 to F8 have to say is seen after a command's output, and View > View File and Edit File say why when there is nothing to open.
+
+### Naming a peer that is not known
+
+A peer has no host name here until it is trusted. `net request bravo` answered "Trust request sent" and nothing arrived, and `ping bravo` waited three seconds for nobody. They say that no machine goes by that name and what to use instead: its number in `net scan`. `rsh`, `scp` and `netfs` do the same instead of "Peer is not TRUSTED".
+
+### Mail and chat between machines
+
+A reply to a mail was always refused, because only the writer's name was filled in and not the machine. It goes back to the writer now. A mail for a name nobody has on the machine goes to the machine's own box, where an admin finds it, instead of a box no one could open. `mail ui` opens from the command line again, and `/mail` in Chat is signed by you. Chat shows which peer a line went to: `[alpha -> bravo] on my way`.
+
+### Safe Mode says why a command or a service is off
+
+In Safe Mode an installed game answered that it "could not be loaded" and to free some memory, and `service` said "No services registered". They say now that packages and services do not run in this boot. `service disable` works there, which is how you get past a service that spoils the start.
+
+### Package commands show what they print
+
+A script wrapped as a package printed nothing when it used `print`. It does now, on the screen, in a pipe and into a file, and the manual's sample package works as printed. Also:
+
+- `pkg install`, `uninstall`, `enable` and `disable` take every name on the line. A second path used to be ignored without a word.
+- A command whose package is switched off, or whose service is not started, says so instead of "Unknown command".
+- `service` lists a service that was installed a moment ago.
+- `pkg make-disk` with a name that is not installed is refused; it used to empty the add-on disk's list.
+- `pkg install` says when a command has the name of a built-in one, which would run instead.
+
+### The kiosk's `ls` works
+
+`ls` with no folder stopped with an error, although it is on the list a kiosk starts with. `help` lists what this kiosk allows, with a line on each, instead of the whole reference, and a quoted name with a space is one word.
+
+### `tape restore` keeps your files
+
+A restore into your home folder replaced a file of the same name without a word, whatever you had done to it since. Yours is kept beside it as `<name>.before`, and the report says which. `tape vault` and `tape raw read` refuse a file that is already there. This comes with the tape package 2.3.4.
+
+### Prefab: the robot's slots, and blueprints you drew
+
+`prefab export` wrote "slot 1-5" for a block that belongs in slots 1 and 5, so a robot loaded that way built with the wrong blocks. It says "1, 5" now. `prefab compile` and `export` refuse to write over a blueprint you drew.
+
+### `watch` works for every command
+
+`watch net peers` could answer "Unknown command: net", because `watch` only knew the commands that had been used since you logged in. `vault tape` had the same fault and said that the tape module was not installed. Both now find every command.
+
+A command that asks a question can't be watched, since nobody is there to answer it each second. The question used to come back as soon as you had answered it. The tab now says what is the matter, and the command isn't run again.
+
+### File shares, `scp` and `rsh` no longer stop the machine while they check who is asking
+
+TOS makes another machine prove who it is once a minute. While it waited for that proof, everything on the machine stood still: no program ran and no key showed, for up to 5 seconds when the other machine had gone. Now everything else goes on meanwhile. The web proxy, the operator agent and the reactor's guard do the same once they are updated.
+
+A machine also ignored such a check in its first second after starting. It answers now.
+
+### More memory for programs
+
+TOS keeps the code of commands you have used, so that they start faster. When less than an eighth of the memory is free, it now gives that memory back before a program starts, or after ten seconds without a command. The next command loads its code again. This is what a cluster Master with 2 MB needed to submit a big job.
+
+### `intercom cue add` and `intercom cue rm`
+
+You can add and remove Intercom cues from the command line: `intercom cue add evac 11 "Evacuate the facility." 20 critical`. Before, you had to edit the file by hand. The rest of the file stays as it is, comments included.
+
+### Cluster: a time limit counts for each try
+
+A job's `deadline` was described in three different ways, and none of them worked. It is now called `timeout`: the number of seconds one try may take. A retry gets the full time again. A job that still says `deadline` is refused, with a message that names `timeout`.
+
+`cluster jobs <id>` shows the limit, and says so when a job ran out of time. A task that computes for longer than the machine allows now says that this is why it failed, and that you should split it.
+
+### Cluster: small results come straight back
+
+With `result_sink = "public"`, every result went to the Storage Node, even a single number. Results of up to 1,500 bytes now come back with the answer, so `cluster jobs` shows them at once.
+
+### `cluster-setup` keeps your settings, and sets up OpenOS workers
+
+Running `cluster-setup` a second time wrote its file from scratch, and lost the settings it doesn't ask about. It now suggests what the file already says, keeps everything else, and saves the old file as `.cfg.old` when something changes.
+
+On a Manager it can also set up OpenOS workers. It makes the secret for you and tells you what to type on each worker.
+
+### A repo that has fallen behind is named
+
+If you have added two repos that carry the same package, and one still lists an old version, `pkg outdated` and `pkg fetch` now say so: "repo 'mirror' is behind: it has calc 1.0.0, and 'main' has 1.2.0". A signature cannot show this, because last year's version is signed too.
+
+Updates now come from the repo with the newest copy by the same publisher. Before, `pkg outdated` could offer 1.2.0 while `pkg upgrade` asked the first repo in your list and answered "already at 1.0.0", every time.
+
+`pkg fetch` also takes the newer copy when both repos say it has the same signer, and `pkg search` shows that one. The signature is checked before anything is installed. Nothing extra is downloaded to compare repos.
+
+### Installing a package can upgrade a library it shares
+
+When a package needed a newer version of a library you already had, the install stopped and left you to work it out. Now, if there is a version that suits the new package and everything else that uses the library, `pkg install` and `pkg fetch` offer to upgrade it. The question names the library, both versions and who else uses it. `--yes` agrees in advance, and `pkg install --dry-run` shows the upgrade.
+
+If anything fails after that, the old version of the library goes back as it was, settings included. This needs room for both versions while it runs.
+
+If no version suits everybody, nothing is installed and the message names both sides.
+
+### `pkg fetch` installs everything or nothing
+
+A fetch that failed half way used to leave the dependencies it had already installed. It now removes them. It also checks the whole set before installing any of it, so two packages that want different versions of a third are refused at the start.
+
+### `pkg upgrade --all` gets the order right
+
+If one package needed another's new version, it could be tried first, fail, and need a second run. It now waits for the other one.
+
+### Upgraded commands run their new version straight away
+
+After `pkg upgrade`, a package's commands went on running the old version until the machine was restarted. They run the new one at once. Services still need `service restart`.
+
+### Safer refusals
+
+An upgrade that this machine cannot run, because it needs a newer Lua or TOS, is refused before the old version is removed.
+
+A repo that sends a different package from the one you asked for is refused.
+
+A package can no longer place files where TOS keeps its own package archives.
+
+A download that arrives damaged is no longer explained as a repo without hashes, with advice to switch the check off.
+
+### A tablet keeps watching its battery
+
+If a battery warning level in /etc/tos.cfg was typed in quotes, a tablet gave no battery warnings at all and did not shut down cleanly before it ran out. The level is now read as a number. Something that is not a number counts as the usual 15 and 5 percent.
+
+### One bad line in cron.dat no longer stops the machine
+
+If /etc/cron.dat was edited by hand and one entry in it was not a proper job, TOS stopped with a kernel panic at every boot. Now the other jobs run and the bad entry is left out. `cron list` and the log say which entry it is and what is wrong with it, and `cron rm` removes it, also when its ID is a word.
+
+### Disks go by the name you see
+
+`df` shows a disk as /mnt/disk_5e55, but many commands only took the start of its address or its label. `mount`, `umount`, `jbod`, `overlay on`, `drive`, `disk info`, `disk eject`, `deploy` and `strip restore --from` now take the name as shown, with or without /mnt/. That also works for mounting a disk again after you unmounted it. Long names are no longer cut in `df` and `mount`.
+
+`mount` with a disk and no place for it now says that a place is needed. `jbod create` refuses the same disk twice, and refuses the disk that holds the overlay.
+
+### Programs that pause with os.sleep(0) keep running
+
+A program that computed for a long time was stopped even if it called `os.sleep(0)` along the way, with a message that the process scheduler was unavailable. It now runs to the end, and Ctrl+C stops it. A program that never pauses is still stopped.
+
+### The installer asks again
+
+At a question like "Choice [1/2/3]", an answer that was not on the list was taken as the default without a word. The installer now says which answers it takes and asks again. A space before or after an answer no longer matters. The listen port and the battery levels are asked again too when the answer isn't a number that will do.
+
+### sudo and live views
+
+`sudo ps --live` asked for the password again every second. sudo runs one command once, so it now says so before it asks for a password, and tells you to use `sudo -s` first. The same goes for `sudo watch` and `watch sudo`.
+
+### Add-ons work in the folder you are in
+
+Commands from add-ons did not know which folder you were in and took / instead. After `cd`, you can now give calc, pic, prefab, printer, tape and write a plain file name, and they read and save it in that folder. `calc book` opens the book there too, where it used to look in your home folder.
+
+### PaneUI keeps the file it replaces
+
+In PaneUI, copying or moving over a file on a full disk could lose the old file, and saving on a full disk could leave it empty. Changing only upper and lower case in a name could lose the file on some disks. A big file opened in the editor lost everything after the first 64 KB when it was saved. PaneUI now keeps the old file until the new one is complete, and says so when something is refused. Its editor also keeps the last line break of a file, which every save used to drop.
+
+### Ctrl+C twice no longer logs you out
+
+Pressing Ctrl+C twice quickly could end your whole session instead of the program. Now it only stops the program, or the wait of a command that waits for the network or a service. A program that catches Ctrl+C and goes on is stopped by pressing it twice again. Tetris no longer says that it crashed when you stop it this way, and `cluster` no longer adds a line of its own. `mail` and `rbmk skala` close with Ctrl+C too.
+
+### A disk that does not answer is not an empty disk
+
+Moving a folder to another disk could delete it if the first disk failed to list what was in it: TOS said "Moved" and nothing had been copied. Now it stops and keeps the folder. A disk pool, the overlay and `backup` also say when a disk could not be read, instead of showing or saving less than there is.
+
+### Faster programs
+
+TOS made a program that was busy wait up to a tenth of a second between its turns. That wait is gone. On our test machine, opening a 205 KB page in `web` took 15 seconds instead of 37.
+
+### Keys typed while a service checks who is asking are kept
+
+When another computer asked this one for something (a file, a remote command, a reactor's status), the service that answered first checked who was asking. While it waited for the reply, up to five seconds, whatever you typed or clicked was lost. On a reactor's computer a password typed as the cluster Master came back arrived as its first letter. The keys now wait and reach the program you typed them into. So does a disk plugged in, or a shutdown asked for, at that moment.
+
+### A reactor's rods go back in after a power cut, whatever else is broken
+
+If the operator agent held control rods out when the reactor's computer lost power, the rods could stay out afterwards when `/etc/reactor-guard.cfg` was damaged, the network card was gone, or the note of what had been asked was unreadable. The level is now written down before a rod moves, and the reactor's own controller puts the rods back in at the next start, with or without the guard. If the level cannot be written down, for example on a full disk, the rods are not raised.
+
+If the agent had been switched off, by you, by a hand on the lever or by a shutdown, it stays off after a restart until somebody types `rbmk guard on`. `rbmk guard` says why it is off. When the settings file is damaged, `rbmk guard` and `service start reactor-guard` say that and name the line.
+
+### An old order cannot move a reactor's rods
+
+An order recorded on the network before the reactor's computer restarted could be played back afterwards, and it moved the rods. Every order is now good for one use. `ai off` and a shutdown also win over an order that was already on its way, and putting rods in never waits for the agent's rate limit.
+
+A shutdown you confirm on the Master now reaches the reactor's AZ-5 button even when the reactor's controller is stopped, and the Master warns you that nothing is watching the core.
+
+### The reactor controller finds the right console, and notices rods that did not go in
+
+With several machines in reach, `rbmk-controld` could mistake another component for the reactor's console, or fall back to a different reactor when the one you had named was missing. It now looks for the console by its own type, never replaces the one you named, and keeps looking for one that is missing.
+
+A damaged `/etc/rbmk.cfg` used to mean default limits without a word. Now the log and the panel say so, and the state stays at a warning. If the core is still over a limit a minute after a shutdown and the rods are not in, AZ-5 is pressed again.
+
+### Withdrawn trust counts at once
+
+After `net revoke`, a computer could still pass the identity check for up to a minute because an earlier proof was remembered. That proof now ends with the trust, or when the shared secret changes.
+
+### Ctrl+C on a waiting `ai` turn
+
+Leaving `ai say` with Ctrl+C while the agent was still thinking could leave it busy for good. The next turn works now, and a late answer is reported on it.
+
+### Ctrl+C works
+
+Ctrl+C did nothing the first time, and the second time it threw you out: a program started at the prompt runs inside your session, so stopping one that looped ended the session too, with whatever was not saved in your tabs.
+
+Now the first Ctrl+C is told to the program. One that knows it (calc, write and pic among them) puts its things away and leaves, and a question on the screen is left unanswered. A second one right after stops the program, prints ^C and gives you the prompt back. At the prompt it clears the line, however often you press it, and dialogs and menus are not disturbed. A program can listen for it by the name OpenOS uses, `interrupted`.
+
+At the login screen, a few pairs of Ctrl+C made the login go away and left the machine at the emergency prompt until it was restarted. Nobody needed an account for that. The login stays now.
+
+In rc-pilot, Ctrl+C leaves pilot mode, as its manual always said.
+
+### Disks, pools and the overlay
+
+A pool of disks said a save had worked when the disk it went to was full. The file was lost, and `mv` deleted the original. It now says "not enough space" and the old file is kept.
+
+With one disk of a pool pulled out, nothing on the other disks could be read or saved until a restart. Now only the missing disk's files are gone, and they are back when it is.
+
+With an overlay, a save too big for the overlay disk made the file look empty, and writing to a path under a file hid that file. Both are refused now and nothing is lost. `overlay merge` could also stop for good where a folder had been made in place of a file, and no longer does.
+
+A power cut during the first save of a file could leave half of it under the file's real name after the restart. The half is cleared away now.
+
+`pkg uninstall`, `strip` and `overlay merge` could remove a folder with other files in it if the folder could not be read at that moment. They leave it alone now.
+
+Files on a raw drive (blockfs) were all dated 1970, and a defrag changed every date. They carry the real date now and a defrag leaves it alone. Files saved by an older version show no date.
+
+### Services, cron and swapped cards
+
+`service start NAME` could start the wrong service. If a package brought one called rshd, starting it by the name `pkg install` prints started TOS's own remote shell, which is switched off on purpose. The service you name is the one that starts.
+
+`cron add` lost the quotes in its Lua, so `cron add hi 60 print("hello")` printed nil every minute. The line is kept as you typed it.
+
+A redstone, inventory or robot card swapped while the machine runs was "no such component" to every program until a restart. The new card is used now.
+
+### OpenOS programs
+
+Closing a file that could not be finished, on a network share for example, said it had worked. The program is told now. A timed wait in a service's start could end too early.
+
+### A quieter log and installer
+
+A minimal install logged a long warning at every boot for each part it leaves out on purpose. It is one plain line now.
+
+Logging out was recorded as "All processes terminated" and "Unexpected shell exit". It is recorded as a logout.
+
+`install.lua --configure`, and installing over a TOS that has accounts, no longer say that the first boot will ask for a root password.
+
+### Web pages: long ones open, and sites that moved to https are followed
+
+A long page could end the browser with "too long without yielding". On a test machine a page of 205 KB in long paragraphs did. It opens now, and working out the layout of a page that size takes about a quarter of a second.
+
+A page with many tags could end with "not enough memory" instead, and the front page of Wikipedia did. Laying it out takes a quarter of the memory it took.
+
+Most sites answer an http address by saying that they have moved to https. The browser stopped there with "Failed: HTTP 301 Moved Permanently". It now goes to the new address, up to five times in a row, shows the page under that address, and reads the page's links from there. If something goes wrong on the way, the message says at which address.
+
+A few characters written as names with a number in them, such as &frac12;, showed as they were written. They are read properly now.
+
+### Web pages through a proxy: you hear why a page did not come
+
+When a site did not answer, the machine that had asked a proxy gave up at the same moment the proxy sent its reply. It said that the proxy did not answer, and never showed the copy of the page the proxy had kept. It waits a little longer now, and shows the kept copy or the reason.
+
+A proxy also says where a page has moved to. The browser then asks the proxy for that address, which has to be on the proxy's list of allowed sites like any other.
+
+A long page also comes faster: the browser asks for eight pieces of it at once instead of one after another.
+
+Proxies older than webproxy 1.0.2 lose part of every page they send. Such a page used to be shown with pieces missing and no sign of it. Now you are told that it did not arrive whole, and to update webproxy on that machine.
+
+### Mail: big inboxes work, and mail is not reported lost when it arrived
+
+Opening the inbox kept every mail in memory. With a very full inbox open, a machine with 2 MB of memory refused new mail for lack of room, and a delete that failed left the screen saying the inbox was empty. The screen now keeps only the list and reads a mail when you open it. If a delete fails, the list stays and you are told why.
+
+If the power went out just after a mail was stored, the sender could go on showing it as awaiting delivery for an hour and then give it up, although it had arrived. The receiver now confirms a mail it already has, and does not store it twice.
+
+### Cluster: a bad task no longer blocks a Manager
+
+A job with a malformed task could leave a Manager thinking that its workers were still busy, until it took no more work. The bad task is now reported as failed and the workers go on to the next one. The queue length a Manager reports is also the real one.
+
+### Long texts in saved files
+
+A program that read a very long text back from a file could be stopped with "too long without yielding". Reading a text of about 290 KB back now takes a small fraction of the work it did.
+
+### Cluster jobs keep big inputs and results on a Storage Node
+
+`cluster-master` 1.3.0, `cluster-manager` 1.5.0, `cluster-storage` 1.2.0. Update the Managers with the Master.
+
+- **A task of 4 to 5 KB failed when the cluster had a Storage Node, and ran when it had none.** The Master cut work for the node at 5 KB, and a write that size does not fit a sealed packet. A longer task could not run at all. Work is now stored in parts, and with a node one task may be 32 KB and the job's inputs another 32 KB.
+- **A job that waited over an hour for a Manager lost its stored tasks.** The node dropped them when their lease ran out. The Master now extends what a job has stored for as long as it knows the job.
+- **`result_sink = "public"` works.** The results of a job that asks for it stay on the node, so one assignment can return more than 32 KB (one task's own result is still 32 KB at most). A Manager signs each write with a word the Master makes for that job, so Managers and nodes need not trust each other. The results go when the Master forgets the job.
+- **`cluster result <id> [assignment]` prints results in full.** `cluster jobs <id>` shows what a pending assignment is waiting for, such as a Manager that needs an update.
+- Without a node, a task that cannot fit a packet beside the job's inputs is refused at `cluster submit`, with its size and the limit. Before, it was accepted and failed later as `packet_too_large`.
+- Anyone on the network can read what is on a Storage Node. The cluster README says what goes there, and it now describes a job file.
+
 ### The installer checks what it copied
 
 Installing from a disk could damage a file and still say "All files verified". OpenOS cut a dash in half where it lay across two disk blocks, and the letters after it were lost. The file came out at the right size, and size was all the installer compared. In v1.5.0 the only file this can hit is the Russian language file; a later build came up without `help`, `ls` and `cat`. The installer now copies the bytes as they are, and compares the contents too. Installing over the network was never affected. If you installed from a disk, `verify` tells you whether your files are whole.
 
 ### The minimal system fits a 1 MB drive again
 
-`install.lua --profile minimal` had grown past what a 1 MB drive has free beside OpenOS. It needs about 530 KB now, and leaves about 490 KB once TOS runs and OpenOS is gone. The `pkg` command is no longer part of it: the package manager behind it never was. A command that was left out says so, instead of advising you to free memory.
+`install.lua --profile minimal` had grown past what a 1 MB drive has free beside OpenOS. It needs about 530 KB now, and leaves about 490 KB once TOS runs and OpenOS is gone. The `pkg` command is no longer part of it, nor is `vault`: what does the work behind them never was. A command that was left out says so, instead of advising you to free memory.
 
 The full system needs about 1.6 MB, which the installer and the manual now say.
 

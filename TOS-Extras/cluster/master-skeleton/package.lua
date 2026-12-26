@@ -1,5 +1,26 @@
 -- CLUSTER-2 — installable manifest for the cluster Master daemon.
 --
+-- 1.3.1 — work goes to every Manager with a free worker (all that waited at
+--   one look went to one of them), and the next piece as soon as a result
+--   comes back, not at the next heartbeat. A job submitted while every
+--   worker is busy waits its turn (it was refused); 100 may be open at a
+--   time, and what waits may take 1/32 of the Master's memory. A save that fails for want of
+--   memory collects the garbage and is tried again at once. An ended job
+--   no longer keeps its tasks, and a small Master remembers fewer of them:
+--   a hundred took most of what a 2 MB machine has free.
+--   `cluster.api` can forget a job that has ended (forgetJob), for a
+--   program whose own small jobs would push people's out of the list.
+--   After a restart it still counts the compute_bound tasks that run, so
+--   that no more go out than host_thread_budget allows.
+-- 1.3.0 — with a Storage Node a task, or a job's inputs, may be 32 KB, and
+--   `result_sink = "public"` keeps results there, past the 32 KB one
+--   assignment could return; without a node a task that cannot fit a
+--   packet beside the inputs is refused at submit.
+--   A stored job no longer fails for waiting over an hour. New: `cluster
+--   result <id>` prints results in full, and `cluster jobs <id>` says what
+--   an assignment waits for. Inputs in storage need cluster-manager 1.5.0.
+--   A job's `timeout`, in seconds for each try, takes the place of
+--   `deadline`, which wanted the Master's own clock and ended every retry.
 -- 1.2.2 — the state file is read back at any size (it stopped at 256 KB and
 --   the Master then started empty over it); one it cannot read is put aside
 --   as state.dat.damaged; a save a full disk refused is tried again; only
@@ -33,7 +54,7 @@
 --     advertising itself.
 return {
   name        = "cluster-master",
-  version     = "1.2.2",
+  version     = "1.3.1",
   kind        = "service",
   category    = "network",
   description = "Cluster control-plane Master: registers Managers, schedules jobs, owns persistent state.",

@@ -163,6 +163,17 @@ do
   test("cluster log runs", okL, errL)
 end
 
+print("=== stopped with ^C ===")
+do
+  -- It reaches a program as the error "interrupted", and the shell says so.
+  local call = ipc.call
+  ipc.call = function() error("interrupted", 0) end
+  local ok, _, stderr, err = cluster("ADMIN", "jobs")
+  ipc.call = call
+  test("it adds nothing of its own", not ok and stderr == "", stderr)
+  test("...and the stop goes on to the shell", err == "interrupted", err)
+end
+
 print("=== one job, with what came back ===")
 do
   state._data.jobs[7] = { job_id = 7, state = "failed", submitted_at = 50, assignments = {

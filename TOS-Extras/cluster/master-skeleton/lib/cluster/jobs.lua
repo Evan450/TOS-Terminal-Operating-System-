@@ -12,13 +12,15 @@ local computer = require("computer")
 
 local jobs = {}
 
--- How much serialized task data still travels INSIDE the assignment
--- packet. Past this the slice goes to Public storage and the assignment
--- carries a pointer instead (§4.3's tasks_ref escape hatch, and design
--- principle 5: pointers over payloads once a scratch tier exists).
--- 4 KB leaves room for the rest of the assignment inside the 8192-byte
--- packet ceiling.
-local INLINE_TASK_BUDGET = 4096
+-- How much an assignment carries inside its packet: its tasks and the job's
+-- inputs together, written out. Past this they go to Public storage and the
+-- assignment names them (§4.3's tasks_ref and inputs_ref; design principle 5:
+-- pointers over payloads once a scratch tier exists). 4 KB, sealed on a
+-- machine without a data card, is what the 8192-byte packet has room for.
+local INLINE_BUDGET = 4096
+-- Of that, what inputs may take while there is a node to hold them. They ride
+-- in every assignment of the job, and what they take, its tasks cannot.
+local INLINE_INPUTS = 2048
 
 -- Optional collaborators, injected by clusterd (and by tests). Both stay
 -- nil on a cluster with no Storage Node, which is the normal case today
@@ -45,14 +47,14 @@ end
 local MAX_TASKS_PER_ASSIGNMENT = 40 -- per §9 / §4.3 (fits < ~5 KB typical)
 
 -- A count cannot promise a size. Forty tasks of 200 bytes each is 8 KB, which
--- fits neither an assignment nor a STORE_PUT, so a job like that went round
--- the scheduler once a second for ever with "Packet too large". A slice is
--- therefore also cut by bytes. With a Storage Node one may run to this; the
--- part over INLINE_TASK_BUDGET is what spills. One task alone cannot be cut,
--- so anything bigger is refused at submit (jobs.oversizedTask).
-local STORED_TASK_BUDGET = 5120
+-- no assignment carries, so a job like that went round the scheduler once a
+-- second for ever with "Packet too large". A slice is therefore also cut by
+-- bytes; with a Storage Node one may run to this. One task alone cannot be
+-- cut, so one too big for either is refused at submit (jobs.refusal).
+local STORED_SLICE = 5120
+local STORED_MOST  = 32 * 1024     -- one task, or the job's inputs, on a node
 
--- Pieces in one result. A Manager stops at 64 KB in pieces of 2000 bytes.
+-- Pieces in one result: 128 KB in pieces of 2000 bytes, more than a Manager sends.
 local MAX_RESULT_CHUNKS = 64
 
 -- Retry budgets by policy. "safe" gets multiple attempts because the
@@ -93,134 +95,143 @@ local LOG_TAG = "cluster.jobs"
 -- Job intake
 -- ============================================================
 
--- Bytes one task takes on the wire, or nil if nothing here can measure it.
-local function taskBytes(task)
-  if not (serializeRef and serializeRef.encode) then return nil end
-  local ok, blob = pcall(serializeRef.encode, task)
-  return ok and type(blob) == "string" and #blob or nil
+-- `v` written out as it travels, or nil if nothing here can do it.
+local function written(v)
+  local write = serializeRef and (serializeRef.compact or serializeRef.encode)
+  if v == nil or not write then return nil end
+  local ok, blob = pcall(write, v)
+  return ok and type(blob) == "string" and blob or nil
+end
+local function sizeOf(v) return #(written(v) or "") end
+
+local function haveStore()
+  return storeRef ~= nil and storeRef.available ~= nil and storeRef.available() and serializeRef ~= nil
 end
 
---- The first task too big for any packet: its index and size, or nil.
-function jobs.oversizedTask(jobSpec)
-  if type(jobSpec) ~= "table" or type(jobSpec.tasks) ~= "table" then return nil end
-  for i, task in ipairs(jobSpec.tasks) do
-    local n = taskBytes(task)
-    if n and n > STORED_TASK_BUDGET then return i, n, STORED_TASK_BUDGET end
+--- Why no Manager could ever be sent this job, or nil when one could.
+--- `stored`: is there a node to hold what is big (default: ask).
+function jobs.refusal(jobSpec, stored)
+  if stored == nil then stored = haveStore() end
+  local inputs = sizeOf(jobSpec.inputs)
+  local most = stored and STORED_MOST or INLINE_BUDGET
+  local hint = stored and "" or (" (with a Storage Node, %d)"):format(STORED_MOST)
+  if inputs > most then
+    return ("inputs_too_large: the job's inputs are %d bytes; the most they can be is %d%s")
+      :format(inputs, most, hint)
+  end
+  -- Without a node the inputs share the packet with the tasks.
+  if not stored then most = most - inputs end
+  for i, task in ipairs(jobSpec.tasks or {}) do
+    local n = sizeOf(task)
+    if n > most then
+      return ("task_too_large: task %d is %d bytes; the most one can be%s is %d%s")
+        :format(i, n, (inputs > 0 and not stored) and " beside this job's inputs" or "", most, hint)
+    end
   end
 end
 
---- Cut a job into assignments and put any slice too big to send inline on
---- the Public tier. Touches NO cluster state, so it runs outside the state
---- lock: a slice that spills waits on a STORE_PUT round trip to every
---- member that must hold it, and api.submit used to make those waits
---- holding the lock. On three headless machines a 32 KB job held it long
---- enough that the daemon's own result handler gave up ("lock wait timed
---- out") and `cluster submit` never returned.
---- @return a list of assignment tables, not yet recorded (jobs.addPlanned)
-function jobs.planAssignments(job_id, jobSpec)
+-- planAssignments with one answer to "is there a node to hold what is big".
+-- nil and why when there is and it did not take something.
+local function plan(job_id, jobSpec, stored)
   local tasks = jobSpec.tasks or {}
-  local n_tasks = #tasks
-  local compute_profile = jobSpec.compute_profile or "mixed"
-  local retry_policy    = jobSpec.retry_policy or "safe"
-  local deadline        = jobSpec.deadline or 0
-  local priority        = jobSpec.priority or 5
-  local storage_pref    = jobSpec.storage_preference
-  local result_sink     = jobSpec.result_sink or "inline"
+  local policy = jobSpec.retry_policy or "safe"
+  -- What every assignment of this job says.
+  local common = {
+    job_id             = job_id,
+    priority           = jobSpec.priority or 5,
+    timeout            = jobSpec.timeout or 0,        -- seconds, for each try; 0 is no limit
+    retry_policy       = policy,
+    compute_profile    = jobSpec.compute_profile or "mixed",
+    storage_preference = jobSpec.storage_preference,
+    inputs_inline      = jobSpec.inputs,
+    result_sink        = "inline",
+    state              = "pending",
+    attempts           = 0,
+    max_attempts       = attemptsFor(policy),
+  }
+  local room = INLINE_BUDGET - sizeOf(jobSpec.inputs)
 
-  -- Decide where a slice's tasks live. Returns (inline, ref, lease).
-  -- Falls back to inline on ANY failure -- a scratch tier that is absent,
-  -- full or unreachable must never turn into a failed job, only into a
-  -- bigger packet.
-  local function placeTasks(slice, idx)
-    if #slice == 0 then return slice, nil, nil end
-    if not (storeRef and storeRef.available and storeRef.available()) then
-      return slice, nil, nil
-    end
-    if not (serializeRef and serializeRef.encode) then return slice, nil, nil end
-    local okEnc, blob = pcall(serializeRef.encode, slice)
-    if not okEnc or type(blob) ~= "string" or #blob <= INLINE_TASK_BUDGET then
-      return slice, nil, nil
-    end
-    local key = storeRef.tasksKey(job_id, idx)
-    local ack, err = storeRef.put(key, blob)
-    if not ack then
-      log.warn(LOG_TAG, string.format(
-        "job %d slice %d: %d bytes but Public write failed (%s); staying inline",
-        job_id, idx, #blob, tostring(err)))
-      return slice, nil, nil
-    end
-    log.info(LOG_TAG, string.format(
-      "job %d slice %d: %d bytes -> %s", job_id, idx, #blob, key))
-    return nil, "public://" .. key, ack
+  if stored and room < INLINE_BUDGET - INLINE_INPUTS then
+    local kept, err = storeRef.putJob(job_id, "inputs", written(jobSpec.inputs))
+    if not kept then return nil, err end
+    common.inputs_inline, common.inputs_ref, common.inputs_parts = nil, kept.ref, kept.parts
+    common.store_addrs, room = kept.addrs, INLINE_BUDGET
   end
-
-  local function mkAssignment(task_slice, idx)
-    local inline, ref, ack = placeTasks(task_slice, idx)
-    -- The Manager reads a pointer back from the node, so it needs to be told
-    -- which node. It holds no storage config of its own. From a storage
-    -- POOL the slice is on two members (cluster.placement), and the
-    -- Manager is told both, in the order to try them: a member that is
-    -- down must cost a retry, not the assignment.
-    local members = ack and ack.members
-    return {
-      job_id          = job_id,
-      priority        = priority,
-      deadline        = deadline,
-      retry_policy    = retry_policy,
-      compute_profile = compute_profile,
-      storage_preference = storage_pref,
-      tasks_inline    = inline,         -- nil when the slice went to Public
-      tasks_ref       = ref,
-      tasks_lease     = ack and ack.lease_id, -- needed to release it at finalize
-      tasks_leases    = ack and ack.leases,   -- a pool's: one lease per member
-      store_addr      = ref and ((members and members[1])
-                          or (storeRef.address and storeRef.address())) or nil,
-      store_addrs     = ref and members or nil,
-      inputs_inline   = jobSpec.inputs, -- only safe to copy when small
-      inputs_ref      = jobSpec.inputs_ref,
-      result_sink     = result_sink,
-      result_prefix   = result_sink == "public"
-                        and string.format("public://job-%d/results/", job_id) or nil,
-      split_index     = idx,            -- 1-based for log readability
-      state           = "pending",
-      attempts        = 0,
-      max_attempts    = attemptsFor(retry_policy),
-    }
+  if jobSpec.result_sink == "public" then
+    if stored then
+      local grant, err = storeRef.grantResults(job_id)
+      if not grant then return nil, err end
+      common.result_sink, common.result_pass = "public", grant.pass
+      common.store_addrs = grant.addrs
+    else
+      log.warn(LOG_TAG, ("job %d asks for its results on Public storage and there is none; "
+        .. "they come back to the Master, 32 KB each at most"):format(job_id))
+    end
   end
 
   local planned = {}
+  local function add(slice)
+    local idx = #planned + 1                -- split_index: 1-based, for the logs
+    local a = { split_index = idx, tasks_inline = slice }
+    for k, v in pairs(common) do a[k] = v end
+    local blob = stored and #slice > 0 and written(slice)
+    if blob and #blob > room then
+      local kept, err = storeRef.putJob(job_id, "tasks/assignment-" .. idx, blob)
+      if not kept then return nil, err end
+      a.tasks_inline, a.tasks_ref, a.tasks_parts = nil, kept.ref, kept.parts
+      a.store_addrs = kept.addrs
+    end
+    -- The Manager holds no storage config of its own, so it is told which
+    -- members have it, in the order to try them. (`store_addr` is what a
+    -- Manager before 1.4.0 reads.)
+    a.store_addr = a.store_addrs and a.store_addrs[1]
+    planned[idx] = a
+    return true
+  end
 
-  if n_tasks == 0 then
-    -- Jobs with zero tasks are still legal — treat as a single empty
-    -- assignment so the lifecycle still runs (useful for testing and
-    -- for jobs that compute inputs on the Manager side). This case does
-    -- need its own branch: the loop below never runs and the tail sees an
-    -- empty slice, so it would create no assignment at all.
-    planned[1] = mkAssignment({}, 1)
-  else
-    -- Chunk into MAX_TASKS_PER_ASSIGNMENT-sized pieces. A job at or under
-    -- one chunk falls out of the tail as a single assignment, which is
-    -- why there is no small-job branch — see the note on sizing above.
-    -- Each slice is a fresh table, so no assignment aliases jobSpec.tasks.
-    local haveStore = storeRef and storeRef.available and storeRef.available()
-    local byteLimit = haveStore and STORED_TASK_BUDGET or INLINE_TASK_BUDGET
-    local slice, bytes = {}, 0
-    local idx = 1
-    local function flush()
-      planned[#planned + 1] = mkAssignment(slice, idx)
+  -- Each slice is a fresh table, so no assignment aliases jobSpec.tasks.
+  local most = stored and STORED_SLICE or room
+  local slice, bytes = {}, 0
+  for i = 1, #tasks do
+    local n = sizeOf(tasks[i])
+    if #slice > 0 and (bytes + n > most or #slice >= MAX_TASKS_PER_ASSIGNMENT) then
+      local ok, err = add(slice)
+      if not ok then return nil, err end
       slice, bytes = {}, 0
-      idx = idx + 1
     end
-    for i = 1, n_tasks do
-      local n = taskBytes(tasks[i]) or 0
-      if #slice > 0 and bytes + n > byteLimit then flush() end
-      slice[#slice + 1] = tasks[i]
-      bytes = bytes + n
-      if #slice >= MAX_TASKS_PER_ASSIGNMENT then flush() end
-    end
-    if #slice > 0 then flush() end
+    slice[#slice + 1] = tasks[i]
+    bytes = bytes + n
+  end
+  -- A job with no tasks is legal: one empty assignment runs its lifecycle.
+  if #slice > 0 or #tasks == 0 then
+    local ok, err = add(slice)
+    if not ok then return nil, err end
   end
   return planned
+end
+
+--- Cut a job into assignments and put what is too big to send inline on the
+--- Public tier. Touches NO cluster state, so it runs outside the state lock:
+--- what spills waits on a STORE_PUT round trip to every member that must hold
+--- it, and api.submit used to make those waits holding the lock. On three
+--- headless machines a 32 KB job held it long enough that the daemon's own
+--- result handler gave up ("lock wait timed out") and `cluster submit` never
+--- returned.
+--- @return a list of assignment tables, not yet recorded (jobs.addPlanned),
+---   or nil, err
+function jobs.planAssignments(job_id, jobSpec)
+  local stored = haveStore()
+  local planned, err = plan(job_id, jobSpec, stored)
+  if planned then return planned end
+  -- A scratch tier that is full or away is no reason to fail a job that can
+  -- run without it, and it is the reason when one cannot.
+  storeRef.releaseJob(job_id, "")
+  if jobs.refusal(jobSpec, false) then
+    return nil, "storage_failed: the job needs Public storage, and it said: " .. tostring(err)
+  end
+  log.warn(LOG_TAG, ("job %d: Public storage did not take it (%s); sending everything inline")
+    :format(job_id, tostring(err)))
+  return (plan(job_id, jobSpec, false))
 end
 
 --- Record planned assignments for a job that already exists. State only,
@@ -238,7 +249,7 @@ end
 --- Both halves at once, for a caller that holds no lock or has no network
 --- to wait on (tests, and anything with no Public tier configured).
 function jobs.splitIntoAssignments(job_id, jobSpec, stateRef)
-  return jobs.addPlanned(job_id, jobs.planAssignments(job_id, jobSpec), stateRef)
+  return jobs.addPlanned(job_id, assert(jobs.planAssignments(job_id, jobSpec)), stateRef)
 end
 
 -- ============================================================
@@ -259,15 +270,11 @@ function jobs.pendingAssignments(stateRef)
       end
     end
   end
-  -- Priority order: higher priority first, then older deadline first
-  -- (jobs with a real deadline run ahead of deadline=0 jobs).
+  -- Higher priority first, then in the order they came.
   table.sort(out, function(a, b)
     local ap = a.priority or 5
     local bp = b.priority or 5
     if ap ~= bp then return ap > bp end
-    local ad = (a.deadline and a.deadline > 0) and a.deadline or math.huge
-    local bd = (b.deadline and b.deadline > 0) and b.deadline or math.huge
-    if ad ~= bd then return ad < bd end
     return (a.assignment_id or 0) < (b.assignment_id or 0)
   end)
   return out
@@ -310,8 +317,7 @@ function jobs.dispatch(assignment, managerAddr, stateRef, netRef)
     -- Roll back to pending; the scheduler will pick a different Manager
     -- next tick (or this same one if it was a transient failure).
     -- Too large for a packet is not a transient failure: no Manager can ever
-    -- take it, and requeuing would try once a tick for ever. It has already
-    -- been cut to fit, so this is a job whose `inputs` ride every assignment.
+    -- take it, and requeuing would try once a tick for ever.
     if tostring(err):find("too large", 1, true) then
       log.error(LOG_TAG, string.format("asn %d cannot fit in a packet; failing it",
         assignment.assignment_id))
@@ -365,6 +371,20 @@ function jobs.wantsResult(assignment_id, stateRef)
   return a ~= nil and not TERMINAL_ASSIGNMENT_STATES[a.state]
 end
 
+-- Where a Manager says it put a result: job, parts and members, or nothing
+-- when that is not a place it was allowed to write.
+local function storedOutput(job_id, p)
+  local ref, parts = p.output_ref, tonumber(p.output_parts)
+  if type(ref) ~= "string" or type(p.output_addrs) ~= "table" or not parts
+     or parts < 1 or parts > MAX_RESULT_CHUNKS or #p.output_addrs == 0 or #p.output_addrs > 8
+     or ref:sub(1, #("public://job-%d/results/"):format(job_id))
+        ~= ("public://job-%d/results/"):format(job_id) then
+    return {}
+  end
+  return { ref = ref, parts = math.floor(parts), addrs = p.output_addrs,
+           bytes = tonumber(p.output_bytes) }
+end
+
 function jobs.onResult(assignment_id, payload, stateRef, from)
   stateRef = stateRef or require("cluster.state")
   local job_id, a, job = _resolveAssignment(stateRef, assignment_id)
@@ -392,7 +412,7 @@ function jobs.onResult(assignment_id, payload, stateRef, from)
   end
   -- Work that got done counts whoever did it. A failure or a "cancelled"
   -- counts only from the Manager that has the assignment now, about the try
-  -- it has now: a deadline cancels one try and queues the next, and the
+  -- it has now: a timeout cancels one try and queues the next, and the
   -- answer to that cancel used to cancel the next one.
   if payload.status and payload.status ~= "ok" and payload.status ~= "partial"
      and ((from and a.assigned_to ~= from)
@@ -422,13 +442,18 @@ function jobs.onResult(assignment_id, payload, stateRef, from)
     newState = "failed"
   end
 
+  local kept = storedOutput(job_id, payload)
+  local by = from or a.assigned_to
   local extra = {
     completed_at = computer.uptime(),
     assigned_to  = from,
     result = {
       status        = status,
       output_inline = payload.output_inline,
-      output_ref    = payload.output_ref,
+      output_ref    = kept.ref,
+      output_parts  = kept.parts,
+      output_addrs  = kept.addrs,
+      output_bytes  = kept.bytes,
       errors        = payload.errors,
       stats         = payload.stats,
     },
@@ -436,7 +461,7 @@ function jobs.onResult(assignment_id, payload, stateRef, from)
 
   stateRef.setAssignmentState(job_id, assignment_id, newState, extra)
   stateRef.pushEvent("assignment_result", {
-    job_id = job_id, assignment_id = assignment_id, status = status,
+    job_id = job_id, assignment_id = assignment_id, status = status, manager = by,
   })
 
   -- Retry failed assignments if policy allows and we haven't burned attempts.
@@ -582,7 +607,7 @@ function jobs.onAssignmentTimeout(assignment_id, stateRef, netRef)
     -- Re-queue on a different domain next tick.
     stateRef.setAssignmentState(job_id, assignment_id, "pending", {
       assigned_to = stateRef.CLEAR,
-      retry_reason = "deadline_exceeded",
+      retry_reason = "timed_out",
     })
     log.info(LOG_TAG, string.format(
       "asn %d timed out, requeued (attempts=%d/%d)",
@@ -591,7 +616,7 @@ function jobs.onAssignmentTimeout(assignment_id, stateRef, netRef)
   end
 
   stateRef.setAssignmentState(job_id, assignment_id, "failed", {
-    reason = "deadline_exceeded",
+    reason = "timed_out",
     completed_at = computer.uptime(),
   })
   if _allAssignmentsTerminal(job) then
@@ -686,41 +711,46 @@ function jobs.onManagerOffline(domain_id, stateRef)
   end
 end
 
---- Hand the job's Public keys back.
----
---- This is also the signal a Storage Node cannot produce for itself.
---- §5.1 ranks eviction as: expired keys, THEN "keys in job-<id>/ where
---- the job has completed", THEN least-recently-used. A storage node has
---- no idea a job finished -- storage-spec-draft.md §9 records tier 2 as
---- unimplemented for exactly that reason, and says the signal has to be
---- a STORE_RELEASE from the Master at finalize time. This is it.
----
---- Best-effort throughout: a release that fails leaves a key that will
---- expire on its own TTL anyway (§5, default 1 h), so nothing here is
---- allowed to affect whether the job finalizes.
-local function releasePublicKeys(job_id, job)
-  if not (storeRef and storeRef.available and storeRef.available()) then return 0 end
-  local released = 0
+-- Does this job keep anything on the Public tier, and are results among it?
+local function keeps(job)
+  local any, results = false, false
   for _, a in pairs(job.assignments or {}) do
-    if a.tasks_ref and a.tasks_lease then
-      local key = a.tasks_ref:gsub("^public://", "")
-      --! A pool write has a lease on EACH member, and a lease is only
-      --! good where it was issued (storage-spec §10, answer 4). Releasing
-      --! the first one alone would leave the replica to its TTL.
-      local ok
-      if type(a.tasks_leases) == "table" and storeRef.releaseAll then
-        ok = pcall(storeRef.releaseAll, key, a.tasks_leases)
-      else
-        ok = pcall(storeRef.release, key, a.tasks_lease, a.store_addr)
-      end
-      if ok then released = released + 1 end
+    any = any or a.store_addrs ~= nil
+    results = results or (a.result ~= nil and a.result.output_ref ~= nil)
+  end
+  return any, results
+end
+
+--- A job has ended: hand its Public keys back, all but results somebody may
+--- still want to read. Those go when the job is forgotten (`everything`).
+---
+--- This is also the signal a Storage Node cannot produce for itself. §5.1
+--- ranks eviction as expired keys, THEN "keys in job-<id>/ where the job has
+--- completed", THEN least-recently-used, and a node has no idea a job
+--- finished. Best-effort: what is not released expires.
+function jobs.releaseStored(job_id, job, everything)
+  if not (haveStore() and storeRef.releaseJob) then return false end
+  local any, results = keeps(job)
+  if not any then return false end
+  if everything or not results then return storeRef.releaseJob(job_id, "") end
+  for _, name in ipairs({ "tasks/", "inputs", "pass" }) do storeRef.releaseJob(job_id, name) end
+  return true
+end
+
+--- Keep what jobs still have there: all of a job that is not over, and the
+--- results of one that is. clusterd runs this well inside their lifetime.
+function jobs.keepStored(stateRef)
+  stateRef = stateRef or require("cluster.state")
+  if not (haveStore() and storeRef.extendJob) then return 0 end
+  local n = 0
+  for job_id, job in pairs(stateRef._data.jobs) do
+    local any, results = keeps(job)
+    if results or (any and (job.state == "pending" or job.state == "running")) then
+      storeRef.extendJob(job_id)
+      n = n + 1
     end
   end
-  if released > 0 then
-    log.info(LOG_TAG, string.format("job %d: released %d Public key(s)",
-      job_id, released))
-  end
-  return released
+  return n
 end
 
 function jobs.finalizeJob(job_id, stateRef)
@@ -728,7 +758,7 @@ function jobs.finalizeJob(job_id, stateRef)
   local job = stateRef.getJob(job_id)
   if not job then return false, "no_such_job" end
 
-  pcall(releasePublicKeys, job_id, job)
+  pcall(jobs.releaseStored, job_id, job)
 
   local completed, failed, lost, cancelled = 0, 0, 0, 0
   for _, a in pairs(job.assignments) do
@@ -767,8 +797,8 @@ end
 -- Expose internals for tests / introspection.
 jobs._internal = {
   MAX_TASKS_PER_ASSIGNMENT = MAX_TASKS_PER_ASSIGNMENT,
-  INLINE_TASK_BUDGET       = INLINE_TASK_BUDGET,
-  releasePublicKeys        = function(...) return releasePublicKeys(...) end,
+  INLINE_BUDGET            = INLINE_BUDGET,
+  STORED_MOST              = STORED_MOST,
   POLICY_ATTEMPTS          = POLICY_ATTEMPTS,
   attemptsFor              = attemptsFor,
   resolveAssignment        = _resolveAssignment,

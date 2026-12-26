@@ -421,6 +421,29 @@ do
     wr >= blocks)
 end
 
+-- ── When a file was last changed ─────────────────────────────────
+print()
+print("-- the time of a file --")
+do
+  local d = fakeDrive(512, 256)
+  local clock = 1793548800                       -- seconds; the superblock's unit
+  local when = { now = function() return clock end }
+  blockfs.format(d, { label = "dates", now = when.now })
+  local f = blockfs.mount(d, when)
+  local h = f.open("/a.txt", "w"); f.write(h, "one"); f.close(h)
+  eq("it is told in milliseconds, like every OpenComputers disk", 1793548800000, f.lastModified("/a.txt"))
+  clock = clock + 60
+  h = f.open("/a.txt", "a"); f.write(h, "two"); f.close(h)
+  eq("a write moves it", 1793548860000, f.lastModified("/a.txt"))
+  clock = clock + 3600
+  blockfs.defrag(d, when)
+  f = blockfs.mount(d, when)
+  eq("a defrag does not: the file is the same", 1793548860000, f.lastModified("/a.txt"))
+  clock = 341                                    -- what `drive mount` once passed
+  h = f.open("/b.txt", "w"); f.write(h, "x"); f.close(h)
+  eq("seconds since a boot are no date", 0, f.lastModified("/b.txt"))
+end
+
 print()
 print(string.format("Results: %d passed, %d failed", passed, failed))
 if failed > 0 then print("*** TESTS FAILED ***"); os.exit(1)

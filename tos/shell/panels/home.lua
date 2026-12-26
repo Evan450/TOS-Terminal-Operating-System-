@@ -25,11 +25,10 @@
 -- ║  view is the file browser TOS has always drawn, and  ║
 -- ║  it is untouched — that is the point.                ║
 -- ║                                                      ║
--- ║  The app MODEL is desktop.lua's (buildApps /         ║
--- ║  resolveApp), deliberately not a second copy: tiles, ║
--- ║  the T1 numbered list and the keycard fallback all   ║
--- ║  consume one menu model, which is the surface        ║
--- ║  contract this rework is written against.            ║
+-- ║  The app MODEL is desktop.lua's, deliberately not a  ║
+-- ║  second copy, and so are the drawing of a page of    ║
+-- ║  tiles, the way the arrows go over it and what a     ║
+-- ║  tile does when it is opened.                        ║
 -- ╚══════════════════════════════════════════════════════╝
 
 local ui = require("shell.panels.ui")
@@ -211,6 +210,8 @@ function M.apps(S, tab)
   tab = tab or homeTab(S)
   if not tab then return {} end
   if not tab.apps then M.refresh(S, tab) end
+  -- The screen may have another size than when they were put in their places.
+  if tab.base then desktopMod().place(S, tab) end
   return tab.apps or {}
 end
 
@@ -238,16 +239,22 @@ function M.perPage(S)
   return M.grid(S).perPage
 end
 
---- (page, pages, pageStart) for the current selection. Paging is derived
---- from the selection rather than stored beside it, so the two can never
---- disagree — the bug you get from keeping both.
+--- The field desktop.lua draws the tiles on.
+function M.field(S)
+  if M.listMode(S) then return { list = true, top = S.TILE_TOP, per = M.perPage(S), cols = 1 } end
+  local g = M.grid(S)
+  return { g = g, per = g.perPage, cols = g.cols }
+end
+
+--- (page, pages, pageStart, perPage, tiles on it) for the current selection.
+--- Paging is derived from the selection rather than stored beside it, so the
+--- two can never disagree — the bug you get from keeping both.
 function M.pageOf(S, tab)
-  local apps = M.apps(S, tab)
-  local pp = M.perPage(S)
-  local sel = (tab and tab.sel) or 1
-  local pages = math.max(1, math.ceil(#apps / pp))
-  local page = math.min(pages, math.floor((sel - 1) / pp) + 1)
-  return page, pages, (page - 1) * pp, pp
+  local pp, d = M.perPage(S), desktopMod()
+  M.apps(S, tab)
+  if not (d and tab) then return 1, 1, 0, pp, 0 end
+  local page, pages, start, shown = d.page(tab, pp)
+  return page, pages, start, pp, shown
 end
 
 -- ============================================================
@@ -279,8 +286,7 @@ end
 function M.drawBand(S, tab)
   local D, T, W = S.D, S.T, S.W
   local apps = M.apps(S, tab)
-  local page, pages, pageStart, pp = M.pageOf(S, tab)
-  local shown = math.max(0, math.min(pp, #apps - pageStart))
+  local page, pages, _, _, shown = M.pageOf(S, tab)
 
   local parts = {}
   S._homeBand = nil
@@ -308,56 +314,45 @@ end
 --- shell owns — the summary rail down is the shell's, in both views.
 function M.drawTiles(S, tab)
   local D, T, W = S.D, S.T, S.W
-  local apps = M.apps(S, tab)
-  local _, _, pageStart, pp = M.pageOf(S, tab)
-  local sel = tab.sel or 1
-
   D.fill(1, S.TILE_TOP, W, math.max(0, S.TILE_H), " ", T.fg, T.bg)
-
-  if M.listMode(S) then
-    for slot = 1, pp do
-      local i = pageStart + slot
-      local app = apps[i]
-      if not app then break end
-      local y = S.TILE_TOP + slot - 1
-      local selected = (i == sel)
-      local fg = selected and (T.sel_fg or T.bg) or T.fg
-      local bg = selected and (T.sel_bg or T.highlight) or T.bg
-      D.fill(1, y, W, 1, " ", fg, bg)
-      local num = (slot <= 9) and ("[" .. slot .. "] ") or "    "
-      D.set(2, y, num, selected and fg or (T.dim or T.fg), bg)
-      D.set(6, y, app.glyph or "\194\183", selected and fg or (T.title or T.fg), bg)
-      D.set(8, y, ufit(tostring(app.label), W - 9), fg, bg)
-    end
-    return
-  end
-
-  local g = M.grid(S)
-  for slot = 1, g.perPage do
-    local i = pageStart + slot
-    local app = apps[i]
-    if not app then break end
-    local r = ui.tileRect(g, slot)
-    if r then
-      ui.drawTile(D, T, r, {
-        glyph = app.glyph, label = app.label,
-        selected = (i == sel), dim = app.pkg,
-      })
-    end
-  end
+  M.apps(S, tab)
+  local d = desktopMod()
+  if d then d.drawField(S, tab, M.field(S)) end
 end
 
 --- The tiles view's summary-rail text (the shell draws the rail itself,
 --- so both views keep one implementation of that row).
 function M.summaryText(S, tab)
   local apps = M.apps(S, tab)
-  local _, _, pageStart, pp = M.pageOf(S, tab)
-  local shown = math.max(0, math.min(pp, #apps - pageStart))
+  local _, _, _, _, shown = M.pageOf(S, tab)
   local txt = tr("home.sum", "%d tiles \194\183 %d shown", #apps, shown)
   if S.browser and S.browser.freeStr then
     txt = txt .. " \194\183 " .. S.browser.freeStr .. " free"
   end
   return txt
+end
+
+--- The keys that arrange the tiles, for the right end of that rail, as
+--- { text, verb } pairs; nil where it has no room for them.
+function M.sumKeys(S, tab)
+  local d = desktopMod()
+  if not d or tab.carry then return nil end
+  local names, w = d.keyNames(), 0
+  for _, k in ipairs(names) do w = w + uwidth(k[1]) + 3 end
+  if uwidth(M.summaryText(S, tab)) + w + 9 > S.W then return nil end
+  return names, w
+end
+
+--- Remember where legend `verb`s were drawn on a row, so the words can be
+--- clicked: { { s, e, verb }, ... }, or nil for a row that shows none.
+function M.markKeys(S, row, spans)
+  S._keySpans = S._keySpans or {}
+  S._keySpans[row] = spans
+end
+function M.hitKey(S, x, y)
+  for _, sp in ipairs(S._keySpans and S._keySpans[y] or {}) do
+    if x >= sp[1] and x <= sp[2] then return sp[3] end
+  end
 end
 
 --- The tiles view's legend for the output row. Leads with what Enter
@@ -374,19 +369,25 @@ function M.hintText(S, tab)
   local app = apps[tab.sel or 1]
   local vk = M.viewKeyLabel(S)
   local page, pages = M.pageOf(S, tab)
+  if tab.carry then return require("shell.panels.deskedit").legend(S, tab) end
 
+  local flip = vk .. " " .. tr("home.key.files", "Files")
+  local keys = { flip }
   local lead
-  if app and app.hint and app.hint ~= "" then
+  if not M.sumKeys(S, tab) then
+    -- The rail above has no room to name the keys that arrange: they are
+    -- worth more here than what the tile is for.
+    lead = app and app.label or tr("desk.key.open", "Enter Open")
+    for _, k in ipairs(desktopMod() and desktopMod().keyNames() or {}) do keys[#keys + 1] = k[1] end
+  elseif app and app.hint and app.hint ~= "" then
     lead = (app.label or "") .. " \226\128\148 " .. app.hint
   else
     lead = tr("home.keys", "Enter Open \194\183 Arrows Move \194\183 Alt+1-9 Quick")
   end
-
-  local flip = vk .. " " .. tr("home.key.files", "Files")
-  local keys = { flip }
   if pages > 1 then
     keys[#keys + 1] = ((page < pages) and "PgDn" or "PgUp") .. " " .. tr("home.key.page", "Page")
   end
+  keys[#keys + 1] = "F9 " .. tr("desk.key.menus", "Menus")
   keys[#keys + 1] = "F10 " .. tr("home.key.quit", "Quit")
 
   -- Leading space, like the F-key legend it replaces: the output row is
@@ -429,25 +430,64 @@ end
 function M.activate(S, tab, idx, deps)
   local d = desktopMod()
   if not d then return 0 end
-  local act = d.resolveApp(tab.apps, idx)
-  if act.type == "tab" then
+  if d.resolveApp(tab.apps, idx).type == "tab" then
     -- The Files builtin (split mode only): flip the view rather than
     -- hunting for a Shell tab.
     M.setView(S, "files", tab)
     return 3
-  elseif act.type == "settings" then
-    local ok, settingsMod = pcall(require, "shell.panels.settingsapp")
-    if ok and settingsMod then settingsMod.open(S)
-    else S.lastOut = { "Settings unavailable: " .. tostring(settingsMod), S.T.error } end
-    return 3
-  elseif act.type == "logout" then
-    S.E.push("tos_logout", S.displayIdx)
-    return 3, "exit"
-  elseif act.type == "cmd" then
-    if deps and deps.exec then deps.exec(act.cmd) end
-    return 3
   end
-  return 0
+  --! The Desktop's own, not a copy. The copy pushed tos_logout and nothing
+  --! else: the Log Out tile neither asked about unsaved work nor dropped a
+  --! sudo in force. (test_leaving_unsaved.lua)
+  return d.activate(S, tab, idx, deps)
+end
+
+-- ============================================================
+-- Arranging (deskedit.lua)
+-- ============================================================
+
+--- The tab the tiles are on: the Desktop tab of split mode, or Home.
+function M.deskTab(S)
+  local tab = S.tabs and S.tabs[S.activeTab]
+  if tab and tab.type == "desktop" then return tab end
+  if M.enabled(S) then return homeTab(S) end
+  for _, t in ipairs(S.tabs or {}) do if t.type == "desktop" then return t end end
+end
+
+local function arranger(S)
+  local ok, mod = false, nil
+  if desktopMod() then ok, mod = pcall(require, "shell.panels.deskedit") end
+  if ok then return mod end
+  S.lastOut = { "The Desktop cannot be changed now: " .. tostring(mod or "there is no memory left for it"),
+                (S.T or {}).error }
+end
+local function giveBack()
+  for _, name in ipairs({ "deskedit", "deskmodel", "form" }) do
+    package.loaded["shell.panels." .. name] = nil
+  end
+end
+
+--- Do one thing to the Desktop: "menu", "move", "new", "hide", "edit",
+--- "hidden", "show:help", "reset"... (deskedit.lua's verbs). A menu entry
+--- does one with the action "desk:<verb>". Returns (drawLevel[, result]).
+--- The file that does it is given back at once, unless a tile is carried.
+function M.act(S, verb, deps, tab)
+  tab = tab or M.deskTab(S)
+  local mod = arranger(S)
+  if not mod then return 3 end
+  local level, result = mod.run(S, tab, verb, deps)
+  S._overMenu = nil
+  if not (tab and tab.carry) then giveBack() end
+  return level, result
+end
+
+--- `run` with what it leaves open ("edit {File}") asked for, or nil when the
+--- person left the question.
+function M.fill(S, name, run)
+  local mod = arranger(S)
+  local cmd = mod and mod.fill(S, name, run)
+  giveBack()
+  return cmd
 end
 
 -- ============================================================
@@ -473,93 +513,73 @@ M._altDigit = altDigit
 --- which is where anything printable belongs.
 function M.handleKey(S, tab, ch, co, deps)
   local apps = M.apps(S, tab)
-  local sel = tab.sel or 1
-  local _, _, _, pp = M.pageOf(S, tab)
-  local cols = M.listMode(S) and 1 or M.grid(S).cols
+  local d, f = desktopMod(), M.field(S)
+  if not d then return nil end
 
   -- Enter activates the SELECTION only when the prompt is empty; with a
   -- command on the line Enter runs it. Same rule the file browser has
   -- always used, so the merge adds no new one.
   if co == 28 and (S.cmdline == "" or S.cmdline == nil) then
-    return M.activate(S, tab, sel, deps)
+    return M.activate(S, tab, tab.sel or 1, deps)
   end
 
   local n = altDigit(ch, co)
   if n then
     local _, _, pageStart = M.pageOf(S, tab)
-    local i = pageStart + n
-    if apps[i] then
+    local i = d.atPlace(tab, pageStart + n)
+    if i then
       tab.sel = i
       return M.activate(S, tab, i, deps)
     end
     return 0
   end
+  if d.verbFor(co) then return M.act(S, d.verbFor(co), deps, tab) end   -- F3, F6-F8
 
-  if co == 203 then                                   -- Left
-    if sel > 1 then tab.sel = sel - 1; return 3 end
-    return 0
-  elseif co == 205 then                               -- Right
-    if sel < #apps then tab.sel = sel + 1; return 3 end
-    return 0
-  elseif co == 200 then                               -- Up
-    if sel - cols >= 1 then tab.sel = sel - cols; return 3 end
-    return 0
-  elseif co == 208 then                               -- Down
-    if sel + cols <= #apps then tab.sel = sel + cols; return 3 end
-    return 0
-  elseif co == 201 then                               -- PgUp
-    tab.sel = math.max(1, sel - pp); return 3
-  elseif co == 209 then                               -- PgDn
-    tab.sel = math.min(math.max(1, #apps), sel + pp); return 3
-  elseif co == 199 and (S.cmdline == "" or S.cmdline == nil) then
-    tab.sel = 1; return 3                             -- Home
-  elseif co == 207 and (S.cmdline == "" or S.cmdline == nil) then
-    tab.sel = math.max(1, #apps); return 3            -- End
-  end
-  return nil
+  -- Home and End are the prompt's while there is something on it.
+  if (co == 199 or co == 207) and S.cmdline ~= "" and S.cmdline ~= nil then return nil end
+  local to = d.step(tab, co, f.cols, f.per)
+  if not to then return nil end
+  if to == tab.sel then return 0 end
+  tab.sel = to
+  -- What the last change had to say gives the row back to the legend.
+  if S._deskSaid and S.lastOut == S._deskSaid then S.lastOut = nil end
+  return 3
 end
 
 --- Mouse click inside the tiles region, the band rail, or the legend.
 function M.handleClick(S, tab, ev, deps)
-  local apps = M.apps(S, tab)
-  local _, _, pageStart, pp = M.pageOf(S, tab)
+  local d = desktopMod()
+  if not d then return 0 end
+  local _, _, _, pp = M.pageOf(S, tab)
 
   -- Band rail: the ‹ › markers page.
   local band = S._homeBand
   if band and ev.y == band.row then
-    if ev.x == band.prev then
-      tab.sel = math.max(1, (tab.sel or 1) - pp); return 3
-    elseif ev.x == band.next then
-      tab.sel = math.min(math.max(1, #apps), (tab.sel or 1) + pp); return 3
-    end
-    return 0
+    local co = ev.x == band.prev and 201 or ev.x == band.next and 209
+    if not co then return 0 end
+    tab.sel = d.step(tab, co, M.field(S).cols, pp)
+    return 3
   end
 
+  local verb = M.hitKey(S, ev.x, ev.y)      -- the words "F6 Move" do what F6 does
+  if verb and ev.button ~= 1 then return M.act(S, verb, deps, tab) end
   if ev.y < S.TILE_TOP or ev.y >= S.TILE_TOP + S.TILE_H then return 0 end
-
-  local hitIdx
-  if M.listMode(S) then
-    local slot = ev.y - S.TILE_TOP + 1
-    if slot >= 1 and slot <= pp then hitIdx = pageStart + slot end
-  else
-    local slot = ui.tileHit(M.grid(S), ev.x, ev.y)
-    if slot then hitIdx = pageStart + slot end
-  end
-  if not hitIdx or not apps[hitIdx] then return 0 end
-
-  tab.sel = hitIdx
-  if ev.button == 1 then return 3 end       -- right-click: select only
-  return M.activate(S, tab, hitIdx, deps)   -- left-click: open
+  return d.handleClick(S, tab, ev, deps)
 end
 
---- Mouse scroll: move the selection, like Up/Down.
+--- What desktop.lua does with the button held ("drag") and let go
+--- ("release") after a press on a tile.
+function M.pointer(S, what, tab, ev, deps)
+  local d = desktopMod()
+  if not d then return 0 end
+  return d[what](S, tab, ev, deps)
+end
+
+--- Mouse scroll: move the selection, like Left and Right.
 function M.handleScroll(S, tab, ev)
-  local apps = M.apps(S, tab)
-  local delta = (ev.dir or 0) > 0 and -1 or 1
-  local newSel = math.max(1, math.min(math.max(1, #apps), (tab.sel or 1) + delta))
-  if newSel == tab.sel then return 0 end
-  tab.sel = newSel
-  return 3
+  M.apps(S, tab)
+  local d = desktopMod()
+  return d and d.handleScroll(S, tab, ev) or 0
 end
 
 return M

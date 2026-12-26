@@ -3,7 +3,11 @@ return {
   -- 2.3.4 — nothing on a tape or a disk is written over unasked. `tape store`
   -- took every tape without an archive at its start for an empty one, so it
   -- replaced an encrypted archive, or a song. Two stored folders that each
-  -- had a notes.txt restored as one file, counted as two. (test_tape_keep.lua)
+  -- had a notes.txt restored as one file, counted as two. `tape restore` put
+  -- the tape's copy over a file you had worked on since: yours is kept beside
+  -- it now. `tape vault` and `tape raw read` replaced the file they were told
+  -- to write; they leave one that is there alone. A name without a folder is
+  -- one in the folder you are in. (test_tape_keep.lua)
   --
   -- 2.3.3 — `tape store` no longer puts a file it cannot read on the tape as
   -- an empty file. It did, under "Done", and `tape restore` then wrote the

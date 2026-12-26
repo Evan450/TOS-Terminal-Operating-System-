@@ -220,6 +220,9 @@ local function run(args, o)
   local off = { c = 1, r = 1 }            -- top-left of the scrolling area
   local titles = { rows = 0, cols = 0 }
   local path = args and args[1] or nil
+  -- A name typed on the command line is one in the folder the shell is in; an
+  -- older TOS cannot say which that is, and then it is one in your home.
+  if path and fs and fs.resolve then path = fs.resolve(path) end
   local dirty = false
   local mode = "READY"
   local line2 = nil                        -- what the second control line shows

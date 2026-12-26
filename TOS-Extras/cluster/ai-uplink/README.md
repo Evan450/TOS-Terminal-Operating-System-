@@ -17,8 +17,8 @@ OpenComputers refuses private and loopback addresses by default. If the proxy ru
 
 ## The wire
 
-To the Master: one TOS packet pair, `AI_REQ` and `AI_RES`, TRUSTED only, and each side answers only the address its operator configured. To the proxy: `POST /turn` with the turn as JSON, then `GET /turn/<id>` every two seconds; the proxy answers in TOS's own data format, which the kernel decodes without running anything, so no JSON decoder lives on the box. What comes back is cut to a verb name and scalars before it is sent on.
+To the Master: one TOS packet pair, `AI_REQ` and `AI_RES`, TRUSTED only, and each side answers only the address its operator configured. To the proxy: `POST /turn` with the turn as JSON, then `GET /turn/<id>` every two seconds; the proxy answers in TOS's own data format, which the kernel decodes without running anything, so no JSON decoder lives on the box. What comes back is cut to a verb name and scalars before it is sent on; a number that is not one (NaN, infinity) is dropped. The uplink never talks to a [reactor-guard](../../rbmk/README.md): the same packet pair goes between that machine and the Master, and each of the two hears only the Master.
 
 ## Tests
 
-From the `TOS-Extras` root: `lua cluster/ai-uplink/test_ai_uplink.lua` (26 checks) runs the real `ai-exec` and the real `aid` against each other on a modelled radio, every packet through the real serializer, over the real cluster modules, with an in-Lua stand-in for the proxy. `TOS-Extras/cluster/ai-proxy/test_ai_proxy.py` runs the same file against the real proxy over HTTP.
+From the `TOS-Extras` root: `lua cluster/ai-uplink/test_ai_uplink.lua` (34 checks) runs the real `ai-exec` and the real `aid` against each other on a modelled radio, every packet through the real serializer, over the real cluster modules, with an in-Lua stand-in for the proxy. `TOS-Extras/cluster/ai-proxy/test_ai_proxy.py` runs the same file against the real proxy over HTTP.

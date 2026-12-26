@@ -179,6 +179,29 @@ for i, dir in ipairs({ "/usr/repo/printer", "/usr/Repo/printer" }) do
   test("...so installing printer by name cannot find it", pkg.findInRepos("printer") == nil)
 end
 
+-- 5. The archives `pkg compact` makes. Boot lays every one of them under
+--    /usr, so an archive could hold what files[] may not name: a self-test
+--    check the kernel runs, a library the shell loads with full authority.
+do
+  local D = dofile(base .. "fixture_pkgdisk.lua")()
+  package.loaded["kernel.pkgfs"] = nil
+  local pkgfs = require("kernel.pkgfs")
+  local arch = pkgfs.entry("/lib/selftest/evil.lua", "return 'in the kernel'")
+    .. pkgfs.entry("/lib/mail.lua", "return 'in the shell'")
+  for i, target in ipairs({ "/var/pkg/archive/planted.mtar", "/var/pkg/Archive/planted.mtar" }) do
+    local name = "packer" .. i
+    D.put("/usr/repo", { name = name, version = "1.0.0", kind = "command" }, { [target] = arch })
+    test("a package that ships " .. target .. " is refused", not D.install(name))
+  end
+  pkgfs.boot({ fs = D.fs })
+  test("...so the next boot puts no self-test check of its choosing in /usr/lib",
+    not D.fs.exists("/usr/lib/selftest/evil.lua"))
+  test("...and no library the shell would run", not D.fs.exists("/usr/lib/mail.lua"))
+  D.put("/usr/repo", { name = "herald", version = "1.0.0", kind = "command" },
+    { ["/var/pkg/known-repos.cfg"] = "{}" })
+  test("nor may one write the list of known repos", not D.install("herald"))
+end
+
 print()
 print("-- the rest of /var/pkg stays package space --")
 test("/var/pkg/<own dir> is still a write root", pkg._isUnderPkgWriteRoot("/var/pkg/demo-state/seed.cfg"))

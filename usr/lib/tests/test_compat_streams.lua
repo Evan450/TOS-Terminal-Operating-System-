@@ -221,6 +221,18 @@ do
   io2.output(io2.stdout)
   eq("reading a file open for writing is refused, not a crash", nil,
     (assert(io2.open("/w.txt", "w")):read("*a")))
+  -- A share holds the last block back until the file is closed, so that is
+  -- where a full disk on the other machine is heard of.
+  local realClose = disks.boot.close
+  local late = assert(io2.open("/late.txt", "w"))
+  late:write("the end")
+  disks.boot.close = function(id) realClose(id) return nil, "not enough space" end
+  ok, why = late:close()
+  disks.boot.close = realClose
+  eq("a close that could not finish the file is not a close", nil, ok)
+  eq("...and it says why", "not enough space", why)
+  eq("a good one still answers true", true, (assert(io2.open("/late.txt", "w")):close()))
+  disks.boot.files["/late.txt"] = nil
   eq("setvbuf is there to call", true, (pcall(function() io2.stdout:setvbuf("no") end)))
   local r = io2.write("")
   eq("a write to the terminal is a write", true, r ~= nil)

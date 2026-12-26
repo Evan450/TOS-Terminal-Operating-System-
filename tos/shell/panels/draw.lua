@@ -5,7 +5,6 @@
 -- ║  All TUI rendering: tabs, menus, file list, editor   ║
 -- ╚══════════════════════════════════════════════════════╝
 
-local computer = require("computer")
 local helpers = require("shell.panels.helpers")
 local widgets = require("shell.panels.widgets")
 local ui = require("shell.panels.ui")
@@ -83,251 +82,93 @@ local function fitCells(S, s, cols)
 end
 
 
--- Menu bar definitions.
--- #REV — reorganized so each item sits where it logically belongs, and the
--- system is MODULAR: any item may carry `action = "run:<command>"` to run an
--- arbitrary shell command, and per-user items from ~/.menu.cfg are merged in
--- by buildMenuDefs(). The old File→Quit was removed (power actions live under
--- System now); F10 still opens the power menu directly.
---
--- Action conventions:
---   action = "<name>"      a built-in handled by menus.execute
---   action = "run:<cmd>"   run <cmd> through the shell executor (modular)
-local BASE_MENUS = {
-  { label = "File", items = {
-    { label = "New File",      action = "newfile" },
-    { label = "New Directory", action = "mkdir",   key = "F7" },
-    { label = "Rename",        action = "rename" },
-    { label = "Delete",        action = "delete",  key = "F8" },
-    { sep = true },
-    { label = "Refresh",       action = "refresh" },
-  }},
-  { label = "View", items = {
-    { label = "View File",     action = "viewfile", key = "F3" },
-    { label = "Edit File",     action = "editfile" },
-  }},
-  { label = "Tools", items = {
-    { label = "Lua REPL",      action = "lua" },
-    { label = "Verify System", action = "verify" },
-    { label = "Flash EEPROM",  action = "flash" },
-    { sep = true },
-    -- Added 2026-08-11. The bar had not been touched since it was
-    -- written, so a year of new commands were reachable only by typing
-    -- them — which for a discovery surface is the whole failure.
-    { label = "Packages",      action = "run:pkg" },
-    { label = "Repair (SRM)",  action = "run:srm" },
-    { label = "Diagnostics",   action = "run:doctor" },
-  }},
-  { label = "System", items = {
-    { label = "Desktop",    action = "run:desktop" },
-    { label = "Processes",  action = "ps" },
-    { label = "Memory",     action = "mem" },
-    { label = "Hardware",   action = "hw" },
-    { label = "Disk Usage", action = "df" },
-    { label = "System Log", action = "log" },
-    { sep = true },
-    -- The other interface. It is a first-class way to use the machine,
-    -- not a fallback, so it belongs in a menu rather than only in the
-    -- quit prompt.
-    { label = "CLI Mode",   action = "run:cli" },
-    { sep = true },
-    { label = "Log Out",    action = "logout" },
-    { label = "Reboot",     action = "reboot" },
-    { label = "Shut Down",  action = "shutdown" },
-  }},
-  { label = "Settings", items = {
-    { label = "Settings App", action = "run:settings" },
-    { label = "Theme",      action = "run:theme list" },
-    { label = "Status Bar", action = "statusbar_cfg" },
-    { label = "Menu Bar",   action = "run:menu" },
-    { label = "Boot Settings", action = "run:bootsettings" },
-  }},
-  -- Help is the rightmost menu by convention. Every entry maps to an
-  -- existing guest-accessible command (help/man/tutorial/about) or, for
-  -- "Keyboard Shortcuts", opens a read-only key reference — so the menu is
-  -- safe for any tier and exists purely to make discovery easier for new
-  -- users who don't yet know the function-key bindings.
-  { label = "Help", items = {
-    { label = "Quick Help",         action = "help",     key = "F1" },
-    { label = "Keyboard Shortcuts", action = "keyhelp" },
-    { label = "Manual Pages",       action = "man" },
-    { sep = true },
-    { label = "Tutorial",           action = "tutorial" },
-    { label = "About TOS",          action = "about" },
-  }},
-}
-
--- Back-compat default (callers that don't build a per-session copy).
-M.menuDefs = BASE_MENUS
-
--- Deep-ish copy of the base menus (so per-session custom items don't leak
--- across seats by mutating a shared table).
-local function cloneMenus()
-  local out = {}
-  for _, menu in ipairs(BASE_MENUS) do
-    local m = { label = menu.label, items = {} }
-    for _, it in ipairs(menu.items) do
-      local c = {}
-      for k, v in pairs(it) do c[k] = v end
-      m.items[#m.items + 1] = c
-    end
-    out[#out + 1] = m
-  end
-  return out
-end
-
 -- ============================================================
--- Operator control over the bar
+-- The menus on row 1
 -- ============================================================
---! Two files, applied in this order, both decoded as DATA (never
---! load()ed — a menu config can arrive on a floppy in someone's home
---! directory):
---!
---!   /etc/menu.cfg    system-wide. Admin-writable via securefs, so it is
---!                    the machine's bar: every user sees it.
---!   ~/.menu.cfg      per-user, layered on top.
---!
---! Each file is a LIST OF EDITS, and the reason it is edits rather than a
---! whole replacement bar is that a replacement goes stale the moment TOS
---! adds a command — which is exactly how the built-in set came to be a
---! year out of date. An edit list survives an upgrade.
---!
---!   { label = "Tetris", cmd = "tetris", menu = "Tools" }   -- add (legacy shape)
---!   { add    = "Tetris", cmd = "tetris", menu = "Tools", after = "Lua REPL" }
---!   { remove = "Flash EEPROM" }              -- an item, by label
---!   { remove = "Help", menu = true }         -- a whole top-level menu
---!   { rename = "Tools", to = "Utilities" }   -- a menu or an item
---!   { move   = "Desktop", menu = "Tools" }   -- item to another menu
---!   { menu   = "Reactor", after = "System" } -- a new empty top-level menu
---!
---! The legacy add shape is kept working byte-for-byte: `menu` config
---! files written before this existed must not break, and an operator who
---! only ever wanted "put my command in a drop-down" should not have to
---! learn the rest of it.
+-- What the general ones are is in menudefs.lua, what a tab brings is its
+-- app's (apps.lua), and what happens while one is up is in menubar.lua. Here
+-- is only what every redraw of row 1 needs: which of them are on it.
 
-local function findMenu(menus, label)
-  for i, m in ipairs(menus) do
-    if m.label == label then return m, i end
-  end
-end
-
-local function findItem(menus, label)
-  for _, m in ipairs(menus) do
-    for i, it in ipairs(m.items) do
-      if it.label == label then return it, i, m end
-    end
-  end
-end
-
---- Apply one edit to `menus`. Unknown or malformed edits are IGNORED
---- rather than fatal: a typo in a menu config must not cost the operator
---- their menu bar, which is the surface they would use to fix it.
-local function applyEdit(menus, e)
-  if type(e) ~= "table" then return end
-  local function str(v, max)
-    return (type(v) == "string" and #v > 0 and #v <= (max or 24)) and v or nil
-  end
-
-  -- ── remove ───────────────────────────────────────────────
-  if e.remove ~= nil then
-    local target = str(e.remove, 32)
-    if not target then return end
-    if e.menu == true then
-      local _, idx = findMenu(menus, target)
-      if idx then table.remove(menus, idx) end
-    else
-      local _, idx, owner = findItem(menus, target)
-      if owner then table.remove(owner.items, idx) end
-    end
-    return
-  end
-
-  -- ── rename ───────────────────────────────────────────────
-  if e.rename ~= nil then
-    local from, to = str(e.rename, 32), str(e.to, 24)
-    if not (from and to) then return end
-    local m = findMenu(menus, from)
-    if m then m.label = to; return end
-    local it = findItem(menus, from)
-    if it then it.label = to end
-    return
-  end
-
-  -- ── move an item to another menu ──────────────────────────
-  if e.move ~= nil then
-    local target, dest = str(e.move, 32), str(e.menu, 24)
-    if not (target and dest) then return end
-    local it, idx, owner = findItem(menus, target)
-    local into = findMenu(menus, dest)
-    if it and owner and into then
-      table.remove(owner.items, idx)
-      into.items[#into.items + 1] = it
-    end
-    return
-  end
-
-  -- ── a new empty top-level menu ────────────────────────────
-  if e.menu ~= nil and e.cmd == nil and e.label == nil and e.add == nil then
-    local name = str(e.menu, 24)
-    if not name or findMenu(menus, name) then return end
-    local newM = { label = name, items = {} }
-    local _, at = findMenu(menus, str(e.after, 24) or "")
-    if at then table.insert(menus, at + 1, newM)
-    else table.insert(menus, math.max(1, #menus), newM) end   -- before Help
-    return
-  end
-
-  -- ── add an item (the legacy shape, plus `after` placement) ─
-  local label = str(e.add, 24) or str(e.label, 24)
-  local cmd   = (type(e.cmd) == "string" and #e.cmd > 0 and #e.cmd <= 200) and e.cmd or nil
-  if not (label and cmd) then return end
-  local target = findMenu(menus, e.menu or "")
-  if not target then
-    target = findMenu(menus, "Custom")
-    if not target then
-      target = { label = "Custom", items = {} }
-      table.insert(menus, math.max(1, #menus), target)   -- before Help
-    end
-  end
-  local item = { label = label, action = "run:" .. cmd }
-  local _, at, owner = findItem(menus, str(e.after, 32) or "")
-  if at and owner == target then
-    table.insert(target.items, at + 1, item)
-  else
-    target.items[#target.items + 1] = item
-  end
-end
-
-local function applyConfig(menus, S, path)
-  if not (S and S.F and S.F.exists and S.F.exists(path)) then return end
-  local data = S.F.readFile(path)
-  local okS, ser = pcall(require, "kernel.serialize")
-  if not (data and okS and ser and ser.decode) then return end
-  local okD, list = pcall(ser.decode, data, { maxBytes = 8192 })
-  if not okD or type(list) ~= "table" then return end
-  for _, e in ipairs(list) do applyEdit(menus, e) end
-end
-
---- Build the menu set for a session: the built-ins, then the machine's
---- /etc/menu.cfg, then the user's ~/.menu.cfg.
-function M.buildMenuDefs(S)
-  local menus = cloneMenus()
-  applyConfig(menus, S, "/etc/menu.cfg")
-  if S and S.who then
-    local home = (S.who == "root") and "/root" or ("/home/" .. S.who)
-    applyConfig(menus, S, home .. "/.menu.cfg")
-  end
-  -- A bar with nothing on it is unusable and unfixable from the UI. If
-  -- an edit list removed everything, fall back to the built-ins and let
-  -- the operator try again — the alternative is a machine you have to
-  -- repair from another seat.
-  if #menus == 0 then return cloneMenus() end
+--- The general menus of this session, with the edits made to them
+--- (menudefs.lua, which is given back).
+function M.buildMenuDefs(S, systemOnly)
+  local menus = require("shell.panels.menudefs").build(S, systemOnly)
+  package.loaded["shell.panels.menudefs"] = nil
   return menus
 end
 
--- Exposed so `menu` can preview an edit list without a live session, and
--- so the test can drive the rules directly.
-M._applyEdit = applyEdit
+--- Which menus the front tab has: the view that is up on Home, for a tab
+--- without menus Home's as well (F9 goes there), and for one with menus its
+--- own. Returns the place, whether it is the tab's own, and the tab's app.
+function M.menuPlace(S)
+  local tab = S.tabs and S.tabs[S.activeTab]
+  local t = tab and tab.type
+  if t and t ~= "shell" then
+    local apps = getApps()
+    local app = apps and apps.need(t)
+    if app and app.menuOn then return app.menuOn, true, app end
+    if app and app.menus then return t, true, app end
+  end
+  local home = getHome()
+  return home and home.view(S) or "files", false
+end
+
+--- The menus on the bar now: the front tab's own, then S.menuDefs without
+--- what does not belong here. `opening`: one is about to open, so the tab says
+--- what is in its own, and what cannot be used now is marked (menubar.lua).
+--! Asked on every redraw of row 1, and that is every key in the editor: what
+--! it found is kept until the place, the bar or the width changes.
+--! File and View stood over the tiles, and Delete there acted on a file that
+--! was not on the screen. An item somebody added or moved is theirs, and
+--! stays wherever they put it. (test_desktop_arrange.lua, test_tab_menus.lua)
+function M.menus(S, opening)
+  S.menuDefs = S.menuDefs or M.buildMenuDefs(S)
+  local all, on, _, app = S.menuDefs, M.menuPlace(S)
+  local now = S._menusNow
+  local same = now and now.of == all and now.on == on and now.w == S.W
+  if same and not opening then return now end
+  local out, used = { of = all, on = on, w = S.W, live = opening }, 1
+  if app and app.menus then
+    local own
+    if app.bar and not opening then
+      own = {}
+      for i, label in ipairs(app.bar) do own[i] = { label = label, items = {} } end
+    else
+      local ok, list = pcall(app.menus, S, S.tabs[S.activeTab])
+      own = ok and list or {}
+      if not ok and opening then S.lastOut = { "No menus: " .. tostring(list), (S.T or {}).error } end
+    end
+    for _, m in ipairs(own) do out[#out + 1] = m; used = used + #m.label + 3 end
+  end
+  local owns = #out
+  for _, m in ipairs(all) do
+    local keep = { label = m.label, items = {}, yields = m.yields or 4 }
+    for _, it in ipairs(m.items) do
+      local last = keep.items[#keep.items]
+      local fits = (it.on or on) == on
+      if it.sep then fits = last and not last.sep end
+      if fits and it.action == "desk:files" and getHome() then       -- that key can be another one
+        it = { label = it.label, action = it.action, key = getHome().viewKeyLabel(S) }
+      end
+      if fits then keep.items[#keep.items + 1] = it end
+    end
+    if #keep.items > 0 and keep.items[#keep.items].sep then keep.items[#keep.items] = nil end
+    if #keep.items > 0 or #m.items == 0 then out[#out + 1] = keep; used = used + #m.label + 3 end
+  end
+  -- Beside a tab's own only as many general ones as leave the tabs 24 cells.
+  for yields = 1, owns > 0 and 4 or 0 do
+    for i = #out, owns + 1, -1 do
+      if used > S.W - 24 and out[i].yields == yields then
+        used = used - #out[i].label - 3
+        table.remove(out, i)
+      end
+    end
+  end
+  if now and not same then S.menuOpen, S.menuIdx = nil, 1 end      -- the numbers mean other menus now
+  S._menusNow = out
+  if opening then require("shell.panels.menubar").dress(S, out) end
+  return out
+end
 
 -- ── Row 1: the merged top bar ─────────────────────────────────
 -- Menus (dim) on the left, ░ ramp filler, tab CHIPS on the right
@@ -350,9 +191,16 @@ function M.topBar(S)
   --! with the bar's background; this is theme-general, so a future preset
   --! that picks the same two colours can't reintroduce it.
   local mdim = (T.dim and T.dim ~= bbg) and T.dim or bfg
-  local menuDefs = S.menuDefs or M.menuDefs
-  local mSpans = ui.menuSpans(menuDefs)
+  local menuDefs = M.menus(S)
   local activeIdx = S.menuOpen or (S.menuFocused and S.menuIdx or nil)
+  if menuDefs.live and not activeIdx then       -- closed: what was in them goes
+    S._menusNow = nil
+    menuDefs = M.menus(S)
+    if require("kernel.hal").freeMemory(300 * 1024) < 300 * 1024 then
+      package.loaded["shell.panels.menubar"], package.loaded["shell.panels.menus"] = nil, nil
+    end
+  end
+  local mSpans = ui.menuSpans(menuDefs)
   for i, sp in ipairs(mSpans) do
     if menuDefs[i] then menuDefs[i]._x = sp.s end   -- dropdown anchor
     if i == activeIdx then
@@ -364,8 +212,10 @@ function M.topBar(S)
   S._menuSpans = mSpans
   local menuEnd = #mSpans > 0 and mSpans[#mSpans].e or 1
 
-  -- Free memory, far right (machine ASCII).
-  local mem = math.floor(computer.freeMemory() / 1024) .. "K"
+  -- Free memory, far right (machine ASCII). Not where Home's six menus reach
+  -- that far, on 50 columns: the status bar below has it as well.
+  local mem = helpers.freeShown()
+  if W - #mem <= menuEnd then mem = "" end
   D.set(W - #mem, 1, mem, mdim, bbg)
 
   -- Let apps update their own chip state first (the program app marks
@@ -462,7 +312,10 @@ end
 -- SAME ROW IN BOTH VIEWS. Only the facts differ (items vs tiles) —
 -- keeping the row itself shared is what stops the bottom of the screen
 -- from moving when F2 is pressed.
-function M.sumRail(S, text)
+--
+-- `keys`: { { "F6 Move", "move" }, ... } for the right end, `width` cells
+-- with the gaps. The words can be clicked (home.hitKey).
+function M.sumRail(S, text, keys, width)
   local txt = text
   if not txt then
     local files = S.browser.files or {}
@@ -471,7 +324,20 @@ function M.sumRail(S, text)
     txt = n .. (n == 1 and " item" or " items")
     if S.browser.freeStr then txt = txt .. " · " .. S.browser.freeStr .. " free" end
   end
-  ui.drawRail(S.D, S.T, S.SUM_ROW, S.W, { { label = txt } })
+  local parts = { { label = txt } }
+  local names = {}
+  for i, k in ipairs(keys or {}) do names[i] = k[1] end
+  if keys then parts[2] = { text = table.concat(names, " \194\183 "), at = S.W - width - 1 } end
+  local spans = ui.drawRail(S.D, S.T, S.SUM_ROW, S.W, parts)
+  local home = getHome()
+  if not (home and home.markKeys) then return end
+  local marks, x = keys and {}, spans[2] and spans[2].s
+  for i, k in ipairs(keys or {}) do
+    local w = uwidthRow(k[1])
+    marks[i] = { x, x + w - 1, k[2] }
+    x = x + w + 3
+  end
+  home.markKeys(S, S.SUM_ROW, marks)
 end
 
 -- Layout for the file-list columns. Centralized so fileList() and
@@ -602,6 +468,7 @@ function M.idleHint(S)
 end
 
 --- Where the prompt row's pieces land: (promptText, px, avail, hs, cur).
+--- `hs` cells of the line are off to the left; `cur` is a byte column of it.
 --- Shared by the renderer and by the mouse, so a click can never land on
 --- a different character than the one drawn there — the same rule the
 --- menu and tab-chip spans already follow.
@@ -615,14 +482,14 @@ function M.cmdGeom(S)
   local sigil = elevated and "# " or "$ "
   local pr   = helpers.promptText(S, host,
     mark .. S.who .. "@" .. host .. ":" .. S.cwd .. sigil)
-  if #pr > math.floor(W / 2) then pr = mark .. S.who .. sigil end
-  local px    = #pr + 1
-  local avail = W - #pr                       -- columns for cmdline + cursor cell
+  if tc.cells(pr) > math.floor(W / 2) then pr = mark .. S.who .. sigil end
+  local px    = tc.cells(pr) + 1
+  local avail = W - px + 1                    -- columns for cmdline + cursor cell
   if avail < 1 then avail = 1 end
   local cl    = S.cmdline
   local cur   = S.cmdCursor or (#cl + 1)
   if cur < 1 then cur = 1 elseif cur > #cl + 1 then cur = #cl + 1 end
-  local hs    = helpers.cmdScroll(#cl, cur, avail)
+  local hs    = helpers.cmdScroll(tc.cells(cl), tc.cellOf(cl, cur), avail)
   return pr, px, avail, hs, cur, elevated
 end
 
@@ -632,62 +499,53 @@ function M.cmdIndexAt(S, x)
   local _, px, avail, hs = M.cmdGeom(S)
   if not x or x < px then return nil end
   if x > px + avail - 1 then x = px + avail - 1 end
-  local i = (x - px) + 1 + hs
-  return math.max(1, math.min(#S.cmdline + 1, i))
+  return tc.colOf(S.cmdline, (x - px) + 1 + hs)
 end
 
 function M.cmdRow(S)
   local D, T, W = S.D, S.T, S.W
   local pr, px, avail, hs, cur, elevated = M.cmdGeom(S)
   local cl = S.cmdline
-  local visible = cl:sub(hs + 1, hs + avail)
-  local trail   = S.padW:sub(1, math.max(0, avail - #visible))
+  local visible = tc.slice(cl, hs + 1, hs + avail)
+  local trail   = S.padW:sub(1, math.max(0, avail - tc.cells(visible)))
   D.set(1,  S.CMD_ROW, pr,               T.highlight, T.bg)
   -- Recolour just the "[sudo]" marker so it stands out from the prompt.
   if elevated then D.set(1, S.CMD_ROW, "[sudo]", T.warning, T.bg) end
   D.set(px, S.CMD_ROW, visible .. trail, T.fg,        T.bg)
   -- Selection: inverse over the selected run, drawn BEFORE the cursor so
-  -- the cursor still shows inside it. One cell at a time because the run
-  -- is a slice of a line that is itself already horizontally scrolled —
-  -- doing the arithmetic once per character is cheaper to get right than
-  -- clipping a substring against the visible window.
+  -- the cursor still shows inside it.
   local selFrom, selTo = selMod.range(S.cmdSel, cur)
   if selFrom then
-    local sfg = T.sel_fg or T.bg
-    local sbg = T.sel_bg or T.highlight
-    for i = selFrom, selTo - 1 do
-      local x = px + (i - 1) - hs
-      if x >= px and x <= W then
-        D.set(x, S.CMD_ROW, cl:sub(i, i), sfg, sbg)
-      end
+    local from = math.max(hs + 1, tc.cellOf(cl, selFrom))
+    local to   = math.min(hs + avail, tc.cellOf(cl, selTo) - 1)
+    if from <= to then
+      D.set(px + from - 1 - hs, S.CMD_ROW, tc.slice(cl, from, to), T.sel_fg or T.bg, T.sel_bg or T.highlight)
     end
   end
 
   -- Cursor: an inverse-video block over the char it sits on (or a "_" at the
   -- end of the line). Drawn last so it overlays the text.
-  local curCol = px + ((cur - 1) - hs)
+  local cell   = tc.cellOf(cl, cur)
+  local curCol = px + ((cell - 1) - hs)
   if curCol >= px and curCol <= W then
-    local under = (cur <= #cl) and cl:sub(cur, cur) or "_"
-    if under == " " then under = "_" end
+    local under = tc.slice(cl, cell, cell)
+    if under == "" or under == " " then under = "_" end
     D.set(curCol, S.CMD_ROW, under, T.bg, T.highlight)
   end
 end
 
 function M.statusBar(S, widgetDefs)
   local D, T, W = S.D, S.T, S.W
-  local wlist = widgets.getWidgetList(S)
-  local parts = {}
-  for _, wname in ipairs(wlist) do
-    local fn = widgetDefs[wname]
-    if fn then
-      local ok2, val = pcall(fn)
-      if ok2 and val then
-        parts[#parts + 1] = wname:sub(1, 1):upper() .. wname:sub(2) .. ":" .. val
-      end
-    end
-  end
-  ui.drawRampBar(D, T, S.STAT_ROW, W, table.concat(parts, " │ "), nil,
+  ui.drawRampBar(D, T, S.STAT_ROW, W, widgets.line(S, widgetDefs), nil,
     T.statusbar_fg, T.statusbar_bg)
+end
+
+--- Blank row `y` from cell `x` on, or `rows` rows of it.
+--! After the text, not all of it before: a row that is as it was then costs
+--! the glass nothing, where one key in the editor used to write every line
+--! again, twice. (test_tab_work.lua)
+local function clearFrom(S, x, y, rows)
+  if x <= S.W then S.D.fill(x, y, S.W - x + 1, rows or 1, " ", S.T.fg, S.T.bg) end
 end
 
 function M.viewTab(S, tab)
@@ -697,10 +555,10 @@ function M.viewTab(S, tab)
   local viewW = W - gutterW
   local viewH = H - 2
 
-  D.fill(1, 2, W, viewH, " ", T.fg, T.bg)
   for i = 1, viewH do
     local li = tab.offset + i
-    if li <= #content then
+    if li > #content then clearFrom(S, 1, 1 + i, viewH - i + 1); break end
+    do
       local e   = content[li]
       local txt = type(e) == "table" and e[1] or tostring(e)
       local col = type(e) == "table" and e[2] or T.fg
@@ -708,22 +566,20 @@ function M.viewTab(S, tab)
       if gutterW > 0 then
         D.set(1, 1 + i, helpers.formatLineNum(li, gutterW), T.dim, T.bg)
       end
+      local shown = tc.slice(txt, 1, viewW)
+      D.set(gutterW + 1, 1 + i, shown, col, T.bg)
+      clearFrom(S, gutterW + tc.cells(shown) + 1, 1 + i)
 
       if tab.searchTerm and #tab.searchTerm > 0 then
         local pos = txt:find(tab.searchTerm, 1, true)
         if pos then
-          D.set(gutterW + 1, 1 + i, tc.slice(txt, 1, viewW), col, T.bg)
           -- `pos` is a byte; the highlight goes in the CELL it starts in.
           local cell = tc.cellOf(txt, pos)
           local matchText = txt:sub(pos, pos + #tab.searchTerm - 1)
           if cell <= viewW then
             D.set(gutterW + cell, 1 + i, tc.slice(matchText, 1, viewW - cell + 1), T.sel_fg, T.sel_bg)
           end
-        else
-          D.set(gutterW + 1, 1 + i, tc.slice(txt, 1, viewW), col, T.bg)
         end
-      else
-        D.set(gutterW + 1, 1 + i, tc.slice(txt, 1, viewW), col, T.bg)
       end
 
       -- Selection is WHOLE LINES here. A view buffer has no cursor to
@@ -740,13 +596,22 @@ function M.viewTab(S, tab)
     end
   end
   local shown = math.min(viewH, math.max(0, #content - tab.offset))
-  local searchInfo = tab.searchTerm and (" [/" .. tab.searchTerm .. "]") or ""
   local home = getHome()
-  local cyc = home and home.cycleKeyLabel(S) or "F2"
-  local info = string.format("%d-%d / %d%s  [" .. require("shell.keys").quitHint(S.who) .. "]Close [^F]Find [%s]Tab",
-    tab.offset + 1, tab.offset + shown, #content, searchInfo, cyc)
-  if tab.flash then info = tab.flash end      -- one key, as in the editor
-  ui.drawRampBar(D, T, H, W, info, nil, T.bar_fg, T.bar_bg)
+  ui.statusRow(S, {
+    string.format("%d-%d / %d", tab.offset + 1, tab.offset + shown, #content),
+    tab.live and "every " .. (tab.interval or 1) .. " s" or tab.searchTerm and "/" .. tab.searchTerm or false,
+  }, {
+    "^F Find", "F9 Menus",
+    (home and home.cycleKeyLabel(S) or "F2") .. " Next tab",
+    require("shell.keys").quitHint(S.who) .. " Close",
+  }, tab.flash)                               -- a flash is for one key, as in the editor
+end
+
+--- How big the text would be as a file.
+local function sizeOf(lines)
+  local n = #lines
+  for i = 1, n do n = n + #lines[i] end
+  return helpers.fmtSz(n)
 end
 
 function M.editTab(S, tab)
@@ -783,12 +648,12 @@ function M.editTab(S, tab)
   tab.viewLeft = viewLeft            -- remembered so the view is stable
   local lastCol = viewLeft + editW - 1
 
-  D.fill(1, 2, W, edH, " ", T.fg, T.bg)
   for i = 1, edH do
     local li = tab.viewTop + i - 1
-    if li <= #lines then
+    if li > #lines then clearFrom(S, 1, 1 + i, edH - i + 1); break end
+    do
       local lineText = lines[li]
-      local y = 1 + i
+      local y, blank = 1 + i, gutterW + 1        -- the first cell after the text
 
       if gutterW > 0 then
         local lnColor = li == tab.curRow and T.title or T.dim
@@ -813,14 +678,18 @@ function M.editTab(S, tab)
             if #piece > 0 then
               D.set(gutterW + (from - viewLeft) + 1, y,
                 piece, syn.tokenColor(tok.type, T), T.bg)
+              blank = gutterW + (to - viewLeft) + 2
             end
           end
           col = tokEnd + 1
           if col > lastCol then break end
         end
       else
-        D.set(gutterW + 1, y, tc.slice(lineText, viewLeft, lastCol), T.fg, T.bg)
+        local piece = tc.slice(lineText, viewLeft, lastCol)
+        D.set(gutterW + 1, y, piece, T.fg, T.bg)
+        blank = blank + tc.cells(piece)
       end
+      clearFrom(S, blank, y)
 
       --! Say when a line runs past either edge, the way nano does. Only
       --! drawn when there IS more text that way, so the markers are
@@ -893,20 +762,21 @@ function M.editTab(S, tab)
     end
   end
 
-  -- Status bar. Col is the column the operator SEES (cells), not bytes.
-  local mod = tab.modified and " [+]" or ""
-  local searchInfo = tab.searchTerm and (" [/" .. tab.searchTerm .. "]") or ""
-  local stat = string.format("%s%s  Ln %d, Col %d%s  [^S]Save [^F]Find%s ["
-    .. require("shell.keys").quitHint(S.who) .. "]Close",
-    tab.label, mod, tab.curRow, curCell, searchInfo,
-    tab.suggest and (" [^O]" .. tab.suggest.cmd) or "")
+  -- The bottom row. Col is the column the operator SEES (cells), not bytes.
   -- A better-suited program is announced in full until the first key
-  -- (shell/open.lua chose it); a one-key note replaces the line likewise.
-  if tab.flash then stat = tab.flash
-  elseif tab.suggest and not tab.hintSeen then
-    stat = string.format("%s suits this file: %s.  [^O] opens it there", tab.suggest.cmd, tab.suggest.why)
+  -- (shell/open.lua chose it); a one-key note replaces the row likewise.
+  local note = tab.flash
+  if not note and tab.suggest and not tab.hintSeen then
+    note = string.format("%s suits this file: %s.  ^O opens it there", tab.suggest.cmd, tab.suggest.why)
   end
-  ui.drawRampBar(D, T, H, W, stat, nil, T.bar_fg, T.bar_bg)
+  ui.statusRow(S, {
+    string.format("Ln %d, Col %d", tab.curRow, curCell), tab.modified and "changed" or "saved",
+    tab.label, sizeOf(lines), tab.searchTerm and "/" .. tab.searchTerm or false,
+  }, {
+    "^S Save", tab.suggest and "^O " .. tab.suggest.cmd or "F9 Menus",
+    tab.suggest and "F9 Menus" or "^F Find", "^G Line",
+    require("shell.keys").quitHint(S.who) .. " Close",
+  }, note)
 end
 
 -- Home. The bottom four rows — summary rail, output, prompt, status —
@@ -923,7 +793,7 @@ function M.shell(S, widgetDefs)
     home.drawHeader(S, tab)
     home.drawBand(S, tab)
     home.drawTiles(S, tab)
-    M.sumRail(S, home.summaryText(S, tab))
+    M.sumRail(S, home.summaryText(S, tab), home.sumKeys(S, tab))
   else
     S._homeBand = nil
     M.rail(S)
@@ -1029,24 +899,13 @@ function M._allBody(S, widgetDefs)
   else
     local apps = getApps()
     if apps then
-      apps.ensureBuiltins()
-      local app = apps.get(tab.type)
+      local app = apps.need(tab.type)
       if app and app.draw then app.draw(S, tab) end
     end
   end
 end
 
-function M.menuDropdown(S)
-  if not S.menuOpen then return end
-  local def = (S.menuDefs or M.menuDefs)[S.menuOpen]
-  if not def then return end
-  local x = def._x or 2
-  S.D.dropdown(x, S.MENU_ROW + 1, def.items, S.menuSel)
-end
-
-function M.contextMenu(S)
-  if not S.ctxOpen then return end
-  S.D.dropdown(S.ctxX, S.ctxY, S.ctxItems, S.ctxSel)
-end
+function M.menuDropdown(S) require("shell.panels.menubar").draw(S) end
+function M.contextMenu(S) require("shell.panels.menubar").drawContext(S) end
 
 return M

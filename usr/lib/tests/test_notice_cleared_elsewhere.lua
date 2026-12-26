@@ -22,6 +22,7 @@ end
 
 local here = (arg and arg[0]) or "usr/lib/tests/test_notice_cleared_elsewhere.lua"
 local base = here:gsub("[^/\\]*$", "")
+package.path = base .. "../../../tos/?.lua;tos/?.lua;" .. package.path   -- dialogs.lua asks for textcol
 local function loadSrc(rel)
   for _, p in ipairs({ base .. "../../../" .. rel, rel, "TOS-Dev/" .. rel }) do
     local f = io.open(p, "rb")

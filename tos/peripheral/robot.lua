@@ -8,24 +8,15 @@ local hal   = require("kernel.hal")
 local sides = require("compat.sides")
 
 local robot = {}
-local proxy  -- lazy-loaded robot proxy
-
--- #SEC L — reset cached proxy on hot-plug.
-do
-  local okE, eventMod = pcall(require, "kernel.event")
-  if okE and eventMod and eventMod.on then
-    local function reset(_, addr, ctype)
-      if ctype == "robot" then proxy = nil end
-    end
-    eventMod.on("component_removed", reset, "peripheral.robot")
-    eventMod.on("component_added",   reset, "peripheral.robot")
-  end
-end
 
 -- ============================================================
 -- Internal helpers
 -- ============================================================
 
+--! Asked of kernel.hal each time: it follows the hardware and keeps the
+--! proxy. A copy kept here needed a listener to drop it, and that belonged to
+--! the first program to load this module and ended with it: after the next
+--! swap nobody could reach the new one. (test_peripheral_hotplug.lua)
 local function getProxy()
   -- #SEC H34 — gate every entry point through a per-call cap check.
   local okP, procMod = pcall(require, "kernel.process")
@@ -35,10 +26,7 @@ local function getProxy()
       return nil
     end
   end
-  if not proxy then
-    proxy = hal.proxy("robot")
-  end
-  return proxy
+  return hal.proxy("robot")
 end
 
 local function resolveSide(side)
@@ -436,9 +424,8 @@ function robot.available()
   return getProxy() ~= nil
 end
 
---- Refresh the proxy (useful after hot-plug).
+--- Same as available(): the hardware is looked up at every call.
 function robot.refresh()
-  proxy = nil
   return getProxy() ~= nil
 end
 

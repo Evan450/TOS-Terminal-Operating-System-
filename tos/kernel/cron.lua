@@ -14,6 +14,7 @@ local cron = {}
 
 local CRON_PATH = "/etc/cron.dat"
 local jobs = {}       -- id -> { interval, lastRun, script, name, enabled, user }
+local odd = {}        -- id -> whatever the file has there that is no job
 local nextID = 1
 local fs = nil
 local log = nil
@@ -65,6 +66,14 @@ local function makeSandboxFor(session)
   return sandbox.build({ caps = CRON_CAPS, session = session })
 end
 
+--- Why the entry `id` of the saved jobs cannot be one, or nil.
+local function notAJob(id, job)
+  if math.type(id) ~= "integer" then return "its ID is not a whole number" end
+  if type(job) ~= "table" then return "it is a " .. type(job) .. ", not a table" end
+  if type(job.interval) ~= "number" then return "it has no interval" end
+  if type(job.script) ~= "string" then return "it has no script" end
+end
+
 function cron.init(modules)
   -- #MEM — re-init safe: the module can now self-initialize on load (lazy
   -- path below) and STILL receive an explicit init() from the kernel or a
@@ -81,13 +90,36 @@ function cron.init(modules)
   -- Load saved jobs
   local saved, loadErr = serialize.loadFile(fs, CRON_PATH)
   unreadable = nil
+  jobs, odd, nextID = {}, {}, 1
+  if saved ~= nil and type(saved) ~= "table" then saved, loadErr = nil, "it is not a table" end
+  if saved and saved.jobs ~= nil and type(saved.jobs) ~= "table" then
+    saved, loadErr = nil, "its jobs are not a table"
+  end
   if saved then
-    jobs = saved.jobs or {}
-    nextID = saved.nextID or 1
-    --! lastRun counts in uptime, which starts again at every boot. A job
-    --! last run at 9000 s kept quiet until the machine had been up 9000 s
-    --! more. A file an older TOS wrote still holds one. (test_cron_restart.lua)
-    for _, job in pairs(jobs) do job.lastRun = 0 end
+    nextID = math.tointeger(saved.nextID) or 1
+    --! An entry that is no job (the file is edited by hand) kept the scheduler
+    --! from loading, and so every job in the file from running. It is left
+    --! out, named in the log, and saved again as it is, to be put right.
+    for id, job in pairs(saved.jobs or {}) do
+      local why = notAJob(id, job)
+      if why then
+        odd[id] = job
+        if log then
+          log.warn("cron", "Skipping job " .. tostring(id) .. " in " .. CRON_PATH
+            .. (type(job) == "table" and type(job.name) == "string" and " (" .. job.name .. ")" or "")
+            .. ": " .. why)
+        end
+      else
+        jobs[id] = job
+        if type(job.name) ~= "string" then job.name = "job " .. id end
+        --! lastRun counts in uptime, which starts again at every boot. A job
+        --! last run at 9000 s kept quiet until the machine had been up 9000 s
+        --! more. A file an older TOS wrote still holds one. (test_cron_restart.lua)
+        job.lastRun = 0
+      end
+      -- math.tointeger also takes the text "2", which >= does not.
+      if math.type(id) == "integer" and id >= nextID then nextID = id + 1 end
+    end
   elseif fs and fs.exists(CRON_PATH) and loadErr ~= "empty input" then
     unreadable = tostring(loadErr or "damaged")
     if log then log.error("cron", "Cannot read " .. CRON_PATH .. ": " .. unreadable) end
@@ -127,6 +159,7 @@ local function saveJobs()
       .. "delete it to start again, and reboot"
   end
   local out = {}
+  for id, entry in pairs(odd) do out[id] = entry end
   for id, job in pairs(jobs) do
     local copy = {}
     for k, v in pairs(job) do if k ~= "lastRun" then copy[k] = v end end
@@ -283,15 +316,18 @@ end
 
 --- Remove a job.
 function cron.remove(id)
-  if not jobs[id] then return false, "No such job" end
-  local job = jobs[id]
-  jobs[id] = nil
+  local from = jobs[id] and jobs or odd
+  local job = from[id]
+  if job == nil then return false, "No such job" end
+  from[id] = nil
   local saved, saveErr = saveJobs()
   if not saved then
-    jobs[id] = job
+    from[id] = job
     return false, "job not removed: " .. saveErr
   end
-  if log then log.info("cron", "Removed job: " .. tostring(job.name)) end
+  if log then
+    log.info("cron", "Removed job: " .. tostring(type(job) == "table" and job.name or id))
+  end
   return true
 end
 
@@ -315,10 +351,19 @@ function cron.list()
       interval = job.interval,
       lastRun  = job.lastRun,
       enabled  = job.enabled,
+      user     = job.user,
       script   = (job.script or ""):sub(1, 60),
     }
   end
   table.sort(result, function(a, b) return a.id < b.id end)
+  return result
+end
+
+--- What /etc/cron.dat holds that is no job: { id =, why = }, by ID.
+function cron.skipped()
+  local result = {}
+  for id, entry in pairs(odd) do result[#result + 1] = { id = id, why = notAJob(id, entry) } end
+  table.sort(result, function(a, b) return tostring(a.id) < tostring(b.id) end)
   return result
 end
 
@@ -337,8 +382,7 @@ function cron.tick()
   --   1. An infinite-loop job can be killed (`kill <pid>`) without
   --      taking down the kernel. Inline execution wedged everything.
   --   2. CPU is properly accounted; `ps` shows the job among other
-  --      processes; the scheduler's preemptive yield (when enabled)
-  --      will kick in.
+  --      processes; and it gives way in its loops (kernel.instrument).
   -- Falls through to the old inline path only when proc.spawn isn't
   -- available (very early boot, no process subsystem yet).
   local procMod
@@ -383,7 +427,7 @@ function cron.tick()
           if log then log.warn("cron", "Job '" .. job.name .. "' read failed: " ..
             tostring(srcErr)) end
         else
-          local fn, err = load(source, chunkName, "t", env)
+          local fn, err = require("kernel.sandbox").load(source, chunkName, env)
           if not fn then
             if log then log.warn("cron", "Job '" .. job.name .. "' compile error: " ..
               tostring(err)) end

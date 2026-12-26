@@ -299,10 +299,11 @@ function profile.apply(p, opts)
   -- Language: the per-user preference overrides the system default.
   -- (The active catalog is module-global for now — on a multi-seat box
   -- the last login wins; see the kernel.i18n header.)
-  if p.lang and p.lang ~= "" then
-    local i18nMod = _G._TOS and _G._TOS.i18n
-    if i18nMod and i18nMod.setLanguage then pcall(i18nMod.setLanguage, p.lang) end
-  end
+  --! And the system's is what it is without one: the last person's stayed on.
+  --! (test_next_person_settings.lua)
+  local i18nMod = _G._TOS and _G._TOS.i18n
+  if i18nMod and p.lang and p.lang ~= "" then pcall(i18nMod.setLanguage, p.lang)
+  elseif i18nMod and i18nMod.useSystem then pcall(i18nMod.useSystem) end
 
   -- Env vars: write into the current process's env so subprocesses
   -- inherit. Don't touch system defaults (would require admin).

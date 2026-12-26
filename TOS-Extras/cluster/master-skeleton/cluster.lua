@@ -6,7 +6,7 @@
 -- ║  running clusterd through its "cluster" ipc endpoint.        ║
 -- ╚══════════════════════════════════════════════════════════════╝
 -- Access tiers, enforced by the daemon (cluster.api's ACCESS table):
---   ADMIN: read-only commands (status, managers, jobs, storage, log)
+--   ADMIN: read-only commands (status, managers, jobs, result, storage, log)
 --   ROOT : mutating commands  (submit, cancel, retry, drain, undrain,
 --                                forget, config set)
 --
@@ -93,7 +93,8 @@ local function _cellValue(row, col)
   if col.key == "workers" then
     local snap = row.last_snapshot
     if not snap then return "-/-" end
-    return tostring(snap.workers_busy or 0) .. "/" ..
+    -- What the Master has out with it now; the snapshot is up to 5 s old.
+    return tostring(row.busy or snap.workers_busy or 0) .. "/" ..
            tostring(snap.workers_active or 0)
   elseif col.key == "queue" then
     return row.last_snapshot and tostring(row.last_snapshot.queue_depth or 0) or "-"
@@ -222,7 +223,7 @@ end
 -- ============================================================
 
 -- What came back, a line each: "<assignment>.<task>: value or error".
-local function printResults(list)
+local function printResults(job_id, list)
   local lines = {}
   local function add(where, text)
     text = tostring(text):gsub("%s+", " ")
@@ -247,12 +248,18 @@ local function printResults(list)
       end
     end
     table.sort(tasks)
+    if r.output_ref then
+      add(id, ("%.1f KB on Public storage; `cluster result %d %s` shows it")
+        :format((r.output_bytes or 0) / 1024, job_id, id))
+    end
     for _, i in ipairs(tasks) do
       if out[i]  ~= nil then add(id .. "." .. i, show(out[i])) end
       if errs[i] ~= nil then add(id .. "." .. i, "FAILED: " .. show(errs[i])) end
     end
     if a.state == "pending" and a.refused_reason then
       add(id, "waiting, a Manager said no: " .. a.refused_reason)
+    elseif a.state == "pending" and a.waiting then
+      add(id, "waiting: " .. tostring(a.waiting))
     elseif a.reason and #tasks == 0 then
       add(id, "gave up: " .. a.reason)
     end
@@ -269,7 +276,7 @@ function cli.jobs(args)
     local j = api.getJob(job_id)
     if not j then die("no such job: " .. job_id) end
     printKV(j, {"job_id","state","submitted_by","compute_profile","retry_policy",
-                "result_sink","storage_preference"})
+                "timeout","result_sink","storage_preference"})
     print("")
     print("Assignments:")
     printTable(j.assignments_list or {}, {
@@ -279,7 +286,7 @@ function cli.jobs(args)
       {"assigned_to",   "MGR",     18, "left"},
       {"dispatched_at", "START",   12, "left"},
     })
-    printResults(j.assignments_list or {})
+    printResults(job_id, j.assignments_list or {})
   else
     local list = api.listJobs()
     printTable(list, {
@@ -290,6 +297,47 @@ function cli.jobs(args)
       {"assignments",  "A",     7,  "left"},
     })
   end
+end
+
+-- ============================================================
+-- Subcommand: result
+-- ============================================================
+
+--- Everything the tasks gave, whole: `cluster jobs <id>` cuts it to a line.
+--- Printed, so `cluster result 12 > /home/out.txt` keeps it.
+function cli.result(args)
+  local usage_ = "usage: cluster result <job_id> [assignment]"
+  local job_id = tonumber(args[1]) or die(usage_)
+  local only = args[2] and (tonumber(args[2]) or die(usage_))
+  local serialization = require("serialization")
+  local j = api.getJob(job_id)
+  if not j then die("no such job: " .. job_id) end
+  local shown = 0
+  for _, a in ipairs(j.assignments_list or {}) do
+    local r = a.result
+    if type(r) == "table" and (not only or a.assignment_id == only) then
+      local out = r.output_inline
+      if r.output_ref then
+        local text, err = api.resultText(job_id, a.assignment_id)
+        if not text then
+          die(("the result of assignment %s: %s"):format(tostring(a.assignment_id), tostring(err)))
+        end
+        local derr
+        out, derr = serialization.unserialize(text)
+        if out == nil then die("the stored result cannot be read: " .. tostring(derr)) end
+      end
+      if type(out) ~= "table" then out = { out } end
+      local tasks = {}
+      for i in pairs(out) do tasks[#tasks + 1] = i end
+      table.sort(tasks, function(x, y) return (tonumber(x) or 0) < (tonumber(y) or 0) end)
+      for _, i in ipairs(tasks) do
+        print(("== %s.%s"):format(tostring(a.assignment_id), tostring(i)))
+        print(type(out[i]) == "string" and out[i] or serialization.serialize(out[i]))
+        shown = shown + 1
+      end
+    end
+  end
+  if shown == 0 then print("No results yet: job " .. job_id .. " is " .. tostring(j.state)) end
 end
 
 -- ============================================================
@@ -605,6 +653,7 @@ local SUBCOMMANDS = {
   status   = cli.status,
   managers = cli.managers,
   jobs     = cli.jobs,
+  result   = cli.result,
   storage  = cli.storage,
   submit   = cli.submit,
   cancel   = cli.cancel,
@@ -624,6 +673,7 @@ local function usage()
   print("  status                Cluster summary")
   print("  managers [domain_id]  List managers / show one")
   print("  jobs [job_id]         List jobs / show one")
+  print("  result <job_id> [n]   Results in full, of one assignment or all")
   print("  storage               Public storage status")
   print("  submit <file>         Submit a job")
   print("  cancel <job_id>       Cancel a running job")
@@ -650,8 +700,9 @@ end
 
 local ok, err = pcall(fn, args)
 if not ok then
-  -- os.exit ends a program by raising, and die() has already spoken.
-  if type(err) == "table" then error(err, 0) end
+  -- os.exit ends a program by raising, and die() has already spoken. Stopped
+  -- with ^C, which reaches a program as this error, the shell says it.
+  if type(err) == "table" or err == "interrupted" then error(err, 0) end
   io.stderr:write("cluster: " .. tostring(err) .. "\n")
   os.exit(1)
 end

@@ -78,6 +78,12 @@ local function trashDirFor(session)
   return home .. "/.trash"
 end
 
+--- Has this session a trash at all? A guest has none, so what a guest deletes
+--- is gone, and whoever asks first has to say that.
+function trash.has(session)
+  return trashDirFor(session) ~= nil
+end
+
 local function ensureTrashDir(session)
   local dir = trashDirFor(session)
   if not dir or not securefs then return nil end

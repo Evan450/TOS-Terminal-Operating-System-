@@ -154,6 +154,19 @@ test("...its worker process is not the shell's child", nil,
 local ticks = seen.ticks or 0
 test("...and it ticks", true, ticks > 0)
 
+do      -- With no process to go by, the Monitor is told the service.
+  local timer, listener
+  for _, e in ipairs(ev.registered()) do
+    if e.source == "ticker" then
+      if e.kind == "timer" then timer = e else listener = e end
+    end
+  end
+  test("...its timer is listed as the service's, not as a process's", true,
+    timer ~= nil and timer.service == "ticker" and timer.pid == nil and timer.every == 1)
+  test("...and so is its listener", "ticker", listener and listener.signal == "tos_test_ping" and listener.service)
+  test("...and it says since when it runs", "number", type(row("ticker").startedAt))
+end
+
 proc.kill(shell, { kernel = true })
 settle()
 test("it still ticks after that shell has logged out", true, (seen.ticks or 0) > ticks)

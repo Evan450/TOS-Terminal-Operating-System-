@@ -30,7 +30,8 @@
 -- name no setInstanceFollowRedirects; Ocelot's jar, checked 2026-11-07),
 -- so a redirect to the SAME scheme is followed inside the card, to any
 -- host, and the reply says nothing about it. A redirect that changes
--- scheme comes back as a 3xx, and that is refused, not followed. So the
+-- scheme comes back as a 3xx, and that is not followed: the reader is told
+-- where the page is, and has to ask for it, past the allowlist. So the
 -- allowlist binds the first hop: allow only hosts whose redirects you
 -- accept.
 --
@@ -55,6 +56,7 @@ end
 local LOG_TAG = "webproxy"
 local CHUNK = 3072      -- page bytes per WEB_RES: %q escaping and sealing
                         -- both grow it, and one modem message is 8 KB
+local MOST_CHUNKS = 8   -- for one asking: a relay has room for 20 packets
 local STATUS_PATH = "/var/webproxy.status"
 local CFG_PATH = "/etc/webproxy.cfg"
 
@@ -143,6 +145,16 @@ local function deny(to, reqId, why)
   reply(to, { req_id = reqId, err = "denied" })
 end
 
+-- A header by its name, in any case. The card gives each as a list.
+local function header(meta, name)
+  for k, v in pairs(type(meta) == "table" and type(meta.headers) == "table" and meta.headers or {}) do
+    if tostring(k):lower() == name then
+      if type(v) == "table" then v = v[1] end
+      return type(v) == "string" and v or nil
+    end
+  end
+end
+
 local function pageMeta(key, rec, age)
   return {
     key = key, size = rec.size, mime = rec.mime,
@@ -225,12 +237,11 @@ function OPS.fetch(p, from)
       m.cached, m.stale, m.fetch_err = true, true, tostring(err)
       return reply(from, m)
     end
-    return reply(from, { req_id = p.req_id, err = "fetch_failed: " .. tostring(err) })
+    local to = header(meta, "location")
+    return reply(from, { req_id = p.req_id, err = "fetch_failed: " .. tostring(err),
+      status = to and meta.status, location = to and #to <= 2048 and to or nil })
   end
-  local headers = meta and meta.headers or {}
-  local ctype = headers["Content-Type"] or headers["content-type"]
-  if type(ctype) == "table" then ctype = ctype[1] end
-  local kept, kerr = cache.adopt(u.key, tmp, { host = u.host, mime = ctype })
+  local kept, kerr = cache.adopt(u.key, tmp, { host = u.host, mime = header(meta, "content-type") })
   if not kept then return reply(from, { req_id = p.req_id, err = kerr }) end
   writeStatus()
   local m = pageMeta(u.key, kept, 0); m.req_id = p.req_id; m.cached = false
@@ -246,8 +257,7 @@ function OPS.cache_get(p, from)
   return reply(from, m)
 end
 
-function OPS.chunk(p, from)
-  local idx = math.tointeger(tonumber(p.idx))
+local function sendChunk(p, from, idx)
   if type(p.key) ~= "string" or not idx or idx < 1 then
     return reply(from, { req_id = p.req_id, err = "bad_request: key and idx" })
   end
@@ -260,19 +270,49 @@ function OPS.chunk(p, from)
     return reply(from, { req_id = p.req_id, key = p.key, idx = idx,
       err = "read_failed: " .. tostring(rerr) })
   end
+  local eof = idx * CHUNK >= (rec.size or 0)
   local ok, why = reply(from, { req_id = p.req_id, key = p.key, idx = idx, data = data,
-    eof = idx * CHUNK >= (rec.size or 0) })
+    n = p.n, eof = eof })
   if not ok and why:lower():find("too large", 1, true) then
     -- Something that is mostly quotes or raw bytes doubles on the way out.
     -- Say so: the reader would ask twice more and then call it a timeout.
     reply(from, { req_id = p.req_id, key = p.key, idx = idx,
       err = "too_big_to_send: this part of the page does not fit one packet" })
+    return
+  end
+  return not eof
+end
+
+--- Piece `idx`, or `n` of them from there on, an answer each. Each says `n`
+--- again: an older proxy does not, and sends one.
+function OPS.chunk(p, from)
+  local idx = math.tointeger(tonumber(p.idx))
+  p.n = math.tointeger(tonumber(p.n))
+  for i = 0, math.min(p.n or 1, MOST_CHUNKS) - 1 do
+    if not sendChunk(p, from, idx and idx + i) then return end
   end
 end
 
 function OPS.cache_list(p, from)
   local rows, truncated = cache.list(type(p.prefix) == "string" and p.prefix or "", p.limit)
   reply(from, { req_id = p.req_id, entries = rows, truncated = truncated })
+end
+
+-- Runs fn(true) once `addr` has proved who it is, or fn(false). Without
+-- waiting, where TOS can: this is kernel context, and a wait stops every
+-- program on the machine until the other end answers.
+local function proven(addr, fn)
+  if net.whenVerified then return net.whenVerified(addr, fn) end
+  local ok, yes = pcall(net.verifyPeer, addr)
+  return fn(ok and yes)
+end
+
+local function run(p, from)
+  local ok, err = pcall(OPS[p.op], p, from)
+  if not ok then
+    log.error(LOG_TAG, p.op .. " failed: " .. tostring(err))
+    reply(from, { req_id = p.req_id, err = "proxy_error" })
+  end
 end
 
 --- The one gate (§5). Exposed for tests; kernel.net calls it as the
@@ -289,16 +329,15 @@ function webproxyd.handle(packet, from)
     -- host, so it is TRUSTED and challenge-verified, whatever the cache
     -- setting says.
     if level < trust.LEVEL.TRUSTED then return deny(from, p.req_id, "fetch below TRUSTED") end
-    local okV, verified = pcall(net.verifyPeer, from)
-    if not (okV and verified) then return deny(from, p.req_id, "failed verifyPeer") end
+    return proven(from, function(verified)
+      if not _running then return end
+      if not verified then return deny(from, p.req_id, "failed verifyPeer") end
+      run(p, from)
+    end)
   elseif level < cacheFloor() then
     return deny(from, p.req_id, p.op .. " below cache_read_trust=" .. _cfg.cache_read_trust)
   end
-  local ok, err = pcall(OPS[p.op], p, from)
-  if not ok then
-    log.error(LOG_TAG, p.op .. " failed: " .. tostring(err))
-    reply(from, { req_id = p.req_id, err = "proxy_error" })
-  end
+  run(p, from)
 end
 
 -- ============================================================

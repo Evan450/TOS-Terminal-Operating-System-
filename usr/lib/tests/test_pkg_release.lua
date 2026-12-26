@@ -172,13 +172,19 @@ print("=== hal.reclaim ===")
 test("with collectgarbage, it collects", realHal.reclaim() == true)
 local cg = collectgarbage
 collectgarbage = nil                          -- OpenComputers gives the guest none
-package.loaded["kernel.process"] = { inProcess = function() return false end, pause = function() end }
-test("without it, in kernel context, it cannot", realHal.reclaim() == false)
-local pauses = 0
+local pauses, realLoad, forced = 0, load, 0
+load = function(src, name, ...)               -- on the machine this runs out of memory, and Lua collects
+  if name ~= "=collect" then return realLoad(src, name, ...) end
+  return function() forced = forced + 1; error("not enough memory", 0) end
+end
+local pc = package.loaded["computer"]
+local total = pc.totalMemory
+pc.totalMemory = pc.totalMemory or function() return 2 * 1024 * 1024 end
 package.loaded["kernel.process"] = { inProcess = function() return true end,
   pause = function() pauses = pauses + 1; return true end }
-test("in a process, it yields past OpenComputers' every-10-resumes collection",
-  realHal.reclaim() == true and pauses >= 10, pauses)
+test("without it, it makes Lua collect", realHal.reclaim() == true and forced == 1, forced)
+test("...and nobody waits for that", pauses == 0, pauses)
+load, pc.totalMemory = realLoad, total
 collectgarbage = cg
 package.loaded["kernel.process"] = nil
 

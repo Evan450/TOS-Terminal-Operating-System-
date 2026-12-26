@@ -21,6 +21,7 @@ end
 
 local here = (arg and arg[0]) or "usr/lib/tests/test_dialog_confirm.lua"
 local base = here:gsub("[^/\\]*$", "")
+package.path = base .. "../../../tos/?.lua;tos/?.lua;" .. package.path   -- dialogs.lua asks for textcol
 local dialogs
 for _, p in ipairs({ base .. "../../../tos/shell/panels/dialogs.lua",
     "tos/shell/panels/dialogs.lua", "TOS-Dev/tos/shell/panels/dialogs.lua" }) do

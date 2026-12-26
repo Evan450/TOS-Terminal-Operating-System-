@@ -57,16 +57,22 @@ M.LIVE_SHORT = LIVE_SHORT
 -- against the original byte-by-byte version across quoting/escaping/
 -- unterminated-input cases. (test_executor_tokenize.lua)
 --- $NAME and ${NAME} from this process's environment. Not inside single
---- quotes, and a name that is not set stays as typed, so a stray $ in a
---- message is left alone.
+--- quotes nor after a backslash, and a name that is not set stays as typed, so
+--- a stray $ in a message is left alone.
+--! Whatever reads a line before `tokenize` does has to pass over quotes and
+--! backslashes as that does: this, splitChain, takeNames and pipe.parse. \"
+--! ended a string for them, so a file called  "|| rm x  ran that when somebody
+--! opened it from a menu. (test_name_on_a_line.lua)
 local function expandVars(cmdStr, read)
   if not cmdStr:find("$", 1, true) then return cmdStr end
-  local out, i, n, quoted = {}, 1, #cmdStr, false
+  local out, i, n, q = {}, 1, #cmdStr, nil
   while i <= n do
     local c = cmdStr:sub(i, i)
-    if c == "'" then quoted = not quoted end
+    if c == "\\" and q ~= "'" then c = cmdStr:sub(i, i + 1)
+    elseif c == q then q = nil
+    elseif not q and (c == '"' or c == "'") then q = c end
     local name, stop
-    if c == "$" and not quoted then
+    if c == "$" and q ~= "'" then
       name = cmdStr:match("^%$([%a_][%w_]*)", i)
       if name then stop = i + #name
       else
@@ -80,7 +86,7 @@ local function expandVars(cmdStr, read)
       i = stop + 1
     else
       out[#out + 1] = c
-      i = i + 1
+      i = i + #c
     end
   end
   return table.concat(out)
@@ -233,7 +239,7 @@ function M.build(S, deps)
     local pid
     pid = proc.spawn("prog:" .. name .. "@" .. seat, function()
       local ok, err = pcall(fn, args, progOut)
-      if not ok then
+      if not ok and err ~= "interrupted" then
         printed[#printed + 1] = { "Error: " .. tostring(err), T.error }
       end
       -- Give the seat back. Restore the resolution policy first so the
@@ -280,6 +286,9 @@ function M.build(S, deps)
       return false
     end
 
+    -- What it was started with, for `ps` and the Monitor.
+    local p = proc.get and proc.get(pid)
+    if p then p.cmd = (name .. " " .. table.concat(args or {}, " ")):sub(1, 200) end
     -- Record it so Ctrl+B (kernel) knows what to suspend and the shell
     -- knows something else owns the screen.
     S._program = { pid = pid, name = name, seat = seat }
@@ -345,10 +354,12 @@ function M.build(S, deps)
     --! `ps --live` (or `ps -f`, for LIVE_SHORT) IS `watch ps`: the live tab,
     --! reached from the command already being typed. Only on the plain path
     --! (allowHandOff): a pipeline stage's output belongs to the pipe, and
-    --! `sudo` runs exactly what it was given. Rewritten BEFORE dispatch, so
-    --! it meets the same tier gate typing `watch` would, and watch itself
-    --! refuses anything interactive. (test_live_flag.lua)
-    if allowHandOff and name ~= "watch" then
+    --! `sudo` runs exactly what it was given. Nor is sudo itself: as `watch
+    --! sudo ps` it asked for the password again every second (C.sudo answers
+    --! it, test_live_sudo.lua). Rewritten BEFORE dispatch, so it meets the
+    --! same tier gate typing `watch` would, and watch itself refuses anything
+    --! interactive. (test_live_flag.lua)
+    if allowHandOff and name ~= "watch" and name ~= "sudo" then
       for i = 2, #parts do
         if parts[i] == "--live" or (parts[i] == "-f" and LIVE_SHORT[name]) then
           table.remove(parts, i)
@@ -370,7 +381,9 @@ function M.build(S, deps)
     local args = {}
     for i = 2, #parts do args[#args + 1] = parts[i] end
 
-    S._plainPath = allowHandOff
+    S._plainPath = allowHandOff or false
+    local okUp, comp = pcall(require, "computer")
+    S.lastCommandAt = okUp and type(comp) == "table" and comp.uptime and comp.uptime() or nil
     local buf = {}
     local function o(text, color)
       buf[#buf + 1] = { tostring(text), color or T.fg }
@@ -392,26 +405,58 @@ function M.build(S, deps)
     -- If there's piped input, make it available for stdin-consuming commands
     -- (Nothing at all is input too: `cat empty.txt | wc` is 0 lines, not a
     -- usage message.)
+    --! It is { lines = } from the command before, the entries it printed, or
+    --! { path = } for `cmd < file`, read a line at a time and only when the
+    --! command takes input at all (#MEM). Both used to be joined into one
+    --! string first: `cat big.txt | tail` ran a 2 MB machine out of memory at
+    --! 200 KB, holding the text twice over. (test_pipe_work.lua)
     if inputData then
+      local fromFile, printed = inputData.path ~= nil, inputData.lines
+      local nothing = printed and (#printed == 0 or (#printed == 1 and printed[1][1] == ""))
+      -- fn(line) for each line; bytes read, or nil when the file would not open.
+      local function eachPiped(fn)
+        if fromFile then
+          local ok, bytes = helpers.eachLine(F, inputData.path, fn)
+          if ok then return bytes end
+          o("Cannot read: " .. inputData.path .. (bytes and " (" .. tostring(bytes) .. ")" or ""), T.error)
+          return nil
+        end
+        local bytes = -1
+        for i = 1, #printed do
+          local text = tostring(printed[i][1])
+          bytes = bytes + #text + 1
+          if text:find("\n", 1, true) then
+            for line in helpers.linesOf(text) do
+              if fn(line) == false then return bytes end
+            end
+          elseif fn(text) == false then return bytes end
+        end
+        return math.max(0, bytes)
+      end
       if name == "cat" and #args == 0 then
-        if inputData == "" then return buf end
-        for line in (inputData .. "\n"):gmatch("(.-)\n") do o(line, T.fg) end
+        if nothing then return buf end
+        if fromFile and C.cat then C.cat({ inputData.path }, o); return buf end
+        eachPiped(function(line) o(line, T.fg) end)
         return buf
       elseif name == "grep" and #args >= 1 and (not args[2] or (args[1] == "-i" and not args[3])) then
         local fold = args[1] == "-i"
         local pat = fold and args[2]:lower() or args[1]
-        for line in inputData:gmatch("([^\n]*)\n?") do
+        eachPiped(function(line)
           if (fold and line:lower() or line):find(pat, 1, true) then o(line, T.fg) end
-        end
+        end)
         return buf
-      elseif name == "wc" and #args == 0 then
-        local lc, wc2, bc = 0, 0, #inputData
-        for _ in inputData:gmatch("\n") do lc = lc + 1 end
+      elseif name == "wc" and not (" " .. table.concat(args, " ")):find(" [^-]") then
+        local opts = helpers.wcArgs(args, o, T)
+        if not opts then return buf end
+        local lc, wc2, last = 0, 0, ""
+        local bc = eachPiped(function(line)
+          lc, wc2, last = lc + 1, wc2 + helpers.wordsIn(line), line
+        end)
+        if not bc then return buf end
         -- A pipeline joins lines with no trailing newline, so the last line
-        -- has none to count.
-        if inputData ~= "" and inputData:sub(-1) ~= "\n" then lc = lc + 1 end
-        for _ in inputData:gmatch("%S+") do wc2 = wc2 + 1 end
-        o(string.format(" %d lines  %d words  %d bytes", lc, wc2, bc), T.fg)
+        -- counts without one; nothing after a newline is not a line.
+        if not fromFile and last == "" and lc > 0 then lc = lc - 1 end
+        o(helpers.wcText(opts, lc .. " lines", wc2 .. " words", bc .. " bytes"), T.fg)
         return buf
       elseif name == "head" or name == "tail" then
         local n, file = 10, false
@@ -421,11 +466,21 @@ function M.build(S, deps)
           elseif args[i - 1] ~= "-n" then file = true end
         end
         if not file then
-          if inputData == "" then return buf end
-          local lines = {}
-          for line in (inputData .. "\n"):gmatch("(.-)\n") do lines[#lines + 1] = line end
-          local first = name == "head" and 1 or math.max(1, #lines - n + 1)
-          for i = first, math.min(#lines, first + n - 1) do o(lines[i], T.fg) end
+          n = math.floor(n)
+          if nothing or n < 1 then return buf end
+          -- The last n lines, each in the place of the one n before it.
+          local ring, count = {}, 0
+          eachPiped(function(line)
+            count = count + 1
+            if name == "head" then
+              o(line, T.fg)
+              return count < n
+            end
+            ring[(count - 1) % n + 1] = line
+          end)
+          if name == "tail" then
+            for i = math.max(1, count - n + 1), count do o(ring[(i - 1) % n + 1], T.fg) end
+          end
           return buf
         end
       end
@@ -463,6 +518,7 @@ function M.build(S, deps)
     local foreignDraw = false   -- ran code that may draw RAW to the GPU
     local fullscreen, bgPolicy = false, "drowsy"
     if not fn then
+      if S.roomForProgram then S.roomForProgram() end   -- it needs memory, not our commands
       -- Package-provided command: module-style packages run via pkg's own
       -- sandboxed dispatch (the legacy kernel.modules path was retired).
       -- Only where a package could be installed: a typo must not load the
@@ -470,7 +526,7 @@ function M.build(S, deps)
       local okP, pkgMod = false, nil
       if helpers.mayHavePackages() then okP, pkgMod = pcall(require, "kernel.pkg") end
       if okP and pkgMod and pkgMod.getCommand then
-        fn = pkgMod.getCommand(name)
+        fn = pkgMod.getCommand(name, S.cwd)
         foreignDraw = fn ~= nil
         -- A packaged program may declare a screen size it needs; fit the
         -- display to it before running and restore the boot policy after.
@@ -545,19 +601,24 @@ function M.build(S, deps)
       --! one that explains itself before a prompt explained afterwards. The
       --! read hook stays a package's: a built-in reads through promptInput.
       --! (test_builtin_output_live.lua)
-      local out, me = o, nil
-      if S._plainPath and S.programIO then
-        local stdout, beforeRead = S.programIO(o)
-        out = stdout
-        if foreignDraw then
-          local okP, procMod = pcall(require, "kernel.process")
-          me = okP and type(procMod) == "table" and procMod.current and procMod.current() or nil
-          if me then me.beforeRead = beforeRead end
-        end
+      --!
+      --! `printTo` goes the same way, for a package command that says `print`:
+      --! it had nowhere to go, OpenComputers having no print of its own, so a
+      --! script wrapped as a command ran and showed nothing.
+      --! (test_package_print.lua)
+      local out, beforeRead, me = o, nil, nil
+      if S._plainPath and S.programIO then out, beforeRead = S.programIO(o) end
+      if foreignDraw then
+        local okP, procMod = pcall(require, "kernel.process")
+        me = okP and type(procMod) == "table" and procMod.current and procMod.current() or nil
+        if me then me.beforeRead, me.printTo = beforeRead, out end
       end
       local ok2, err2 = pcall(fn, args, out)
-      if me then me.beforeRead = nil end
-      if not ok2 then o("Error: " .. tostring(err2), T.error) end
+      if me then me.beforeRead, me.printTo = nil, nil end
+      if not ok2 and err2 == "interrupted" then
+        S.interrupted = true
+        o("^C", T.dim)
+      elseif not ok2 then o("Error: " .. tostring(err2), T.error) end
       if foreignDraw then invalidateDisplay() end
       if fitted then
         -- Restore this seat to the boot resolution policy + re-fit the layout.
@@ -595,7 +656,7 @@ function M.build(S, deps)
           local stdout, beforeRead = S.programIO(o)
           local progEnv = makeProgramEnv{ name = resolved, pkgName = pkgOwner,
             caps = pkgCaps, stdout = stdout, beforeRead = beforeRead }
-          local fn2, err2 = load(data, "=" .. resolved, "t", progEnv)
+          local fn2, err2 = require("shell.progenv").load(data, "=" .. resolved, progEnv)
           if fn2 then
             local ok2, result = pcall(fn2, table.unpack(args))
             helpers.reportProgramEnd(S, o, ok2, result, "Error: ", progEnv)
@@ -622,14 +683,26 @@ function M.build(S, deps)
         local known = okReg and cmdsMod.entry and cmdsMod.entry(name) or nil
         -- The same difference for a package's command, and a package has
         -- only just been asked, so asking again costs nothing new.
-        local why = nil
+        local why, refused, off, turnOn = nil, nil, nil, nil
         if not known and helpers.mayHavePackages() then
           local okP, pkgMod = pcall(require, "kernel.pkg")
           if okP and type(pkgMod) == "table" and pkgMod.commandFailure then
             why = pkgMod.commandFailure(name)
+            --! Safe Mode answers for no package command at all, and that read
+            --! as this one being broken: "its entry has no such command. Free
+            --! some memory". (test_safe_mode_programs.lua)
+            if why and _G._TOS and _G._TOS.pkgDispatchDisabled then
+              refused = helpers.safeModeText("'" .. name .. "'", pkgMod.ownerOfCommand(name))
+            end
+            if not why and pkgMod.switchedOffCommand then off, turnOn = pkgMod.switchedOffCommand(name) end
           end
         end
-        if why then
+        if refused then
+          if helpers.fail then helpers.fail(S, refused, o) else o(refused, T.error) end
+        elseif off then
+          o("'" .. name .. "' belongs to the package " .. off .. ", which is switched off.", T.error)
+          o("An administrator turns it on with:  " .. turnOn, T.dim)
+        elseif why then
           o("'" .. name .. "' is installed but could not be loaded.  [E-802 ERR_CMD_UNLOADABLE]", T.error)
           o(tostring(why), T.error)
           o(memoryAdvice(), T.dim)
@@ -651,7 +724,17 @@ function M.build(S, deps)
           end
         else
           o("Unknown command: " .. name .. "  [E-801 ERR_UNKNOWN_CMD]", T.error)
-          o("Type 'help' for available commands.", T.dim)
+          -- A file typed by its name does not run here, as it does elsewhere.
+          -- Say what does.
+          local okP, path = pcall(helpers.resolvePath, S, parts[1])
+          local there = okP and F and F.exists and F.exists(path)
+          if there and F.isDirectory(path) then
+            o("It is a folder: 'cd' goes there, 'ls' lists it.", T.dim)
+          elseif there then
+            o("There is a file of that name: 'run' runs a Lua program, 'open' opens a file.", T.dim)
+          else
+            o("Type 'help' for available commands.", T.dim)
+          end
         end
         if _G._TOS.audio then _G._TOS.audio.warning() end
       end
@@ -693,6 +776,10 @@ function M.build(S, deps)
   local function withReport(buf)
     local said = S.lastOut
     if type(said) == "table" and said[1] then
+      --! A complaint made this way is a failure too. After `echo hi > src`
+      --! with a folder in the way `why` said that nothing had failed, and
+      --! HELPER took the line for one that works. (test_why_refused_lines.lua)
+      if said[2] == S.T.error and S.curCmd ~= "why" then helpers.noteFailure(S, S.curCmd, said[1]) end
       buf[#buf + 1] = said
       -- Folded in, so spent: the CLI drains lastOut after its own
       -- showOutput, which would say it a second time.
@@ -763,7 +850,8 @@ function M.build(S, deps)
     local parts, start, q, i, op = {}, 1, nil, 1, nil
     while i <= #input do
       local ch = input:sub(i, i)
-      if q then
+      if ch == "\\" and q ~= "'" then i = i + 2
+      elseif q then
         if ch == q then q = nil end
         i = i + 1
       elseif ch == '"' or ch == "'" then
@@ -797,24 +885,24 @@ function M.build(S, deps)
     local out, names, i, q = {}, {}, 1, nil
     while i <= #input do
       local ch = input:sub(i, i)
-      if q then
-        if ch == q then q = nil end
-      elseif ch == '"' or ch == "'" then
-        q = ch
-      elseif ch == "\\" then
+      if ch == "\\" and q ~= "'" then
         out[#out + 1] = ch
         i = i + 1
         ch = input:sub(i, i)
+      elseif q then
+        if ch == q then q = nil end
+      elseif ch == '"' or ch == "'" then
+        q = ch
       elseif ch == ">" or ch == "<" then
         local op = input:match("^>>", i) or ch
         local from = input:match("^%s*()", i + #op)
         local at, inner = from, nil
         while at <= #input do
           local c = input:sub(at, at)
-          if inner then
+          if c == "\\" and inner ~= "'" then at = at + 1
+          elseif inner then
             if c == inner then inner = nil end
           elseif c == '"' or c == "'" then inner = c
-          elseif c == "\\" then at = at + 1
           elseif c:find("[%s|<>]") then break end
           at = at + 1
         end
@@ -857,6 +945,15 @@ function M.build(S, deps)
     return buf, {}, false
   end
 
+  --- The shell itself turns a line down, before any command has run.
+  local function refuse(line, text)
+    S.curCmd = line:match("^%S+")
+    helpers.clearFailure(S)
+    helpers.noteFailure(S, S.curCmd, text)
+    S.lastOut = { text, S.T.error }
+    return {}, "output"
+  end
+
   --! One command line with no && or || in it: pipes, redirects, or a
   --! single command. Returns its output buffer and a label, or nil when a
   --! program took the seat (its output is its own). `plain` is the typed-
@@ -870,10 +967,7 @@ function M.build(S, deps)
       local ok2, pipeMod = pcall(require, "kernel.pipe")
       if ok2 then
         local marked, names = takeNames(input)
-        if not marked then
-          S.lastOut = { "Cannot run that line: no file name after " .. names .. ".", T.error }
-          return {}, "output"
-        end
+        if not marked then return refuse(input, "Cannot run that line: no file name after " .. names .. ".") end
         local segments = pipeMod.parse(marked)
         for _, seg in ipairs(segments) do
           for _, spec in ipairs({ seg.stdin or {}, seg.stdout or {} }) do
@@ -889,17 +983,14 @@ function M.build(S, deps)
           -- was parsed and then dropped.
           if seg.stdin and seg.stdin.type == "file" then
             local inPath = rp(seg.stdin.path)
-            if not helpers.canRead(S, inPath) then
-              S.lastOut = { "Cannot read: " .. seg.stdin.path, T.error }
-              return {}, "output"
+            if not helpers.canRead(S, inPath) then return refuse(input, "Cannot read: " .. seg.stdin.path) end
+            if not F.exists(inPath) or (F.isDirectory and F.isDirectory(inPath)) then
+              return refuse(input, "No such file: " .. seg.stdin.path)
             end
-            prevOutput = F.exists(inPath) and F.readFile(inPath) or nil
-            if not prevOutput then
-              S.lastOut = { "No such file: " .. seg.stdin.path, T.error }
-              return {}, "output"
-            end
-            prevOutput = prevOutput:gsub("\n$", "")
+            prevOutput = { path = inPath }
           end
+          -- Now, not after: a shortcut's line may leave this folder.
+          local outPath = seg.stdout and seg.stdout.type == "file" and rp(seg.stdout.path)
           local buf = execSingle(seg.cmd, prevOutput)
           if type(buf) ~= "table" then buf = {} end
           if i == #segments and not seg.stdout then
@@ -911,6 +1002,9 @@ function M.build(S, deps)
             break
           end
           local keep, seen, stopped = sortOutput(S.curCmd, withReport(buf))
+          --! Half of what a stopped program had to say is not its output. It
+          --! went over the file that was there, "^C" and all.
+          if S.interrupted then keep, seen, stopped = {}, buf, true end
           for _, e in ipairs(seen) do complaints[#complaints + 1] = e end
           if stopped then
             for j = i, #segments do
@@ -921,19 +1015,19 @@ function M.build(S, deps)
             end
             return complaints, "output"
           end
-          local textParts = {}
-          for _, e in ipairs(keep) do textParts[#textParts + 1] = e[1] end
-          prevOutput = table.concat(textParts, "\n")
+          prevOutput = { lines = keep }
 
-          if seg.stdout and seg.stdout.type == "file" then
-            local outPath = rp(seg.stdout.path)
+          if outPath then
             if helpers.canWrite(S, outPath) then
               --! Say what happened (pentest, Sep 2026). The write's result
               --! was dropped, so a refusal the ACL check above cannot see --
               --! the protected-path guard, a full disk, a directory -- still
               --! reported "Output written" for a file that never changed.
               local okW, werr
-              local text = #keep > 0 and prevOutput .. "\n" or ""
+              local textParts = {}
+              for j, e in ipairs(keep) do textParts[j] = e[1] end
+              if #keep > 0 then textParts[#keep + 1] = "" end   -- the last line ends too
+              local text = table.concat(textParts, "\n")
               if seg.stdout.append then
                 okW, werr = F.appendFile(outPath, text)
               else
@@ -943,6 +1037,7 @@ function M.build(S, deps)
               if okW then
                 S.lastOut = { "Output written to " .. seg.stdout.path, T.highlight }
               else
+                if F.isDirectory and F.isDirectory(outPath) then werr = seg.stdout.path .. " is a folder" end
                 S.lastOut = { "Not written: " .. tostring(werr or seg.stdout.path), T.error }
               end
             end
@@ -969,24 +1064,15 @@ function M.build(S, deps)
     return buf, input:match("^(%S+)") or "output"
   end
 
-  local function exec(input)
-    S.lastOut = nil
-    tellApart(S.T)
+  --- The parts of a line, or nil when it was turned down (S.lastOut says why).
+  local function partsOf(input)
     local parts, why = splitChain(input)
-    if not parts then
-      S.lastOut = { "Cannot run that line: " .. why .. ".", T.error }
-      return
-    end
+    if not parts then refuse(input, "Cannot run that line: " .. why .. ".") end
+    return parts
+  end
 
-    if #parts == 1 then
-      local buf, label = runOne(input, true)
-      if not buf then return end
-      local term = package.loaded["compat.term"]
-      if deps.repaint and term and term._screenTaken and term._screenTaken() then deps.repaint() end
-      showOutput(helpers.expandBuf(S, withReport(buf)), label)
-      return
-    end
-
+  --- A line with && or || in it. Returns its output buffer and a label.
+  local function runChain(parts)
     --! A CHAIN, left to right, as a POSIX shell runs one: `a && b` runs b
     --! only if a succeeded, `a || b` only if it failed, and a part that is
     --! skipped leaves the last status as it was, so `a && b || c` runs c
@@ -998,6 +1084,9 @@ function M.build(S, deps)
     --! end before the next part, rather than taking the seat and leaving the
     --! chain with nothing to wait on. All the output is shown at the end,
     --! in order, under the first command's name.
+    --! Ctrl+C stops the LINE, as it does in other shells. A program it ends
+    --! says so in dim, which is not a failure, so `backup && rm notes.txt`
+    --! went on to the rm. (test_interrupt_chain.lua)
     local all, ok, label = {}, true, nil
     for i, p in ipairs(parts) do
       if i == 1 or (p.op == "&&" and ok) or (p.op == "||" and not ok) then
@@ -1010,12 +1099,71 @@ function M.build(S, deps)
           and not (type(said) == "table" and said[2] == T.error)
         withReport(buf)
         for _, e in ipairs(buf) do all[#all + 1] = e end
+        if S.interrupted then break end
       end
     end
+    return all, label or "output"
+  end
+
+  local hops = 0
+  local function exec(input)
+    S.lastOut = nil
+    S.interrupted = nil
+    tellApart(S.T)
+    local parts = partsOf(input)
+    if not parts then return end
+    local buf, label
+    if #parts == 1 then buf, label = runOne(input, true)
+    else buf, label = runChain(parts) end
+    if not buf or S._runNext then return end     -- `typed` runs that line
     local term = package.loaded["compat.term"]
     if deps.repaint and term and term._screenTaken and term._screenTaken() then deps.repaint() end
-    showOutput(helpers.expandBuf(S, all), label or "output")
+    showOutput(helpers.expandBuf(S, withReport(buf)), label)
   end
+
+  --- What a shortcut in a chain, a pipe or a live tab does: its line runs, and
+  --- its output goes to whoever asked instead of to the screen.
+  --! A line, not a command: `desktop open G && date`, with `cd ~/src && cat
+  --! gate.txt` in the tile, went to the folder and dropped the rest without a
+  --! word. (test_shortcut_lines.lua)
+  function S.execLine(line)
+    S.lastOut = nil
+    local parts = partsOf(line)
+    if not parts then return withReport({}) end
+    return withReport(#parts == 1 and runOne(line, false) or runChain(parts))
+  end
+
+  --- Run what a person typed or chose. HELPER, an add-on, is told of each
+  --- line while it is on (S.habit; what that returns is called afterwards). A
+  --- command may name a line to run in its place, as if it had been typed
+  --- (S._runNext: `desktop open NAME`, `helper 2`). With an end to it, because
+  --- a shortcut can open itself.
+  local function typed(input)
+    --! A live tab can run `helper 2` too, and nothing takes the line it names:
+    --! the next one a person typed showed nothing and that line ran after it.
+    --! (test_shortcut_lines.lua)
+    S._runNext = nil
+    -- Whatever an add-on makes of the line, the line runs.
+    local ok, after = nil, nil
+    if S.habit and not S.notTyped then ok, after = pcall(S.habit, S, input) end
+    exec(input)
+    if ok and after then pcall(after) end
+    local next_ = S._runNext
+    S._runNext = nil
+    if not next_ then return end
+    hops = hops + 1
+    local err
+    ok = true
+    if hops < 5 then ok, err = pcall(typed, next_)
+    else S.lastOut = { "Stopped: these shortcuts open one another.", S.T.error } end
+    hops = 0
+    if not ok then error(err, 0) end
+  end
+
+  -- `helper on` leaves its log in the person's home. No log, nothing loaded.
+  pcall(function()
+    if S.F.exists(helpers.homeOf(S) .. "/.helper.log") then require("helper").watch(S) end
+  end)
 
   --- Several lines one after another (a profile's startup commands), with
   --- all their output shown together at the end: shown one at a time, each
@@ -1023,15 +1171,16 @@ function M.build(S, deps)
   --- use for it.
   function S.execLines(lines)
     local show, all = showOutput, {}
+    S.notTyped = true                      -- HELPER does not learn from these
     showOutput = function(wrapped)
       for _, e in ipairs(wrapped) do all[#all + 1] = e end
     end
     for _, line in ipairs(lines) do
-      local ok, err = pcall(exec, line)
+      local ok, err = pcall(typed, line)
       if not ok then S.lastOut = { "Error: " .. tostring(err), T.error } end
       withReport(all)
     end
-    showOutput = show
+    showOutput, S.notTyped = show, nil
     showOutput(all, "login")
   end
 
@@ -1041,7 +1190,7 @@ function M.build(S, deps)
   -- command would cause. No pipe/redirect handling (sudo runs one command).
   S.execOne = execSingle
 
-  return exec
+  return typed
 end
 
 return M

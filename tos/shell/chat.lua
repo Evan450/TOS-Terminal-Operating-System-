@@ -141,13 +141,20 @@ end
 --- Char-wrap `text` to `w` columns, honoring real newlines. The same
 --- scheme the mail package's wrapBody uses, so a long line in either app
 --- scrolls the pane instead of losing text past the edge. Pure.
+--! In characters: a Russian message was broken after half as many, and in the
+--! middle of one, which the glass shows as rubbish. (test_any_letter.lua)
 function chat.wrapLine(text, w)
   local out = {}
   w = math.max(1, w or 1)
+  local okT, tc = pcall(require, "shell.panels.textcol")
   for raw in (tostring(text or "") .. "\n"):gmatch("(.-)\n") do
     if raw == "" then out[#out + 1] = ""
     else
-      while #raw > 0 do out[#out + 1] = raw:sub(1, w); raw = raw:sub(w + 1) end
+      while #raw > 0 do
+        local next = okT and tc.colOf(raw, w + 1) or w + 1
+        out[#out + 1] = raw:sub(1, next - 1)
+        raw = raw:sub(next)
+      end
     end
   end
   return out
@@ -207,9 +214,11 @@ function chat.run(kernel, sessionToken)
       -- Loop on pullSignal so non-key events (network packets etc.)
       -- don't dismiss the message before the user sees it
       -- (#118/#99/#101). Cap the total wait at 10s.
+      local P = package.loaded["kernel.process"]
+      local pull = P and P.nextInput or computer.pullSignal
       local deadline = computer.uptime() + 10
       while computer.uptime() < deadline do
-        local ev = computer.pullSignal(deadline - computer.uptime())
+        local ev = pull(deadline - computer.uptime())
         if ev == "key_down" or not ev then break end
       end
     end
@@ -218,6 +227,7 @@ function chat.run(kernel, sessionToken)
 
   local protocol = NM.getProtocol()
   local trustMgr = NM.getTrust()
+  local tc = require("shell.panels.textcol")
 
   local W, H = D.getSize()
   local T    = D.getTheme()
@@ -326,17 +336,9 @@ function chat.run(kernel, sessionToken)
     D.fill(1, INPUT_ROW, W, 1, " ", T.fg, T.bg)
     D.set(1, INPUT_ROW, "> ", T.highlight, T.bg)
 
-    local maxW = W - 3
-    local shown = inputBuf
-    if #shown > maxW then
-      shown = shown:sub(#shown - maxW + 1)
-    end
-    D.set(3, INPUT_ROW, shown, T.fg, T.bg)
-    -- Cursor
-    local cursorX = 3 + math.min(#inputBuf, maxW)
-    if cursorX <= W then
-      D.set(cursorX, INPUT_ROW, "_", T.highlight, T.bg)
-    end
+    local maxW, cells = W - 3, tc.cells(inputBuf)
+    D.set(3, INPUT_ROW, tc.slice(inputBuf, cells - maxW + 1, cells), T.fg, T.bg)
+    D.set(3 + math.min(cells, maxW), INPUT_ROW, "_", T.highlight, T.bg)
   end
 
   local function redraw()
@@ -511,13 +513,11 @@ function chat.run(kernel, sessionToken)
         drawInput()
 
       elseif code == 14 then  -- Backspace
-        if #inputBuf > 0 then
-          inputBuf = inputBuf:sub(1, -2)
-          drawInput()
-        end
+        inputBuf = inputBuf:sub(1, tc.prevCol(inputBuf, #inputBuf + 1) - 1)
+        drawInput()
 
-      elseif char and char >= 32 and char < 127 then
-        inputBuf = inputBuf .. string.char(char)
+      elseif tc.typed(char) then
+        inputBuf = inputBuf .. tc.typed(char)
         drawInput()
       end
 

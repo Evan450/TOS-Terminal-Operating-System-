@@ -1,13 +1,18 @@
 -- SPDX-License-Identifier: GPL-3.0-or-later
 -- Copyright (C) 2026 Discover! Interactive
 -- ╔════════════════════════════════════════════════════════════════════╗
--- ║  PaneUI — a TOS-style environment for OpenOS  v0.4                 ║
+-- ║  PaneUI — a TOS-style environment for OpenOS  v0.5                 ║
 -- ║                                                                    ║
 -- ║  What Windows 3.x was to DOS, PaneUI is to OpenOS: a graphical     ║
 -- ║  shell you live in. Browse files, edit with syntax highlighting,   ║
 -- ║  and run OpenOS programs from the in-window command line — all in  ║
 -- ║  the TOS look-and-feel, returning to the environment afterward.    ║
 -- ║  Single-file install: copy to /home/paneui.lua, then `paneui`.     ║
+-- ║                                                                    ║
+-- ║  v0.5 — copy, move and save keep the file they replace until the   ║
+-- ║    new one is whole. A copy onto a full disk had emptied it, a     ║
+-- ║    rename to another case deleted it on a server that ignores      ║
+-- ║    case, and saving a file over 64 KB cut the rest of it off.      ║
 -- ║                                                                    ║
 -- ║  v0.4 — adopts TOS's VISUAL GRAMMAR (operator-approved 2026-07-04, ║
 -- ║    the five rules TOS's own TUI follows) plus the v1.4.0 "Iris"    ║
@@ -431,8 +436,10 @@ local function isProbablyText(path)
   return binary[ext] == nil
 end
 
+local MAX_TEXT = 65536      -- the most of a file that is read to be shown or edited
+
 local function readTextFile(path, maxBytes)
-  maxBytes = maxBytes or 65536
+  maxBytes = maxBytes or MAX_TEXT
   local h = fs.open(path, "r")
   if not h then return nil, "cannot open" end
   local parts, total = {}, 0
@@ -446,16 +453,76 @@ local function readTextFile(path, maxBytes)
   return table.concat(parts), total
 end
 
-local function writeTextFile(path, content)
+--! ── Writing over a file ──
+--! The rules of TOS's own cp and mv (tos/shell/filemove.lua), kept here because
+--! OpenOS is all there is below this program: the old file is there until the
+--! new one is whole; a copy is counted before anything is removed; and one file
+--! under two spellings, on a server that ignores case, is one file. Without
+--! them a copy onto a full disk had emptied the file it was to replace, and
+--! renaming notes.txt to Notes.txt deleted it. (test_paneui_session.lua)
+
+local function leafOf(p) return p:match("([^/]+)/*$") or p end
+
+--- A name beside `path` that nothing is using.
+local function spareName(path)
+  for i = 1, 99 do
+    local p = path .. ".new" .. i
+    if not fs.exists(p) then return p end
+  end
+end
+
+--- Are these two paths one file? A disk that ignores case says that both are
+--- there and lists only one.
+local function sameFile(a, b)
+  a, b = fs.canonical(a), fs.canonical(b)
+  if a == b then return true end
+  if a:lower() ~= b:lower() or not (fs.exists(a) and fs.exists(b)) then return false end
+  local dir, segs = "/", b:gmatch("[^/]+")
+  for sa in a:gmatch("[^/]+") do
+    local sb = segs()
+    if sa ~= sb then
+      local seen = {}
+      for name in fs.list(dir) or function() end do seen[(name:gsub("/$", ""))] = true end
+      return not (seen[sa] and seen[sb])
+    end
+    dir = fs.concat(dir, sa)
+  end
+  return true
+end
+
+--- Put the finished `new` in the place of `path`. true, or false and why.
+local function swapIn(new, path)
+  fs.remove(path)
+  if fs.exists(path) then
+    fs.remove(new)
+    return false, "could not replace " .. leafOf(path)
+  end
+  if not fs.rename(new, path) or not fs.exists(path) then
+    return false, "the new file is whole, but is called " .. new
+  end
+  return true
+end
+
+local function writeOut(path, content)
   local h = fs.open(path, "w")
   if not h then return false, "cannot open for write" end
   -- A full disk ANSWERS nil, "not enough space"; it does not raise, so a
   -- bare pcall called that a save.
   local ok, done, why = pcall(h.write, h, content)
   h:close()
+  if ok and done and fs.size(path) >= #content then return true end
+  fs.remove(path)
   if not ok then return false, done end
-  if not done then return false, why or "write failed" end
-  return true
+  return false, not done and why or "write failed"
+end
+
+local function writeTextFile(path, content)
+  if not fs.exists(path) then return writeOut(path, content) end
+  local new = spareName(path)
+  if not new then return false, "no spare name in that folder" end
+  local ok, why = writeOut(new, content)
+  if not ok then return false, why end
+  return swapIn(new, path)
 end
 
 local function copyFile(src, dst)
@@ -467,15 +534,56 @@ local function copyFile(src, dst)
   if not oh then ih:close(); return false, "cannot write dest" end
   local failed
   while true do
-    local chunk = ih:read(4096)
-    if not chunk then break end
+    local chunk, rwhy = ih:read(4096)
+    if not chunk then failed = rwhy; break end
     local done, why = oh:write(chunk)
     if not done then failed = why or "write failed"; break end
   end
   ih:close(); oh:close()
+  if not failed and fs.size(dst) < fs.size(src) then failed = "only part of it fitted" end
   if failed then
     fs.remove(dst)
-    return false, failed
+    return false, tostring(failed)
+  end
+  return true
+end
+
+--- Copy or move `src` to exactly `dst`. What may be overwritten was asked
+--- before. true; or false and a reason, with both files as they were.
+local function putFile(src, dst, move)
+  if sameFile(src, dst) then
+    if not move or fs.canonical(src) == fs.canonical(dst) then return false, "that is the same file" end
+    -- Only the case of the name: the disk would say that it is taken.
+    local mid = spareName(src)
+    if not mid or not fs.rename(src, mid) or fs.exists(src) then return false, "the disk refused the rename" end
+    if fs.rename(mid, dst) and fs.exists(dst) then return true end
+    fs.rename(mid, src)
+    return false, "the disk refused the new name"
+  end
+  local isDir, there = fs.isDirectory(src), fs.exists(dst)
+  if isDir and (fs.canonical(dst) .. "/"):lower():find(fs.canonical(src):lower() .. "/", 1, true) == 1 then
+    return false, "a folder cannot go into itself"
+  end
+  if there and (isDir or fs.isDirectory(dst)) then
+    return false, "there is already a " .. (fs.isDirectory(dst) and "folder" or "file") .. " called " .. leafOf(dst)
+  end
+  if move and not there then
+    local ok, moved = pcall(fs.rename, src, dst)
+    if ok and moved and fs.exists(dst) and not fs.exists(src) then return true end
+    -- Between two disks OpenOS copies, and leaves the piece that fitted.
+    if fs.exists(dst) then fs.remove(dst) end
+  end
+  if isDir then return false, "a folder can only be renamed on its own disk" end
+  local new = there and spareName(dst) or dst
+  local ok, why = copyFile(src, new)
+  if not ok then return false, why end
+  if there then
+    ok, why = swapIn(new, dst)
+    if not ok then return false, why end
+  end
+  if move then
+    fs.remove(src)
+    if fs.exists(src) then return false, "it was copied, but the original could not be removed" end
   end
   return true
 end
@@ -1190,7 +1298,7 @@ end
 -- ============================================================
 
 local HELP_LINES = {
-  "PaneUI v0.4 — TOS panels look-and-feel for OpenOS",
+  "PaneUI v0.5 — TOS panels look-and-feel for OpenOS",
   "",
   "BROWSER",
   "  Up/Down      Move selection",
@@ -1430,9 +1538,9 @@ local function deleteSelected()
     State.out = "Cancelled"
     return
   end
-  local ok, err = pcall(fs.remove, f.path)
-  if not ok or ok == false then
-    State.out = "Delete failed: " .. tostring(err or "unknown")
+  local ok, gone, why = pcall(fs.remove, f.path)
+  if not ok or not gone then
+    State.out = "Delete failed: " .. tostring(ok and (why or "the disk refused") or gone)
     State.outCol = c("err")
   else
     State.out = "Deleted: " .. f.name
@@ -1464,6 +1572,14 @@ local function mkdirHere()
   end
 end
 
+--- What was typed at "Copy to:" or "Move to:", as a whole path: a name alone
+--- is one in this folder, and a folder means into it.
+local function targetOf(typed, f)
+  local dst = typed:sub(1, 1) == "/" and typed or fs.concat(State.cwd, typed)
+  if fs.isDirectory(dst) and not sameFile(f.path, dst) then dst = fs.concat(dst, f.name) end
+  return dst
+end
+
 local function copySelected()
   local f = selectedEntry()
   if not f then return end
@@ -1474,12 +1590,13 @@ local function copySelected()
   end
   local dst = promptInput("Copy to:", fs.concat(State.cwd, f.name .. ".bak"))
   if not dst or dst == "" then State.out = "Cancelled"; return end
-  if fs.exists(dst) then
+  dst = targetOf(dst, f)
+  if fs.exists(dst) and not sameFile(f.path, dst) then
     if not confirmDialog("Overwrite '" .. dst .. "'?") then
       State.out = "Cancelled"; return
     end
   end
-  local ok, err = copyFile(f.path, dst)
+  local ok, err = putFile(f.path, dst)
   if ok then
     State.out = "Copied to: " .. dst
     State.outCol = c("ok")
@@ -1496,30 +1613,20 @@ local function moveSelected()
   local dst = promptInput("Move to:", fs.concat(State.cwd, f.name))
   if not dst or dst == "" then State.out = "Cancelled"; return end
   if dst == f.path then State.out = "Cancelled"; return end
-  if fs.exists(dst) then
+  dst = targetOf(dst, f)
+  if fs.exists(dst) and not fs.isDirectory(dst) and not sameFile(f.path, dst) then
     if not confirmDialog("Overwrite '" .. dst .. "'?") then
       State.out = "Cancelled"; return
     end
   end
-  -- fs.rename works only same-fs; on cross-fs OpenOS returns
-  -- false+err and we fall back to copy+remove.
-  -- Judged by rename's RESULT and by the source being gone. pcall alone is
-  -- true for a rename that answered false, and `fs.exists(dst)` is already
-  -- true when the user just confirmed an overwrite -- so a refused rename
-  -- onto an existing file (a Windows host will not overwrite) reported
-  -- "Moved" and changed nothing.
-  local okR, renamed = pcall(fs.rename, f.path, dst)
-  if not (okR and renamed) or fs.exists(f.path) then
-    local cok, cerr = copyFile(f.path, dst)
-    if not cok then
-      State.out = "Move failed: " .. tostring(cerr)
-      State.outCol = c("err")
-      return
-    end
-    pcall(fs.remove, f.path)
+  local ok, err = putFile(f.path, dst, true)
+  if ok then
+    State.out = "Moved to: " .. dst
+    State.outCol = c("ok")
+  else
+    State.out = "Move failed: " .. tostring(err)
+    State.outCol = c("err")
   end
-  State.out = "Moved to: " .. dst
-  State.outCol = c("ok")
   refresh()
 end
 
@@ -1569,20 +1676,27 @@ local function openEditTab(path)
     local existing = tabFind("edit", path)
     if existing then State.activeTab = existing; return end
   end
-  local lines = { "" }
+  local lines, finalNewline = { "" }, false
   if path and fs.exists(path) then
-    local content = readTextFile(path)
-    if content then
-      lines = {}
-      for l in content:gmatch("([^\n]*)\n?") do lines[#lines + 1] = l end
-      if #lines == 0 then lines[1] = "" end
-      if lines[#lines] == "" and #lines > 1 then lines[#lines] = nil end
+    --! Saving writes what is in the tab, so it opens on all of the file or not
+    --! at all: of one over 64 KB it held the first part, and a save cut the rest.
+    local content, why = readTextFile(path)
+    if content and #content < fs.size(path) then content, why = nil, "it is too big to edit here" end
+    if not content then
+      State.out = "Not opened: " .. tostring(why)
+      State.outCol = c("err")
+      return
     end
+    --! Opening and saving undo each other: the split used to drop the file's
+    --! last newline and the save never put it back, and of two it lost both.
+    finalNewline = content:sub(-1) == "\n"
+    lines = splitLines(finalNewline and content:sub(1, -2) or content)
   end
   local fname = (path and path:match("[^/]+$")) or "new file"
   tabCreate("edit", fname, {
     path      = path,
     lines     = lines,
+    finalNewline = finalNewline,
     curRow    = 1,
     curCol    = 1,
     viewTop   = 1,
@@ -1598,7 +1712,7 @@ local function saveEditTab(tab)
     tab.path = p
     tab.label = p:match("[^/]+$") or p
   end
-  local ok, err = writeTextFile(tab.path, table.concat(tab.lines, "\n"))
+  local ok, err = writeTextFile(tab.path, table.concat(tab.lines, "\n") .. (tab.finalNewline and "\n" or ""))
   if ok then
     tab.modified = false
     State.out = "Saved: " .. tab.path
@@ -2175,6 +2289,8 @@ local function main(args)
   pcall(term.setCursorBlink, true)
   restoreTerm()
 
+  -- Ctrl+Alt+C, which OpenOS raises in whatever is running.
+  if not ok and err == "interrupted" then return 1 end
   if not ok then
     io.stderr:write("[PaneUI] crashed: " .. tostring(err) .. "\n")
     return 1

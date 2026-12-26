@@ -82,14 +82,8 @@ function M.localSource(cfg)
 
   local proxy, binding
   local function attach()
-    local cands = cmd.candidates(profile)
-    if #cands == 0 then return false, "no console found -- run `rbmk survey`" end
-    local target = cands[1]
-    if cfg.address then
-      for _, c in ipairs(cands) do
-        if tostring(c.address):sub(1, #cfg.address) == cfg.address then target = c end
-      end
-    end
+    local target, missing = cmd.console(cfg, profile)
+    if not target then return false, missing .. " -- run `rbmk survey`" end
     binding = core.bind(profile, cmd.methodsOf(target.address))
     local ok, px = pcall(component.proxy, target.address)
     if not ok or not px then return false, "cannot open the console proxy" end
@@ -121,6 +115,10 @@ function M.localSource(cfg)
     if svc.running and svc.scramFailed then
       level = "scram"
       table.insert(why, 1, "SCRAM FAILED, trying again: " .. tostring(svc.scramError))
+    end
+    if svc.running and svc.cfgBad then
+      if level == "ok" then level = "warn" end
+      why[#why + 1] = "/etc/rbmk.cfg is damaged: the built-in limits are in force"
     end
     return {
       name = src.name, level = level, why = why, snap = snap,
@@ -498,8 +496,11 @@ function M.run(opts)
   elseif mode == "local" then
     src = M.localSource(cfg)
   else
-    local cands = cmd.candidates(cmd.activeProfile(cfg))
-    src = (#cands > 0) and M.localSource(cfg) or M.netSource(cfg)
+    --! Not "anything of the mod's is here": a display with a crane on it is
+    --! still a display, and showed "no console" instead of the broadcast.
+    local profile = cmd.activeProfile(cfg)
+    local c = cmd.console(cfg, profile)
+    src = (c and cmd.readable(c, profile)) and M.localSource(cfg) or M.netSource(cfg)
   end
 
   -- Panes. Default is THIS seat only; --wall takes every display (see
@@ -529,8 +530,13 @@ function M.run(opts)
     cur = { x = 1, y = 1 }, series = {},
   }
 
+  --! `rbmk skala` runs inside the shell. A plain yield hears ^C as
+  --! "tos_interrupt", which nothing here knew, and the second one ended the
+  --! session. (TOS-Dev/usr/lib/tests/test_interrupt.lua)
   local function pull(timeout)
     if coroutine.isyieldable and coroutine.isyieldable() then
+      local P = package.loaded["kernel.process"]
+      if P and P.promptWait then return P.promptWait() end
       return coroutine.yield()
     end
     if E and E.pull then return E.pull(timeout) end
@@ -594,7 +600,7 @@ function M.run(opts)
         local L = skala.layout(dw, dh, st.grid)
         local cx, cy = skala.cellAt(L, tx, ty, st.grid)
         if cx then view.cur.x, view.cur.y = cx, cy; nextPoll = 0 end
-      elseif ev == "interrupted" then
+      elseif ev == "interrupted" or ev == "tos_interrupt" then
         running = false
       end
     end

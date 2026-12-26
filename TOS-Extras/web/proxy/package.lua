@@ -12,6 +12,12 @@
 -- Needs a TOS with the WEB_REQ packet type (build 2026-11-07 or later);
 -- the daemon refuses to start on an older one and says so. Ships
 -- DISABLED: `service start webproxyd` after filling allow_hosts.
+--
+-- 1.0.2 — a page arrives whole: 1 KB of every 3 KB was missing. Hundreds of
+--   kept pages are still there after a restart. A page that moved from http
+--   to https is still not fetched there, but the reader is told where it is,
+--   and web 1.2.1 asks for it. A long page comes several pieces for one
+--   asking. (test_webproxy.lua, test_internet_proxy.lua)
 return {
   name        = "webproxy",
   version     = "1.0.2",

@@ -187,7 +187,7 @@ F.SCAN = SCAN
 --- opts:
 ---   ui     "cli" (default) or "panels"
 ---   user   who is at the keyboard: alice (USER, default), bob (USER),
----          adam (ADMIN) or root
+---          adam (ADMIN), root or guest
 ---   disk   from F.newDisk; nocase / room are passed to a new one
 ---   net    what the kernel's net module answers (default: no network)
 ---   put    { [path] = content } laid down before login
@@ -225,7 +225,7 @@ function F.new(opts)
     yieldCooperative = function() end,
     list = function() return {} end,
     get = function() return proc end,
-    spawn = function(fn, name)
+    spawn = function(name, fn)
       B.spawned = B.spawned or {}; B.spawned[#B.spawned + 1] = { fn = fn, name = name }
       return 100 + #B.spawned
     end,
@@ -248,6 +248,7 @@ function F.new(opts)
                          "/var/pkg", "/root", "/etc", "/tmp", "/public" }) do
     if not disk.exists(dir) then disk.put(dir) end
   end
+  disk.put("/tos/shell/panels.lua", "")          -- the full system, not the minimal one
 
   local fs = require("kernel.fs")
   fs.init(disk)
@@ -272,6 +273,7 @@ function F.new(opts)
   for p, c in pairs(opts.put or {}) do disk.put(p, c ~= true and c or nil) end
 
   local who = opts.user or "alice"
+  if who == "guest" and not users.exists("guest") then users.createGuestAccount() end
   local sess = assert(users.sessionFor(who))
   local token = users.registerSession(sess) or sess.token
   sess = users.getSession(token) or sess
@@ -308,6 +310,10 @@ function F.new(opts)
     local stateMod = require("shell.panels.state")
     local new = stateMod.new
     stateMod.new = function(...) B.S = new(...); return B.S end
+  else                          -- and the command line hands its own to these
+    local commandsMod = require("shell.panels.commands")
+    local build = commandsMod.build
+    commandsMod.build = function(S, ...) B.S = S; return build(S, ...) end
   end
   --- Put the file list's selection on `name`. True if it is there.
   function B.select(name)

@@ -106,6 +106,14 @@ do
   test("specFromConfig explicit h", 40, s.h)
 end
 do
+  -- Saved by an older `screen res 5x5`: nothing could be read, login included.
+  local s = screen.specFromConfig(cfgOf({ screenRes = "5x5" }))
+  test("a policy too small to read is raised", "50x16", wh(s, 160, 50))
+  test("...to what the screen has, if that is less", "50x16", wh(s, 50, 16))
+  s = screen.specFromConfig(cfgOf({ screenRes = "80x5" }))
+  test("...one side at a time", "80x16", wh(s, 160, 50))
+end
+do
   local s = screen.specFromConfig(cfgOf({ screenRes = "auto", screenColsPerBlock = 12 }))
   test("specFromConfig auto", "auto", s.mode)
   test("specFromConfig colsPerBlock override", 12, s.colsPerBlock)

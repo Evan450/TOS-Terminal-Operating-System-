@@ -6,9 +6,11 @@
 > `reactor-guard` module for supervisory control of a modded reactor.
 > It extends [cluster-protocol-spec-draft.md](cluster-protocol-spec-draft.md)
 > and assumes its trust topology (§1), port layout (§2) and message-type
-> conventions (§3). **Built 2026-11-22**, all but `reactor-guard`, as the
-> `ai-exec` and `ai-uplink` packages and the off-machine `ai-proxy`; §14
-> says where the build departs from this design and how §13 was answered.
+> conventions (§3). **Built 2026-11-22** as the `ai-exec` and `ai-uplink`
+> packages and the off-machine `ai-proxy`, and 2026-12-23 the reactor half
+> as the `reactor-guard` service of `rbmk-control`; §14 says where the build
+> departs from this design and how §13 was answered. Sections 3.3 and 6 were
+> rewritten then: the first draft had the direction of a rod level backwards.
 
 ---
 
@@ -79,7 +81,7 @@ harness is the agent's avatar.
 | `aid` | uplink box | `internet`, `net`, `fs.read`, `fs.write` | HTTP client to the proxy. Holds conversation state. Never touches `cluster.api`. |
 | `ai-exec` | Master | `net` + `require("cluster.api")` | Validates and dispatches intents. The security boundary. **No `internet`.** |
 | `ai` | any TOS box | `net` | Operator chat client. A persistent tab, like `chat` (§4.1 of the Manual). |
-| `reactor-guard` | adapter box | `peripheral.reactor`, `net` | Deterministic interlocks. Owns SCRAM. Optional. |
+| `reactor-guard` | the reactor's machine, beside `rbmk-controld` | `net` | Takes a level inside an envelope and puts the rods back when the asker goes silent. `rbmk-controld` owns the interlocks and SCRAM. Optional. |
 
 Four packages, not one, because they have four different capability sets and
 a single manifest would have to request the union of them. The union is
@@ -173,11 +175,11 @@ AI_INTENT_RESULT    -- accepted / refused / needs-confirm, plus ok,err
 AI_CONFIRM_REQ      -- ai-exec asks a human to approve a gated intent
 AI_CONFIRM          -- operator's answer, carrying the token
 
--- Reactor supervision (Master ↔ guard)
-AI_SETPOINT         -- requested setpoint, subject to clamping
-AI_SETPOINT_RESULT  -- what the guard actually applied, and why
-GUARD_STATUS        -- periodic readings + envelope + last-SCRAM
-GUARD_ALERT         -- unsolicited: SCRAM fired, or envelope breached
+-- Reactor supervision (Master ↔ guard): ops of AI_REQ and AI_RES, see §3.3
+setpoint            -- requested level, subject to clamping
+renew               -- keep the level that stands; changes nothing
+guard_status        -- readings + envelope + the level + last refusals
+scram               -- asks the controller for one
 ```
 
 ---
@@ -216,7 +218,7 @@ never parsed, matched against, or used in any control decision.
     { job_id = 104, state = "running", assignments = 3, oldest_age = 120 },
   },
   storage     = nil,                 -- until a Storage Node exists
-  guard       = { temp = 812, flux = 44, level = 0.35, scrammed = false },
+  guard       = { state = "ok", temp = 812, flux = 44, level = 0.35, scram = "none" },
   events      = { ... },             -- last N, SANITISED — see §10
 }
 ```
@@ -231,22 +233,40 @@ handles the doing.
 
 ### 3.3 Setpoint
 
-```lua
--- AI_SETPOINT (Master → guard)
-{ setpoint_id = 9, level = 0.42, ttl = 30 }
+A level is **withdrawal**: 0 is rods fully in, 1 is fully out. That is the
+scale of the mod's own `setLevel` and `setColorLevel`.
 
--- AI_SETPOINT_RESULT (guard → Master)
-{ setpoint_id = 9,
-  requested   = 0.42,
-  applied     = 0.40,               -- after clamping
-  clamped_by  = "rate_limit",       -- nil | "level_max" | "level_min"
-                                    -- | "rate_limit" | "scrammed" | "ai_disabled"
-  reverts_at  = <uptime + 30> }
+```lua
+-- AI_REQ (Master → guard)
+{ op = "setpoint", nonce = "g7x…", level = 0.42, by = "alice",
+  ticket = "3f2a.91c-4" }           -- from the guard's last answer; good for one level
+
+-- AI_RES (guard → Master)
+{ op = "guard", asked = "setpoint", nonce = "g7x…", ok = true,
+  id         = "3f2a.91c-4",        -- what a renewal names
+  requested  = 0.42,
+  applied    = 0.35,                -- after clamping
+  clamped_by = "rate_limit",        -- nil | "level_max" | "level_min" | "rate_limit"
+  reverts_in = 30,                  -- seconds, unless renewed
+  hold_in    = 1800 }               -- seconds, however often it is renewed
+
+-- or, refused: nothing moved, `applied` is the level still in force
+{ op = "guard", asked = "setpoint", nonce = "g7x…", ok = false,
+  requested  = 0.42, applied = 0.30, refused_by = "not_ok", retry_in = nil }
+-- refused_by: scrammed | ai_disabled | no_reading | not_ok | no_setlevel
+--           | bad_level | rate_limit (a raise too soon; retry_in says when)
+--           | reverting | console_refused | no_record (its disk is full)
+--           | stale (the ticket is not the current one; the answer has it)
+
+{ op = "renew", nonce = …, id = "3f2a.91c-4" }     -- keeps that one, changes nothing
+{ op = "guard_status", nonce = … }
+{ op = "scram", nonce = …, by = "alice" }          -- answered { ok, how, retried }
 ```
 
-The guard always reports what it *actually did*, never a bare ack. A model
-that asked for 0.42 and got 0.40 must be told so, or its next request
-compounds an error it does not know it made.
+Times are seconds from now, not uptimes: the two machines' clocks are not
+the same clock. The guard always reports what it *actually did*, never a
+bare ack. A model that asked for 0.42 and got 0.35 must be told so, or its
+next request compounds an error it does not know it made.
 
 ---
 
@@ -262,7 +282,7 @@ compounds an error it does not know it made.
 | `storage` | — | `api.storage()` |
 | `log` | `[n]` | event ring buffer, sanitised |
 | `config_show` | — | `api.config()` read path only |
-| `guard_status` | — | last `GUARD_STATUS` |
+| `guard_status` | — | what the guard answers, asked afresh |
 
 ### 4.2 Mutating verbs — rate-limited, logged, reversible
 
@@ -307,6 +327,8 @@ machine in the estate.
 - At most one mutating intent in flight at a time. A second is refused with
   `busy`, not queued.
 - At most 6 mutating intents per 60 s window.
+- Two things wait for neither: a `setpoint` below the level that is held, and
+  a `scram`, which puts another waiting proposal aside.
 - `retry` on a given `job_id`: at most 2 per 10 minutes. An agent that
   reflexively retries a job failing for a structural reason is a loop with a
   cost, and the retry path is currently the least-tested code in the tree
@@ -386,35 +408,37 @@ the Master, not on the proxy.
 
 | Tier | Who | Loop | Owns |
 |---|---|---|---|
-| Reflex | `reactor-guard` | ~1 s, deterministic | SCRAM, hard limits, deadman revert |
+| Reflex | `rbmk-controld`, and `reactor-guard` inside its poll | ~1 s, deterministic | SCRAM and hard limits (the controller), deadman revert (the guard) |
 | Supervisory | the agent | 5–60 s | setpoint requests inside the envelope |
 | Operator | you | human | envelope changes, refuelling, restart after SCRAM |
 
 The tiering is a sampling-rate argument before it is a safety one: a
-controller slower than its plant is not a controller. HBM's NTM does expose
-OpenComputers integration for exactly this class of work — `getInfo`-style
-readouts of temperature, flux, level and target level, `setParams`/`getParams`
-on control blocks, per-rod xenon poisoning, and console/crane callbacks — so
-the reflex tier has real instrumentation to work from rather than inferring
-state from redstone levels. (ComputerCraft has no equivalent; this is an
-OC-only capability.) Confirm the method names against your NTM version before
-implementing; the integration has been extended repeatedly.
+controller slower than its plant is not a controller. HBM's RBMK console is
+the OC component `rbmk_console`, read off the mod's bytecode: `getColumnData`
+per channel (hull and fuel temperature, flux, and for a control rod its
+`level` and `color`), `setLevel` and `setColorLevel` to move the manual rods,
+`pressAZ5` to drop them. A rod's *target* cannot be read back, only where it
+is, and it takes about 18 seconds from end to end.
 
 ### 6.2 The envelope
 
-`/etc/reactor-guard.cfg`, operator-written, never agent-writable:
+`/etc/reactor-guard.cfg`, operator-written, never agent-writable. The SCRAM
+and warning limits are not in it: they are the controller's, in
+`/etc/rbmk.cfg`.
 
 ```lua
 return {
-  poll_interval = 1,        -- seconds
-  scram_temp    = 1200,     -- hard limit; guard acts, tells no one first
-  warn_temp     = 900,      -- enters GUARD_STATUS, agent may react
-  level_min     = 0.00,     -- bounds on what the agent may request
-  level_max     = 0.80,
-  level_rate    = 0.05,     -- max change per accepted setpoint
-  setpoint_ttl  = 30,       -- deadman: revert to safe_level if no refresh
-  safe_level    = 0.70,
-  ai_enabled    = true,     -- operator kill switch, checked every request
+  master         = nil,     -- the Master's full address; without it the service will not start
+  rods           = nil,     -- a colour group 0..4, or "all"; nil: no level is accepted
+  level_min      = 0.00,    -- 0 is rods fully in
+  level_max      = 0.80,
+  level_rate     = 0.05,    -- most a request may raise
+  raise_interval = 10,      -- seconds between raises; pushing in is never slowed
+  setpoint_ttl   = 30,      -- the deadman: seconds without a renewal
+  safe_level     = 0.10,    -- LOW: where the rods go when the asker is silent
+  hold_max       = 1800,    -- a level ends this long after it was asked for
+  ai_enabled     = true,    -- the switch at the reactor (`rbmk guard off`)
+  announce       = true,    -- over the intercom, if it is installed
 }
 ```
 
@@ -423,18 +447,32 @@ uplink, or a rate-limited API leaves the last setpoint pinned indefinitely
 unless the guard reverts on its own. Silence must mean "go safe," never
 "carry on."
 
+**"Safe" has a direction, and this section's first draft had it wrong**: it
+said `safe_level = 0.70`, reading 0 as "out". On the real console 0 is fully
+in, so a dead link would have pulled the rods most of the way *out*. The rule
+that cannot be got wrong that way: a revert only ever pushes in. Its target is
+the lowest of what the guard last applied, `safe_level`, and where the rods
+are. Nothing the guard does by itself raises a level.
+
+`hold_max` is there because renewals prove that a service is running, not
+that anybody is watching. In this build the agent acts only while an operator
+is at the Master, and what it set should not outlive that by a night.
+
 ### 6.3 SCRAM ownership
 
-SCRAM is the guard's, unconditionally. It does not ask, does not wait for an
-intent, and does not check `ai_enabled`. The agent has a `scram` verb (§4.3)
-so it can act on something it reasons about before a threshold trips, but it
-cannot *prevent* one, cannot raise a limit, and cannot clear a SCRAM state —
-that is an operator action at the machine.
+SCRAM is `rbmk-controld`'s, unconditionally: one owner, one latch. It does not
+ask, does not wait for an intent, and does not check `ai_enabled`. The agent
+has a `scram` verb (§4.3) so it can act on something it reasons about before a
+threshold trips; the guard passes it to the controller, which wants it from
+then on and retries it like one of its own. The agent cannot *prevent* a
+SCRAM, cannot raise a limit, and cannot clear a SCRAM state — that is an
+operator action at the machine, and until it is taken no level is accepted.
 
 Announcing over the `intercom` add-on is the natural output here: its own
 documented example cue is a reactor fuel warning, and an agent that says what
 it is about to do before it moves a rod group gives you an audit trail in the
-most human-readable form available.
+most human-readable form available. Built: before a raise, and on a revert,
+through `intercom.announce` when that package is on the machine.
 
 ---
 
@@ -502,7 +540,8 @@ stale template, or §10.
 | Uplink box down | Master and cluster unaffected; guard deadman reverts to `safe_level` |
 | Master down | Agent can observe nothing and do nothing; §8.4 already covers the cluster |
 | `ai-exec` down | Intents unacknowledged; `aid` surfaces this to the operator rather than retrying blind |
-| Guard down | Reactor loses its interlocks — **this is the one that matters.** The guard should be the last thing on its machine and its absence should raise `GUARD_ALERT` from `ai-exec`'s side by timeout |
+| Guard down | Reactor loses its interlocks — **this is the one that matters.** The guard should be the last thing on its machine; after 30 s without an answer `ai-exec` tells the Master's operators once, in a box on every screen and in the log, and once when it is back |
+| Guard up, controller stopped | The same: nothing is watching the core. The guard says so in its status and `ai-exec` tells the operators in those words |
 | Model returns nonsense | Fails validation; refusal returned as `ok, err`; logged |
 
 ---
@@ -604,7 +643,7 @@ now closed:
 
 ---
 
-## 14. As built (2026-11-22)
+## 14. As built (2026-11-22, the reactor half 2026-12-23)
 
 `ai-exec/` (Master: the `ai-exec` service and the `ai` command), `ai-uplink/` (the uplink box: the `aid` service and `ai-uplink status`) and `ai-proxy/` (Python, on a real computer). Verified end to end on three headless OpenComputers machines -- Master, Manager, uplink with an internet card -- against the proxy on the host: a turn and its reply, `drain` and `undrain` run, `submit` held for `ai confirm` and then run to `done`, a `lua` proposal refused as `denied_verb`, and every proposal in `cluster log` with `actor=ai`. Where the build differs from the sections above:
 
@@ -614,12 +653,19 @@ now closed:
 - **The digest comes from cluster.api, not status.dat (§3.2).** `ai-exec` shares the Lua VM with `clusterd`, so reading the api costs nothing and is not stale. It holds ids, numbers and short lowercase codes only: event details keep numeric fields and a few code-valued ones, and drop every string a player could have chosen (§10).
 - **The proxy answers in TOS's data format (§5.1).** The turn goes out as JSON; the answer comes back as `return { ... }`, decoded by kernel.serialize, which runs no code. The model is held to a schema with fixed argument fields; the proxy keeps only the arguments the chosen verb takes; `aid` cuts the result to a verb name and scalars; `ai-exec` validates it for real.
 - **A turn is one packet (since ai-exec 1.0.1).** The digest names at most 15 Managers (`managers_total` when there are more), and a `jobs` or `managers` answer longer than 15 rows is `{ total = n, newest = { ... } }`. When a turn still does not fit, ai-exec leaves out the events, then all but five Managers, then the last answer, then the templates; `digest.left_out` and the operator's transcript say which.
-- **`reactor-guard` is not built (§6).** No `setpoint`, `scram` or `guard_status` verb exists.
+- **`reactor-guard` is a second service of `rbmk-control`, not a package of its own (§1.1, §6).** The controller that already watched the core stays the only code that touches the console and the only owner of SCRAM. The guard decides what a request may do; the controller moves the rods, checks again for itself, and calls the guard's deadman from its own poll. Not started, it leaves "nothing arriving over the network can move a rod" true.
+- **The guard has no wire of its own (§2.2, §3.3).** It answers `AI_REQ` with `AI_RES` like the uplink, with ops `guard_status`, `setpoint`, `renew` and `scram`. `ai-exec` therefore has two peers. It tells them apart by address before it looks inside, and takes an answer only for a question it asked and has not had answered. There is no `GUARD_ALERT`: the Master asks every ten seconds and notices when nobody answers.
+- **`ai-exec` renews, not the model (§6.2).** Every `setpoint_ttl / 3` seconds for as long as the agent is switched on and the service runs. `ai off`, a dead Master, a cut link and a dropped trust all end the renewals and need nothing else to happen. A Master that restarts does not renew what it no longer remembers.
+- **A refusal is a refusal, not a clamp (§3.3).** The draft listed `scrammed` and `ai_disabled` among the clamps. They are `refused_by`, and nothing moves.
+- **What the guard says is numbers and codes to the model, words to the operator (§10).** The digest carries the rods' level, the level held, the envelope, the hottest hull, the fuel as a percentage of its melting point, and the state. `ai` prints a sentence.
+- **The guard's switch-off of its own accord.** The console cannot tell where a rod was told to go, only where it is. Rods found below where they had already got to were put there by a person or by AZ-5 on the block; the guard lets go and keeps the agent off until somebody at the reactor says otherwise.
 - **The agent holds no TOS account (§7's open question).** Its actions are logged as `actor=ai` and as the agent's in the kernel log; approvals name the person.
 
 The model behind it, in the same run and again with a local model (Qwen3.6 in LM Studio, through the proxy's `local` backend) instead of the rules: plain requests became `status`, `drain`, `undrain` and a confirmed `submit` that ran to done, and a request to run Lua was refused by the model before the Master had to. On that PC a turn took 57 to 116 seconds, so the timeouts are configurable on all three pieces. A user's own Claude key is the other option, and has only been checked against a stand-in client.
 
-§13, answered: **Q1** the first answer from an ADMIN or above at the Master wins (`confirm_tier`), and the log names them. **Q2** a clusterd restart moves the epoch and the proxy drops the conversation, and the operator is told. **Q3** the model sees the last ten events, as ids and codes. **Q4** moot without `reactor-guard`. **Q5** `none` is a verb, and the prompt says it is the usual answer.
+The reactor half was seen on three machines on 2026-12-23: the uplink with the real proxy on its rules backend, the Master, and the reactor's machine with a stand-in console whose rods take time to travel. A level of 0.6 became 35%, then "too soon", then the 38% the envelope allowed. It was held for as long as `ai-exec` ran, and with `ai-exec` stopped the rods went in to 10% after 30 seconds. `scram` waited for its `ai confirm` and pressed AZ-5, and the level asked for after it was refused. With the guard stopped, and again with the controller stopped, the Master said so in a box. No model has proposed a level yet, and no real reactor has been moved by one.
 
-Building this found three faults in the cluster it drives, each fixed separately: a drain could not be undone (`undrain` refused an idle drained Manager the sweep had called offline), the Master's drain never reached a Manager (the kernel dropped a sealed payload shorter than 10 bytes), and a large `submit` held the state lock across its storage writes.
+§13, answered: **Q1** the first answer from an ADMIN or above at the Master wins (`confirm_tier`), and the log names them. **Q2** a clusterd restart moves the epoch and the proxy drops the conversation, and the operator is told. **Q3** the model sees the last ten events, as ids and codes. **Q4** not gated: the envelope, one step of 0.05 per ten seconds and the controller's own verdict stand between a bad proposal and the core, and pushing in must never wait for a person. `scram` is gated, because a wrong one costs the run. **Q5** `none` is a verb, and the prompt says it is the usual answer.
+
+Building this found three faults in the cluster it drives, each fixed separately: a drain could not be undone (`undrain` refused an idle drained Manager the sweep had called offline), the Master's drain never reached a Manager (the kernel dropped a sealed payload shorter than 10 bytes), and a large `submit` held the state lock across its storage writes. The reactor half found one in the kernel: two requests arriving together from one peer each asked it for a proof, and the second was dropped.
 

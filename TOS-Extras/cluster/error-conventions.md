@@ -104,7 +104,8 @@ Reuse these. A new code is fine when the condition is genuinely new; a second sp
 | `incomplete` | Chunk set is not yet whole; not an error, a "not yet" |
 | `no_state_path` | `state.init()` was never called |
 | `send_failed: <detail>` | The packet did not leave the Master |
-| `no_eligible_manager` | Scheduler found nothing viable |
+| `no_eligible_manager` | Scheduler found nothing viable; from `submit`: no Manager is up, or none has workers |
+| `queue_full: <detail>` | `submit`: 100 jobs are waiting or running already, or every worker is busy and the work that waits takes 1/32 of the Master's memory |
 | `no_snapshot` / `no_free_workers` / `storage_full` / `storage_pref_mismatch` / `thread_budget_saturated` | Per-Manager scheduler rejects |
 | `namespace_denied: <detail>` | Public-storage ACL refusal |
 | `pairing_unsupported` | Daemon has no pairing subsystem bound |

@@ -3,6 +3,7 @@ NAME
 
 SYNOPSIS
     net
+    net status
     net scan | discover | peers
     net trust <addr> [full]
     net block <addr>
@@ -11,11 +12,13 @@ SYNOPSIS
 
 DESCRIPTION
     net is the front end to TOS's zero-trust networking. With no argument it
-    shows status (address, hostname, port, peer counts). Trust changes require an
-    ADMIN session and are always a deliberate local action.
+    lists its subcommands. Trust changes require an ADMIN session and are always
+    a deliberate local action. <addr> is a peer's number in 'net scan' or 'net
+    peers', an alias ('net alias add <name> <addr>'), its address, or the first
+    letters of it. A host name is not one.
 
 SUBCOMMANDS
-    (none)              Show network status.
+    status              Address, hostname, port, peer counts.
     scan / discover     Broadcast a ping and collect responding peers.
     peers / list        List known peers with their trust level.
     trust <addr>        Raise a peer to KNOWN.
@@ -30,8 +33,9 @@ SUBCOMMANDS
 
 EXAMPLES
     net scan
-    net trust 3f8a1c2d full
-    net send 3f8a1c2d "build complete"
+    net trust 1 full
+    net alias add bravo 1
+    net send bravo "build complete"
 
 SEE ALSO
     man networking, ping, chat, rsh, scp, MANUAL.md (Chapter 8)

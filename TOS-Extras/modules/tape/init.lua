@@ -254,12 +254,13 @@ local function noArchive(drive, o)
   return true
 end
 
---- An add-on is not told which folder the shell is in, so a bare name would
---- mean one in /, whatever the prompt said.
+--- `path` in full: a name without a folder is one in the folder the shell is
+--- in. An older TOS cannot say which that is, and such a name would mean one
+--- in /, whatever the prompt said: then nil, and it asks for the rest.
 local function fullPath(path, o)
-  if path:sub(1, 1) == "/" then return true end
+  if fs.resolve then path = fs.resolve(path) end
+  if path:sub(1, 1) == "/" then return path end
   o("Give a full path (e.g. " .. (fs.home and fs.home() or "/home") .. "/" .. path .. ").", 0xFF0000)
-  return false
 end
 
 --- nil when `n` bytes fit at `path`, or by how much they do not. Writing a
@@ -281,6 +282,13 @@ local function saveFile(path, data)
   if ok then return true end
   if not had and fs.exists(path) then fs.remove(path) end
   return false, (tostring(why or "the write was refused"):gsub("^Write failed: ", ""))
+end
+
+--- A file named to be written that exists already: say so, and true.
+local function there(path, o)
+  if not fs.exists(path) then return false end
+  o("Already exists: " .. path .. ". Nothing was written: give another name, or rm it first.", 0xFF0000)
+  return true
 end
 
 --- Scan the archive on tape and return { used = bytes, files = N, dirs = N,
@@ -465,7 +473,8 @@ local function cmdStore(args, o)
   if not path or path == "" then
     o("Usage: tape store <path> [--overwrite]", 0xAAAAAA); return
   end
-  if not fullPath(path, o) then return end
+  path = fullPath(path, o)
+  if not path then return end
 
   local drive, err = findDrive(nil)
   if not drive then o(err, 0xFF0000); return end
@@ -664,7 +673,8 @@ local function cmdRestore(args, o)
   --! Your own home, not /home: only root can write there, so this default was
   --! a restore that failed for everyone else.
   local destBase = args[2] or (fs.home and fs.home()) or "/home"
-  if not fullPath(destBase, o) then return end
+  destBase = fullPath(destBase, o)
+  if not destBase then return end
   destBase = fs.normalize(destBase)
 
   local drive, err = findDrive(nil)
@@ -683,6 +693,7 @@ local function cmdRestore(args, o)
   local totalBytes = 0
   local failed, firstErr, damaged = 0, nil, 0
   local landed, older = {}, {}   -- path -> written by this restore; what was kept as <name>.older
+  local before = {}              -- your own files, kept as <name>.before
 
   while true do
     -- Read magic
@@ -819,22 +830,34 @@ local function cmdRestore(args, o)
       --! report counted two. The name goes to the newer one, so a folder that
       --! was stored again still restores as it last was, and the older one is
       --! kept beside it. (test_tape_keep.lua)
-      local same, okW, werr = false, true, nil
-      if landed[target] then
+      --! And a file that was there before the restore is yours. The default is
+      --! your home folder itself, and what you had worked on since the store
+      --! was replaced without a word. It is kept beside the tape's too.
+      local mine = not landed[target] and fs.exists(target) and not fs.isDirectory(target)
+      local same, okW, werr, aside = false, true, nil, nil
+      if landed[target] or mine then
         same = fs.readFile(target) == data
         if not same then
-          local to, n = target .. ".older", 1
-          while fs.exists(to) do n = n + 1; to = target .. ".older" .. n end
-          okW, werr = fs.rename(target, to)
-          if okW then older[#older + 1] = to end
+          local base = target .. (mine and ".before" or ".older")
+          local n = 1
+          aside = base
+          while fs.exists(aside) do n = n + 1; aside = base .. n end
+          okW, werr = fs.rename(target, aside)
         end
       end
       --! Counted only if it landed. This counted every file whatever writeFile
       --! said, so a restore nothing could be written by reported success.
-      if okW and not same then okW, werr = saveFile(target, data) end
+      if okW and not same then
+        okW, werr = saveFile(target, data)
+        if not okW and aside then fs.rename(aside, target) end
+      end
       if okW then
         landed[target] = true
-        if not same then fileCount = fileCount + 1 end
+        if aside then
+          local list = mine and before or older
+          list[#list + 1] = aside
+        end
+        if mine or not same then fileCount = fileCount + 1 end
       else
         failed = failed + 1
         firstErr = firstErr or werr
@@ -859,11 +882,14 @@ local function cmdRestore(args, o)
   if damaged > 0 then
     o(damaged .. " damaged on the tape, kept as <name>.damaged. Nothing was replaced by them.", 0xFF6600)
   end
-  if #older > 0 then
-    o(#older .. " on the tape twice, and not the same. The newer has the name; the older is", 0xFF6600)
-    for i = 1, math.min(#older, 10) do o("  " .. older[i], 0xFF6600) end
-    if #older > 10 then o(string.format("  ... and %d more", #older - 10), 0xFF6600) end
+  local function kept(list, what)
+    if #list == 0 then return end
+    o(#list .. what, 0xFF6600)
+    for i = 1, math.min(#list, 10) do o("  " .. list[i], 0xFF6600) end
+    if #list > 10 then o(string.format("  ... and %d more", #list - 10), 0xFF6600) end
   end
+  kept(older, " on the tape twice, and not the same. The newer has the name; the older is")
+  kept(before, " were there already and not the same. The tape's has the name; yours is")
 end
 
 --- tape list — list files in a TOS tape archive
@@ -1076,7 +1102,9 @@ local function cmdSeek(args, o)
   end
 
   seekTo(drive, pos)
-  o("Tape head at byte " .. pos, 0x00FF00)
+  -- Where it is: the drive stops at either end of the tape.
+  local okP, at = pcall(drive.getPosition)
+  o("Tape head at byte " .. tostring(okP and at or pos), 0x00FF00)
 end
 
 --- tape raw read <offset> <length> <file> — read raw bytes to file
@@ -1091,7 +1119,8 @@ local function cmdRawRead(args, o)
     o("  Read raw bytes from tape and save to a file.", 0xAAAAAA)
     return
   end
-  if not fullPath(file, o) then return end
+  file = fullPath(file, o)
+  if not file then return end
 
   local drive, err = findDrive(nil)
   if not drive then o(err, 0xFF0000); return end
@@ -1105,12 +1134,13 @@ local function cmdRawRead(args, o)
   o("Reading " .. fmtSize(length) .. " from tape at " .. offset .. " ...", 0x00AAFF)
 
   -- Read in chunks and write directly to file
-  local had, short = fs.exists(file), noRoom(file, math.min(length, drive.getSize() - offset))
+  local short = noRoom(file, math.min(length, drive.getSize() - offset))
   if short then
     o("Cannot write " .. file .. ": " .. short .. ".", 0xFF0000)
     rewind(drive)
     return
   end
+  if there(file, o) then rewind(drive); return end
   local fh, ferr = fs.open(file, "w")
   if not fh then
     o("Cannot open file: " .. tostring(ferr), 0xFF0000)
@@ -1136,9 +1166,9 @@ local function cmdRawRead(args, o)
   fh:close()
   rewind(drive)
   if not wrote then
-    if not had then fs.remove(file) end
+    fs.remove(file)
     o(string.format("%s NOT saved: %s", file, tostring(werr or "the write was refused")), 0xFF0000)
-    if had then o("It holds the first " .. fmtSize(total) .. " of the tape's bytes.", 0xFF6600) end
+
     return
   end
 
@@ -1156,7 +1186,8 @@ local function cmdRawWrite(args, o)
     o("  Write raw file contents to tape at the given offset.", 0xAAAAAA)
     return
   end
-  if not fullPath(file, o) then return end
+  file = fullPath(file, o)
+  if not file then return end
 
   local drive, err = findDrive(nil)
   if not drive then o(err, 0xFF0000); return end
@@ -1289,7 +1320,8 @@ end
 local function cmdLoad(args, o)
   local file, overwrite = args[2], args[3] == "--overwrite"
   if not file then o("Usage: tape load <file.dfpwm> [--overwrite]", 0xAAAAAA); return end
-  if not fullPath(file, o) then return end
+  file = fullPath(file, o)
+  if not file then return end
   if not fs or not fs.exists or not fs.exists(file) then
     o("Cannot read: " .. tostring(file), 0xFF0000); return
   end
@@ -1586,10 +1618,13 @@ local function cmdVault(args, o)
   if not src or not dst or not passphrase then
     o("Need src, dst, and passphrase.", 0xFF0000); return
   end
-  if not fullPath(src, o) or not fullPath(dst, o) then return end
+  src = fullPath(src, o)
+  dst = src and fullPath(dst, o)
+  if not dst then return end
   local v = loadVault()
   if not v then o("vault module unavailable", 0xFF0000); return end
   if not fs.exists(src) then o("No such file: " .. src, 0xFF0000); return end
+  if fs.normalize(dst) ~= fs.normalize(src) and there(dst, o) then return end
 
   local data = fs.readFile(src)
   if not data then o("Cannot read: " .. src, 0xFF0000); return end

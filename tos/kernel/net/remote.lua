@@ -27,13 +27,11 @@ local CMD_LIMIT = 8192
 -- host is under pressure we refuse to load and run attacker-supplied code.
 local MIN_FREE_MEM = 32 * 1024
 
--- Step budget: total VM instructions before we abort the sandbox. Tuned so
--- that legitimate "print a few lines" workloads succeed comfortably while
--- `while true do end` or similar pin attempts die quickly.
-local STEP_BUDGET = 1e6
--- How often the hook fires while we're below the budget. Smaller = faster
--- detection, higher overhead. 100k is a reasonable middle ground.
-local STEP_TICK   = 1e5
+-- What a command may take, in seconds and in memory left over, before it is
+-- ended (exec below). The whole machine waits for it, and OpenComputers ends
+-- a machine's work after 5 seconds.
+local MAX_TIME  = 2
+local FREE_KEPT = 16 * 1024
 
 -- Module references (set during init)
 local net      = nil
@@ -61,55 +59,6 @@ local enabled = false
 function remote.setEnabled(v) enabled = v and true or false end
 function remote.isEnabled() return enabled end
 
---! THE STEP BUDGET BELOW DOES NOT EXIST ON OPENCOMPUTERS.
---!
---! It is installed with debug.sethook, and OC's sandbox does not hand that
---! out. Its machine.lua exports exactly four debug functions -- getinfo,
---! traceback, getlocal, getupvalue -- and deliberately withholds sethook,
---! because the machine uses its own hook to enforce the "too long without
---! yielding" deadline and guest code that could call sethook could disarm
---! it. (Read it yourself: assets/opencomputers/lua/machine.lua, the `debug =
---! {` table. OpenOS, which is real OC code, only ever calls debug.traceback.)
---!
---! So `if debug and debug.sethook then` is FALSE on every real machine, the
---! hook is never installed, and both the CPU bound AND the memory-pressure
---! abort inside it silently do not run. The code reads exactly as though
---! they do, which is why this notice is here and not in a commit message.
---!
---! WHAT STILL PROTECTS THE HOST, so the actual position is written down:
---!   * a peer must be TRUSTED *and* pass challenge-response, per request;
---!   * rshd must be running (`enabled`), and it defaults off;
---!   * CMD_LIMIT caps the source fed to load();
---!   * MIN_FREE_MEM is checked once, BEFORE entry (that check is outside
---!     the hook and does still happen);
---!   * OUTPUT_LIMIT caps what comes back;
---!   * OC's own machine deadline still kills a runaway -- but it kills the
---!     WHOLE COMPUTER, which is a far worse outcome than the clean "step
---!     budget exceeded" this module was written to return.
---!
---! Not turned into a refusal-to-run here: that would disable rsh outright on
---! the only platform TOS ships for, and whether that trade is worth making
---! is an operator's decision, not a bug fix. It is recorded in TODO.txt.
---! (test_sethook_absent.lua)
-local function sethookAvailable()
-  return type(debug) == "table" and type(debug.sethook) == "function"
-end
-
---- Can the CPU/memory budget actually be enforced on this host?
---- False on OpenComputers. Exposed so diagnostics can say so out loud
---- rather than implying a guarantee that is not there.
-function remote.stepBudgetAvailable() return sethookAvailable() end
-
-local warnedNoBudget = false
-local function warnBudgetOnce()
-  if warnedNoBudget or sethookAvailable() then return end
-  warnedNoBudget = true
-  if log and log.warn then
-    log.warn("remote", "debug.sethook is unavailable here (OpenComputers does "
-      .. "not expose it): remote commands run with NO step or memory budget. "
-      .. "Trust + challenge-response and the OC watchdog are the only limits.")
-  end
-end
 local protocol = nil
 local parts    = nil
 
@@ -233,6 +182,8 @@ end
 -- Handle incoming remote_exec from a remote peer
 -- ============================================================
 
+local exec
+
 --- Process an incoming remote execution request.
 -- @param packet table: The deserialized remote_exec packet
 -- @param fromAddr string: The sender's modem address
@@ -258,17 +209,17 @@ function remote.handleExec(packet, fromAddr)
   -- table, not that the modem is in genuine hands). The 60s
   -- positive cache means a back-to-back stream of commands from
   -- the same peer pays one round-trip.
-  if net.verifyPeer then
-    local vOk, vErr = net.verifyPeer(fromAddr)
-    if not vOk then
-      if log then
-        log.warn("remote", "Refusing remote exec from " ..
-          fromAddr:sub(1, 8) .. ": " .. tostring(vErr))
-      end
-      return
+  net.whenVerified(fromAddr, function(vOk, vErr)
+    if vOk and enabled then return exec(packet, fromAddr) end
+    if not vOk and log then
+      log.warn("remote", "Refusing remote exec from " ..
+        fromAddr:sub(1, 8) .. ": " .. tostring(vErr))
     end
-  end
+  end)
+end
 
+-- What handleExec let through.
+exec = function(packet, fromAddr)
   local payload = type(packet.payload) == "table" and packet.payload or {}
   local cmd = payload.cmd
   local function reply(output, exitCode)
@@ -294,7 +245,8 @@ function remote.handleExec(packet, fromAddr)
 
   -- Memory-pressure gate: refuse to execute attacker code when the host is
   -- already low on memory. Better to bail early than OOM the kernel.
-  if computer.freeMemory and computer.freeMemory() < MIN_FREE_MEM then
+  local freeMemory = require("kernel.hal").freeMemory     -- garbage is not in use
+  if freeMemory(MIN_FREE_MEM) < MIN_FREE_MEM then
     if log then
       log.warn("remote", "Refusing remote exec: low memory")
     end
@@ -316,7 +268,7 @@ function remote.handleExec(packet, fromAddr)
 
   -- Shallow-copy shared libraries so the sandbox cannot poison the host.
   -- `deny` lets us drop entries we don't want inside the sandbox (string.dump
-  -- can exfiltrate bytecode; debug.* would defeat the step-budget hook).
+  -- can exfiltrate bytecode).
   --! ("").dump still reaches the real one, and on OpenComputers that cannot
   --! be helped: machine.lua answers getmetatable(<string>) with nil and has
   --! no debug.setmetatable, so nothing in TOS can touch the string metatable,
@@ -396,7 +348,24 @@ function remote.handleExec(packet, fromAddr)
   end
 
   -- Load and execute the command in the sandbox
-  local fn, loadErr = load(cmd, "=remote", "t", sandbox)
+  --! The limit is not debug.sethook, which OpenComputers keeps for itself:
+  --! until 2026-12-25 it was built on that, so no real machine had one. A
+  --! countdown in every loop and function of the command asks `turn` now and
+  --! then (kernel.instrument). Once it has raised, the countdown stays run
+  --! out, so the next loop raises too and a pcall gains the command nothing.
+  --! What cannot be given countdowns is not run at all.
+  local since = computer.uptime()
+  local function turn()
+    if computer.uptime() - since > MAX_TIME then
+      error("ended: a remote command has " .. MAX_TIME .. " seconds", 0)
+    elseif freeMemory(FREE_KEPT) < FREE_KEPT then
+      error("ended: this machine is almost out of memory", 0)
+    end
+  end
+  local fn, loadErr = require("kernel.instrument").load(cmd, "=remote", sandbox, turn, true)
+  if fn and loadErr ~= true then        -- true: it has its countdowns
+    fn, loadErr = nil, "it cannot be given a time limit here; make it smaller"
+  end
   local exitCode = 0
   local function failed(what, err)
     err = tostring(err)
@@ -408,74 +377,7 @@ function remote.handleExec(packet, fromAddr)
     outputLines[#outputLines + 1] = failed("Load error: ", loadErr)
     exitCode = 1
   else
-    -- CPU/step budget via debug.sethook. Two subtleties worth noting:
-    --
-    -- 1. We preserve and restore any prior hook. Overwriting a hook set by
-    --    another TOS component (profiler, scheduler) and then clearing it
-    --    blind would break that component silently.
-    -- 2. Once the budget trips we switch the hook to fire every single
-    --    instruction and keep erroring. Otherwise a trusted peer can do
-    --    `while true do pcall(function() while true do end end) end` and
-    --    swallow the budget error in user-level pcall every burst, running
-    --    forever. With count=1 post-trip, every instruction (including
-    --    the one right after pcall returns) raises again, so forward
-    --    progress collapses to the pcall-overhead floor.
-    local priorHook, priorMask, priorCount = nil, nil, nil
-    local hookInstalled = false
-    local stepsRun = 0
-    local tripped  = false
-
-    -- Say so, once, when the budget cannot be installed. Silence here is
-    -- what made this look like a working control for so long.
-    warnBudgetOnce()
-
-    if debug and debug.sethook then
-      if debug.gethook then
-        local ok, h, m, c = pcall(debug.gethook)
-        if ok then priorHook, priorMask, priorCount = h, m, c end
-      end
-
-      local hook
-      hook = function()
-        if tripped then
-          error("remote exec: step budget exceeded", 0)
-        end
-        -- #SEC — memory-pressure abort. The step counter bounds CPU but not
-        -- allocation: a loop that grows a table/string (e.g.
-        -- `local t={} while true do t[#t+1]=("x"):rep(1024) end`) would pin
-        -- RAM and can OOM the kernel before the step budget trips. Sample
-        -- free memory each tick and trip the budget if it falls below the
-        -- same floor we required to ENTER the sandbox. (A single huge
-        -- allocation in one instruction can still slip between ticks; the
-        -- pcall around fn catches a recoverable "not enough memory" error,
-        -- and the entry-gate MIN_FREE_MEM keeps the starting headroom.)
-        if computer.freeMemory and computer.freeMemory() < MIN_FREE_MEM then
-          tripped = true
-          pcall(debug.sethook, hook, "", 1)
-          error("remote exec: aborted (host low on memory)", 0)
-        end
-        stepsRun = stepsRun + STEP_TICK
-        if stepsRun >= STEP_BUDGET then
-          tripped = true
-          -- Fire every instruction from here on; pcall can't outlast it.
-          pcall(debug.sethook, hook, "", 1)
-          error("remote exec: step budget exceeded", 0)
-        end
-      end
-
-      local ok = pcall(debug.sethook, hook, "", STEP_TICK)
-      if ok then hookInstalled = true end
-    end
-
     local execOk, execErr = pcall(fn)
-
-    if hookInstalled then
-      if priorHook then
-        pcall(debug.sethook, priorHook, priorMask or "", priorCount or 0)
-      else
-        pcall(debug.sethook)
-      end
-    end
 
     --! The print above stops at OUTPUT_LIMIT, so a check of the finished
     --! text's length never saw a cut, and 900 lines came back as 581 with

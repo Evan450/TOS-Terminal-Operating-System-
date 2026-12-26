@@ -71,6 +71,33 @@ test("...without its name", not asAlice:find("shell:root@1", 1, true))
 local verbose = runPs({ user = "root", tier = 3 }, { "-v" })
 test("ps -v lists a process's capabilities", verbose:find("shell:root@1[^\n]*component") ~= nil, verbose)
 
+-- ── The same as a tree, by the same rule ───────────────────────────
+print("=== ps -t, ps <pid> ===")
+P.spawn("shell:alice@2", function()
+  P.spawn("prog:calc@2", function() coroutine.yield() end, {})
+  coroutine.yield()
+end, { principal = { user = "alice", tier = 1 }, display = 2, inherit = false })
+P.tick(table.pack(nil))
+local asRoot2 = runPs({ user = "root", tier = 3 }, { "-t" })
+test("root's tree hangs a program from the shell that started it",
+  asRoot2:find("Shell — alice %(seat 2%)[^\n]*\n    └─ calc") ~= nil, asRoot2)
+test("...with no heading over a column it has nothing for", not asRoot2:find("now", 1, true))
+test("...and names the way to see more", asRoot2:find("ps -t -v", 1, true) ~= nil)
+local tv = runPs({ user = "root", tier = 3 }, { "-tv" })
+test("-tv is -t -v, with every branch open", tv == runPs({ user = "root", tier = 3 }, { "-t", "-v" })
+  and not tv:find("├+", 1, true) and not tv:find("└+", 1, true), tv)
+local aliceTree = runPs({ user = "alice", tier = 1 }, { "-t" })
+test("alice's tree has her own", aliceTree:find("calc", 1, true) ~= nil, aliceTree)
+test("...another's as \"(other user)\", with no name",
+  aliceTree:find("(other user)", 1, true) ~= nil and not aliceTree:find("root", 1, true), aliceTree)
+local one = runPs({ user = "root", tier = 3 }, { "1" })
+test("ps 1 is about PID 1", one:find("^Shell — root %(seat 1%)\n") ~= nil and one:find("PID 1, root, seat 1", 1, true) ~= nil, one)
+local hers = runPs({ user = "alice", tier = 1 }, { "1" })
+test("...and tells alice nothing about it", not hers:find("root", 1, true) and not hers:find("component", 1, true), hers)
+test("no such PID says so", runPs({ user = "root", tier = 3 }, { "99" }) == " No such process.")
+test("a word it does not know is a usage line", runPs({ user = "root", tier = 3 }, { "aux" }):find("^Usage: ps") ~= nil)
+test("nothing of the tree stays in memory", package.loaded["kernel.proctree"] == nil)
+
 print(string.format("\nResults: %d passed, %d failed", passed, failed))
 if failed > 0 then print("*** TESTS FAILED ***"); os.exit(1) end
 print("All tests passed.")

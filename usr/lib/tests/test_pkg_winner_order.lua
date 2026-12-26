@@ -184,6 +184,32 @@ do
   ok("lib is ordered before what needs it", order:find("^lib,") ~= nil)
 end
 
+print("-- 1. ...however many times the choice has to be made again --")
+do
+  -- Each older copy brings a dependency whose newest copy does not fit
+  -- either: a, then b, then c. After the third pass the plan forgot every
+  -- choice it had made, so the install went to look for c in the target's
+  -- own folder, and nothing had been checked.
+  local pkg, F = machine()
+  put(F, "/x/a", "app", { requires = '{ "a", "wantsa" }' })
+  put(F, "/x/a", "wantsa", { requires = '{ "a <3" }' })
+  put(F, "/x/b", "a", { version = "3.0.0" })
+  put(F, "/x/c", "a", { version = "2.0.0", requires = '{ "b", "wantsb" }' })
+  put(F, "/x/b", "wantsb", { requires = '{ "b <3" }' })
+  put(F, "/x/b", "b", { version = "3.0.0" })
+  put(F, "/x/c", "b", { version = "2.0.0", requires = '{ "c", "wantsc" }' })
+  put(F, "/x/b", "wantsc", { requires = '{ "c <3" }' })
+  put(F, "/x/b", "c", { version = "3.0.0" })
+  put(F, "/x/c", "c", { version = "2.0.0" })
+  local p = plan(pkg, "app")
+  local got = {}
+  for _, n in ipairs({ "a", "b", "c" }) do got[#got + 1] = tostring(p and p.dirs[n]) end
+  test("every one comes from the disk both sides can use", "/x/c/a /x/c/b /x/c/c",
+    table.concat(got, " "))
+  test("with nothing left contradicting", 0, p and #p.contradictions)
+  ok("and it installs", (pkg.installByName("app", { extraRoots = ROOTS, session = KERNEL })) == true)
+end
+
 print("-- 1, failing: no copy satisfies everyone --")
 do
   -- app wants lib >= 2, user wants lib < 2: no single copy works. The

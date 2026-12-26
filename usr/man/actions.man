@@ -1,0 +1,55 @@
+NAME
+    actions - find what can be done, and do it
+
+SYNOPSIS
+    actions [WORD...]
+    actions list [WORD...]
+    actions open NAME
+
+DESCRIPTION
+    A list of everyday jobs in words, by subject: accounts, files, disks,
+    backups, the network, sharing, services, add-ons and this machine. Each
+    row says what it does and which command does it. It has only what your
+    account may do and this machine can.
+
+    actions opens the list in a tab, with WORD searched for. Every word has
+    to be in the row, in its command or in the name of its subject.
+
+    Choosing a row opens a box that asks for what the command needs. What
+    there is to choose from is offered: the accounts, the mounted disks, the
+    services, the machines that were heard, the files in the trash. The box
+    shows the command line it makes, and "Do It" runs that as if it had been
+    typed, with your rights and no others. A password is not asked for in
+    the box: the command asks for it itself, as it always does.
+
+    A short answer stands under the list. A long one, or a program, opens a
+    tab of its own, and closing that comes back to the list.
+
+IN THE TAB
+    letters       search
+    Up Down       go to a row, PgUp and PgDn a screenful
+    Left Right    the subject before, the next subject
+    Enter         do it
+    Tab           in the box: the next field
+    F9            the menus: "Put on the Desktop" makes a tile of a row
+
+    In the box, Left and Right choose from a list, and a letter goes to the
+    next one that begins with it. The quit key leaves the box, and the tab.
+
+    With the mouse driver, a click lights a row and a second one does it.
+
+AT THE COMMAND LINE
+    There actions prints the list, each row with what to type. actions list
+    does that anywhere:
+
+        actions disk
+        actions list trash
+
+    The first column is the NAME for actions open, which asks for what one
+    job needs without the list. It works in the full interface, and as the
+    command of a shortcut or a menu item:
+
+        desktop add "Lock Somebody" actions open lock
+
+SEE ALSO
+    help, man, desktop, menu

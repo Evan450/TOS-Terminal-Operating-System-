@@ -871,8 +871,12 @@ function blockfs.mount(drive, opts)
     local n = nodeAt(path); return (n and n.type == T_FILE) and n.size or 0
   end
 
+  --! In milliseconds, as every OpenComputers filesystem answers; the drive
+  --! holds seconds, which fit its four bytes. Anything before 2001 is no date
+  --! but a machine's uptime, which `drive mount` used to pass.
   function P.lastModified(path)
-    local n = nodeAt(path); return n and n.mtime or 0
+    local n = nodeAt(path)
+    return n and n.mtime > 978307200 and n.mtime * 1000 or 0
   end
 
   function P.list(path)
@@ -1223,10 +1227,12 @@ function blockfs.defrag(drive, opts)
   for ino = ROOT_INODE, fs.inodeCount - 1 do
     if content[ino] ~= nil then
       local n = readInode(fs, ino)
+      local changed = n.mtime          -- moving a file is not changing it
       for i = 1, N_DIRECT do n.direct[i] = 0 end
       n.indirect = 0; n.double = 0; n.blocks = 0; n.size = 0
       local ok, err = writeData(fs, n, 0, content[ino])
       if not ok then return nil, "defrag rewrite failed: " .. tostring(err) end
+      n.mtime = changed
       writeInode(fs, n)
       moved = moved + n.blocks
     end

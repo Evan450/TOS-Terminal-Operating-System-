@@ -23,7 +23,10 @@ package.path = "tos/?.lua;tos/?/init.lua;TOS-Dev/tos/?.lua;TOS-Dev/tos/?/init.lu
 package.loaded["computer"] = { uptime = function() return 0 end,
   freeMemory = function() return 1048576 end, totalMemory = function() return 2097152 end }
 package.loaded["component"] = { list = function() return function() end end }
+local realHelpers = require("shell.panels.helpers")
 package.loaded["shell.panels.helpers"] = {
+  linesOf = realHelpers.linesOf, wordsIn = realHelpers.wordsIn,
+  wcArgs = realHelpers.wcArgs, wcText = realHelpers.wcText,
   expandBuf = function(_, buf)
     local out = {}
     for i, e in ipairs(buf) do out[i] = type(e) == "table" and e or { tostring(e), "FG" } end

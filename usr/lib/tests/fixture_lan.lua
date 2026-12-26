@@ -147,22 +147,28 @@ function LAN.new(opts)
   opts = opts or {}
   local paths = { "tos/%s.lua", "tos/%s/init.lua" }
   for _, p in ipairs(opts.paths or {}) do paths[#paths + 1] = p end
-  return setmetatable({ clock = 1000, nodes = {}, paths = paths }, lan_mt)
+  return setmetatable({ clock = 1000, nodes = {}, paths = paths, inRelay = {}, relayed = 0 }, lan_mt)
 end
 
 -- What this machine's modem puts on the air. `lan.filter(from, to, data)`
--- returning false loses the packet.
+-- returning false loses the packet. `lan.relay` = seconds puts a relay in
+-- between: it passes one packet on each time that long, 0.25 without upgrades,
+-- and has room for 20.
 local function transmit(lan, from, to, port, data)
-  if #data + 13 > LAN.MAX_PACKET then
+  if #data + 2 > LAN.MAX_PACKET then       -- 2 a value: OC's Packet.size
     from.tooBig = (from.tooBig or 0) + 1
     error("packet too big (max " .. LAN.MAX_PACKET .. ")", 0)
   end
   if lan.filter and lan.filter(from, to, data) == false then return true end
-  for _, n in ipairs(lan.nodes) do
-    if n ~= from and n.up and (to == "*" or n.addr == to) then
-      n.queue[#n.queue + 1] = { "modem_message", n.addr, from.addr, port, 1, data }
+  local function arrive()
+    for _, n in ipairs(lan.nodes) do
+      if n ~= from and n.up and (to == "*" or n.addr == to) then
+        n.queue[#n.queue + 1] = { "modem_message", n.addr, from.addr, port, 1, data }
+      end
     end
   end
+  if not lan.relay then arrive()
+  elseif #lan.inRelay < 20 then table.insert(lan.inRelay, arrive) end
   return true
 end
 
@@ -205,12 +211,12 @@ function lan_mt:node(name, addr, opts)
     pushSignal = function(...) n.queue[#n.queue + 1] = { ... } end,
     pullSignal = function(t)
       local deadline = lan.clock + (t or math.huge)
+      n.woke = lan.clock                -- asking lets go of the machine
       while true do
         local sig = table.remove(n.queue, 1)
         if sig then return table.unpack(sig) end
-        -- Time passes in any real wait, however short: a wait of 1e-13 s
-        -- that returned at once had its caller ask again for ever.
-        if t and t <= 0 then return nil end
+        -- Time passes in any wait, one of 0 included: it takes a tick of the
+        -- server. One that returned at once had its caller ask again for ever.
         coroutine.yield()
         if #n.queue == 0 and lan.clock >= deadline then return nil end
       end
@@ -321,8 +327,9 @@ end
 
 --- An OpenOS machine running the program at `path` with `cfg` as the text of
 --- its one config file. Its event loop is OpenOS's in what matters here: a
---- listener or a timer runs inside event.pull, and nothing else runs while
---- it does. `debug` has no sethook, as on every OpenComputers machine.
+--- listener or a timer runs inside event.pull, nothing else runs while it
+--- does, and it may pull again itself. `debug` has no sethook, as on every
+--- OpenComputers machine.
 --- `edit(source)` may change the program first, to stand in for an older one.
 function lan_mt:openos(name, addr, path, cfg, edit)
   local lan = self
@@ -349,7 +356,28 @@ function lan_mt:openos(name, addr, path, cfg, edit)
         timers[nextTimer] = { every = every, at = lan.clock + every, cb = cb, left = times or 1 }
         return nextTimer
       end,
-      pull = function() return coroutine.yield() end,
+      pull = function(timeout)
+        local till, rested = lan.clock + (timeout or math.huge), false
+        while true do
+          for id, t in pairs({ table.unpack(timers, 1, nextTimer) }) do
+            if lan.clock >= t.at then
+              t.at, t.left = lan.clock + t.every, t.left - 1
+              if t.left <= 0 then timers[id] = nil end
+              t.cb()
+            end
+          end
+          local sig = table.remove(n.queue, 1)
+          if sig then
+            for _, l in ipairs({ table.unpack(listeners) }) do
+              if l[1] == sig[1] then l[2](table.unpack(sig)) end
+            end
+            return table.unpack(sig)
+          end
+          if rested and lan.clock >= till then return nil end
+          rested = true
+          coroutine.yield()
+        end
+      end,
     },
   }
   local env = setmetatable({
@@ -365,18 +393,10 @@ function lan_mt:openos(name, addr, path, cfg, edit)
   if edit then src = edit(src) end
   n.main = coroutine.create(assert(load(src, "=" .. path, "t", env)))
   function n:turn()
-    while #self.queue > 0 do
-      local sig = table.remove(self.queue, 1)
-      for _, l in ipairs(listeners) do if l[1] == sig[1] then l[2](table.unpack(sig)) end end
+    if coroutine.status(self.main) ~= "dead" then
+      lan.running, self.woke = self, lan.clock
+      assert(coroutine.resume(self.main))
     end
-    for id, t in pairs({ table.unpack(timers, 1, nextTimer) }) do
-      if lan.clock >= t.at then
-        t.at, t.left = lan.clock + t.every, t.left - 1
-        if t.left <= 0 then timers[id] = nil end
-        t.cb()
-      end
-    end
-    if coroutine.status(self.main) ~= "dead" then assert(coroutine.resume(self.main)) end
   end
   n:turn()
   lan.nodes[#lan.nodes + 1] = n
@@ -403,16 +423,35 @@ end
 
 local function turn(lan, dt)
   lan.clock = lan.clock + dt
+  if lan.inRelay[1] and lan.clock >= lan.relayed + (lan.relay or 0) then
+    lan.relayed = lan.clock
+    table.remove(lan.inRelay, 1)()
+  end
   for _, n in ipairs({ table.unpack(lan.nodes) }) do
     if n.up and n.turn then n:turn()
     elseif n.up then
       -- once for the clock, then for as long as signals keep arriving
       for _ = 1, 40 do
+        lan.running, n.woke = n, lan.clock
         local ok, err = coroutine.resume(n.main)
         if not ok then error(n.name .. ": " .. tostring(err), 0) end
         if #n.queue == 0 then break end
       end
     end
+  end
+end
+
+--- `seconds` of work by the machine that is running, with no pause in it.
+--- OpenComputers allows 5 of them, and then every instruction raises, but for
+--- half a second to clean up in.
+function lan_mt:work(seconds)
+  local n = self.running
+  self.clock = self.clock + seconds
+  local over = self.clock - n.woke - 5
+  if over > 0 then
+    if n.hit == n.woke and over > 0.5 then n.lost = true end
+    n.hit = n.woke
+    error(setmetatable({}, { __tostring = function() return "too long without yielding" end }), 0)
   end
 end
 

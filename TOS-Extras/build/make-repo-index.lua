@@ -120,11 +120,15 @@ for _, name in ipairs(names) do
   --! Conditional because signing is opt-in (build-disk.lua --sign): an
   --! unsigned pack simply has none of these, and listing a file that is
   --! not there would fail the download instead.
+  local key
   do
     local sigRel = name .. "/package.sig"
-    if readAll(string.format("%s/disk%d/%s", DIST, tonumber(meta.disk) or 1, sigRel)) then
+    local sigSrc = readAll(string.format("%s/disk%d/%s", DIST, tonumber(meta.disk) or 1, sigRel))
+    if sigSrc then
       files[sigRel] = "/"
       n = n + 1
+      local sig = serialize.decode(sigSrc, { maxBytes = 4096 })
+      key = type(sig) == "table" and type(sig.key) == "string" and sig.key or nil
     end
   end
   if type(manifest.hashes) == "table" then
@@ -154,7 +158,11 @@ for _, name in ipairs(names) do
     return #out > 0 and out or nil
   end
 
+  -- `key`, whose signature the package carries: with it a machine that reads
+  -- several repos can tell an old copy from another publisher's package of the
+  -- same name (pkgremote.behind). It is verified after the download.
   index[name] = {
+    key         = key,
     version     = manifest.version or meta.version,
     description = manifest.description or meta.description,
     category    = manifest.category or meta.category,
@@ -208,7 +216,8 @@ do
   end
   for _, name in ipairs(names) do
     local a, b = index[name], decoded[name]
-    if type(b) ~= "table" or a.version ~= b.version or a.description ~= b.description then
+    if type(b) ~= "table" or a.version ~= b.version or a.description ~= b.description
+       or a.key ~= b.key then
       io.stderr:write("error: round-trip lost data for '" .. name .. "'\n")
       os.exit(2)
     end

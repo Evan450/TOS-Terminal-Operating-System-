@@ -52,12 +52,13 @@ end
 
 local function haveFs() return fs and fs.readFile and fs.exists end
 
---- An add-on is not told which folder the shell is in, so a bare name would
---- mean one in /, whatever the prompt said.
+--- `path` in full: a name without a folder is one in the folder the shell is
+--- in. An older TOS cannot say which that is, and such a name would mean one
+--- in /, whatever the prompt said: then nil, and it asks for the rest.
 local function fullPath(path, o)
-  if path:sub(1, 1) == "/" then return true end
+  if fs and fs.resolve then path = fs.resolve(path) end
+  if path:sub(1, 1) == "/" then return path end
   o("Give a full path (e.g. " .. (fs and fs.home and fs.home() or "/home") .. "/" .. path .. ").", C_ERR)
-  return false
 end
 
 -- ── Status ────────────────────────────────────────────────────────────
@@ -106,7 +107,8 @@ local function readDoc(path, o)
   if not haveFs() then
     o("No filesystem access.", C_ERR); return nil
   end
-  if not fullPath(path, o) then return nil end
+  path = fullPath(path, o)
+  if not path then return nil end
   if not fs.exists(path) then
     o("No such file: " .. path, C_ERR); return nil
   end
@@ -276,13 +278,16 @@ end
 
 -- ── printer scan ──────────────────────────────────────────────────────
 local function cmdScan(pos, o)
-  if pos[2] and not fullPath(pos[2], o) then return end
+  local out = pos[2]
+  if out then
+    out = fullPath(out, o)
+    if not out then return end
+  end
   local lines, err = P.scan()
   if not lines then o("Scan failed: " .. tostring(err), C_ERR); return end
   if type(lines) ~= "table" then
     o("Nothing in the input slot.", C_WARN); return
   end
-  local out = pos[2]
   if out then
     if not (fs and fs.writeFile) then o("No filesystem access.", C_ERR); return end
     local body = table.concat(lines, "\n")

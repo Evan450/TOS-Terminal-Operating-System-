@@ -31,6 +31,7 @@ end
 
 local here = (arg and arg[0]) or "usr/lib/tests/test_dialog_repaint.lua"
 local base = here:gsub("[^/\\]*$", "")
+package.path = base .. "../../../tos/?.lua;tos/?.lua;" .. package.path   -- dialogs.lua asks for textcol
 
 -- A signal queue the test controls, delivered the way the real loops get
 -- theirs: dialogs.lua uses coroutine.yield() when it is yieldable, so the

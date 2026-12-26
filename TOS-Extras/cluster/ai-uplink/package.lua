@@ -12,7 +12,7 @@
 -- `net trust` the Master both ways, then `service start aid`.
 return {
   name        = "ai-uplink",
-  version     = "1.0.0",
+  version     = "1.0.1",
   kind        = "service",
   category    = "network",
   description = "Operator agent uplink: carries the cluster Master's turns to a model proxy over the internet card.",

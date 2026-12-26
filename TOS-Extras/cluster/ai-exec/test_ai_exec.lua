@@ -32,6 +32,7 @@ do
   if f then f:close() else DEV = "../" end
 end
 package.path = DEV .. "tos/?.lua;" .. DEV .. "tos/?/init.lua;" .. package.path
+  .. ";cluster/ai-exec/usr/lib/?.lua;TOS-Extras/cluster/ai-exec/usr/lib/?.lua"      -- ai.guard
 
 local clock = 1000
 local files = {}
@@ -370,6 +371,96 @@ test("the late answer is not acted on", mgrState("mgr-a") == "active")
 r = turn("hello again", { verb = "none" })
 test("the next turn says it came late and was not acted on",
   r.lines[1].text:find("after you left", 1, true) and r.lines[1].text:find("not acted on", 1, true))
+
+print()
+print("=== an asker stopped with Ctrl+C ===")
+do
+  -- The call runs in the asker's process: killed while it waits, it never
+  -- comes back, and nothing of it is cleaned up.
+  exec._internal.reset()
+  local wait = net.waitFor
+  net.waitFor = function() coroutine.yield() end
+  coroutine.wrap(function() exec.endpoint(ADMINC, "say", "drain one") end)()
+  coroutine.wrap(function() exec.endpoint(ADMINC, "ping") end)()
+  net.waitFor = wait
+  local asked = sent[#sent - 1].pkt.payload
+  test("its turn is still out", exec.status().waiting == true and select(3, exec.endpoint(ADMINC, "say", "x")):find("busy", 1, true) ~= nil)
+  handlers[protocol.TYPE.AI_RES]({ payload = { op = "reply", turn_id = asked.turn_id, nonce = asked.nonce, reply = "ok",
+    intent = { verb = "drain", args = { domain_id = 1 } } } }, UPLINK)
+  clock = clock + 3
+  r = turn("hello", { verb = "none" })
+  test("the answer came and nobody took it: the next one may ask", type(r) == "table" and r.err == nil, r and r.err or "busy")
+  test("...and is told, and nothing was done", type(r) == "table" and tostring(r.lines[1].text):find("not acted on", 1, true) ~= nil
+    and mgrState("mgr-a") == "active")
+  net.waitFor = function() coroutine.yield() end
+  coroutine.wrap(function() exec.endpoint(ADMINC, "say", "drain one") end)()
+  net.waitFor = wait
+  clock = clock + 130
+  r = turn("hello", { verb = "none" })
+  test("no answer ever came: after the time a turn has, the next one may ask", type(r) == "table" and r.err == nil, "busy")
+  answer = function(req) return { op = "pong", nonce = req.nonce, proxy_ok = true, backend = "x" } end
+  test("...and so may a ping", type((select(2, exec.endpoint(ADMINC, "ping")))) == "table", select(3, exec.endpoint(ADMINC, "ping")))
+end
+
+print()
+print("=== a person a service vouches for ===")
+do
+  exec._internal.reset()
+  if not state.getManager("mgr-b") then
+    state.registerManager("mgr-b", { hostname = "plain", worker_count = 2 })
+  end
+  local id
+  for _, m in ipairs(api.listManagers()) do if m.address == "mgr-b" then id = m.domain_id end end
+  local asked = {}
+  local may = function(verb, kind)
+    asked[#asked + 1] = verb .. "/" .. kind
+    if verb == "drain" then return false, "that needs the role manage" end
+    return true
+  end
+  local carol = { user = "alice", tier = 2, person = "carol", may = may, via = "foreman" }
+  local function ask(intent)
+    replyWith("ok", intent)
+    return select(2, exec.endpoint(carol, "say", "hello"))
+  end
+  r = ask({ verb = "status" })
+  test("the record says who, and on which account", r.lines[1].user == "carol on alice", r.lines[1].user)
+  test("the model is not told", not serialize.encode(sent[#sent].pkt.payload):find("carol", 1, true))
+  test("the answer names the verb and its kind", r.verb == "status" and r.kind == "read" and r.outcome == "ok")
+  r = ask({ verb = "drain", args = { domain_id = 1 } })
+  test("a change this person may not make is refused, with why", r.outcome == "refused"
+    and tostring(r.err):find("needs the role manage", 1, true) and mgrState("mgr-a") == "active", r.err)
+  test("...and in the cluster's log", lastEvent().outcome == "refused" and lastEvent().verb == "drain")
+  test("...the service was asked about the verb and what kind it is", asked[2] == "drain/mutate", asked[2])
+  r = turn("x", { verb = "drain", args = { domain_id = 1 } })
+  test("an operator at the `ai` command is held to their tier, as before", r.outcome == "ok")
+  api.undrainManager(1)
+
+  r = ask({ verb = "forget", args = { domain_id = id } })
+  test("a proposal says which command allows it", r.outcome == "needs_confirm" and r.what == "forget domain_id " .. id
+    and r.lines[#r.lines].text:find("foreman confirm " .. r.token, 1, true) ~= nil, r.lines[#r.lines].text)
+  cok, cres = select(2, exec.endpoint(ROOTC, "confirm", r.token))
+  test("nobody else can allow it, root's `ai confirm` included", cok == false
+    and tostring(cres):find("proposed to carol", 1, true), cres)
+  cok, cres = select(2, exec.endpoint({ user = "alice", tier = 2, person = "dave", may = function() return true end }, "confirm", r.token))
+  test("...nor another person", cok == false)
+  carol.may = function() return false, "the shift has ended" end
+  cok, cres = select(2, exec.endpoint(carol, "confirm", r.token))
+  test("...nor carol, once she may not", cok == false and tostring(cres):find("shift has ended", 1, true), cres)
+  carol.may = function() error("broken") end
+  cok = select(2, exec.endpoint(carol, "confirm", r.token))
+  test("...and a service that cannot say is a no", cok == false)
+  carol.may = may
+  cok, cres = select(2, exec.endpoint(carol, "confirm", r.token))
+  test("she can", cok == true and cres.outcome == "ok" and cres.verb == "forget", cres)
+  test("...and the record says she did", lastEvent().approved_by == "carol on alice" or
+    (function() for _, e in ipairs(state.recentEvents(5)) do
+      if e.detail and e.detail.approved_by == "carol on alice" then return true end end end)())
+  state.registerManager("mgr-b", { hostname = "plain", worker_count = 2 })
+  for _, m in ipairs(api.listManagers()) do if m.address == "mgr-b" then id = m.domain_id end end
+  r = ask({ verb = "forget", args = { domain_id = id } })
+  cok, cres = select(2, exec.endpoint(ADMINC, "deny", r.token))
+  test("anybody can refuse it", cok == true and cres.outcome == "declined")
+end
 
 print()
 print("=== the switch ===")

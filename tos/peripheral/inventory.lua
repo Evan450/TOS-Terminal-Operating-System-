@@ -12,38 +12,14 @@ local icProxy       -- inventory_controller proxy
 local transProxy    -- transposer proxy
 local mode          -- "ic" | "transposer" | nil
 
--- #SEC L (hot-plug cache invalidation) — reset cached proxies when the
--- underlying component is removed. Without this, a transposer ripped
--- out at runtime leaves transProxy stale; next call crashes on
--- proxy.<method> against a no-longer-valid address. Subscribed
--- lazily so the kernel.event require can fail gracefully on early
--- boot.
-local function resetCache()
-  icProxy = nil
-  transProxy = nil
-  mode = nil
-end
-do
-  local okE, eventMod = pcall(require, "kernel.event")
-  if okE and eventMod and eventMod.on then
-    eventMod.on("component_removed", function(_, addr, ctype)
-      if ctype == "inventory_controller" or ctype == "transposer" or ctype == "tank_controller" then
-        resetCache()
-      end
-    end, "peripheral.inventory")
-    eventMod.on("component_added", function(_, addr, ctype)
-      if ctype == "inventory_controller" or ctype == "transposer" then
-        -- New component appeared: drop the cache so detect() re-resolves.
-        resetCache()
-      end
-    end, "peripheral.inventory")
-  end
-end
-
 -- ============================================================
 -- Internal helpers
 -- ============================================================
 
+--! Asked of kernel.hal each time: it follows the hardware and keeps the
+--! proxies. What was kept here needed a listener to drop it, and that belonged
+--! to the first program to load this module and ended with it: after the next
+--! swap nobody could reach the new one. (test_peripheral_hotplug.lua)
 local function detect()
   -- #SEC H34 — peripheral.inventory cap required.
   local okP, procMod = pcall(require, "kernel.process")
@@ -53,18 +29,10 @@ local function detect()
       return nil
     end
   end
-  if mode then return mode end
   icProxy = hal.proxy("inventory_controller")
-  if icProxy then
-    mode = "ic"
-    return mode
-  end
-  transProxy = hal.proxy("transposer")
-  if transProxy then
-    mode = "transposer"
-    return mode
-  end
-  return nil
+  transProxy = not icProxy and hal.proxy("transposer") or nil
+  mode = icProxy and "ic" or transProxy and "transposer" or nil
+  return mode
 end
 
 local function resolveSide(side)
@@ -377,9 +345,8 @@ function inv.getMode()
   return mode
 end
 
---- Refresh proxies (useful after hot-plug).
+--- Same as available(): the hardware is looked up at every call.
 function inv.refresh()
-  icProxy, transProxy, mode = nil, nil, nil
   return detect() ~= nil
 end
 

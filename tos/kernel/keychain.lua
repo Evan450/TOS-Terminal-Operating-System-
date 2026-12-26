@@ -235,6 +235,7 @@ function keychain.remove(name, session)
   local rec, err = requireUnlocked(session)
   if not rec then return false, err end
   local prev = rec.slots[name]
+  if prev == nil then return false, "there is no '" .. tostring(name) .. "' in it" end
   rec.slots[name] = nil
   local ok, sErr = saveDisk(session, rec.slots, rec.master)
   if not ok then rec.slots[name] = prev; return false, sErr end

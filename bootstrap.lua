@@ -79,7 +79,8 @@ local function answerOf(okRead, raw, default)   --[[TEST-EXTRACT]]
   return raw
 end                                             --[[/TEST-EXTRACT]]
 
-local function ask(question, options, default)
+--- One question, asked once.
+local function askOnce(question, options, default)
   color(0xFFFF00)
   io.write(question)
   if options then
@@ -100,10 +101,24 @@ local function ask(question, options, default)
   return answer
 end
 
+--! With `options`, only one of them is an answer, and it is asked again until
+--! it gets one: a "yes " was a no. install.lua has the same.
+local SHORT = { yes = "y", no = "n" }
+local function ask(question, options, default)
+  while true do
+    local answer = askOnce(question, options, default)
+    if not options or answer == nil then return answer end
+    local said = answer:lower():match("^%s*(.-)%s*$")
+    for _, option in ipairs(options) do
+      if said == option or SHORT[said] == option then return option end
+    end
+    warn("Type one of these: " .. table.concat(options, ", "))
+  end
+end
+
 -- nil from ask (interrupted) is a no, whatever the default.
 local function confirm(question, default)
-  local answer = ask(question, {"y", "n"}, default or "y")
-  return answer ~= nil and (answer:lower() == "y" or answer:lower() == "yes")
+  return ask(question, {"y", "n"}, default or "y") == "y"
 end
 
 local function pause(seconds)
@@ -339,7 +354,7 @@ local function printHelp()
   print()
   print("You need:")
   print("  - an Internet Card in this computer")
-  print("  - about 1.6 MB free for the download (it picks")
+  print("  - about 1.8 MB free for the download (it picks")
   print("    the drive with the most room)")
   print()
   print("It checks every file against the release's")
@@ -743,11 +758,13 @@ end
 --! an unusual layout that knows better is not blocked by our guess. It was
 --! 1400 KB; the release staged 1412 KB by the audit of 2026-11-15 (B3),
 --! counting OpenComputers' 512 bytes per file and directory, and 1419 KB
---! a week on, and 1472 KB by 2026-12-23, when 1536 KB became this.
+--! a week on, 1472 KB by 2026-12-23, 1532 KB a day later, 1593 KB with the
+--! Desktop people arrange, and 1647 KB with menus per tab and the list of
+--! Actions, when 1728 KB became this.
 --! test_install_bootstrap.lua measures the built release against it, as it
 --! does MAX_FILE_BYTES, so it cannot drift under again. The README, the
---! MANUAL and the header below state it as "about 1.6 MB".
-local NEED_BYTES = 1600 * 1024
+--! MANUAL and the header below state it as "about 1.8 MB".
+local NEED_BYTES = 1792 * 1024
 
 local stagingDir, stagingFree
 do

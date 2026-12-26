@@ -39,7 +39,7 @@ end
 local function run(opts)
   opts = opts or {}
   local W, H = opts.W or 80, opts.H or 25
-  local fx = { screens = {}, pages = opts.pages or {} }
+  local fx = { screens = {}, pages = opts.pages or {}, asked = {} }
   local rows = {}
   for y = 1, H do rows[y] = {} for x = 1, W do rows[y][x] = " " end end
   local function text() local t = {} for y = 1, H do t[y] = table.concat(rows[y]) end return table.concat(t, "\n") end
@@ -84,6 +84,7 @@ local function run(opts)
       status = function() return opts.cardStatus or { present = true, http = true, enabled = true } end,
       available = function() return not opts.noCard end,
       get = function(url, o)
+        fx.asked[#fx.asked + 1] = url
         local page = fx.pages[url]
         if page == nil then return nil, "404 not found" end
         if type(page) == "function" then return page() end
@@ -206,6 +207,49 @@ do
   for i, s in ipairs(fx.screens) do if s:find("Failed:", 1, true) then failedAt = i end end
   test("the page you were on is still there", failedAt and fx.screens[failedAt]:find("Second", 1, true) ~= nil)
   test("...and back goes to the one before it", fx.last():find("First", 1, true) ~= nil)
+end
+
+-- ── A site that answers "it is over there" ───────────────────────────
+-- The card follows http to http by itself. From http to https, which is how
+-- most sites answer, it hands the answer back, and "web example.com" ended at
+-- "Failed: HTTP 301 Moved Permanently".
+do
+  local function moved(to, code, name)
+    return function()
+      return nil, "HTTP " .. (code or 301) .. " Moved", { status = code or 301, headers = { [name or "Location"] = to } }
+    end
+  end
+  local pages = {
+    ["http://a.test/old/x"] = moved({ "https://www.a.test/new/x" }),       -- as the card hands them out
+    ["https://www.a.test/new/x"] = '<h1>It is here</h1><a href="y">more</a>',
+    ["https://www.a.test/new/y"] = "<h1>And more</h1>",
+    ["http://a.test/short"] = moved("/old/x", 302, "location"),
+    ["http://a.test/file"] = moved("ftp://a.test/file"),
+    ["http://a.test/none"] = function() return nil, "HTTP 304 Not Modified", { status = 304, headers = {} } end,
+    ["http://a.test/gone"] = moved("http://a.test/old/x", 404),
+    ["http://a.test/round"] = moved("https://a.test/round"),
+    ["https://a.test/round"] = moved("http://a.test/round"),
+    ["http://a.test/broken"] = moved("https://a.test/broken"),
+    ["https://a.test/broken"] = function() return nil, "request failed: no certificate" end,
+  }
+  local function open(url, keys) return run({ pages = pages, args = { url }, keys = script(keys or {}, F10) }) end
+  local fx = open("http://a.test/old/x", script(typed("1"), ENTER))
+  test("the page it moved to opens", fx.any("It is here"))
+  test("...under its own address", fx.any("web -- https://www.a.test/new/x"))
+  test("...and its links start from there", fx.any("And more"))
+  test("a short Location is read against the page", open("http://a.test/short").any("It is here"))
+  test("one that is no web page is not fetched", open("http://a.test/file").any("ftp://a.test/file, which is not a web page"))
+  test("an answer with no place to go is an error", open("http://a.test/none").any("Failed: HTTP 304"))
+  test("a page that is gone is gone, whatever else it says", #open("http://a.test/gone").asked == 1)
+  fx = open("http://a.test/round")
+  test("two that point at each other come to an end", fx.any("Failed") and #fx.asked < 10)
+  test("a failure further on says where", open("http://a.test/broken").any("https://a.test/broken: request failed"))
+end
+
+do
+  local fx = run({ args = { "http://a.test/" }, pages = { ["http://a.test/"] = function()
+    return nil, "timed out after 15s with no data", { bytes = 0 } end }, keys = script(F10) })
+  test("a host that does not answer is asked once", #fx.asked == 1 and fx.any("timed out"))
 end
 
 -- ── Back returns to the previous page ────────────────────────────────

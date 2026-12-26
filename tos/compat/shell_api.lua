@@ -230,7 +230,7 @@ local function bind(ctx)
     opts.name, opts.session, opts.caps, opts.cwd = path, session, caps, ctx.cwd
     local progEnv = sandbox.build(opts)
 
-    local fn, err = load(source, "=" .. path, "t", progEnv)
+    local fn, err = sandbox.load(source, "=" .. path, progEnv)
     if not fn then
       return false, "Compile error: " .. tostring(err)
     end

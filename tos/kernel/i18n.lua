@@ -86,12 +86,20 @@ function i18n.init(modules)
   log       = modules.log
   serialize = modules.serialize or require("kernel.serialize")
   config    = modules.config
-  -- System default language (applies from boot, so the login screen is
-  -- already translated). Failure is non-fatal: stay English.
+  i18n.useSystem()
+end
+
+--- The machine's own language, `language` in /etc/tos.cfg: from boot, so the
+--- login screen is translated, and for whoever has not chosen one. Failure is
+--- non-fatal: stay English.
+function i18n.useSystem()
   local sys = config and config.get and config.get("language")
-  if type(sys) == "string" and sys ~= "" and sys ~= "en" then
-    local ok, err = i18n.setLanguage(sys)
-    if not ok and log then
+  if type(sys) ~= "string" or sys == "" then sys = "en" end
+  if sys == i18n.language() then return end
+  local ok, err = i18n.setLanguage(sys)
+  if not ok then
+    i18n.setLanguage("en")
+    if log then
       log.warn("i18n", "System language '" .. tostring(sys) .. "' not applied: " .. tostring(err))
     end
   end
@@ -101,12 +109,13 @@ end
 -- Catalog loading
 -- ============================================================
 
---- Load + validate a catalog file (pure-ish: touches only fs).
+--- Load + validate a catalog file (pure-ish: touches only fs), or the `part`
+--- of it that has a file of its own.
 --- Returns { meta = {...}, strings = {...} } or (nil, reason).
-function i18n.loadCatalog(code)
+function i18n.loadCatalog(code, part)
   if not i18n.validCode(code) then return nil, "invalid language code" end
   if not fs then return nil, "i18n not initialized" end
-  local path = catalogPath(code)
+  local path = catalogPath(part and code .. "/" .. part or code)
   if not fs.exists(path) then return nil, "no catalog at " .. path end
   local raw = fs.readFile(path)
   if not raw then return nil, "cannot read " .. path end
@@ -140,6 +149,14 @@ function i18n.setLanguage(code)
     log.info("i18n", "Language set: " .. code .. " (" .. tostring(cat.count) .. " strings)")
   end
   return true
+end
+
+--- The strings of /usr/lang/<language>/<name>.lang, for what has many words
+--- and is seldom open: the caller has them only while it is. t() would keep
+--- them for the session, translated or not. {} for English, or no such file.
+function i18n.part(name)
+  local cat = current and i18n.loadCatalog(current, name)
+  return cat and cat.strings or {}
 end
 
 function i18n.language() return current or "en" end

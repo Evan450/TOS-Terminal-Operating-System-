@@ -88,7 +88,7 @@ Five rules, each with a reason:
 2. **Host matching is exact or one leading `*.` suffix.** No regex, no substring. `evil-wikipedia.org` must not match `*.wikipedia.org`, and a substring check is exactly how it would.
 3. **The URL is parsed and re-rendered before use**, never passed through as the peer sent it. Userinfo (`http://allowed.com@evil.com/`) is the classic bypass and it is defeated by parsing rather than by matching harder.
 4. **No redirect following across the allowlist.** A 302 to a non-allowed host is a refusal, not a follow — otherwise the allowlist only constrains the *first* hop.
-   **Found while building (2026-11-07): this rule cannot be kept for a same-scheme redirect.** OpenComputers' internet card makes its request with Java's `HttpURLConnection` and never turns redirect-following off (its classes name no `setInstanceFollowRedirects`; checked in Ocelot's jar), so a redirect to the same scheme is followed inside the card, to any host, and the reply does not say so. A redirect that changes scheme comes back as a 3xx and is refused. So the allowlist does constrain only the first hop, and the config says to allow only hosts whose redirects you accept.
+   **Found while building (2026-11-07): this rule cannot be kept for a same-scheme redirect.** OpenComputers' internet card makes its request with Java's `HttpURLConnection` and never turns redirect-following off (its classes name no `setInstanceFollowRedirects`; checked in Ocelot's jar), so a redirect to the same scheme is followed inside the card, to any host, and the reply does not say so. A redirect that changes scheme comes back as a 3xx and is not followed; since webproxy 1.0.2 the reader is told the new address, and asks for it past the allowlist. So the allowlist does constrain only the first hop, and the config says to allow only hosts whose redirects you accept.
 5. **Fail closed, armed by the rc service**, exactly as `20-netfsd.lua` and `20-fileshare.lua` are: a handler registered at boot keeps answering forever, so "service stop" has to actually disarm the backend.
 
 ### 3.2 Size is the proxy's problem, not the asker's
@@ -139,7 +139,8 @@ WEB_REQ  -- { op, req_id, ... }
 WEB_RES  -- { req_id, ..., err }
 
 op = "fetch"      -- { url }              → { status, mime, total_chunks, fetched_at }
-op = "chunk"      -- { req_id, idx }      → { data, eof }
+op = "chunk"      -- { key, idx, n }      → n answers of { key, idx, data, n, eof }
+                  --    (one, and no n in it, from a webproxy before 1.0.2)
 op = "cache_get"  -- { url }              → { status, mime, total_chunks, fetched_at, stale }
 op = "cache_list" -- { prefix, limit }    → { entries, truncated }
 op = "status"     -- { }                  → { has_card, allow_count, cache_entries }

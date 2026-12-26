@@ -103,7 +103,7 @@ cluster.state = {
           domain_id = 3,
           state = "running",            -- pending | running | completed | failed | lost
           dispatched_at = <uptime>,
-          deadline = <uptime + 300>,
+          timeout = 300,                -- seconds from dispatched_at; 0 = no limit
           result = nil,
           attempts = 1,
         },
@@ -133,7 +133,8 @@ v1 commands, grouped by purpose:
 - `cluster managers` — table of all Managers
 - `cluster managers <id>` — detail view (full last heartbeat)
 - `cluster jobs` — table of active + recent jobs
-- `cluster jobs <id>` — detail view: all assignments, progress, results
+- `cluster jobs <id>` — detail view: all assignments, progress, results, and what a pending one waits for
+- `cluster result <id> [assignment]` — the results in full, read back from the Storage Node when they are there
 - `cluster storage` — public storage tier status
 
 **Job management:**
@@ -236,7 +237,7 @@ OpenComputers modems are promiscuous within radio range. Port allocation matters
 |---|---|---|---|
 | `2000` | Cluster control plane (Master ↔ Manager ↔ Storage Node) | TOS protocol | TRUSTED |
 | `2001 + domain_id` | Manager ↔ Worker traffic within a domain | Raw OC modem, custom framing | none (domain-isolated by port) |
-| `2100` | Public storage **reads** | Lightweight non-TOS | none |
+| `2100` | Public storage **reads**, and results signed with their job's pass (§4.6) | Lightweight non-TOS | none |
 | `2101` | Public storage **writes** | TOS protocol | TRUSTED |
 | `2000` broadcast | Discovery (`PING`/`PONG`) | TOS protocol | UNKNOWN+ |
 
@@ -246,6 +247,7 @@ OpenComputers modems are promiscuous within radio range. Port allocation matters
 
 - Reads are unauthenticated and handled by a simple request/response loop that doesn't need TOS's trust gate. Serving them on 2100 keeps the read path cheap and means Workers (OpenOS) can hit it with 20 lines of code.
 - Writes go through full TOS protocol on 2101 — authenticated, trust-level-gated, optionally encrypted.
+- The exception is a result, which a Manager writes on 2100. On 2101 every Manager would have to be paired with every node before a job could keep a result there. The write is signed instead, with a word the Master gave to that job's Managers and to the node (§4.6).
 
 ---
 
@@ -286,7 +288,9 @@ STORE_PUT_ACK          -- Write succeeded, returns lease_id + expiry
 STORE_PUT_CHUNK        -- Chunked write (for values > 6KB)
 STORE_LEASE_EXTEND     -- Renew TTL on a key
 STORE_RELEASE          -- Delete early (revoke lease)
-STORE_LIST             -- List keys under a namespace prefix
+STORE_LIST             -- List keys under a namespace prefix; with data = true, read the
+                       -- key `prefix`, or with parts = { n, ... } (16 at most) the
+                       -- keys <prefix>/<n>, each in a STORE_LIST_RES of its own
 STORE_ERROR            -- Storage-specific error
 ```
 
@@ -334,7 +338,11 @@ Request:  {magic="PUB", op="GET",  key="<namespace>/<name>", req_id=<n>}
 Response: {magic="PUB", op="RES",  key="...", req_id=<n>, data=<string|nil>, chunk=<idx>, total=<n>, err=<string|nil>}
 Request:  {magic="PUB", op="LIST", prefix="<namespace>/", req_id=<n>}
 Response: {magic="PUB", op="LIST_RES", keys={...}, req_id=<n>, err=<nil>}
+Request:  {magic="PUB", op="PUT",  key="job-<id>/results/<name>", data=<string>, ttl=<seconds>, sig=<hmac>, req_id=<n>}
+Response: {magic="PUB", op="PUT_RES", key="...", req_id=<n>, err=<string|nil>}
 ```
+
+`PUT` takes results and nothing else. `sig` is the HMAC-SHA256 of `key .. "\0" .. data` under the job's pass (§4.6).
 
 Serialized the same way as TOS packets (kernel.serialize) but without the TOS packet envelope. Storage Node rejects anything without `magic="PUB"` on port 2100. Max message size still 8192 bytes.
 
@@ -477,6 +485,19 @@ runs on the Manager or on one of its Workers, and it cannot tell which:
   assignment with no other failure is not tried again.
 - An error starts with `compile:` or `runtime:`; what was printed before it is
   kept as the output.
+- It may compute for as long as OpenComputers lets any code run without a
+  pause: 5 seconds, unless the server's configuration says otherwise. Then the
+  machine ends it, and the error says so. `pause()` is that pause. It returns
+  at once until the task has worked for half a second, so it can stand in any
+  loop, and a task that calls it may take as long as it needs. A cancel, and
+  the end of the job's `timeout`, take effect at the next pause. A Manager
+  whose TOS has `kernel.instrument` pauses in a task's loops and functions by
+  itself (`cancel_midtask` in its status); a Worker does not, so a task for
+  both still calls it.
+- On a Manager every task, and every stretch between two pauses, is an
+  event-loop cycle of its own, and assignments take turns. A Worker that
+  pauses answers PING and sends PROGRESS, which restarts the Manager's count
+  of its silence (`task_timeout_seconds`).
 
 ---
 
@@ -531,6 +552,7 @@ Must fit comfortably in one packet. Target: <1 KB.
   workers_busy    = 5,            -- currently executing a task
   queue_depth     = 12,
   assignments_running = {17, 18}, -- assignment_ids
+  reads_parts     = true,         -- what this Manager can do (see Versions below)
   compute_capable = true,         -- false = opportunistic rule is currently off
   storage_used    = 0.34,         -- 0.0–1.0 of external capacity
   external_type   = "raid",       -- declared storage type; omitted if none
@@ -557,7 +579,8 @@ per-job storage descriptor — that would be job-derived and would break the loc
   assignment_id = 17,
   job_id        = 104,
   priority      = 5,              -- 0 (low) – 9 (urgent)
-  deadline      = 1700001234,     -- unix time, 0 = no deadline
+  timeout       = 300,            -- seconds this try may take, 0 = no limit. The Master
+                                  -- keeps the time and sends CLUSTER_CANCEL when it is over
   retry_policy  = "safe",         -- "safe" (idempotent) | "once" | "none"
   compute_profile = "mixed",      -- "compute_bound" | "io_bound" | "mixed" (default)
                                   -- see §9.1 for scheduling implications
@@ -565,20 +588,28 @@ per-job storage descriptor — that would be job-derived and would break the loc
   -- Tasks: either inline (if small) or a reference to Public storage
   tasks_inline  = { ... },        -- list of task descriptors, if fits
   tasks_ref     = nil,            -- OR "public://job-104/tasks/assignment-17"
-  store_addr    = nil,            -- the Storage Node holding it; set with tasks_ref
+  tasks_parts   = nil,            -- in how many keys: <ref>, or <ref>/1 .. <ref>/<parts>
   
   -- Inputs of the whole job, for tasks that have none of their own (§3.6)
   inputs_inline = { ... },
-  inputs_ref    = nil,
+  inputs_ref    = nil,            -- OR "public://job-104/inputs", the same for every assignment
+  inputs_parts  = nil,
+  
+  store_addr    = nil,            -- the Storage Node holding them; set with either ref
+  store_addrs   = nil,            -- every member that holds them, in a pool
   
   -- Result handling
   result_sink   = "inline",       -- "inline" (chunk back over wire)
                                   -- | "public" (write result to Public, return ref)
-  result_prefix = "public://job-104/results/",  -- if sink="public"
+  result_pass   = "<32 hex>",     -- if sink="public": signs what goes to job-104/results/
 }
 ```
 
 `tasks_ref` / `inputs_ref` are the escape hatch for large assignments: Master writes them to Public storage first, sends a pointer, Manager fetches.
+
+**What fits where.** One packet carries 4096 bytes of tasks and inputs together. With a Storage Node a list of tasks, or the inputs, over that (inputs from 2048 bytes) goes to the node in parts of at most 3600 bytes (half that, and half again, when sealing makes one too long for a packet: how much longer depends on what is in it), and one task or the inputs may then be 32 KB each. Without a node, or when it does not take the write, the job is cut to what a packet carries; a task or inputs that cannot be are refused at `cluster submit`, with the size and the limit.
+
+⚠️ **Versions:** `reads_parts = true` in `CLUSTER_REGISTER` and in every `CLUSTER_HEARTBEAT` (cluster-manager 1.5.0; a Master updated after its Managers hears it in the second) says that a Manager reads `inputs_ref` and parts. An assignment that needs either is not given to one that has not said so; it waits, and `cluster jobs <id>` shows what for.
 
 ### 4.4 Result
 
@@ -588,7 +619,10 @@ per-job storage descriptor — that would be job-derived and would break the loc
   assignment_id = 17,
   status        = "ok",            -- "ok" | "partial" | "failed" | "cancelled"
   output_inline = { ... },         -- if fits
-  output_ref    = nil,             -- OR "public://job-104/results/17"
+  output_ref    = nil,             -- OR "public://job-104/results/17-1" (assignment-attempt)
+  output_parts  = nil,             -- in how many keys, as for tasks_ref
+  output_addrs  = nil,             -- the members that have all of it
+  output_bytes  = nil,             -- how much that is
   errors        = {},              -- per-task errors, if any
   stats         = {
     tasks_total   = 40,
@@ -619,27 +653,9 @@ per-job storage descriptor — that would be job-derived and would break the loc
 
 ⚠️ **Versions:** `result_acks` is what tells a Manager it may do any of this. To a Master without it a result goes once, in one packet, and one too big for that is a failure that names the update.
 
-⚠️ **Assumption:** chunked inline results are supported but discouraged. If a Manager produces >6 KB of output it should prefer writing to Public (when Public exists) and returning a pointer. Chunking is the fallback when Public isn't available.
+**With `result_sink = "public"` the output goes to the node** and the result names it, so an assignment may return more than 32 KB, and the Master keeps a line rather than the output. A small output (under 1500 bytes) comes back inline whatever the sink. If no member takes it, it comes back in pieces like any other, up to 32 KB; past that the assignment fails and says what storage answered. The results stay on the node while the Master has the job on record, and `cluster result` reads them back.
 
-> ⚠️ **PARTLY IMPLEMENTED (was: not at all).** A Storage Node now exists —
-> `storage-skeleton/` implements §4.5's operations, §4.6's namespace
-> enforcement (via the Manager's own `canWrite`, shared not copied), §5's
-> TTL and lease semantics, and §5.1's eviction minus tier 2, which needs a
-> job-completion signal the node cannot have. What is still design-only is
-> the *distributed* back end and any Master-side use of `tasks_ref` /
-> `inputs_ref` / `result_sink="public"`, which remain dead fields in
-> `jobs.lua`. See
-> [storage-spec-draft.md](storage-spec-draft.md) for who is meant to
-> *answer* these messages — a dedicated Storage Node, or a distributed
-> pool of contributed node storage — and note that §4.6's namespace table
-> below turns out to double as the distributed back end's placement rule. There is no Storage Node module anywhere
-> under `TOS-Extras/cluster/` (only `master-skeleton/`, `manager-skeleton/`,
-> `openos/`, and `installer/` exist). `master-skeleton/lib/cluster/state.lua`
-> carries an unvalidated `storage_node` config stub (address/capacity/used/
-> last_seen) and nothing else; `manager-skeleton/usr/lib/cluster/protocol.lua`
-> implements the read side only (`pubGet`, `pubList`, `validatePubRequest` —
-> §3.2's lightweight GET/LIST protocol). `STORE_PUT`, `STORE_LEASE_EXTEND`,
-> `STORE_RELEASE`, and the write path in general do not exist yet.
+> **Built.** `storage-skeleton/` implements §4.5's operations, §4.6's namespace enforcement (via the Manager's own `canWrite`, shared not copied), §5's TTL and lease semantics, and §5.1's eviction. The Master writes task lists, inputs and passes and releases them (`store_client.lua`, `jobs.lua`), and a Manager reads its work from there and leaves results there. One node or a pool of them: see [storage-spec-draft.md](storage-spec-draft.md) §9. The one part still design-only is a Manager's own `domain-<id>/` scratch: a node accepts it, and no Manager writes any.
 
 ### 4.5 Public storage operations
 
@@ -672,6 +688,10 @@ per-job storage descriptor — that would be job-derived and would break the loc
   key       = "domain-3/scratch/partial-17",
   lease_id  = "a3f9b1",                       -- must match; prevents accidental deletes
 }
+
+-- Both, for a whole job at once (Master only; no lease_id, no answer is waited for)
+{ key = "job-104/", prefix = true, extend_by = 14400 }   -- STORE_LEASE_EXTEND
+{ key = "job-104/", prefix = true }                      -- STORE_RELEASE; or "job-104/tasks/"
 ```
 
 ### 4.6 Namespace rules
@@ -680,19 +700,27 @@ Keys have the form `<namespace>/<path>`:
 
 | Namespace | Who can write | Who can read | Lifecycle |
 |---|---|---|---|
-| `job-<id>/...` | Master, or Manager currently assigned work for job | everyone | auto-delete when job completes |
+| `job-<id>/...` | Master; and under `results/`, a Manager with the job's pass | everyone, but for `pass` | tasks, inputs and pass deleted when the job completes, results when the Master forgets the job |
 | `domain-<id>/...` | only the owning Manager | everyone | auto-delete when Manager goes offline > 5 min |
 | `shared/...` | only the Master | everyone | manual only |
 
 Writes to a namespace you don't own return `STORE_ERROR` with `reason="namespace_denied"`.
 
-**Convention for assignment task lists and results:** Master always writes assignment task lists and collected results to `job-<id>/` rather than `domain-<id>/`. This decouples assignment storage from Manager liveness — if a Manager dies mid-assignment, the task list survives in `job-<id>/` and Master can redistribute to a replacement Manager without copying. Concretely:
+**Where a job keeps what.** All of it is under `job-<id>/` rather than `domain-<id>/`, so it does not depend on one Manager being alive: if a Manager dies mid-assignment, the same pointer goes to its replacement.
 
-- `job-<id>/tasks/assignment-<n>` — task list for assignment N (written by Master)
-- `job-<id>/results/assignment-<n>` — collected result (written by Master after Manager returns it)
-- `domain-<id>/scratch/...` — Manager's own intermediate scratch, never assignments or final results
+- `job-<id>/tasks/assignment-<n>` — the task list of slice N, written by the Master
+- `job-<id>/inputs` — the job's inputs, written once however many assignments read them
+- `job-<id>/pass` — a random word, written by the Master and readable by nobody
+- `job-<id>/results/<assignment>-<attempt>` — an output, written by the Manager that made it
+- `domain-<id>/scratch/...` — a Manager's own intermediate scratch, never assignments or results
 
-This means even successful single-attempt assignments leave their task list in Public for the job's duration. Cost is small (task lists fit in a single packet) and the benefit (free redistribution on failure) is worth it.
+A value longer than one packet carries is several keys, `<key>/1` to `<key>/<parts>`. In a pool every key of one job is on the same two members.
+
+**The pass.** The Master sends the same word to each Manager it gives a part of a `public` job to, inside the sealed assignment. The Manager signs each write with it (§3.2's `PUT`), so the word is never on the air unsealed, and the node lets the write in without knowing the Manager. It opens `job-<id>/results/` and nothing else.
+
+**Anyone on the network can read a stored task list, input or result** (§2.2), and they are sent unsealed, whether or not the machines have data cards. Small ones stay in the assignment, which is sealed. Work that others must not see belongs in a cluster without a Storage Node, or in tasks small enough to stay inline.
+
+**Leases.** The Master writes a job's keys for four hours and extends them every half hour for as long as it has the job on record, so a job that waits a day for a Manager still finds its tasks. A Master that goes away for good leaves them to expire.
 
 ### 4.7 Relay envelope and peer status
 
@@ -826,7 +854,7 @@ With `task_execution = "bridge"` tasks wait on the Manager while every worker is
 | Manager → Worker ping | every 10s for idle workers | only when idle; busy workers heartbeat via progress |
 | Manager marks Worker unresponsive | 2 missed pings (~20s) | |
 | Task timeout | per-task, default 60s | set by Manager based on task size |
-| Assignment timeout | per-assignment, default 300s | from Master's `deadline` field |
+| Assignment timeout | the job's `timeout`, default none | the Master counts it from each dispatch, so a retry has the whole of it again |
 | Trust request pending | 5 min | then auto-expires |
 | Public storage sweep | every 60s | expired keys deleted here |
 | Public storage default TTL | 3600s (1 hour) | overridable per write |
@@ -891,7 +919,7 @@ The Master's scheduler, per assignment, evaluates each registered Manager on:
 
 | Input | Source | Weight |
 |---|---|---|
-| `workers_active - workers_busy` (free capacity) | heartbeat | high |
+| `workers_active - workers_busy` (free capacity) | heartbeat, and between two the Master's own count of what it gave out and got back | high |
 | `state` (`active` > `degraded`; reject `draining`/`offline`) | heartbeat | gating |
 | `storage.external_type` vs job's declared preference | register | medium |
 | `storage_used` (avoid >90% full domains) | heartbeat | medium |

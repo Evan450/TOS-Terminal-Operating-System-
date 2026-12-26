@@ -38,6 +38,7 @@ local MANAGER_SILENT     = 45   -- the Manager pings every 10: longer is gone
 local REGISTER_TIMEOUT   = 10   -- seconds to wait for REGISTER_ACK
 local MAX_FRAME          = 8192 -- bytes
 local VALUE_PART         = 2000 -- characters of a result in one frame
+local PROGRESS_EVERY     = 10   -- seconds between two words from a long task
 local STEP_BUDGET        = 1e6
 local STEP_TICK          = 1e5
 
@@ -286,6 +287,7 @@ end
 local MAX_PRINT  = 5 * 1024        -- of what one task prints
 local MAX_RESULT = 32 * 1024       -- of a result, written out
 local MAX_ERROR  = 1000            -- characters of an error message
+local SLICE      = 0.5             -- seconds a task works before pause() is one
 
 --- A copy: a task that writes into `string` must spoil only its own.
 local function copyLib(lib)
@@ -299,6 +301,7 @@ end
 --- always a table, empty when the input is not one.
 local function taskEnv(input)
   local lines, size, cut = {}, 0, false
+  local since = computer.uptime()
   local env = {
     _input = input,
     inputs = type(input) == "table" and input or {},
@@ -312,6 +315,13 @@ local function taskEnv(input)
       end
       lines[#lines + 1] = line
       size = size + #line + 1
+    end,
+    -- For a long task to call as often as it likes: a real pause costs a tick
+    -- of the server, so there is one only when the task has worked a while.
+    pause = function()
+      if computer.uptime() - since < SLICE then return end
+      coroutine.yield()
+      since = computer.uptime()
     end,
     tostring = tostring, tonumber = tonumber, type = type,
     pairs = pairs, ipairs = ipairs, next = next, select = select,
@@ -329,6 +339,14 @@ end
 
 --- What a task that failed says about it.
 local function taskError(kind, e)
+  -- The one table here with a text of its own is the machine's, when it ends
+  -- code that never paused: a task has no setmetatable.
+  local mt = type(e) == "table" and getmetatable(e)
+  if type(mt) == "table" and mt.__tostring then e = tostring(e) end
+  if e == "too long without yielding" then
+    e = "it computed for longer than the machine allows without a pause (5 seconds unless the server says "
+      .. "otherwise); call pause() in its loops, or split it into smaller tasks"
+  end
   local text = (type(e) == "string" or type(e) == "number") and tostring(e)
     or "the error is a " .. type(e) .. ", not a message"
   if #text > MAX_ERROR then text = text:sub(1, MAX_ERROR) .. "..." end
@@ -373,9 +391,11 @@ end
 -- == end of A TASK'S WORLD
 
 --- Execute `code` under a restricted environment with a step-budget hook.
--- Returns status, result, err, printed. `status` is "ok"|"fail"|"budget";
--- the result is what the code returns first, or else what it printed.
-local function runTask(code, input)
+-- Returns status, result, err, printed. `status` is "ok"|"fail"|"budget"|
+-- "cancelled"; the result is what the code returns first, or else what it
+-- printed. `rest()` is called each time the task pauses, and says whether to
+-- go on with it.
+local function runTask(code, input, rest)
   local env, printedText = taskEnv(input)
   local fn, loadErr = load(code, "=cluster:task", "t", env)
   if not fn then
@@ -384,16 +404,12 @@ local function runTask(code, input)
 
   -- Step-budget hook: same logic as TOS's remote.lua. After the budget
   -- trips we switch the hook to fire every instruction so in-task pcall
-  -- can't swallow the abort and loop forever.
-  local priorHook, priorMask, priorCount
+  -- can't swallow the abort and loop forever. It counts from the task's last
+  -- pause, as OpenComputers' own limit does.
+  local co = coroutine.create(fn)
   local stepsRun, tripped = 0, false
-  local hookInstalled = false
 
   if debug and debug.sethook then
-    if debug.gethook then
-      local ok, h, m, c = pcall(debug.gethook)
-      if ok then priorHook, priorMask, priorCount = h, m, c end
-    end
     local hook
     hook = function()
       if tripped then
@@ -402,22 +418,19 @@ local function runTask(code, input)
       stepsRun = stepsRun + STEP_TICK
       if stepsRun >= STEP_BUDGET then
         tripped = true
-        pcall(debug.sethook, hook, "", 1)
+        pcall(debug.sethook, co, hook, "", 1)
         error("task: step budget exceeded", 0)
       end
     end
-    local ok = pcall(debug.sethook, hook, "", STEP_TICK)
-    if ok then hookInstalled = true end
+    pcall(debug.sethook, co, hook, "", STEP_TICK)
   end
 
-  local okRun, result = pcall(fn)
-
-  if hookInstalled then
-    if priorHook then
-      pcall(debug.sethook, priorHook, priorMask or "", priorCount or 0)
-    else
-      pcall(debug.sethook)
-    end
+  local okRun, result
+  while true do
+    okRun, result = coroutine.resume(co)
+    if not okRun or coroutine.status(co) == "dead" then break end
+    if not rest() then return "cancelled", nil, "cancelled", printedText() end
+    stepsRun = 0
   end
 
   local printed = printedText()
@@ -433,9 +446,9 @@ end
 -- ============================================================
 
 -- Currently running task (cooperative — only one at a time). CANCEL sets
--- this to nil; in-flight execution keeps running but its RESULT will be
--- dropped by the check inside runCurrentTask.
+-- this to nil, and the task ends when it next pauses.
 local currentTask = nil
+local stopping    = false       -- ^C, wherever it was heard
 
 local function handleRegisterAck(addr, frame)
   if frame.accepted then
@@ -495,9 +508,23 @@ local function handleTask(addr, frame)
   if type(frame.input) == "string" then input = serialization.unserialize(frame.input) end
 
   currentTask = tid
+  -- The Manager gives up on a worker that is silent for `timeout` seconds.
+  local every = math.min(PROGRESS_EVERY, (tonumber(frame.timeout) or 30) / 3)
+  local said = computer.uptime()
   -- If cancelled mid-run we still send the result — the Manager discards
-  -- late results for unknown task IDs anyway.
-  sendResult(addr, tid, runTask(frame.code, input))
+  -- late results for unknown task IDs anyway, and hears that we are free.
+  sendResult(addr, tid, runTask(frame.code, input, function()
+    -- What came in while it worked is dealt with in here: a CANCEL, a PING,
+    -- or, from a Manager that has started again, the next TASK.
+    if event.pull(0) == "interrupted" then stopping = true end
+    managerHeard = computer.uptime()
+    if stopping or currentTask ~= tid then return false end
+    if managerHeard - said >= every then
+      said = managerHeard
+      sendFrame(addr, { op = "PROGRESS", task_id = tid })
+    end
+    return true
+  end))
 
   if currentTask == tid then currentTask = nil end
   -- Nothing is heard while a task runs, so the silence counts from here.
@@ -507,9 +534,7 @@ end
 local function handleCancel(_, frame)
   local tid = tonumber(frame.task_id)
   if tid and currentTask == tid then
-    -- Flip currentTask so the RESULT we're about to send gets labeled
-    -- with the cancelled task; Manager-side bookkeeping already discarded
-    -- it, but this at least short-circuits any further local work.
+    -- Heard while the task pauses, which is where it looks at this.
     currentTask = nil
   end
 end
@@ -608,12 +633,10 @@ print("[cluster-worker] listening on port " .. workerPort ..
 -- Main loop — stays alive; Ctrl+Alt+C or the process scheduler kills it.
 -- ============================================================
 
-local running = true
-while running do
+while not stopping do
   -- event.pull returns nil on timeout; we just loop and keep the process
   -- alive so the modem_message listener keeps firing.
-  local sig = event.pull(1)
-  if sig == "interrupted" then running = false end
+  if event.pull(1) == "interrupted" then stopping = true end
 end
 
 event.ignore("modem_message", handleIncoming)

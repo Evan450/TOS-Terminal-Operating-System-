@@ -255,9 +255,11 @@ function theme.describe(name)
   return p and p.description or nil
 end
 
+-- `tried`: it is on the screen, and nobody has saved it.
 function theme.current()
   return {
     preset    = current.preset,
+    tried     = current.tried or false,
     overrides = current.overrides,  -- shared reference; readers shouldn't mutate
   }
 end
@@ -281,7 +283,7 @@ end
 -- monochrome theme that display.init() picked, since RGB values
 -- collapse to white-or-black and the result would be unreadable.
 local function applyToDisplay(presetTable, overrides)
-  if not display then return false, "display module not available" end
+  if not display then return false, "off on this machine: a Tier 1 screen, Safe Mode, or too little memory at boot" end
 
   if display.isMonochrome and display.isMonochrome() then
     return false, "Color themes require a Tier 2+ GPU (display is monochrome)"
@@ -311,6 +313,7 @@ function theme.apply(name, overrides)
   if not ok then return false, err end
   current.preset    = name
   current.overrides = overrides or {}
+  current.tried     = true
   if log then log.info("theme", "Applied preset '" .. name .. "'") end
   return true
 end
@@ -329,6 +332,12 @@ function theme.setColor(key, value)
   end
   current.overrides[key] = value
   return theme.apply(current.preset, current.overrides)
+end
+
+-- The default colours again, if anybody changed them.
+function theme.useDefault()
+  if current.preset ~= "default" or next(current.overrides) then theme.apply("default") end
+  current.tried = false
 end
 
 -- Drop all overrides and re-apply the base preset.
@@ -374,20 +383,23 @@ function theme.saveForUser(session)
 
   local wOk, wErr = securefs.writeFile(path, encoded, session)
   if not wOk then return false, wErr end
+  current.tried = false
   if log then log.info("theme", "Saved theme for " .. session.user .. " -> " .. path) end
   return true
 end
 
--- Load + apply the user's saved theme, if any. Silently no-ops
--- when there's nothing on disk so a brand-new account just sees
--- the default. Returns (ok, name_or_err).
+-- Load + apply the user's saved theme, and the default for an account
+-- without one. Returns (ok, name_or_err).
+--! It did nothing for those, and what it left was the last person's: somebody
+--! who tried `theme color fg 0x000000` left the next one with black on black
+--! until the machine was restarted. (test_next_person_settings.lua)
 function theme.applyForUser(session)
   local path = configPathFor(session)
-  if not path or not securefs then return false, "no session" end
-  if not securefs.exists(path, session) then return false, "no saved theme" end
+  if not path or not securefs then theme.useDefault(); return false, "no session" end
+  if not securefs.exists(path, session) then theme.useDefault(); return false, "no saved theme" end
 
   local data, err = securefs.readFile(path, session)
-  if not data then return false, err or "read failed" end
+  if not data then theme.useDefault(); return false, err or "read failed" end
 
   -- #SEC H24 — a few KB is more than enough for a theme file (preset name
   -- plus a handful of color overrides). Reject anything larger before
@@ -395,12 +407,14 @@ function theme.applyForUser(session)
   -- crashes the kernel main loop at every login.
   if #data > 8192 then
     if log then log.warn("theme", "Theme file too large at " .. path .. " (" .. #data .. " bytes)") end
+    theme.useDefault()
     return false, "theme file too large"
   end
 
   local ok, parsed = pcall(serialize.decode, data, { maxBytes = 8192 })
   if not ok or type(parsed) ~= "table" then
     if log then log.warn("theme", "Corrupt theme file at " .. path) end
+    theme.useDefault()
     return false, "corrupt theme file"
   end
 
@@ -424,6 +438,7 @@ function theme.applyForUser(session)
 
   local applied, aerr = theme.apply(presetName, cleanOverrides)
   if not applied then return false, aerr end
+  current.tried = false
   return true, presetName
 end
 
@@ -436,7 +451,9 @@ function theme.clearForUser(session)
     if not ok then return false, err end
   end
   current.overrides = {}
-  return theme.apply("default")
+  local ok, err = theme.apply("default")
+  current.tried = false
+  return ok, err
 end
 
 return theme

@@ -12,9 +12,16 @@ local M = {}
 
 local function pullSignal()
   if coroutine.isyieldable and coroutine.isyieldable() then
+    local P = package.loaded["kernel.process"]
+    if P and P.promptWait then return P.promptWait() end
     return coroutine.yield()
   end
   return require("computer").pullSignal(0.05)
+end
+
+--! An empty list and one that could not be read looked the same here.
+local function sayShort(S)
+  if S.browser.short then S.lastOut = { "This may not be all of it: " .. S.browser.short, S.T.warning } end
 end
 
 function M.navigateUp(S)
@@ -27,6 +34,7 @@ function M.navigateUp(S)
   S.browser.path = S.F.normalize and S.F.normalize(parent) or parent
   S.browser.sel = 1; S.browser.scroll = 0; helpers.loadFiles(S, S.browser)
   S.cwd = S.browser.path
+  sayShort(S)
 end
 
 function M.navigateInto(S, dirName)
@@ -35,6 +43,7 @@ function M.navigateInto(S, dirName)
   S.browser.path = target
   S.browser.sel = 1; S.browser.scroll = 0; helpers.loadFiles(S, S.browser)
   S.cwd = S.browser.path
+  sayShort(S)
 end
 
 -- Yes/No confirmation prompt drawn on the output row. Returns true if
@@ -144,13 +153,15 @@ function M.doDelete(S, path, f)
   --!
   --! The system paths that `rm` keeps out of a user's home trash are kept
   --! out here too, and they are the paths this prompt still describes as
-  --! permanent. (test_browser_delete_trash.lua)
+  --! permanent. (test_delete_trash_report.lua)
   local sysSkip = path:match("^/tos") or path:match("^/etc")
                   or path:match("^/var") or path:match("^/usr")
   local trashMod
   if not sysSkip then
     local okT, m = pcall(require, "kernel.trash")
-    if okT and m and m.put then trashMod = m end
+    -- A guest has no trash: the box promised one, and the file was gone.
+    -- (test_leaving_unsaved.lua)
+    if okT and m and m.put and not (m.has and not m.has(helpers.sessionOf(S))) then trashMod = m end
   end
   local go = dialogs.confirm(S,
     "Delete '" .. f.name .. "'?\n" ..

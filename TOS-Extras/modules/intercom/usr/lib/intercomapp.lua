@@ -32,6 +32,7 @@ local function quitHint()
 end
 
 local tabsMod  = require("shell.panels.tabs")
+local ui       = require("shell.panels.ui")
 local ic       = require("intercom")
 
 local M = {}
@@ -152,11 +153,38 @@ function M.draw(S, tab)
     end
   end
 
-  -- Status / keys
-  local hint = tab.status
-    or "Enter announce  |  T test (local only)  |  R reload  |  " .. quitHint() .. " close"
+  -- What the last key did, and the bottom row: the one every tab of TOS has,
+  -- on a TOS that has it (1.4.7 has not).
   D.fill(1, bottom, W, 1, " ", T.fg, T.bg)
-  D.set(2, bottom, hint:sub(1, W - 2), tab.statusColor or T.dim, T.bg)
+  if tab.status then D.set(2, bottom, tab.status:sub(1, W - 2), tab.statusColor or T.dim, T.bg) end
+  local facts = { ready and "tape ready" or drive and "no tape" or "no drive",
+                  #tab.cues .. (#tab.cues == 1 and " cue" or " cues") }
+  local keyNames = { "Enter Announce", "T Test here", "R Reload", quitHint() .. " Close" }
+  if ui.statusRow then ui.statusRow(S, facts, keyNames)
+  else
+    ui.drawRampBar(D, T, H, W, table.concat(keyNames, " \194\183 "), nil,
+      T.statusbar_fg or T.bar_fg, T.statusbar_bg or T.bar_bg)
+  end
+end
+
+-- ── Menus (tos/shell/panels/apps.lua) ───────────────────────
+
+M.bar = { "Intercom" }
+
+function M.menus(_, tab)
+  local cue = tab.cues[tab.sel]
+  local none = not cue and "there are no cues" or nil
+  local drive = ic.findDrive()
+  local ready = drive and drive.isReady and drive.isReady()
+  return { { label = "Intercom", items = {
+    { label = "Announce",  key = "Enter", off = none, cmd = cue and "intercom play " .. cue.name },
+    { label = "Test Here", key = "T", cmd = cue and "intercom test " .. cue.name, off = none or not ready and "there is no tape to play" or nil },
+    { sep = true },
+    { label = "What Was Heard", action = "run:intercom log" },
+    { label = "Reload the Cues", key = "R" },
+    { sep = true },
+    { label = "Close", key = quitHint(), press = "quit" },
+  } } }
 end
 
 -- ── Input ───────────────────────────────────────────────────

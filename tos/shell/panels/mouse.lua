@@ -10,6 +10,8 @@
 -- driver normalizes raw OC touch/drag/drop/scroll signals; this module
 -- maps the resulting events onto the panels UI:
 --
+--   tiles        click opens; right-click for the tile's menu, or the
+--                Desktop's on an empty place; drag moves the tile
 --   tab bar      click switches tab; right-click closes a closable tab
 --   menu bar     click toggles a menu open/closed
 --   dropdowns    click runs the item; clicking elsewhere closes
@@ -186,8 +188,11 @@ local function activateHidden(S)
   S.activeTab = (S.activeTab > 1) and (S.activeTab - 1) or n
 end
 
--- Dropdown box geometry (mirror of display.dropdown's sizing+clamping).
-local function dropdownGeom(S, x, y, items)
+-- Dropdown box geometry (mirror of display.dropdown's sizing+clamping), or
+-- where menubar.lua drew the one of these items.
+function M.dropdownGeom(S, x, y, items)
+  local d = S._drop
+  if d and d.of == items then return d.x, d.y, d.w, d.h end
   local maxLabelW, maxKeyW = 0, 0
   for _, item in ipairs(items) do
     if not item.sep then
@@ -221,11 +226,13 @@ local function handleClick(S, deps, ev)
   -- captured when the mouse deps table was built: the `menu` command
   -- rebuilds S.menuDefs at runtime, and a stale deps.menuDefs would make
   -- clicks target the old menu layout while the keyboard used the new one.
-  local menuDefs = S.menuDefs or deps.menuDefs
+  local menuDefs = deps.menus and deps.menus() or S.menuDefs or deps.menuDefs
+  -- While a tile is carried, a click is where it goes.
+  if tab and tab.carry and homePanel() then return homePanel().act(S, "drop", { ev = ev }, tab) end
   -- Open dropdown menu has first claim on clicks (keyboard parity).
   if S.menuOpen then
     local def = menuDefs[S.menuOpen]
-    local dx, dy, dw, dh = dropdownGeom(S, def._x or 2, S.MENU_ROW + 1, def.items)
+    local dx, dy, dw, dh = M.dropdownGeom(S, def._x or 2, S.MENU_ROW + 1, def.items)
     if insideBox(px, py, dx, dy, dw, dh) then
       local idx = py - dy  -- items start one row below the border
       local item = def.items[idx]
@@ -244,13 +251,13 @@ local function handleClick(S, deps, ev)
 
   -- Open context menu.
   if S.ctxOpen then
-    local dx, dy, dw, dh = dropdownGeom(S, S.ctxX, S.ctxY, S.ctxItems)
+    local dx, dy, dw, dh = M.dropdownGeom(S, S.ctxX, S.ctxY, S.ctxItems)
     if insideBox(px, py, dx, dy, dw, dh) then
       local idx = py - dy
       local item = S.ctxItems[idx]
       if item and not item.sep then
         S.ctxSel = idx
-        deps.ctxExecute(item.action)
+        return 3, (deps.ctxExecute(item.action))
       end
       return 3
     end
@@ -265,13 +272,15 @@ local function handleClick(S, deps, ev)
   if py == (S.MENU_ROW or 1) then
     local mIdx = menuAt(S, menuDefs, px)
     if mIdx then
-      if tabType ~= "shell" then
+      if tabType ~= "shell" and not (deps.ownMenus and deps.ownMenus()) then
         for i, t2 in ipairs(S.tabs) do
           if t2.type == "shell" then S.activeTab = i; break end
         end
       end
       if S.menuOpen == mIdx then
         S.menuOpen = nil; S.menuFocused = false
+      elseif deps.openMenu then
+        deps.openMenu(mIdx)
       else
         S.menuOpen = mIdx; S.menuSel = 1
         S.menuFocused = true; S.menuIdx = mIdx
@@ -369,15 +378,21 @@ local function handleClick(S, deps, ev)
     return 0
   end
 
+  -- A key named on a tab's bottom row is that key.
+  if py == S.H and ev.button ~= 1 then
+    local okU, ui = pcall(require, "shell.panels.ui")
+    S._press = okU and ui.rowKeyAt and ui.rowKeyAt(S, px) or nil
+    if S._press then return 0 end
+  end
+
   -- Registered app tabs (Desktop/Settings/…) own their whole surface below
   -- the tab bar. Dispatch the click to the app's onMouse via the registry
-  -- instead of a hardcoded per-type chain. get() returns nil for the core
-  -- types (shell/view/edit) so they fall through to their handling below.
+  -- instead of a hardcoded per-type chain. The core types (shell/view/edit)
+  -- have no onMouse there, so they fall through to their handling below.
   if tab then
     local appsMod = apps()
     if appsMod then
-      appsMod.ensureBuiltins()
-      local app = appsMod.get(tabType)
+      local app = appsMod.need(tabType)
       if app and app.onMouse then return app.onMouse(S, tab, ev, deps) or 0 end
     end
   end
@@ -418,14 +433,18 @@ local function handleClick(S, deps, ev)
 end
 
 -- ── Drag handling ────────────────────────────────────────────
--- A drag is only ever a SELECTION here. TOS has no drag-and-drop and is
--- not getting one: moving a file by dragging it needs a drop target, a
--- hover state and an undo story, none of which exist. Selecting text is
--- the gesture people actually reach for on a terminal.
+-- A drag SELECTS text, and on the Desktop it carries a tile, because a
+-- tile has places to be dropped on and going back is another drag. A file
+-- is not moved by dragging: that needs a drop target, a hover state and an
+-- undo story, none of which exist.
 local function handleDrag(S, deps, ev)
   local d = S._drag
   if not d then return 0 end
   local tab = S.tabs[S.activeTab]
+  if d.kind == "tile" then
+    if not (tab and homePanel()) or S.menuOpen or S.ctxOpen then return 0 end
+    return homePanel().pointer(S, "drag", tab, ev)
+  end
   local px, py = ev.x, ev.y
 
   if d.kind == "cmd" then
@@ -524,8 +543,7 @@ local function handleScroll(S, deps, ev)
     -- Registered app tab (Desktop/Settings/…): dispatch to its onScroll.
     local appsMod = apps()
     if appsMod then
-      appsMod.ensureBuiltins()
-      local app = appsMod.get(tabType)
+      local app = appsMod.need(tabType)
       if app and app.onScroll then return app.onScroll(S, tab, ev) or 0 end
     end
   end
@@ -551,8 +569,13 @@ function M.handle(S, deps, sig, addr, x, y, btn, player)
     -- The gesture is over. The selection it produced stays; only the
     -- "we are mid-drag" flag goes away, so a later stray drag event
     -- (a different button, a driver hiccup) cannot extend it.
+    local d, tab, level, result = S._drag, S.tabs[S.activeTab], 0, nil
+    S._tap, S._noDrop = nil, nil          -- this screen does send them (desktop.lua)
+    if d and d.kind == "tile" and tab and homePanel() then
+      level, result = homePanel().pointer(S, "release", tab, ev, deps)
+    end
     S._drag = nil
-    return 0
+    return level, result
   end
   return 0
 end

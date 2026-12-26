@@ -257,6 +257,46 @@ test("no remount", 0, #mountCalls)
 test("nothing asked", nil, askedWith)
 test("the work still ran", true, said("Defragmented"))
 
+-- ── A threshold that was not understood ──────────────────────────
+-- `--if-over x` and `--if-ovr 30` defragmented whatever the drive held.
+print()
+print("-- an option it does not know defragments nothing --")
+for _, typed in ipairs({ { "--if-over", "x" }, { "--if-ovr", "30" }, { "--if-over" }, { "30" } }) do
+  reset(); drive({ "defrag", DRIVE_ADDR:sub(1, 8), typed[1], typed[2] }, o)
+  test(table.concat(typed, " "), true, said("Usage: drive defrag") and not said("Defragment"))
+end
+reset(); drive({ "defrag", DRIVE_ADDR:sub(1, 8), "--if-over", "30" }, o)
+test("--if-over 30 still skips a tidy drive", true, said("skipped"))
+
+-- ── The date on its files ────────────────────────────────────────
+print()
+print("-- a file saved on it carries the real date --")
+do
+  local asked, up = 0, 100
+  local computer = package.loaded["computer"]
+  local kfs = { hostTime = function() asked = asked + 1; return 1793548800 end }
+  _G._TOS = _G._TOS or {}
+  _G._TOS.fs = kfs                       -- the shell's own F is securefs, without it
+  S.K.uptime, computer.uptime = function() return up end, function() return up end
+  local function save(name)
+    local px = mounts["/mnt/data"]
+    local h2 = px.open(name, "w"); px.write(h2, "x"); px.close(h2)
+    return px.lastModified(name)
+  end
+  mounts = {}
+  reset(); drive({ "mount", DRIVE_ADDR:sub(1, 8), "/mnt/data" }, o)
+  test("by `drive mount`", 1793548800000, save("/new.txt"))
+  up = up + 90
+  test("...and the clock runs on", 1793548890000, save("/later.txt"))
+  test("...without asking the host for every write", 1, asked)
+  reset(); drive({ "defrag", DRIVE_ADDR:sub(1, 8) }, o)
+  test("by the remount after a defrag", 1793548800000, save("/again.txt"))
+  kfs.hostTime = function() return nil end
+  mounts = {}
+  reset(); drive({ "mount", DRIVE_ADDR:sub(1, 8), "/mnt/data" }, o)
+  test("a machine that cannot tell leaves it out", 0, save("/none.txt"))
+end
+
 print()
 print(string.format("Results: %d passed, %d failed", passed, failed))
 if failed > 0 then print("*** TESTS FAILED ***"); os.exit(1)

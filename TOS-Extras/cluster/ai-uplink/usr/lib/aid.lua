@@ -21,7 +21,7 @@
 
 local aid = {}
 
-aid.VERSION = "1.0.0"
+aid.VERSION = "1.0.1"
 
 local LOG_TAG = "aid"
 local CFG_PATH = "/etc/ai-uplink.cfg"
@@ -116,7 +116,8 @@ end
 
 local function scalar(v)
   local t = type(v)
-  if t == "number" or t == "boolean" then return v end
+  if t == "number" then return v == v and v < math.huge and v > -math.huge and v or nil end
+  if t == "boolean" then return v end
   if t == "string" then return clip(v, 64) end
 end
 
@@ -234,6 +235,8 @@ aid._step = step
 -- AI_REQ from the Master
 -- ============================================================
 
+local serve
+
 function aid.handle(packet, from)
   if not _running then return end
   if from ~= _cfg.master then
@@ -244,13 +247,21 @@ function aid.handle(packet, from)
   if type(p) ~= "table" or type(p.nonce) ~= "string" or #p.nonce > 32 then return end
   -- A TRUSTED peer with no shared secret is delivered unsealed; verifyPeer
   -- makes the Master prove it holds the secret (cached after the first).
+  -- Without waiting, where TOS can (net.whenVerified): this is kernel context.
+  local function take(verified)
+    if not _running or from ~= _cfg.master then return end
+    if verified then return serve(p) end
+    log.warn(LOG_TAG, "AI_REQ from " .. short(from) .. " failed verifyPeer; dropped")
+  end
+  if net.whenVerified then return net.whenVerified(from, take) end
   if net.verifyPeer then
     local okV, verified = pcall(net.verifyPeer, from)
-    if not (okV and verified) then
-      log.warn(LOG_TAG, "AI_REQ from " .. short(from) .. " failed verifyPeer; dropped")
-      return
-    end
+    return take(okV and verified)
   end
+  take(true)
+end
+
+serve = function(p)
   if p.op == "ping" then
     local res, err
     if _cfg.endpoint then res, err = http("/health", nil) else err = "no_endpoint" end

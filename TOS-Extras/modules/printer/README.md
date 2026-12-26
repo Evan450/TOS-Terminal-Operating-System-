@@ -22,7 +22,7 @@ printer tag <text>          print a name tag
 printer clear               empty the printer's buffer
 ```
 
-Give full paths (`/home/alice/letter.txt`): an add-on is not told which folder the shell is in.
+A name without a folder is one in the folder you are in. An older TOS cannot tell the program which folder that is: there, give the full path.
 
 `file` and `preview` take:
 

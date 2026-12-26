@@ -60,6 +60,10 @@ local function wire(pkt) return serialize.decode(serialize.encode(pkt)) end
 local clientListeners, nextId = {}, 0
 local proxyHandler
 local dropOnce = {}           -- [idx] = true: the proxy's reply to that chunk is lost once
+local cut                     -- cut(payload) may shorten a piece on its way out
+local late                    -- replies wait here until the client's waitFor, when set
+local old                     -- the proxy is webproxy 1.0.1: it does not know `n`
+local waited = 0              -- seconds the client waited for nothing
 
 local clientNet = {
   getProtocol = function() return protocol end,
@@ -74,9 +78,18 @@ local clientNet = {
   end,
   on = function(t, fn) nextId = nextId + 1; clientListeners[nextId] = { t = t, fn = fn }; return nextId end,
   off = function(_, id) clientListeners[id] = nil end,
-  waitFor = function() end,                       -- delivery is synchronous here
+  waitFor = function(done, timeout)               -- delivery is synchronous here
+    for _, r in ipairs(late or {}) do
+      if r.at - late.from < timeout then r.go() end
+    end
+    if done() then return true end
+    waited = waited + timeout
+    return false
+  end,
   send = function(to, pkt)
+    if late then late = { from = UP } end
     asked[to] = (asked[to] or "") .. tostring(pkt.payload and pkt.payload.op) .. " "
+    if old then pkt.payload.n = nil end
     if to == PROXY and proxyHandler and gated(2, pkt.type) then proxyHandler(wire(pkt), CLIENT) end
     if to == KNOWNP and proxyHandler and gated(1, pkt.type) then proxyHandler(wire(pkt), CLIENT_K) end
     return true                                   -- SILENT: sent, never answered
@@ -92,6 +105,14 @@ local proxyNet = {
   send = function(to, pkt)
     local p = pkt.payload
     if p and p.idx and dropOnce[p.idx] then dropOnce[p.idx] = nil; return true end
+    if cut then cut(p) end
+    if late then
+      local queue, w = late, wire(pkt)
+      queue[#queue + 1] = { at = UP, go = function()
+        for _, l in pairs(clientListeners) do if l.t == w.type then l.fn(w, PROXY) end end
+      end }
+      return true
+    end
     local w = wire(pkt)
     if not gated(to == CLIENT_K and 1 or 2, w.type) then return true end   -- sent, refused there
     local snap = {}
@@ -124,6 +145,7 @@ end
 local PAGE = "<html><body>" .. string.rep("Lorem ipsum dolor sit amet. ", 400) .. "</body></html>"
 local card = true
 local fetched = 0
+local answer                  -- the far host's, in place of the page
 local pfs = memfs()
 pfs.files["/etc/webproxy.cfg"] = '{ allow_hosts = { "example.com" } }'
 local function pload(rel)
@@ -142,6 +164,7 @@ assert(proxy.start({
     download = function(u, dest)
       if not card then return false, "no internet card installed" end
       fetched = fetched + 1
+      if answer then return answer() end
       pfs.files[dest] = PAGE
       return true, nil, { status = 200, headers = { ["Content-Type"] = "text/html" } }
     end },
@@ -182,6 +205,26 @@ do
   local body = internet.viaProxy(PROXY, "http://example.com/doc", { maxBytes = 262144 })
   test("a lost chunk is asked for again, and the page still arrives", body == PAGE)
 
+  -- One asking for each piece is the way there and back for each: through a
+  -- relay a page of 120 KB took half a minute.
+  local short = PAGE
+  PAGE = "<html><body>" .. string.rep("Lorem ipsum dolor sit amet. ", 3000) .. "</body></html>"
+  local pieces = math.ceil(#PAGE / 3072)
+  local function asks() return select(2, asked[PROXY]:gsub("chunk", "")) end
+  local before = asks()
+  body = internet.viaProxy(PROXY, "http://example.com/long", { maxBytes = 262144 })
+  test("a long page takes one asking for eight pieces", body == PAGE and asks() - before <= pieces / 8 + 1,
+    asks() - before .. " for " .. pieces)
+  before, waited, dropOnce[3], dropOnce[9] = asks(), 0, true, true
+  body = internet.viaProxy(PROXY, "http://example.com/long", { maxBytes = 262144 })
+  test("...and what is lost of them is asked for alone", body == PAGE and asks() - before <= pieces / 8 + 3
+    and waited <= 30, asks() - before .. " askings, " .. waited .. " s")
+  before, waited, old = asks(), 0, true
+  body = internet.viaProxy(PROXY, "http://example.com/long", { maxBytes = 262144 })
+  test("a proxy that sends one piece an asking is not waited for", body == PAGE and waited == 0
+    and asks() - before == pieces, asks() - before .. " askings, " .. waited .. " s")
+  old, PAGE = nil, short
+
   UP = UP + 200000                                 -- past the TTL
   card = false
   local b5, e5, m5 = internet.viaProxy(PROXY, "http://example.com/doc", { maxBytes = 262144 })
@@ -191,6 +234,51 @@ do
   local _, e6 = internet.viaProxy(PROXY, "http://example.com/other", { maxBytes = 262144 })
   test("a page it never kept fails, saying the fetch failed", has(e6, "fetch_failed"), e6)
   card = true
+end
+
+print()
+print("=== a far host that does not answer, and one that has moved ===")
+do
+  -- The proxy gives a silent host 15 seconds (kernel.internet's own limit)
+  -- and says so then. The client had stopped listening at 15.
+  answer = function() UP = UP + 15; return false, "timed out after 15s with no data", { bytes = 0 } end
+  late = { from = UP }
+  local _, err = internet.viaProxy(PROXY, "http://example.com/never")
+  test("the reason arrives", has(err, "fetch_failed: timed out"), err)
+  UP = UP + 200000                                 -- /doc is kept, and past the TTL
+  local before = fetched
+  local body, e2, m2 = internet.viaProxy(PROXY, "http://example.com/doc", { maxBytes = 262144 })
+  test("a page the proxy kept is shown, marked stale", body == PAGE and m2.stale == true
+    and has(m2.fetch_err, "timed out"), e2)
+  test("...and the host was asked once for it", fetched == before + 1, fetched - before)
+  late = nil
+
+  -- From http to https the card hands the answer back. The proxy does not
+  -- follow it (its allowlist is asked for every address); the reader can.
+  UP = UP + 120                                    -- the rate limit's minute
+  answer = function() return false, "HTTP 301 Moved Permanently", { status = 301,
+    headers = { Location = { "https://example.com/new" } } } end
+  local _, e3, m3 = internet.viaProxy(PROXY, "http://example.com/moved")
+  test("a page that moved is not fetched there by the proxy", has(e3, "HTTP 301"), e3)
+  test("...and the reader is told where it is", m3 and m3.status == 301 and m3.headers
+    and m3.headers.Location == "https://example.com/new", m3 and m3.status)
+  answer = function() return false, "HTTP 404 Not Found", { status = 404, headers = {} } end
+  local _, e4, m4 = internet.viaProxy(PROXY, "http://example.com/gone")
+  test("any other answer is only an error", has(e4, "HTTP 404") and not (m4 and m4.headers), e4)
+  answer = nil
+end
+
+print()
+print("=== a page with a hole in it ===")
+do
+  -- What webproxy 1.0.1 and before send from a real disk: 2 KB of every 3.
+  UP = UP + 120
+  assert(internet.viaProxy(PROXY, "http://example.com/whole", { maxBytes = 262144 }) == PAGE)
+  cut = function(p) if type(p.data) == "string" then p.data = p.data:sub(1, 2048) end end
+  local body, err = internet.viaProxy(PROXY, "http://example.com/whole", { maxBytes = 262144 })
+  test("is not shown as the page", body == nil, body and #body)
+  test("...and it says what to do", has(err, "update webproxy"), err)
+  cut = nil
 end
 
 print()

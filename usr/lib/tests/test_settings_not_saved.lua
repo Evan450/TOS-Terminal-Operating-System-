@@ -49,6 +49,7 @@ local CHANGES = {
   { "optimize power save",      "powerProfile",  "save" },
   { "optimize power blank 60",  "screenBlankSec", 60 },
   { "optimize power idle 7",    "powerIdleSec",  7 },
+  { "optimize slices off",      "timeSlices",    false },
   { "hostname depot",           "hostname",      "depot" },
 }
 

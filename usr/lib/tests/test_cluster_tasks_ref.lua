@@ -110,16 +110,20 @@ local mgr = loadAny("cluster/manager-skeleton/usr/lib/cluster-manager.lua")
 local function deliver(typ, payload, from)
   for _, cb in ipairs(netListeners[typ] or {}) do cb({ type = typ, payload = payload }, from or MASTER) end
 end
-local function fireOneShots()
+local function fire(delay)
   local due = {}
   for id, t in pairs(timers) do
-    if not t.interval then due[#due + 1] = id end
+    if not t.interval and (delay == nil or t.delay == delay) then due[#due + 1] = id end
   end
   for _, id in ipairs(due) do
     local t = timers[id]
     if t then timers[id] = nil; t.cb() end
   end
+  return #due
 end
+-- What was left for the next cycles: each task runs in one of its own.
+local function settle() repeat until fire(0) == 0 end
+local function fireOneShots() fire(); settle() end
 local function hear(from, port, reply)
   local data = type(reply) == "string" and reply or serialize.encode(reply)
   -- A snapshot, as an event dispatcher takes: an answer that fails over to
@@ -127,6 +131,7 @@ local function hear(from, port, reply)
   local cbs = {}
   for _, cb in pairs(modemListeners) do cbs[#cbs + 1] = cb end
   for _, cb in ipairs(cbs) do cb("modem_message", "modem-1", from, port, 0, data) end
+  settle()
 end
 local function resultsOf(id)
   local out = {}
@@ -152,7 +157,9 @@ local function accepted(id)
   end
 end
 local function res(id, fields)
-  local r = { magic = cproto.PUB_MAGIC, op = "RES", key = "k", req_id = id, chunk = 1, total = 1 }
+  -- cluster-storaged answers with the key it was asked for.
+  local last = requests[#requests]
+  local r = { magic = cproto.PUB_MAGIC, op = "RES", key = last and last.msg.key, req_id = id, chunk = 1, total = 1 }
   for k, v in pairs(fields or {}) do r[k] = v end
   return r
 end

@@ -83,11 +83,20 @@ end
 local function deliver(typ, payload, from)
   for _, l in ipairs(listeners[typ] or {}) do l.cb({ type = typ, payload = payload }, from or MASTER) end
 end
-local function fireTimers()
-  -- Run every pending one-shot (dispatch timers) and every interval once.
-  for id, t in pairs(timers) do
-    if not t.interval then timers[id] = nil end
-    t.cb()
+local function fireTimers(rounds)
+  -- Run every pending one-shot (dispatch timers) and every interval once,
+  -- then the ones for "the next cycle" that they make, until there are none
+  -- (or `rounds` in all).
+  local due = {}
+  for id, t in pairs(timers) do due[id] = t end
+  for _ = 1, rounds or 100 do
+    for id, t in pairs(due) do
+      if not t.interval then timers[id] = nil end
+      t.cb()
+    end
+    due = {}
+    for id, t in pairs(timers) do if t.delay == 0 and not t.interval then due[id] = t end end
+    if not next(due) then break end
   end
 end
 local function sentOf(typ)
@@ -182,22 +191,31 @@ test("a Master cancel for an unknown id gets a best-effort cancelled result", "c
   sentOf("T_CLUSTER_RESULT")[1] and sentOf("T_CLUSTER_RESULT")[1].pkt.payload.status)
 
 -- ── a cancel that arrives after the assignment already finished ──
--- Inline tasks run to completion inside the dispatch timer, so off-box
--- the only "late" cancel is one delivered right after it. That is the
--- stale path: the real result went out, and the cancel gets the
+-- Each task runs in an event-loop cycle of its own, so a cancel can come
+-- between two of them.
+print()
+print("-- a cancel between two tasks --")
+clearSent()
+deliver("T_CLUSTER_ASSIGN", { assignment_id = 44, job_id = 9,
+  tasks_inline = { { code = "return 'first'" }, { code = "return 'second'" } } })
+fireTimers(2)                                     -- the dispatch, the first task
+deliver("T_CLUSTER_CANCEL", { assignment_id = 44 })
+fireTimers()
+res = sentOf("T_CLUSTER_RESULT")
+test("one result", 1, #res)
+test("...cancelled, with the task that had run", "cancelled first",
+  res[1].pkt.payload.status .. " " .. tostring((res[1].pkt.payload.output_inline or {})[1]))
+test("...and only the other cancelled", 1, res[1].pkt.payload.stats.cancelled_count)
+
+-- The stale path: the real result went out, and the cancel gets the
 -- best-effort echo so the Master's view cannot stick in "running".
 print()
 print("-- a cancel after completion --")
 clearSent()
 deliver("T_CLUSTER_ASSIGN", { assignment_id = 4, job_id = 9,
   tasks_inline = { { code = "return 'first'" }, { code = "return 'second'" } } })
-for id, t in pairs(timers) do
-  if not t.interval then
-    local cb = t.cb
-    t.cb = function() cb(); deliver("T_CLUSTER_CANCEL", { assignment_id = 4 }) end
-  end
-end
 fireTimers()
+deliver("T_CLUSTER_CANCEL", { assignment_id = 4 })
 res = sentOf("T_CLUSTER_RESULT")
 test("a cancel after completion yields the completed result plus a stale-cancel note (2 results)", 2, #res)
 test("first is the real result", "ok", res[1].pkt.payload.status)
@@ -215,8 +233,8 @@ deliver("T_CLUSTER_ASSIGN", { assignment_id = 6, job_id = 9 }, "stranger-addr-00
 test("an ASSIGN from a stranger is dropped without an ACK", 0, #sentOf("T_CLUSTER_ASSIGN_ACK"))
 
 -- ── honesty flag ─────────────────────────────────────────────────
-test("status says whether mid-task cancel is possible on this host",
-  type(debug) == "table" and type(debug.sethook) == "function", mgr.status().cancel_midtask)
+test("status says whether a task that never pauses can be cancelled here",
+  pcall(require, "kernel.instrument"), mgr.status().cancel_midtask)
 test("status reports the task policy", "inline", mgr.status().task_execution)
 
 -- ── task_execution: the operator's choice ────────────────────────
@@ -315,6 +333,28 @@ do
     tasks_inline = { { code = "return 5" } } })
   fireTimers()
   test("...and tasks run", 5, sentOf("T_CLUSTER_RESULT")[1].pkt.payload.output_inline[1])
+end
+
+-- ── its name ─────────────────────────────────────────────────────
+-- /etc/hostname was read for it, a file nothing on TOS writes, so every
+-- Manager without a name in its settings was "manager" on the Master.
+print()
+print("-- a Manager goes by its machine's name --")
+do
+  local called = {}
+  package.loaded["kernel.fs"].readFile = function(p)
+    if p == "/etc/cluster-manager.cfg" then return 'return { master_address = "' .. MASTER .. '" }' end
+  end
+  for _, machine in ipairs({ "smithy", "tos" }) do
+    mgr.stop()
+    package.loaded["kernel.net"].getHostname = function() return machine end
+    timers, listeners, sent = {}, {}, {}
+    mgr.start()
+    called[machine] = sentOf("T_CLUSTER_REGISTER")[1].pkt.payload.hostname
+  end
+  package.loaded["kernel.net"].getHostname = nil
+  test("what `hostname` says", "smithy", called.smithy)
+  test("one that was never named is still \"manager\"", "manager", called.tos)
 end
 
 -- Back to the default for the sections below.

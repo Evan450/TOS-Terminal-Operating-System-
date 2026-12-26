@@ -30,15 +30,16 @@ DESCRIPTION
 
 SUBCOMMANDS
     (none) / list    Show configured pools and how many members are present.
-    create           Build a pool from the listed disks (address prefix or
-                     label, as in 'mount'/'lsdev'), mount it, and persist it to
-                     /etc/jbod.cfg so it re-mounts on the next boot. (admin)
+    create           Build a pool from the listed disks, mount it, and persist
+                     it to /etc/jbod.cfg so it re-mounts on the next boot. A
+                     disk goes by the name `df` shows (disk_5e55), its label, or
+                     the start of its address. (admin)
     destroy          Unmount the pool and remove it from /etc/jbod.cfg. (admin)
                      The member disks and their files are left untouched.
 
 EXAMPLES
     bootsettings jbod on            # enable, then reboot
-    jbod create /mnt/pool 1a2b 3c4d # pool two disks by address prefix
+    jbod create /mnt/pool disk_1a2b disk_3c4d
     jbod list
     jbod destroy /mnt/pool
 

@@ -35,11 +35,17 @@ V.fitKeys, V.wrap = U.fitKeys, U.wrap
 
 V.KEY_LINES = { "R Rect  C Copy", "V Paste U Undo", "A Add   M Report", "S Save  O Open" }
 
---- A name with no folder, in the user's own: an add-on is not told which
---- folder the shell is in, so by itself such a name means the top of the disk.
+--- A name typed into the designer with no folder: in the user's own.
 local function inHome(name)
   if name:sub(1, 1) == "/" then return name end
   return (fs and fs.home and fs.home() or "") .. "/" .. name
+end
+
+--- A name typed on the command line, in full: one without a folder is in the
+--- folder the shell is in. An older TOS cannot say which that is, and leaves
+--- it as it was.
+local function inFull(name)
+  return fs and fs.resolve and fs.resolve(name) or name
 end
 
 --- nil when `path` is a full one, or what to say about it.
@@ -52,6 +58,7 @@ end
 --! second value is only that false. (test_prefab_links.lua)
 local function writeFile(path, data)
   if not (fs and fs.writeFile) then return false, "nothing here can write a file" end
+  path = inFull(path)
   if notFull(path) then return false, notFull(path) end
   -- Writing a file empties it first: one that will not fit is not begun.
   local free = fs.spaceFree and fs.spaceFree(path)
@@ -86,9 +93,22 @@ local function readText(path)
   if ok and type(data) == "string" then return data end
 end
 
+--- For a command that writes a file: whether `path` is free, or holds an
+--- earlier one of its own, which starts with `head`.
+--! `prefab compile camp.base hut.bp` put the base over a blueprint drawn by
+--! hand and said "Wrote hut.bp"; the designers had always asked.
+--! (test_prefab_save.lua)
+local function isFree(path, head, o)
+  if notFull(path) or not (fs and fs.exists and fs.exists(path)) then return true end
+  if head and (readText(path) or ""):sub(1, #head) == head then return true end
+  o("Already exists: " .. path .. ". Nothing was written. Use another name, or delete it first.", 0xFF5555)
+  return false
+end
+
 --! A base compiles here, so everything that loads a blueprint takes a base
 --! and none of it needs to know: survey, export, need, print, csv.
 local function loadFile(path)
+  path = inFull(path)
   if notFull(path) then return nil, notFull(path) end
   if not (fs and fs.exists and fs.exists(path)) then return nil, "no such file: " .. path end
   local data = readText(path)
@@ -576,6 +596,7 @@ local function cliExport(args, o)
   if not bp then o(tostring(err), 0xFF5555); return end
   local program, info = E.program(bp, { slots = slots, chest = chest, clear = clear })
   if not program then o("Cannot export: " .. tostring(info), 0xFF5555); return end
+  if not isFree(dest, "-- Built by prefab", o) then return end
   local ok, wErr = writeFile(dest, program)
   if not ok then o("Not saved: " .. tostring(wErr), 0xFF5555); return end
   for _, l in ipairs(V.exportLines(dest, info)) do o(l[1], colours[l[2]]) end
@@ -675,6 +696,7 @@ local function cliCsv(args, o)
   local dest = args[3]
   if not dest then o("prefab csv <file.bp> <out.csv>", 0xFF5555); return end
   local stacks = readStacks()
+  if not isFree(dest, "Block,Registry name", o) then return end
   local rows = stacks and L.need(bp, stacks) or nil
   local ok, err = writeFile(dest, L.csv(bp, rows))
   if not ok then o("Not saved: " .. tostring(err), 0xFF5555); return end
@@ -722,7 +744,7 @@ end
 
 local function baseArg(args, o)
   if not args[2] then o("Which base?", 0xFF5555); return nil end
-  local text = readText(args[2])
+  local text = readText(inFull(args[2]))
   if not text then o(notFull(args[2]) or "no such file: " .. args[2], 0xFF5555); return nil end
   local base, err = Base.parse(text)
   if not base then o(tostring(err), 0xFF5555) end
@@ -746,6 +768,7 @@ local function cliCompile(args, o)
   if not args[3] then o("prefab compile <file.base> <out.bp>", 0xFF5555); return end
   local bp, err = Base.compile(base, readText)
   if not bp then o(tostring(err), 0xFF5555); return end
+  if not isFree(args[3], nil, o) then return end
   local ok, wErr = writeFile(args[3], B.serialize(bp))
   if not ok then o("Not saved: " .. tostring(wErr), 0xFF5555); return end
   o(string.format("Wrote %s: %dx%dx%d.", args[3], bp.sx, bp.sy, bp.sz), 0x55FF55)
@@ -796,6 +819,7 @@ local function prefabCmd(args, o)
     return
   end
   if not a then ui(o, V.starter(16, 8, 16)); return end
+  a = inFull(a)
   -- Open a base as the base it is, not as what it compiles to.
   if Base.is(readText(a)) then
     local base, bErr = Base.parse(readText(a))

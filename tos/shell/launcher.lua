@@ -217,8 +217,9 @@ end
 -- Returns when the operator exits (q / Ctrl+D / Back past the root).
 
 local function pull()
-  local computer = require("computer")
-  return computer.pullSignal(1)
+  local P = package.loaded["kernel.process"]
+  if P and P.nextInput then return P.nextInput() end   -- others go on meanwhile
+  return require("computer").pullSignal(1)
 end
 
 function launcher.run(opts)
@@ -236,6 +237,7 @@ function launcher.run(opts)
 
   -- Draw an output/info screen and wait for a key, then return to the menu.
   local function showLines(header, lines)
+    ::again::
     local th = T()
     local W, H = display.getSize()
     display.clear(th.bg)
@@ -257,6 +259,7 @@ function launcher.run(opts)
     while true do
       local sig = pull()
       if sig == "key_down" or sig == "touch" then return end
+      if sig == "tos_focus" then goto again end
     end
   end
 

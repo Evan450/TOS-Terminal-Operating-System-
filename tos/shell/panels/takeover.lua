@@ -242,7 +242,7 @@ end
 -- I/O cinematic
 -- ============================================================
 -- ctx-light: uses S.D (display proxy: set/fill/clear/getSize) and reads keys
--- via computer.pullSignal. Kept deliberately simple — the takeover is short,
+-- via proc.nextInput. Kept deliberately simple — the takeover is short,
 -- rare, and single-seat. Returns the ending id (also usable headlessly: with
 -- no display it just returns "tictactoe" without drawing).
 
@@ -253,14 +253,18 @@ local GREEN = 0x00FF00
 local AMBER = 0xFFAA00
 local BLACK = 0x000000
 
+--! It read the machine's queue itself, for an hour at a time: every other seat
+--! stood still until somebody here pressed a key. (test_screen_waits.lua)
 local function reader()
   local ok, computer = pcall(require, "computer")
   if not ok then return function() return nil end end
+  local P = package.loaded["kernel.process"]
+  local pull = P and P.nextInput or computer.pullSignal
   return function(timeout)
     local deadline = timeout and (computer.uptime() + timeout) or nil
     while true do
       local rem = deadline and math.max(0, deadline - computer.uptime()) or math.huge
-      local ev, _, ch, co = computer.pullSignal(rem == math.huge and 3600 or rem)
+      local ev, _, ch, co = pull(rem == math.huge and 3600 or rem)
       if ev == "key_down" then return ch, co end
       if deadline and computer.uptime() >= deadline then return nil end
     end

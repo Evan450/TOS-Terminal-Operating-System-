@@ -27,9 +27,11 @@ tape restore [path]                restore it all, under your home unless you sa
 
 `store` adds to whatever the archive already holds; `--overwrite` starts the archive again from the beginning of the tape. A tape that holds anything else, an encrypted archive or music, is left alone unless you give `--overwrite`. What does not end up on the tape, because it could not be read or did not fit, is listed at the end.
 
+`restore` leaves a file that is there already and differs from the tape's beside it as `notes.txt.before`, and one that is the same alone.
+
 A tape can hold two files of one name: a folder stored twice, or two folders that each have a `notes.txt`. `restore` gives the name to the one stored last and keeps the other beside it as `notes.txt.older` when they differ.
 
-Give full paths (`/home/alice/docs`) here and below: an add-on is not told which folder the shell is in.
+Here and below, a name without a folder is one in the folder you are in. An older TOS cannot tell the program which folder that is: there, give the full path.
 
 **Audio.** Computronics plays DFPWM, a compact audio format, straight off the tape.
 
@@ -64,6 +66,8 @@ tape decrypt <passphrase>
 tape vault encrypt <src> <dst> <passphrase>   encrypt any file, a floppy's included
 tape vault decrypt <src> <dst> <passphrase>
 ```
+
+`raw read` and `vault` write nothing over a file that is there: give another name, or `rm` it first. (`vault` with the same path for both encrypts a file where it is.)
 
 A passphrase typed here stays in the seat's command history. To keep it out, use the base OS's `vault tape encrypt` and `vault tape decrypt`, which ask for it without showing it and hand it to `tape` directly.
 

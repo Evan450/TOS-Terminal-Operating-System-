@@ -70,6 +70,35 @@ local function captureRegPid()
   return pid, procMod.genOf and procMod.genOf(pid) or nil
 end
 
+-- The service whose code is running now, so that the Monitor can say whose a
+-- timer is. Boot runs the services outside every process: they have no PID.
+local service = nil
+
+--- Run fn() as the service `name`: the listeners and timers it registers, and
+--- those that they register later, are listed as that service's.
+function event.asService(name, fn)
+  local was = service
+  service = name
+  local r = table.pack(pcall(fn))
+  service = was
+  if not r[1] then error(r[2], 0) end
+  return table.unpack(r, 2, r.n)
+end
+
+-- Call what an entry registered, as whoever registered it.
+local function fire(entry, procMod, ...)
+  local was = service
+  service = entry.service
+  local ok, err
+  if procMod and procMod.withListener and entry.regPid then
+    ok, err = pcall(procMod.withListener, entry.regPid, entry.callback, ...)
+  else
+    ok, err = pcall(entry.callback, ...)
+  end
+  service = was
+  return ok, err
+end
+
 -- ============================================================
 -- Listener management
 -- ============================================================
@@ -93,6 +122,7 @@ function event.on(signal, callback, source)
     id       = timerNextID,
     regPid   = regPid,
     regGen   = regGen,
+    service  = service,
   }
   timerNextID = timerNextID + 1
   listeners[signal][#listeners[signal] + 1] = entry
@@ -175,6 +205,7 @@ function event.timer(delay, callback, source)
     interval = nil,
     regPid   = regPid,
     regGen   = regGen,
+    service  = service,
   }
   return id
 end
@@ -192,6 +223,7 @@ function event.interval(delay, callback, source)
     interval = delay,
     regPid   = regPid,
     regGen   = regGen,
+    service  = service,
   }
   return id
 end
@@ -233,9 +265,140 @@ function event.cancelTimer(id)
   return false
 end
 
+--- Everything registered, for the Monitor and `ps`. Entries that are alike are
+--- one, counted in `n`, so a hundred timers of one kind are one line:
+---   { kind = "timer", source, pid, service, every (nil: once), due (seconds), n }
+---   { kind = "listener", signal, source, pid, service, n }
+--- What a process that has ended left behind is not in it.
+function event.registered()
+  local procMod = getProc()
+  local out, seen = {}, {}
+  local function add(e, kind, what, every)
+    if e.regPid and e.regGen and procMod and procMod.genOf
+       and procMod.genOf(e.regPid) ~= e.regGen then return end
+    local key = table.concat({ kind, tostring(what), e.source, tostring(e.regPid),
+      tostring(e.service) }, "\0")
+    local r = seen[key]
+    if not r then
+      r = { kind = kind, source = e.source, pid = e.regPid, service = e.service, n = 0,
+            signal = kind == "listener" and what or nil, every = every }
+      seen[key] = r
+      out[#out + 1] = r
+    end
+    r.n = r.n + 1
+    if e.deadline then
+      local due = math.max(0, e.deadline - computer.uptime())
+      if not r.due or due < r.due then r.due = due end
+    end
+  end
+  for _, t in ipairs(timers) do add(t, "timer", t.interval, t.interval) end
+  for signal, list in pairs(listeners) do
+    for _, e in ipairs(list) do add(e, "listener", signal) end
+  end
+  table.sort(out, function(a, b)
+    if a.kind ~= b.kind then return a.kind == "timer" end
+    return (a.signal or a.source) < (b.signal or b.source)
+  end)
+  return out
+end
+
+-- ============================================================
+-- Signals a kernel wait took
+-- ============================================================
+--! A wait in kernel context runs inside a listener or a timer, with the kernel
+--! loop stopped underneath it, and pumps event.pull. The listeners see what
+--! that pops, but only the loop hands a signal to programs, and the wait threw
+--! it away: whatever was typed while a service checked who was asking
+--! (net.verifyPeer) was gone. A password typed as the cluster Master came back
+--! arrived as its first letter, and `rbmk scram` could have too.
+--! (test_keys_during_kernel_wait.lua)
+local kept, keptHead, keptTail = {}, 1, 0
+local KEPT_MAX = 256                -- as many as a process's own queue
+
+--- For a wait that has no use for what it pulled: leave it for the kernel
+--- loop. Not the network's packets. Their listeners have had them, and a
+--- flood of them would be megabytes.
+function event.keep(...)
+  local name = ...
+  if name == nil or name == "modem_message" or keptTail - keptHead + 1 >= KEPT_MAX then return end
+  keptTail = keptTail + 1
+  kept[keptTail] = table.pack(...)
+end
+
+--- The kernel loop's: the oldest signal kept, packed, or nil. Its listeners
+--- have run, so it only has to be handed out.
+function event.takeKept()
+  local signal = kept[keptHead]
+  if not signal then return nil end
+  kept[keptHead] = nil
+  keptHead = keptHead + 1
+  --! The loop does not pull while there are any, and each may cost a turn of a
+  --! program at work: 100 keys were 5 s without a pull, which is when
+  --! OpenComputers stops the machine. So every eighth time the loop's pull is
+  --! made here, and what comes goes behind the rest, packets too.
+  --! (test_keys_during_kernel_wait.lua)
+  if keptHead % 8 == 0 then
+    local new = table.pack(event.pull(0))
+    if new[1] ~= nil then
+      keptTail = keptTail + 1
+      kept[keptTail] = new
+    end
+  end
+  return signal
+end
+
+-- ============================================================
+-- Callbacks of a program that is in the middle of its work
+-- ============================================================
+--! A program whose time slice ended (proc.turn) did not choose where, and its
+--! own listeners and timers never could run there: `for k in pairs(t)` with a
+--! timer that fills t is a program that always worked. They wait until it
+--! next yields by itself. (test_time_slices.lua)
+local late = {}                     -- { entry, signal }, oldest first
+local LATE_MAX = 64
+
+local function midWork(entry)
+  local procMod = entry.regPid and getProc()
+  return procMod and procMod.midWork and procMod.midWork(entry.regPid)
+end
+
 -- ============================================================
 -- Core event loop
 -- ============================================================
+
+-- #SEC H13 -- each listener fires under its registering PID context via
+-- proc.withListener, so proc.signal/kill called from the callback see that
+-- PID's tier (not nil-kernel).
+local function dispatchOne(entry, ...)
+  local procMod = getProc()
+  if procMod and procMod.withListener and entry.regPid then
+    -- #SEC M-11 -- skip if the registering process is gone or its PID
+    -- was reused by a different spawn. Running the callback under the
+    -- new occupant's principal is the cross-principal hazard.
+    if entry.regGen ~= nil and procMod.genOf
+       and procMod.genOf(entry.regPid) ~= entry.regGen then
+      return false
+    end
+  end
+  return fire(entry, procMod, ...)
+end
+
+local function runLate()
+  local was = late
+  late = {}
+  for _, l in ipairs(was) do
+    local entry, signal = l[1], l[2]
+    if midWork(entry) then late[#late + 1] = l
+    else
+      for _, now in ipairs(listeners[signal[1]] or {}) do
+        if now == entry then          -- not taken away meanwhile
+          dispatchOne(entry, table.unpack(signal, 1, signal.n))
+          break
+        end
+      end
+    end
+  end
+end
 
 --- Pull one event, dispatch to listeners, handle timers
 -- @param timeout number: Max seconds to wait (default 0.5)
@@ -262,6 +425,7 @@ function event.pull(timeout)
   local nextDeadline = now + timeout
 
   local procMod = getProc()
+  if late[1] then runLate() end
   --! Two passes, never one. A callback may add or cancel timers, and
   --! `timers` is a plain array: cancelling an EARLIER entry shifts every
   --! later one down by an index. The old single reverse walk removed the
@@ -275,8 +439,10 @@ function event.pull(timeout)
   for i = 1, #timers do
     local t = timers[i]
     if now >= t.deadline then
-      due = due or {}
-      due[#due + 1] = t
+      if not midWork(t) then
+        due = due or {}
+        due[#due + 1] = t
+      end
     elseif t.deadline < nextDeadline then
       nextDeadline = t.deadline
     end
@@ -310,12 +476,7 @@ function event.pull(timeout)
           -- #SEC H31 — fire timer under registering PID's context so
           -- proc.signal/kill called from the callback see that PID's
           -- tier rather than kernel's.
-          local ok, err
-          if procMod and procMod.withListener and t.regPid then
-            ok, err = pcall(procMod.withListener, t.regPid, t.callback)
-          else
-            ok, err = pcall(t.callback)
-          end
+          local ok, err = fire(t, procMod)
           -- Don't crash the pump — but don't lose it either: count it
           -- and let the next pull flush into the log (see above).
           if not ok then noteTimerError(t, err) end
@@ -333,29 +494,13 @@ function event.pull(timeout)
   if signal[1] then
     -- Dispatch to specific listeners (snapshot the list so that event.off
     -- calls from one-shot listeners don't skip entries during iteration).
-    -- #SEC H13 — each listener fires under its registering PID context
-    -- via proc.withListener, so proc.signal/kill called from the
-    -- callback see that PID's tier (not nil-kernel).
     local stype = signal[1]
-    -- procMod was resolved once above the timer loop (same pull call).
-    local function dispatchOne(entry, ...)
-      if procMod and procMod.withListener and entry.regPid then
-        -- #SEC M-11 — skip if the registering process is gone or its PID
-        -- was reused by a different spawn. Running the callback under the
-        -- new occupant's principal is the cross-principal hazard.
-        if entry.regGen ~= nil and procMod.genOf
-           and procMod.genOf(entry.regPid) ~= entry.regGen then
-          return false
-        end
-        local ok = pcall(procMod.withListener, entry.regPid, entry.callback, ...)
-        return ok
-      end
-      return pcall(entry.callback, ...)
-    end
     if listeners[stype] then
       local snapshot = {table.unpack(listeners[stype])}
       for _, entry in ipairs(snapshot) do
-        dispatchOne(entry, table.unpack(signal, 1, signal.n))
+        if not midWork(entry) then
+          dispatchOne(entry, table.unpack(signal, 1, signal.n))
+        elseif #late < LATE_MAX then late[#late + 1] = { entry, signal } end
       end
     end
   end

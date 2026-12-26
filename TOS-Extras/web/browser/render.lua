@@ -35,27 +35,59 @@ local ENTITIES = {
   frac12 = "1/2", frac14 = "1/4", frac34 = "3/4",
 }
 
+--! No pattern in this file may run over text of 500 characters or more: OC
+--! does that in a matcher written in Lua, some 540 instructions for every
+--! character, and stops a program that computes for five seconds. A page of
+--! 205 KB in long paragraphs ended in "too long without yielding". Plain finds
+--! stay in C, and so do patterns on short pieces. (test_web_big_page.lua)
+
 --- Decode HTML entities in `s` to plain ASCII. Pure. An entity this
 --- table (or a numeric reference under 128) doesn't cover becomes "?",
 --- the honest-substitute rule above -- never left as a literal "&...;"
 --- and never a byte the screen can't show.
 function render.decodeEntities(s)
-  s = s:gsub("&#x(%x+);", function(h)
-    local n = tonumber(h, 16)
-    if n and n >= 32 and n < 127 then return string.char(n) end
-    return n and "?" or "&#x" .. h .. ";"
-  end)
-  s = s:gsub("&#(%d+);", function(d)
-    local n = tonumber(d)
-    if n and n >= 32 and n < 127 then return string.char(n) end
-    return n and "?" or "&#" .. d .. ";"
-  end)
-  s = s:gsub("&(%a+);", function(name)
-    local sub = ENTITIES[name:lower()]
-    if sub then return sub end
-    return "?"
-  end)
-  return s
+  local at = s:find("&", 1, true)
+  if not at then return s end
+  local out, from = {}, 1
+  while at do
+    local near = s:sub(at, at + 40)              -- the longest name there is has 31
+    local whole, name = near:match("^(&(#?%w+);)")
+    if whole then
+      local x, d = name:match("^#([xX]?)(%x+)$")
+      local n = d and tonumber(d, x ~= "" and 16 or 10)
+      out[#out + 1] = s:sub(from, at - 1)
+      if n then out[#out + 1] = (n >= 32 and n < 127) and string.char(n) or "?"
+      elseif name:find("^%a") then out[#out + 1] = ENTITIES[name:lower()] or "?"
+      else out[#out + 1] = whole end
+      from = at + #whole
+      at = from - 1
+    end
+    at = s:find("&", at + 1, true)
+  end
+  out[#out + 1] = s:sub(from)
+  return table.concat(out)
+end
+
+-- Every run of whitespace as one space.
+local function collapse(s)
+  local out, last = {}, ""
+  for i = 1, #s, 400 do
+    local piece = s:sub(i, i + 399):gsub("%s+", " ")
+    if last == " " and piece:sub(1, 1) == " " then piece = piece:sub(2) end
+    if piece ~= "" then out[#out + 1], last = piece, piece:sub(-1) end
+  end
+  return table.concat(out)
+end
+
+-- each(part) for what stands between one `sep` and the next in `s`.
+local function split(s, sep, each)
+  local from = 1
+  while true do
+    local at = s:find(sep, from, true)
+    each(s:sub(from, (at or 0) - 1))
+    if not at then return end
+    from = at + #sep
+  end
 end
 
 -- ============================================================
@@ -103,42 +135,50 @@ function render.notWeb(url)
 end
 
 -- ============================================================
--- Tokenizer: a forward scan into { type="text", text= } and
--- { type="tag", name=, closing=, selfclose=, raw= } tokens. Not a DOM
--- -- there is no tree, just a stream, which is enough for block/inline
+-- Tokenizer: a forward scan, each(token) for every { type="text", text= }
+-- and { type="tag", name=, closing=, selfclose=, raw= }. Not a DOM --
+-- there is no tree, just a stream, which is enough for block/inline
 -- text extraction and keeps this whole module small.
 -- ============================================================
 
 --! What is inside these is not markup. `i<n` in a script opened a tag that ran
 --! to the next ">", which was the end of </script>: the script never closed
---! and the rest of the page was missing. Patterns, because a tag's name is
---! any case.
-local RAW_END = { script = "</[sS][cC][rR][iI][pP][tT]", style = "</[sS][tT][yY][lL][eE]" }
+--! and the rest of the page was missing.
+local RAW = { script = true, style = true }
 
-local function tokenize(html)
-  local tokens = {}
+-- Where "</name" next stands in `html`, in any case, or nil.
+local function closeOf(html, name, pos)
+  local at = html:find("</", pos, true)
+  while at do
+    if html:sub(at + 2, at + 1 + #name):lower() == name then return at end
+    at = html:find("</", at + 2, true)
+  end
+end
+
+--! One at a time. A list of them all came to eight times the page, and a page
+--! of 119 KB ended in "not enough memory". (test_web_big_page.lua)
+local function tokenize(html, each)
   local pos, n = 1, #html
   while pos <= n do
-    local lt = html:find("<", pos)
+    local lt = html:find("<", pos, true)
     if not lt then
-      tokens[#tokens + 1] = { type = "text", text = html:sub(pos) }
-      break
+      return each({ type = "text", text = html:sub(pos) })
     end
     if lt > pos then
-      tokens[#tokens + 1] = { type = "text", text = html:sub(pos, lt - 1) }
+      each({ type = "text", text = html:sub(pos, lt - 1) })
     end
     if html:sub(lt, lt + 3) == "<!--" then
-      local close = html:find("%-%->", lt + 4)
+      local close = html:find("-->", lt + 4, true)
       pos = close and (close + 3) or (n + 1)
     elseif html:sub(lt, lt + 1) == "<!" then
-      local gt = html:find(">", lt + 1)
+      local gt = html:find(">", lt + 1, true)
       pos = gt and (gt + 1) or (n + 1)
     else
-      local gt = html:find(">", lt + 1)
+      local gt = html:find(">", lt + 1, true)
       if not gt then
         -- Unterminated tag at EOF: tolerate it as plain text rather
         -- than dropping the rest of the document.
-        tokens[#tokens + 1] = { type = "text", text = html:sub(lt) }
+        each({ type = "text", text = html:sub(lt) })
         pos = n + 1
       else
         local raw = html:sub(lt + 1, gt - 1)
@@ -148,16 +188,15 @@ local function tokenize(html)
         if selfclose then raw = raw:sub(1, -2) end
         local name = raw:match("^%s*([%a][%w%-]*)")
         if name then
-          tokens[#tokens + 1] = { type = "tag", name = name:lower(),
-            closing = closing, selfclose = selfclose, raw = raw }
+          each({ type = "tag", name = name:lower(),
+            closing = closing, selfclose = selfclose, raw = raw })
         end
         pos = gt + 1
-        local ends = name and not closing and RAW_END[name:lower()]
-        if ends then pos = html:find(ends, pos) or (n + 1) end
+        name = name and name:lower()
+        if RAW[name or ""] and not closing then pos = closeOf(html, name, pos) or (n + 1) end
       end
     end
   end
-  return tokens
 end
 
 --- Find an attribute's value in a tag's raw attribute text. Matches the
@@ -228,9 +267,22 @@ local function flushInline(st)
   -- turn the <br> sentinel into the one kind of break that survives:
   -- a real "\n", preserved through the wrap step below as a forced line
   -- break.
-  text = text:gsub("%s+", " ")
-  text = text:gsub(" ?\1 ?", "\n")
-  text = text:gsub("^%s+", ""):gsub("%s+$", "")
+  text = collapse(text)
+  if text:find("\1", 1, true) then
+    local parts = {}
+    split(text, "\1", function(part)
+      if #parts > 0 and part:sub(1, 1) == " " then part = part:sub(2) end
+      parts[#parts + 1] = part
+    end)
+    for i = 1, #parts - 1 do
+      if parts[i]:sub(-1) == " " then parts[i] = parts[i]:sub(1, -2) end
+    end
+    text = table.concat(parts, "\n")
+  end
+  local from, to = 1, #text
+  while from <= to and text:find("^%s", from) do from = from + 1 end
+  while to >= from and text:sub(to, to):find("%s") do to = to - 1 end
+  text = text:sub(from, to)
   if text ~= "" then
     local prefix = nil
     if st.kind == "li" then
@@ -367,15 +419,15 @@ local function addText(st, text)
   if st.skip then return end
   text = render.decodeEntities(text)
   if st.inPre then
-    for i = 1, #text do
-      local c = text:sub(i, i)
-      if c == "\n" then
+    local first = true
+    split(text, "\n", function(part)
+      if not first then
         st.preLines[#st.preLines + 1] = table.concat(st.preLine)
         st.preLine = {}
-      else
-        st.preLine[#st.preLine + 1] = c
       end
-    end
+      first = false
+      if part ~= "" then st.preLine[#st.preLine + 1] = part end
+    end)
   else
     st.buf[#st.buf + 1] = text
   end
@@ -385,7 +437,7 @@ end
 --- tests; render() is the real entry point.
 function render.toBlocks(html)
   local st = newState()
-  for _, tok in ipairs(tokenize(html)) do
+  tokenize(html, function(tok)
     if tok.type == "text" then
       addText(st, tok.text)
     elseif tok.closing then
@@ -393,7 +445,7 @@ function render.toBlocks(html)
     else
       startTag(st, tok)
     end
-  end
+  end)
   if st.inPre then flushPre(st) else flushInline(st) end
   return st.blocks, st.links, st.base and hrefText(st.base)
 end
@@ -411,27 +463,29 @@ end
 function render.wrapText(text, width)
   width = math.max(1, width)
   local out = {}
-  for rawLine in (text .. "\n"):gmatch("(.-)\n") do
+  split(text, "\n", function(rawLine)
     if rawLine == "" then
       out[#out + 1] = ""
     else
       local line = ""
-      for word in rawLine:gmatch("%S+") do
+      split(collapse(rawLine), " ", function(word)
+        if word == "" then return end
         local candidate = (line == "") and word or (line .. " " .. word)
         if #candidate <= width then
           line = candidate
         else
           if line ~= "" then out[#out + 1] = line end
-          line = word
-          while #line > width do
-            out[#out + 1] = line:sub(1, width)
-            line = line:sub(width + 1)
+          local at = 1
+          while #word - at + 1 > width do
+            out[#out + 1] = word:sub(at, at + width - 1)
+            at = at + width
           end
+          line = word:sub(at)
         end
-      end
+      end)
       out[#out + 1] = line
     end
-  end
+  end)
   return out
 end
 

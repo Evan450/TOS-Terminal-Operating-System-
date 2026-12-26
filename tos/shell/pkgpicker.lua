@@ -49,8 +49,10 @@ local function quitLabel()
   return l ~= "" and l or "^Q"
 end
 
---- Run the picker. Returns true when it completed (including a clean
---- cancel); false plus a reason when it could not start.
+--- Run the picker. Returns false plus a reason when it could not start;
+--- otherwise nothing, or { failed = { { name =, why = }, ... } } after an
+--- install on the full screen. opts.describeUpgrades(list, name) is the text
+--- of the question about upgrading shared packages.
 function M.run(opts)
   opts = opts or {}
   local hasIO = io and io.read and io.write
@@ -151,8 +153,12 @@ function M.run(opts)
   end
 
   if #avail == 0 then
-    out("No installable packages found.")
-    out("Insert the Optional Utilities disk (it auto-mounts under /mnt) and re-run.")
+    -- opts.report: the caller prints. In the command line these two lines
+    -- landed on top of the header, and stayed there.
+    if not opts.report then
+      out("No installable packages found.")
+      out("Insert the Optional Utilities disk (it auto-mounts under /mnt) and re-run.")
+    end
     -- ...and REPORT the refusal rather than returning a silent success.
     -- The picker draws through a raw GPU proxy, so its caller repaints the
     -- shell the instant run() returns (it has to -- the seat's shadow
@@ -330,6 +336,12 @@ function M.run(opts)
     local okC, component = pcall(require, "component")
     local okCm, computer = pcall(require, "computer")
     if not (okC and okCm and component and computer) then return nil end
+    --- The next key; other processes go on meanwhile (kernel.process nextInput).
+    local function pull()
+      local P = package.loaded["kernel.process"]
+      if P and P.nextInput then return P.nextInput() end
+      return computer.pullSignal()
+    end
     -- #FIX (emulator round 7) — the CALLING SEAT's GPU, not the bus's first
     -- one. `pkg install` runs this full-priv (outside the sandbox's
     -- seat-scoping), so on a two-seat machine the picker used to open on
@@ -836,7 +848,7 @@ function M.run(opts)
         set(2, BAR, fitTo("Filter: " .. buf .. "_", W - 22), T.title, T.bg)
         local hint = "Enter=keep " .. quitLabel():gsub(" / .*", "") .. "=undo"
         set(math.max(2, W - #hint), BAR, hint, T.dim, T.bg)
-        local ev2, _, ch2, co2 = computer.pullSignal()
+        local ev2, _, ch2, co2 = pull()
         if ev2 == "key_down" then
           if co2 == 28 then filter = buf; break                  -- Enter
           -- Undo was Esc alone, which real Minecraft never delivers (it
@@ -856,7 +868,8 @@ function M.run(opts)
 
     redraw()
     while true do
-      local ev, _, ch, code = computer.pullSignal()
+      local ev, _, ch, code = pull()
+      if ev == "tos_focus" then redraw() end      -- the monitor was over it
       if ev == "key_down" then
         local function move(f) f(); drawList(); drawPanel(); drawFoot() end
         if code == 200 then move(function() sel = nextPkgRow(sel, -1) end)
@@ -981,7 +994,16 @@ function M.run(opts)
               end
               bar(lastDone)
             end
-            if status == "swap" then
+            if status == "upgrade" then
+              local okDlg, dialogs = pcall(require, "shell.panels.dialogs")
+              if not (okDlg and dialogs and dialogs.dialog) then return false end
+              local pick = dialogs.dialog(
+                { W = W, H = H, T = T, D = { set = set, fill = fill } },
+                { style = "install", title = "Upgrade a shared package?", message = name,
+                  buttons = { "Upgrade", "Leave it" }, default = 2, escIndex = 2 })
+              repaint()
+              return pick == 1
+            elseif status == "swap" then
               -- A DECISION, so it gets the real DOS-style modal instead of
               -- two lines painted over the log: framed, titled, shadowed,
               -- with room to name the disk AND every package waiting on it,
@@ -1015,7 +1037,7 @@ function M.run(opts)
                 "Enter = continue   A = stop, keep what's installed   U = undo all",
                 W - 4), T.fg, T.bg)
               while true do
-                local ev2, _, ch2, co2 = computer.pullSignal()
+                local ev2, _, ch2, co2 = pull()
                 if ev2 == "key_down" then
                   local choice = (co2 == 28 and "retry")
                     or ((ch2 == 97 or ch2 == 65 or co2 == 1) and "abort")
@@ -1055,7 +1077,7 @@ function M.run(opts)
               bar(total)
               set(2, H, fitTo(tostring(name) .. "   Press any key…", W - 4), T.fg, T.bg)
               while true do
-                local e2 = computer.pullSignal()
+                local e2 = pull()
                 if e2 == "key_down" then break end
               end
               fill(1, 1, W, H, " ", T.fg, T.bg)
@@ -1168,7 +1190,7 @@ function M.run(opts)
   -- name packages that aren't in the drive. Install everything reachable
   -- now, then ask for the next disk. The operator always has three ways
   -- out: continue, stop and KEEP what's installed, or undo the whole run.
-  local okCount, failCount, services = 0, 0, {}
+  local okCount, failed, services = 0, {}, {}
   local installedThisRun = {}          -- for undo, in install order
   local row = 0
 
@@ -1200,6 +1222,18 @@ function M.run(opts)
                           allowUnverified = opts.allowUnverified == true,
                           allowUnsigned = opts.allowUnsigned == true,
                           force = opts.force == true }
+    --! A package can need a newer copy of a library other packages use, and
+    --! `pkg install NAME` asks. Nobody asked here, so it failed.
+    --! (test_picker_shared_upgrade.lua)
+    if opts.describeUpgrades and (progress or hasIO) then
+      installOpts.upgradeShared = function(moving, forName)
+        local text = opts.describeUpgrades(moving, forName)
+        if progress then return progress(text, "upgrade") end
+        out(""); out(text)
+        raw("Upgrade? [y/N]: ")
+        return (io.read() or ""):lower():match("^%s*y") ~= nil
+      end
+    end
     local ok, res
     if e.remote then
       ok, res = pkg.installRemote(e.name, installOpts)
@@ -1212,7 +1246,7 @@ function M.run(opts)
       if progress then progress(e.name, "ok", row) else out("installed") end
       for _, s in ipairs(serviceNamesFor(e.name)) do services[#services + 1] = s end
     else
-      failCount = failCount + 1
+      failed[#failed + 1] = { name = e.name, why = tostring(res) }
       if progress then progress(tostring(res), "fail", row) else out("FAILED: " .. tostring(res)) end
     end
   end
@@ -1293,7 +1327,7 @@ function M.run(opts)
     summary = string.format("Stopped: %d installed and kept, %d not installed.",
       okCount, #pending)
   else
-    summary = string.format("Done: %d installed, %d failed.", okCount, failCount)
+    summary = string.format("Done: %d installed, %d failed.", okCount, #failed)
   end
   if not undone and #services > 0 then
     summary = summary .. "  Start service(s): " .. table.concat(services, ", ")
@@ -1301,6 +1335,8 @@ function M.run(opts)
   if progress then
     progress(summary, "done")
     releaseScreen()   -- the progress screen drew raw too
+    -- A row had room for 15 characters of the reason: the caller says it all.
+    return { failed = failed }
   else
     out(""); out(summary)
     if #services > 0 then

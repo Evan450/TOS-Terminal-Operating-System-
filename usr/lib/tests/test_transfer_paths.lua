@@ -71,6 +71,7 @@ function net.on(t, cb) return net.onceFrom(t, nil, cb) end   -- from any address
 function net.offAll() listeners = {} end
 function net.waitFor(pred) return pred() end
 function net.verifyPeer() return true end
+function net.whenVerified(_, fn) return fn(true) end
 function net.send(addr, pkt)
   sent[#sent + 1] = pkt
   if reply then   -- the peer answers at once

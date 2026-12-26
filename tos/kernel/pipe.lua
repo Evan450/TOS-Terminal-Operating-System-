@@ -139,14 +139,19 @@ function pipe.parse(input)
   local segments = {}
   local parts = {}
 
-  -- Split on | (pipe operator) respecting quotes
+  -- Split on | (pipe operator) respecting quotes and backslashes, as the
+  -- shell's tokenize does.
   local inQuote = false
   local quoteChar = nil
+  local taken = false
   for i = 1, #input do
     local ch = input:sub(i, i)
-    if inQuote then
+    if taken or ch == "\\" and quoteChar ~= "'" then
       parts[#parts + 1] = ch
-      if ch == quoteChar then inQuote = false end
+      taken = not taken
+    elseif inQuote then
+      parts[#parts + 1] = ch
+      if ch == quoteChar then inQuote, quoteChar = false, nil end
     elseif ch == '"' or ch == "'" then
       inQuote = true
       quoteChar = ch
@@ -172,13 +177,13 @@ function pipe.parse(input)
     local i = 1
     while i <= #seg do
       local c = seg:sub(i, i)
-      if inQ then
-        if c == qc then inQ = false end
+      if c == "\\" and qc ~= "'" then
+        i = i + 2
+      elseif inQ then
+        if c == qc then inQ, qc = false, nil end
         i = i + 1
       elseif c == '"' or c == "'" then
         inQ = true; qc = c; i = i + 1
-      elseif c == "\\" and i < #seg then
-        i = i + 2
       elseif c == ">" and seg:sub(i + 1, i + 1) == ">" then
         return i, ">>"
       elseif c == ">" then

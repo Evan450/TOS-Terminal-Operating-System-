@@ -14,7 +14,7 @@
 --      Master-provided heartbeat_interval.
 --   5. Start heartbeat timer.
 --   6. Listen for CLUSTER_ASSIGN packets. For each assignment:
---        * Validate locally (size, tasks-count, deadline).
+--        * Validate locally (size, tasks-count).
 --        * Either accept (ACK then dispatch) or reject (ACK + reason).
 --        * Run the tasks (locally on this machine for TOS-workers,
 --          or hand off to the OpenOS worker bridge on port 2001+id).
@@ -68,13 +68,15 @@ local _results   = {}      -- [assignment_id] = a result the Master has not ackn
 local _bridge    = nil     -- { mod = cluster.worker } when the v2 bridge is up
 local _rrCursor  = 0       -- round-robin cursor over idle workers
 local _waiting   = {}      -- tasks for a worker while none is free, oldest first
+local _here      = {}      -- assignments with tasks to run on this machine
+local _hereTimer = nil     -- set while a turn of theirs is on its way
 local _noWorkerSince = nil -- uptime since when no worker has been there at all
 
 local CONFIG_PATH = "/etc/cluster-manager.cfg"
 
 local DEFAULT_CFG = {
   master_address           = nil,            -- REQUIRED: hex address of Master
-  hostname                 = nil,            -- defaults to /etc/hostname
+  hostname                 = nil,            -- defaults to the machine's own (`hostname`)
   compute_profile          = "mixed",        -- "compute_bound" | "io_bound" | "mixed"
   worker_count             = 4,
   -- External storage attached to this node (a RAID block, a tape drive, a
@@ -108,24 +110,23 @@ local DEFAULT_CFG = {
   -- "opt-in"  → only tasks flagged task.via_bridge run on a worker.
   -- "prefer"  → every task runs on a worker when one is idle (else inline).
   worker_bridge_mode       = "opt-in",
-  task_timeout_seconds     = 30,       -- per worker-dispatched task
+  task_timeout_seconds     = 30,       -- how long a worker with a task may be silent
 
   --! WHERE THE MASTER'S TASK CODE MAY RUN. An operator decision, because
   --! the honest answer depends on what the machine is for.
   --!
   --! An assignment carries Lua source. It arrives from a TRUSTED peer --
   --! the Master this Manager paired with -- so this is not a question of
-  --! hostile code; it is a question of what a RUNAWAY costs. Mid-task
-  --! cancellation needs debug.sethook, which OpenComputers withholds, so
-  --! a task that never returns cannot be stopped: inline tasks run inside
-  --! a kernel timer callback, and the machine keeps going until OC's
-  --! watchdog reboots the WHOLE COMPUTER, taking every seat on it.
+  --! hostile code; it is a question of what a HEAVY one costs. An inline
+  --! task has this machine for half a second at a time, and nobody on it
+  --! gets a key in meanwhile. A cancel ends one, endless or not, at the
+  --! end of such a stretch (startTask).
   --!
   --!   "inline"  run tasks on this Manager. The default, and what every
-  --!             build before this one did. A runaway reboots this box.
+  --!             build before this one did. This box is slow meanwhile.
   --!   "bridge"  never run task code here; hand every task to an OpenOS
-  --!             worker over the bridge. A runaway takes out that worker,
-  --!             which is a machine whose only job is running tasks. This
+  --!             worker over the bridge. An endless one takes out that
+  --!             worker, whose only job is running tasks. This
   --!             needs worker_bridge_enabled and at least one worker; an
   --!             assignment arriving with no worker registered is refused,
   --!             and tasks wait their turn while every worker is busy.
@@ -136,7 +137,7 @@ local DEFAULT_CFG = {
   --!             than compute.
   --!
   --! The default stays "inline" so an upgrade changes nothing on its own;
-  --! start() warns once, loudly, when it is running unbounded, and
+  --! start() warns on a TOS that cannot end an endless task, and
   --! mgr.status().task_execution reports the live setting.
   task_execution           = "inline",
 }
@@ -154,7 +155,6 @@ local function freshState()
     last_register_try   = 0,
     workers_active      = 0,
     workers_busy        = 0,
-    queue_depth         = 0,
     storage_used        = 0,
     errors_last_min     = 0,
     state               = "active",   -- one of: active, degraded, draining, offline
@@ -162,17 +162,16 @@ local function freshState()
   }
 end
 
+-- The machine's own name: what `hostname NAME` set, or nil while it has only
+-- the one every TOS starts with.
+local function loadHostname()
+  local okN, name = pcall(function() return net.getHostname and net.getHostname() end)
+  if okN and type(name) == "string" and name ~= "" and name ~= "tos" then return name end
+end
+
 -- fs.readFile + load, NOT io.open/loadfile: neither of those globals
 -- exists at rc.d time (compat registers them later, and only when the
 -- compat stage runs at all). Text-only load, same as the kernel's rule.
-local function loadHostname()
-  if not fs.exists("/etc/hostname") then return nil end
-  local data = fs.readFile and fs.readFile("/etc/hostname")
-  if not data then return nil end
-  local name = data:match("[^\r\n]*")
-  return name and name:match("^%s*(.-)%s*$") or nil
-end
-
 local function loadConfig()
   local out = {}
   for k, v in pairs(DEFAULT_CFG) do out[k] = v end
@@ -218,6 +217,9 @@ local function registerPayload(cfg, st)
     },
     cluster_protocol = cfg.cluster_protocol,
     started_at       = st.started_at,
+    -- Stored tasks and inputs in parts, and results written to storage: the
+    -- Master sends a job that needs them only where this is said.
+    reads_parts      = true,
   }
 end
 mgr._registerPayload = registerPayload
@@ -321,11 +323,14 @@ local function sendHeartbeat()
     state           = _state.state,
     workers_active  = _cfg.worker_count,
     workers_busy    = _state.workers_busy,
-    queue_depth     = _state.queue_depth,
+    queue_depth     = #_waiting,
     storage_used    = _state.storage_used,
     errors_last_min = _state.errors_last_min,
     uptime          = computer.uptime() - _state.started_at,
     assignments_running = assignmentsHeld(),
+    -- Again, not only at registration: a Master updated after this Manager
+    -- finds a record its older self wrote, without it.
+    reads_parts     = true,
   }
   -- If we have a configured external storage (a tape drive, a JBOD
   -- pool, etc.), advertise its type so the scheduler can match jobs.
@@ -367,8 +372,14 @@ local function validateAssignment(p)
   if p.tasks_inline and #p.tasks_inline > 100 then
     return false, "too many tasks_inline (>100)"
   end
-  if p.tasks_ref ~= nil and (type(p.tasks_ref) ~= "string" or type(p.store_addr) ~= "string") then
-    return false, "tasks_ref needs a store_addr"
+  for _, what in ipairs({ "tasks", "inputs" }) do
+    local ref, parts = p[what .. "_ref"], p[what .. "_parts"]
+    if ref ~= nil and (type(ref) ~= "string" or type(p.store_addr) ~= "string") then
+      return false, what .. "_ref needs a store_addr"
+    end
+    if parts ~= nil and (math.type(parts) ~= "integer" or parts < 1 or parts > 64) then
+      return false, what .. "_parts is not a number of parts"
+    end
   end
   if p.store_addrs ~= nil then
     if type(p.store_addrs) ~= "table" or #p.store_addrs > 8 then
@@ -398,6 +409,7 @@ end
 local MAX_PRINT  = 5 * 1024        -- of what one task prints
 local MAX_RESULT = 32 * 1024       -- of a result, written out
 local MAX_ERROR  = 1000            -- characters of an error message
+local SLICE      = 0.5             -- seconds a task works before pause() is one
 
 --- A copy: a task that writes into `string` must spoil only its own.
 local function copyLib(lib)
@@ -411,6 +423,7 @@ end
 --- always a table, empty when the input is not one.
 local function taskEnv(input)
   local lines, size, cut = {}, 0, false
+  local since = computer.uptime()
   local env = {
     _input = input,
     inputs = type(input) == "table" and input or {},
@@ -424,6 +437,13 @@ local function taskEnv(input)
       end
       lines[#lines + 1] = line
       size = size + #line + 1
+    end,
+    -- For a long task to call as often as it likes: a real pause costs a tick
+    -- of the server, so there is one only when the task has worked a while.
+    pause = function()
+      if computer.uptime() - since < SLICE then return end
+      coroutine.yield()
+      since = computer.uptime()
     end,
     tostring = tostring, tonumber = tonumber, type = type,
     pairs = pairs, ipairs = ipairs, next = next, select = select,
@@ -441,6 +461,14 @@ end
 
 --- What a task that failed says about it.
 local function taskError(kind, e)
+  -- The one table here with a text of its own is the machine's, when it ends
+  -- code that never paused: a task has no setmetatable.
+  local mt = type(e) == "table" and getmetatable(e)
+  if type(mt) == "table" and mt.__tostring then e = tostring(e) end
+  if e == "too long without yielding" then
+    e = "it computed for longer than the machine allows without a pause (5 seconds unless the server says "
+      .. "otherwise); call pause() in its loops, or split it into smaller tasks"
+  end
   local text = (type(e) == "string" or type(e) == "number") and tostring(e)
     or "the error is a " .. type(e) .. ", not a message"
   if #text > MAX_ERROR then text = text:sub(1, MAX_ERROR) .. "..." end
@@ -530,17 +558,153 @@ local function transmitResult(r)
   end
 end
 
-local function sendResult(assignment_id, status, output, errors, stats, attempt, final)
+-- == RESULTS THAT GO TO PUBLIC STORAGE (result_sink = "public")
+-- The job's pass (result_pass) lets this machine write under the job's
+-- results/ on the members in store_addrs; the Master is told where it went.
+local STORED_MOST  = 64 * PART     -- what the outputs of one assignment may be
+local STORED_TTL   = 4 * 3600      -- the Master extends it from there
+local PUT_TIMEOUT  = 10
+
+--- Is this Storage Node on this machine? No modem reaches itself.
+local function isHere(storeAddr)
+  for a in firstRequire("component").list("modem") do
+    if a == storeAddr then return true end
+  end
+  return false
+end
+
+--- One request to a node over §3.2's plain framing, on the port that asks
+--- for no trust. `heard(reply)` returns a value, or nil and why not, when it
+--- has heard enough; done(value) or done(nil, why).
+local function askNode(storeAddr, request, op, timeout, heard, done)
+  local cproto = firstRequire("cluster.protocol")
+  local serialize = firstRequire("kernel.serialize")
+  local component = firstRequire("component")
+  local addr = component and component.list and component.list("modem")()
+  local modem = addr and component.proxy(addr)
+  if not (cproto and serialize and modem) then return done(nil, "no_modem") end
+  local port = cproto.PORT.PUBLIC_READ
+  local opened = false
+  if modem.isOpen and not modem.isOpen(port) then opened = modem.open(port) end
+
+  local listener, timer
+  local function finish(value, err)
+    if listener then event.off("modem_message", listener); listener = nil end
+    if timer then event.cancelTimer(timer); timer = nil end
+    if opened then pcall(modem.close, port); opened = false end
+    done(value, err)
+  end
+  listener = event.on("modem_message", function(_, _, from, msgPort, _, data)
+    if msgPort ~= port or from ~= storeAddr then return end
+    local ok, msg = pcall(serialize.decode, data, { maxBytes = 8192 })
+    if not ok or type(msg) ~= "table" or msg.magic ~= cproto.PUB_MAGIC
+       or msg.op ~= op or msg.req_id ~= request.req_id or msg.key ~= request.key then
+      return
+    end
+    local value, err = heard(msg)
+    if value ~= nil or err then finish(value, err) end
+  end, "cluster-mgr.store")
+  timer = event.timer(timeout, function() timer = nil; finish(nil, "timed out") end)
+  local okS, errS = pcall(modem.send, storeAddr, port, serialize.compact(request))
+  if not okS then finish(nil, tostring(errS)) end
+end
+
+-- One part to one member: done(true) or done(nil, why).
+local function putPart(addr, key, data, pass, reqId, done)
+  if isHere(addr) then
+    local store = firstRequire("cluster.store")
+    local ok, why = nil, "no local store"
+    if store then ok, why = store.put(key, data, { ttl = STORED_TTL, overwrite = true }) end
+    event.timer(0, function() done(ok and true, why) end)   -- and let go of the machine
+    return
+  end
+  askNode(addr, { magic = firstRequire("cluster.protocol").PUB_MAGIC, op = "PUT",
+    key = key, data = data, ttl = STORED_TTL, req_id = reqId,
+    sig = firstRequire("kernel.crypto").hmac(pass, key .. "\0" .. data) }, "PUT_RES", PUT_TIMEOUT,
+    function(msg) if msg.err then return nil, tostring(msg.err) end return true end, done)
+end
+
+--- `text` under `base`, on every member that takes all of it.
+--- done(addrs, parts, why): the members that did, and why another did not.
+local function putStored(base, text, addrs, pass, reqId, done)
+  local parts, good, why = math.max(1, math.ceil(#text / PART)), {}, nil
+  local function step(m, i, tries)
+    local addr = addrs[m]
+    if not addr then return done(good, parts, why) end
+    if i > parts then
+      good[#good + 1] = addr
+      return step(m + 1, 1, 1)
+    end
+    putPart(addr, parts == 1 and base or base .. "/" .. i, text:sub((i - 1) * PART + 1, i * PART),
+      pass, reqId, function(ok, err)
+        if ok then return step(m, i + 1, 1) end
+        -- A packet can be lost; a no is a no.
+        if err == "timed out" and tries < 2 then return step(m, i, tries + 1) end
+        why = addr:sub(1, 8) .. ": " .. tostring(err)
+        step(m + 1, 1, 1)
+      end)
+  end
+  step(1, 1, 1)
+end
+
+local finishResult
+
+-- The outputs to storage, then the result with their place in it. It is in
+-- _results the whole time, so the heartbeat still names the assignment.
+local function storeResult(p, payload)
+  local r = { id = payload.assignment_id, storing = true }
+  local text, eerr = encodeResult(payload.output_inline)
+  if not text or #text > STORED_MOST then
+    payload.status, payload.output_inline, payload.final = "failed", nil, true
+    payload.errors = { text
+      and string.format("the result is too big for Public storage: %d KB of at most %d. Return less, or split the job",
+            math.ceil(#text / 1024), STORED_MOST // 1024)
+      or "the result cannot be stored: " .. tostring(eerr) }
+    return finishResult(payload)
+  end
+  if #text <= ONE_PACKET then return finishResult(payload) end   -- no point: it fits, and goes sealed
+  _results[r.id] = r
+  local base = ("job-%d/results/%d-%d"):format(p.job_id, r.id, p.attempt or 1)
+  putStored(base, text, p.store_addrs, p.result_pass, r.id, function(addrs, parts, why)
+    if _results[r.id] ~= r then return end        -- a newer try, or a stop
+    if addrs[1] then
+      payload.output_inline = nil
+      payload.output_ref, payload.output_parts = "public://" .. base, parts
+      payload.output_addrs, payload.output_bytes = addrs, #text
+      return finishResult(payload)
+    end
+    log.warn(LOG_TAG, "assignment " .. tostring(r.id) .. ": Public storage did not take its result: "
+      .. tostring(why))
+    finishResult(payload, why)                    -- the Master takes it, if it is small enough
+  end)
+end
+
+local function sendResult(assignment_id, status, output, errors, stats, attempt, final, p)
   if not _state.master_addr then return end
   local payload = { assignment_id = assignment_id, status = status,
     output_inline = output, errors = errors, stats = stats, attempt = attempt, final = final }
+  if p and p.result_pass and type(p.store_addrs) == "table" and _state.result_acks
+     and type(output) == "table" and next(output) ~= nil then
+    return storeResult(p, payload)
+  end
+  finishResult(payload)
+end
+
+--- Send a result, and keep it until the Master has it. `unstored`: why
+--- storage did not take what was meant for it.
+function finishResult(payload, unstored)
+  local assignment_id = payload.assignment_id
   local blob, eerr = encodeResult(payload)
   if not blob or #blob > MAX_RESULT then
-    local why = blob
+    local why = blob and unstored
+      and string.format("the result is %d KB, and Public storage did not take it: %s",
+            math.ceil(#blob / 1024), unstored)
+      or blob
       and string.format("the result is too big to send back: %d KB of at most %d. Return less, or split the job",
             math.ceil(#blob / 1024), MAX_RESULT // 1024)
       or "the result cannot be sent back: " .. tostring(eerr)
-    payload.status, payload.output_inline, payload.errors, payload.final = "failed", nil, { why }, true
+    payload.status, payload.output_inline, payload.errors = "failed", nil, { why }
+    payload.final = not unstored         -- storage may take it next time
     blob = encodeResult(payload)
   end
   local r = { id = assignment_id, payload = payload, blob = blob, wait = RETRY_FIRST,
@@ -553,7 +717,7 @@ function mgr._resendResults()
   if not _state.registered then return end
   local now = computer.uptime()
   for _, r in pairs(_results) do
-    if now >= r.next_at then
+    if not r.storing and now >= r.next_at then
       transmitResult(r)
       r.next_at, r.wait = now + r.wait, math.min(r.wait * 2, RETRY_MOST)
     end
@@ -563,29 +727,20 @@ end
 local function onResultAck(packet, from)
   local p = packet.payload or {}
   if from ~= _state.master_addr or p.result ~= true then return end
-  if p.assignment_id ~= nil then _results[p.assignment_id] = nil end
+  local r = p.assignment_id ~= nil and _results[p.assignment_id]
+  if r and not r.storing then _results[p.assignment_id] = nil end
 end
 
--- CLUSTER-7 — task cancellation primitive.
--- Each inflight entry carries a `cancelled` flag. We run task bodies
--- in a coroutine with a debug.sethook installed by the SCHEDULER (not
--- by the task itself — the task's env doesn't expose `debug` at all,
--- mirroring the M31 preemption pattern in kernel.process). The hook
--- checks the flag every N instructions and raises `error("cancelled")`
--- to terminate the coroutine when the flag flips.
---
---! Two flavours, and only ONE of them exists on OpenComputers:
---!   1. Between tasks: dispatchAssignment checks `cancelled` before
---!      each task, and a cancel that lands before the dispatch timer
---!      fires runs nothing at all. This works everywhere.
---!   2. Mid-task, via the hook. OC's sandbox does not export
---!      debug.sethook (see TODO.txt, "THE BUDGETS THAT DO NOT EXIST"),
---!      so on every real machine the guard below is false and a task in
---!      `while true do end` runs until OC's watchdog reboots the whole
---!      computer -- and since inline tasks run inside a kernel timer
---!      callback, every seat on the box is frozen while it runs. The
---!      hook stays so the off-box suite exercises it, and
---!      mgr.status().cancel_midtask says which world this is.
+-- CLUSTER-7 — task cancellation. Each inflight entry carries a `cancelled`
+-- flag. oneTurn looks at it before every task and every slice of one, and a
+-- cancel that lands before the dispatch timer fires runs nothing at all.
+--! A slice ends at a pause(), and also where the task has none: kernel.instrument
+--! puts a countdown in its loops and functions as it is loaded. Until
+--! 2026-12-25 that part was a debug.sethook, which OpenComputers does not hand
+--! out, so on every real machine an endless task ran until OC ended it, with
+--! every seat on the box frozen meanwhile. On a TOS without kernel.instrument
+--! it still does; mgr.status().cancel_midtask says which this is.
+local instrument = firstRequire("kernel.instrument")
 
 --- A task's result, or nil and an error when it could never reach the Master.
 local function sendable(res, err)
@@ -596,50 +751,80 @@ local function sendable(res, err)
   return nil, err or why
 end
 
---- Execute one inline task: { code = "<lua source>", input = <any> }.
---- Its result is what the code returns first, or else what it printed.
---- @param task table — task spec
+--- Begin one inline task: { code = "<lua source>", input = <any> }.
+--- @param task table — task spec, with code
 --- @param input any — what the code sees as `_input`
---- @param inflight table — _inflight[id] record (so the hook can read .cancelled)
-local function runOneTask(task, input, inflight)
-  if type(task) ~= "table" or type(task.code) ~= "string" then
-    return nil, "malformed task"
-  end
+--- @param inflight table — _inflight[id] record, for its .cancelled
+--- @return { co, printed } for runSlice | nil, why it does not load
+local function startTask(task, input, inflight)
   local env, printed = taskEnv(input)
-  local fn, lerr = load(task.code, "=cluster:task", "t", env)
+  local pause, co = env.pause, nil
+  local fn, lerr
+  if instrument then
+    fn, lerr = instrument.load(task.code, "=cluster:task", env, function()
+      if inflight and inflight.cancelled then error("cancelled by CLUSTER_CANCEL", 0) end
+      -- Not where Lua cannot: in a sort's comparison, or a gsub's function.
+      if coroutine.running() == co and coroutine.isyieldable() then pause() end
+    end, true)
+  else
+    fn, lerr = load(task.code, "=cluster:task", "t", env)
+  end
   if not fn then return nil, taskError("compile", lerr) end
+  co = coroutine.create(fn)
+  return { co = co, printed = printed }
+end
 
-  -- CLUSTER-7 — run inside a coroutine so the hook can yank us out.
-  local co = coroutine.create(fn)
-  -- Install the cancellation hook from OUR (kernel-managed) side.
-  -- 5000 instructions ≈ "check every few VM ops on OC" — small enough
-  -- that cancellation latency is fast, large enough that the overhead
-  -- is negligible. error() across the C boundary is allowed (unlike
-  -- coroutine.yield from a count hook).
-  if type(debug) == "table" and debug.sethook and inflight then
-    pcall(debug.sethook, co, function()
-      if inflight.cancelled then
-        error("cancelled by CLUSTER_CANCEL", 0)
-      end
-    end, "", 5000)
-  end
-
+--- Go on with a task until it ends or pauses. Its result is what the code
+--- returns first, or else what it printed.
+--- @return true when it only paused | false, result, error
+local function runSlice(t, inflight)
+  local co, printed = t.co, t.printed
   local ok, result = coroutine.resume(co)
-  -- Tear down the hook unconditionally — leaving it set on a now-dead
-  -- coroutine wouldn't fire, but the test discipline of "every hook
-  -- gets torn down" makes future refactors safer.
-  if type(debug) == "table" and debug.sethook then
-    pcall(debug.sethook, co)
-  end
-
+  if ok and coroutine.status(co) ~= "dead" then return true end
   if not ok then
-    -- Our own hook stopped it. A task whose error merely says "cancelled"
+    -- Our own countdown stopped it. A task whose error merely says "cancelled"
     -- has failed.
-    if inflight and inflight.cancelled then return nil, "cancelled" end
-    return printed(), taskError("runtime", result)
+    if inflight and inflight.cancelled then return false, nil, "cancelled" end
+    return false, printed(), taskError("runtime", result)
   end
-  if result == nil then return printed() end
-  return result
+  if result == nil then result = printed() end
+  return false, result
+end
+
+--! Tasks run here one at a time, and every task, and every slice of one that
+--! pauses, in an event-loop cycle of its own. All of an assignment, up to 40,
+--! used to run in one cycle. OpenComputers allows 5 seconds from one pause to
+--! the next for the lot of them, so the task that crossed the line failed
+--! however short it was, the ones after it had half a second between them, and
+--! no key, packet or cancel was heard until the end.
+--! (test_cluster_long_tasks.lua)
+--
+-- An entry of _here is one assignment: { inflight, record, todo = { { i, task,
+-- input }... }, at = the one it is on, now = that one begun }. Assignments take
+-- turns, so a short one need not wait for a long one to end.
+local function oneTurn(run)
+  local item, res, err = run.todo[run.at], nil, "cancelled"
+  if not run.inflight.cancelled then
+    if not run.now then run.now, err = startTask(item.task, item.input, run.inflight) end
+    if run.now then
+      local paused
+      paused, res, err = runSlice(run.now, run.inflight)
+      if paused then return end
+    end
+  end
+  run.now, run.at = nil, run.at + 1
+  run.record(item.i, res, err)
+end
+
+local function runHere()
+  _hereTimer = nil
+  local run = table.remove(_here, 1)
+  if run then
+    local ok, why = pcall(oneTurn, run)
+    if not ok then run.inflight.broke(why)
+    elseif run.todo[run.at] then _here[#_here + 1] = run end
+  end
+  if _here[1] and not _hereTimer then _hereTimer = event.timer(0, runHere) end
 end
 
 -- CLUSTER v2 — assignment dispatch can now run each task EITHER inline on
@@ -756,96 +941,73 @@ local function workerResultToErr(result)
   return result.output, result.err or s or "worker error"
 end
 
--- A task list the Master put on the Storage Node (tasks_ref, §4.3). Read back
--- over §3.2's plain framing on the read port, chunk by chunk.
+-- What the Master put on the Storage Node (tasks_ref and inputs_ref, §4.3).
+-- Read back over §3.2's plain framing on the read port, chunk by chunk.
 --! Until 2026-11-01 nothing did this. dispatchAssignment took
 --! `p.tasks_inline or {}`, so a job that spilled ran no tasks at all, and the
 --! assignment reported ok, with zero tasks, and the job read "done". A pointer
 --! that cannot be followed has to be a failure.
 local FETCH_TIMEOUT = 15
 
--- One member. `done(tasks)` or `done(nil, why)`.
-local function fetchTasksFrom(p, storeAddr, done)
-  local cproto = firstRequire("cluster.protocol")
-  local serialize = firstRequire("kernel.serialize")
-  local component = firstRequire("component")
-  local addr = component and component.list and component.list("modem")()
-  local modem = addr and component.proxy(addr)
-  if not (cproto and serialize and modem) then return done(nil, "no_modem") end
-
-  local port = cproto.PORT.PUBLIC_READ
-  local key = p.tasks_ref:gsub("^public://", "")
-  local reqId = p.assignment_id
-
-  -- cluster-storage pulls a Manager onto the node's own box, and a modem
-  -- cannot send to itself, so a node on this machine is read directly.
-  for a in component.list("modem") do
-    if a == storeAddr then
-      local store = firstRequire("cluster.store")
-      if not store then return done(nil, "no local store") end
-      local data, err = store.get(key)
-      if not data then return done(nil, "store: " .. tostring(err)) end
-      local okT, tasks = pcall(serialize.decode, data)
-      if okT and type(tasks) == "table" then return done(tasks) end
-      return done(nil, "tasks did not decode")
-    end
+-- One key from one member. `done(text)` or `done(nil, why)`.
+local function fetchKeyFrom(key, reqId, storeAddr, done)
+  -- cluster-storage pulls a Manager onto the node's own box, so a node on
+  -- this machine is read directly.
+  if isHere(storeAddr) then
+    local store = firstRequire("cluster.store")
+    if not store then return done(nil, "no local store") end
+    local data, err = store.get(key)
+    if not data then return done(nil, "store: " .. tostring(err)) end
+    return done(data)
   end
-  local opened = false
-  if modem.isOpen and not modem.isOpen(port) then opened = modem.open(port) end
-
-  local parts, got, listener, timer = {}, 0, nil, nil
-  local function finish(tasks, err)
-    if listener then event.off("modem_message", listener); listener = nil end
-    if timer then event.cancelTimer(timer); timer = nil end
-    if opened then pcall(modem.close, port); opened = false end
-    done(tasks, err)
-  end
-  listener = event.on("modem_message", function(_, _, from, msgPort, _, data)
-    if msgPort ~= port or from ~= storeAddr then return end
-    local ok, msg = pcall(serialize.decode, data, { maxBytes = 8192 })
-    if not ok or type(msg) ~= "table" or msg.magic ~= cproto.PUB_MAGIC
-       or msg.op ~= "RES" or msg.req_id ~= reqId then
-      return
-    end
-    if msg.err then return finish(nil, "store: " .. tostring(msg.err)) end
-    if type(msg.data) ~= "string" or parts[msg.chunk or 1] then return end
-    parts[msg.chunk or 1] = msg.data
-    got = got + 1
-    if got < (msg.total or 1) then return end
-    local okT, tasks = pcall(serialize.decode, table.concat(parts))
-    if okT and type(tasks) == "table" then return finish(tasks) end
-    finish(nil, "tasks did not decode")
-  end, "cluster-mgr.tasks")
-  timer = event.timer(FETCH_TIMEOUT, function() timer = nil; finish(nil, "timed out") end)
-  local okS, errS = pcall(modem.send, storeAddr, port, serialize.encode(cproto.pubGet(key, reqId)))
-  if not okS then finish(nil, tostring(errS)) end
+  local parts, got = {}, 0
+  askNode(storeAddr, firstRequire("cluster.protocol").pubGet(key, reqId), "RES", FETCH_TIMEOUT,
+    function(msg)
+      if msg.err then return nil, "store: " .. tostring(msg.err) end
+      if type(msg.data) ~= "string" or parts[msg.chunk or 1] then return end
+      parts[msg.chunk or 1] = msg.data
+      got = got + 1
+      if got >= (msg.total or 1) then return table.concat(parts) end
+    end, done)
 end
 
---- Every member that holds the slice, in the Master's order. A storage
---- POOL writes job-<id>/ keys to two members (storage-spec §5), and that
---- replica exists so a member that is down costs a retry here instead of
---- the assignment. One node is a list of one.
-local function fetchTasks(p, done)
+--- The value under `ref`, in `count` parts, each from the first member that
+--- has it, in the Master's order. A storage POOL writes job-<id>/ keys to
+--- two members (storage-spec §5), and that replica exists so a member that is
+--- down costs a retry here instead of the assignment. One node is a list of
+--- one. `done(value)` or `done(nil, why)`.
+local function fetchStored(p, ref, count, done)
   local addrs, seen = {}, {}
   local function add(a)
     if type(a) == "string" and not seen[a] then seen[a] = true; addrs[#addrs + 1] = a end
   end
   add(p.store_addr)
   for _, a in ipairs(type(p.store_addrs) == "table" and p.store_addrs or {}) do add(a) end
-  local whys = {}
-  local function try(i)
-    if i > #addrs then
-      return done(nil, #addrs == 1 and whys[1]
-        or ("no member had it: " .. table.concat(whys, "; ")))
+  local base, texts = ref:gsub("^public://", ""), {}
+  count = count or 1
+  local function part(i)
+    if i > count then
+      local text = table.concat(texts)
+      local ok, value = pcall(firstRequire("kernel.serialize").decode, text, { maxBytes = #text })
+      if ok and value ~= nil then return done(value) end
+      return done(nil, "it did not decode")
     end
-    fetchTasksFrom(p, addrs[i], function(tasks, why)
-      if tasks then return done(tasks) end
-      whys[#whys + 1] = (#addrs == 1) and tostring(why)
-        or (addrs[i]:sub(1, 8) .. " " .. tostring(why))
-      try(i + 1)
-    end)
+    local key, whys = count == 1 and base or (base .. "/" .. i), {}
+    local function try(n)
+      if n > #addrs then
+        return done(nil, #addrs == 1 and whys[1]
+          or ("no member had it: " .. table.concat(whys, "; ")))
+      end
+      fetchKeyFrom(key, p.assignment_id, addrs[n], function(text, why)
+        if text then texts[i] = text; return part(i + 1) end
+        whys[#whys + 1] = (#addrs == 1) and tostring(why)
+          or (addrs[n]:sub(1, 8) .. " " .. tostring(why))
+        try(n + 1)
+      end)
+    end
+    try(1)
   end
-  try(1)
+  part(1)
 end
 
 local WORKER_GRACE = 60       -- seconds with no worker at all before giving up
@@ -887,7 +1049,6 @@ local function serveWaiting()
     end
     table.remove(_waiting, 1)
   end
-  _state.queue_depth = #_waiting
 end
 
 local function dispatchAssignment(p, inflight)
@@ -918,15 +1079,20 @@ local function dispatchAssignment(p, inflight)
         task_count      = #tasks,
         error_count     = tallies.errorCount,
         cancelled_count = tallies.cancelledCount,
-      }, p.attempt, tallies.final)
+      }, p.attempt, tallies.final, p)
     end)
 
   -- Empty assignment already finished inside newCollector.
   if #tasks == 0 then return end
 
   local record = inflight.collector.record
+  local here = {}                 -- the ones this machine runs itself
   for i, task in ipairs(tasks) do
-    local input = task.input
+    --! A job file can hold anything. A number among the tasks raised an error
+    --! here, and the tasks beside it never ran. (test_cluster_stuck_jobs.lua)
+    local good = type(task) == "table" and type(task.code) == "string"
+    local input
+    if good then input = task.input end
     if input == nil then input = p.inputs_inline end    -- the whole job's
     -- To one worker. True when it went; the callback finishes it.
     local function send(addr)
@@ -946,6 +1112,8 @@ local function dispatchAssignment(p, inflight)
     end
     if inflight.cancelled then
       record(i, nil, "cancelled")
+    elseif not good then
+      record(i, nil, "malformed task")
     else
       local route = routeTask(task, _bridge ~= nil, _cfg.worker_bridge_mode, _cfg.task_execution)
       if route == "refuse" then
@@ -957,13 +1125,17 @@ local function dispatchAssignment(p, inflight)
         -- A worker when one is wanted and free, and here otherwise: the
         -- documented fallback of "opt-in" and "prefer".
         local addr = route == "bridge" and pickIdleWorker()
-        if not (addr and send(addr)) then record(i, runOneTask(task, input, inflight)) end
+        if not (addr and send(addr)) then here[#here + 1] = { i = i, task = task, input = input } end
       end
     end
   end
   serveWaiting()
-  -- All-inline assignments finished on the last record(); bridge tasks finish
-  -- via their callbacks. record() is idempotent, so nothing double-fires.
+  if here[1] then
+    _here[#_here + 1] = { inflight = inflight, record = record, todo = here, at = 1 }
+    if not _hereTimer then _hereTimer = event.timer(0, runHere) end
+  end
+  -- The assignment finishes on the last record(), whoever makes it. That is
+  -- idempotent, so nothing double-fires.
 end
 
 -- Tasks already out on a worker won't be stopped by the inline sethook:
@@ -1037,46 +1209,63 @@ local function onAssign(packet, from)
   local inflight = { id = p.assignment_id, p = p, cancelled = false,
                      pending = true, bridgeTids = {} }
   _inflight[p.assignment_id] = inflight
-  local function run()
-    local okD, derr = pcall(dispatchAssignment, p, inflight)
-    if okD then return end
-    -- A fault of ours must not leave the Master waiting.
+  -- A fault of ours must not leave the Master waiting.
+  function inflight.broke(derr)
     log.error(LOG_TAG, "assignment " .. tostring(p.assignment_id) .. ": " .. tostring(derr))
+    --! And must not keep a place: after four of them this Manager was full
+    --! until somebody restarted it. (test_cluster_stuck_jobs.lua)
+    local c = inflight.collector
+    if c and not c.finished then
+      c.finished, inflight.cancelled = true, true
+      _state.workers_busy = math.max(0, _state.workers_busy - 1)
+      cancelOnWorkers(inflight)
+    end
+    if inflight.superseded then return end
     _inflight[p.assignment_id] = nil
     sendResult(p.assignment_id, "failed", nil, { "the Manager could not run it: " .. tostring(derr) },
       nil, p.attempt)
   end
+  local function run()
+    local okD, derr = pcall(dispatchAssignment, p, inflight)
+    if not okD then inflight.broke(derr) end
+  end
   -- Run in a separate event-loop cycle so this handler returns fast
   -- (the spec mandates an ACK within a heartbeat interval).
-  event.timer(0.1, function()
-    if not p.tasks_ref then return run() end
-    fetchTasks(p, function(tasks, err)
+  -- What of it is on a Storage Node (`what` is tasks or inputs), then `go`.
+  local function fetched(what, go)
+    local ref = p[what .. "_ref"]
+    if not ref then return go() end
+    fetchStored(p, ref, p[what .. "_parts"], function(value, err)
       if inflight.superseded then return end
-      if tasks then
-        p.tasks_inline = tasks
-        return run()
+      if what == "tasks" and value ~= nil and type(value) ~= "table" then
+        value, err = nil, "it is not a list"
+      end
+      if value ~= nil then
+        p[what .. "_inline"] = value
+        return go()
       end
       log.warn(LOG_TAG, "assignment " .. tostring(p.assignment_id)
-        .. ": cannot read its tasks: " .. tostring(err))
+        .. ": cannot read its " .. what .. ": " .. tostring(err))
       _inflight[p.assignment_id] = nil
-      sendResult(p.assignment_id, "failed", nil, { "cannot read tasks: " .. tostring(err) },
+      sendResult(p.assignment_id, "failed", nil, { "cannot read " .. what .. ": " .. tostring(err) },
         { duration = 0, task_count = 0, error_count = 1, cancelled_count = 0 }, p.attempt)
     end)
+  end
+  event.timer(0.1, function()
+    fetched("tasks", function() fetched("inputs", run) end)
   end)
 end
 
 local function onCancel(packet, from)
   -- CLUSTER-7 — REAL cancellation: flip the inflight record's
-  -- `cancelled` flag. The hook installed by runOneTask reads the flag
-  -- every ~5000 VM instructions and raises error("cancelled") to yank
-  -- the running task body. dispatchAssignment then propagates the
-  -- "cancelled" status all the way to the Master via sendResult.
+  -- `cancelled` flag. runHere reads it before each task and after each
+  -- pause of one, and the collector then takes the "cancelled" status to
+  -- the Master via sendResult.
   --
-  -- We do NOT clear _inflight here. That happens at the END of
-  -- dispatchAssignment after the task loop unwinds, so the bookkeeping
-  -- stays consistent regardless of where the cancellation lands
-  -- (between tasks vs. mid-task vs. just after the last task finished
-  -- legitimately).
+  -- We do NOT clear _inflight here. That happens when the last task has
+  -- reported, so the bookkeeping stays consistent regardless of where the
+  -- cancellation lands (between tasks vs. mid-task vs. just after the last
+  -- task finished legitimately).
   local p = packet.payload or {}
   -- Sender check FIRST. It used to come after the unknown-id branch, so
   -- any peer could make this node emit "cancelled" results to the Master
@@ -1159,6 +1348,7 @@ function mgr.start()
   _cfg = loadConfig()
   _state = freshState()
   _inflight, _results, _waiting, _noWorkerSince = {}, {}, {}, nil
+  _here, _hereTimer = {}, nil
   if not _cfg.master_address then
     log.error(LOG_TAG, "no master_address in /etc/cluster-manager.cfg; refusing to start")
     return false, "no master_address"
@@ -1226,11 +1416,10 @@ function mgr.start()
       _cfg.task_execution = "inline"; pol = "inline"
     end
     if pol == "inline" then
-      if not (type(debug) == "table" and type(debug.sethook) == "function") then
-        log.warn(LOG_TAG, "task_execution=inline and mid-task cancellation is "
-          .. "UNAVAILABLE here (OpenComputers withholds debug.sethook): a task "
-          .. "that never returns cannot be stopped, and OC's watchdog will "
-          .. "reboot this whole computer, every seat included. Set "
+      if not instrument then
+        log.warn(LOG_TAG, "task_execution=inline, and this TOS is too old to end a "
+          .. "task that never pauses: one holds every seat until OpenComputers "
+          .. "stops it, or the whole computer. Update TOS, or set "
           .. "task_execution='bridge' (run tasks on an OpenOS worker) or "
           .. "'refuse' (run none) in /etc/cluster-manager.cfg to bound it.")
       end
@@ -1290,13 +1479,13 @@ function mgr.status()
     state               = _state.state,
     bridge_enabled      = _bridge ~= nil,
     bridge_workers      = bridge_workers,
-    -- Honest: mid-task cancellation needs debug.sethook, which OC withholds.
-    cancel_midtask      = (type(debug) == "table" and type(debug.sethook) == "function"),
+    -- Can a cancel end a task that never pauses? (startTask)
+    cancel_midtask      = instrument ~= nil,
     -- Where the Master's task code may run here (see DEFAULT_CFG).
     task_execution      = _cfg.task_execution,
     workers_active      = _cfg.worker_count,
     workers_busy        = _state.workers_busy,
-    queue_depth         = _state.queue_depth,
+    queue_depth         = #_waiting,
     errors_last_min     = _state.errors_last_min,
     uptime              = computer.uptime() - _state.started_at,
     inflight_assignments = (function()

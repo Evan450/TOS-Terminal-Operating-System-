@@ -55,8 +55,9 @@ function repair.run(deps)
   -- ── 1+2. Interrupted atomic writes, and their leftovers ─
   --! One pass, because which of the two a *.tos-tmp is depends on its file:
   --! with the file there it is a stale copy, and without it the only one. It
-  --! used to be deleted either way. Everywhere TOS saves like this, /tos and
-  --! /usr included: SRM restores a system file through a temp too.
+  --! used to be deleted either way. A *.tos-part is never whole. Everywhere
+  --! TOS saves like this, /tos and /usr included: SRM restores a system file
+  --! through a temp too.
   pcall(function()
     local put, gone = fs.sweepAtomic({ "/etc", "/var", "/root", "/home", "/tos", "/usr" }, true)
     if put > 0 then fixed("finished " .. put .. " interrupted write(s)")

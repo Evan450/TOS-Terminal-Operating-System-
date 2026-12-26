@@ -7,7 +7,11 @@
 --
 -- 1.2.1 — links work. A relative one was fetched as "http://" and its own
 --   text, "&amp;" in one was sent as it stood, and a "<" inside a script
---   took the rest of the page with it. (test_web.lua, test_web_ui.lua)
+--   took the rest of the page with it. A site that moves from http to https
+--   is followed there, where it ended at "HTTP 301". A long page opens: one
+--   of 205 KB ended in "too long without yielding", and one of 119 KB with
+--   many tags in "not enough memory". (test_web.lua, test_web_ui.lua,
+--   test_web_big_page.lua)
 --
 -- browser-spec-draft.md's steps 1-2 are this package: the pure HTML
 -- renderer (render.lua, §6) and the browser (init.lua). Steps 3-4, the

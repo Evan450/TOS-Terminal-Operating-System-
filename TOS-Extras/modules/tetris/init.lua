@@ -811,6 +811,8 @@ local function play(o)
   end)
 
   D.clear()  -- Hand screen back to the shell cleanly
+  -- Stopped with ^C, which reaches a program as this error: the shell says it.
+  if err == "interrupted" then error(err, 0) end
   if not ok then
     o("Tetris crashed: " .. tostring(err), 0xFF0000)
   end

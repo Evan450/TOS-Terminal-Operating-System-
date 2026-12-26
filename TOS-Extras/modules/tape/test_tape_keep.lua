@@ -68,9 +68,9 @@ local function tapeDrive(size)
   return d, t
 end
 
-local function machine(size)
+local function machine(size, noFolder)
   local d, t = tapeDrive(size)
-  local m = rig.machine({ components = { tape_drive = d } })
+  local m = rig.machine({ components = { tape_drive = d }, noFolder = noFolder })
   assert(m.install("modules/tape"))
   m.home = m.proc.session.home
   function m.put(p, s)
@@ -190,6 +190,61 @@ do
 end
 
 print()
+print("-- a restore onto files that are there --")
+do
+  -- With no path it goes straight into your home, where a letter you have
+  -- worked on since was replaced by the tape's copy without a word.
+  local m = machine()
+  m.put("/docs/letter.txt", "as stored")
+  m.put("/docs/same.txt", "no change")
+  m.put("/docs/sub/deep.txt", "deep, stored")
+  m.run("tape", "store", m.home .. "/docs")
+  m.put("/letter.txt", "worked on since")
+  m.put("/same.txt", "no change")
+  m.put("/sub/deep.txt", "deep, since")
+  local out = m.run("tape", "restore")
+  test("the tape's copy has the name", "as stored", m.raw(m.home .. "/letter.txt"))
+  test("yours is beside it", "worked on since", m.raw(m.home .. "/letter.txt.before"))
+  test("...in a folder too", "deep, since", m.raw(m.home .. "/sub/deep.txt.before"))
+  has("...and it says so", out, "2 were there already and not the same")
+  has("...by name", out, "/letter.txt.before")
+  test("one that is the same is left alone", nil, m.raw(m.home .. "/same.txt.before"))
+  has("...and counted", out, "Restored: 3 files")
+  m.put("/letter.txt", "once more")
+  m.run("tape", "restore")
+  test("a second time keeps both of yours", "once more", m.raw(m.home .. "/letter.txt.before2"))
+  test("...and the first", "worked on since", m.raw(m.home .. "/letter.txt.before"))
+end
+
+print()
+print("-- a file named to be written --")
+do
+  local m, t = machine()
+  -- The rig's stand-in has no more than the package manager needs.
+  package.loaded["kernel.crypto"], package.loaded["kernel.vault"] = nil, nil
+  t.put(("0123456789"):rep(100))
+  m.put("/a.txt", "plain")
+  m.put("/b.txt", "something else")
+  local a, b = m.home .. "/a.txt", m.home .. "/b.txt"
+  has("vault encrypt will not write over one", m.run("tape", "vault", "encrypt", a, b, "pw123456"), "Already exists: " .. b)
+  m.run("tape", "vault", "encrypt", a, m.home .. "/a.enc", "pw123456")
+  has("nor vault decrypt", m.run("tape", "vault", "decrypt", m.home .. "/a.enc", b, "pw123456"), "Already exists: " .. b)
+  has("nor a raw read", m.run("tape", "raw", "read", "0", "10", b), "Already exists: " .. b)
+  test("...so it is as it was", "something else", m.raw(b))
+  m.run("tape", "vault", "encrypt", a, a, "pw123456")
+  test("one encrypted where it is, by name, still is", true, (m.raw(a) or ""):sub(1, 7) == "TVAULT2")
+end
+
+print()
+print("-- the head cannot leave the tape --")
+do
+  local m, t = machine(1000)
+  has("past the end", m.run("tape", "seek", "5000"), "Tape head at byte 1000")
+  has("before the start", m.run("tape", "seek", "-5"), "Tape head at byte 0")
+  has("in between", m.run("tape", "seek", "10"), "Tape head at byte 10")
+end
+
+print()
 print("-- raw reads --")
 do
   local m, t = machine()
@@ -224,6 +279,26 @@ print()
 print("-- a path without a folder --")
 do
   local m, t = machine()
+  m.put("/docs/x.txt", "from the folder")
+  m.put("/docs/y.txt", "beside it")
+  m.cwd = m.home .. "/docs"
+  has("a name is one in the folder the shell is in", m.run("tape", "store", "x.txt"), "x.txt")
+  has("...and that is what is stored", t.data, "from the folder")
+  m.run("tape", "restore", "back")
+  test("...and where it is restored to", "from the folder", m.raw(m.home .. "/docs/back/x.txt"))
+  m.run("tape", "raw", "read", "0", "4", "x.bin")
+  test("...a piece of the tape too", t.data:sub(1, 4), m.raw(m.home .. "/docs/x.bin"))
+  m.run("tape", "raw", "write", "0", "y.txt")
+  test("...and what is put on it raw", "beside it", t.data:sub(1, 9))
+  m.run("tape", "load", "x.txt", "--overwrite")
+  test("...or loaded", "from the folder", t.data:sub(1, 15))
+  has("...or encrypted", m.run("tape", "vault", "encrypt", "none.txt", "../z.vlt", "pw"),
+    "No such file: " .. m.home .. "/docs/none.txt")
+end
+
+do
+  -- On a TOS that cannot say which folder that is.
+  local m, t = machine(nil, true)
   m.put("/x.txt", "x")
   for _, c in ipairs({ { "store", "x.txt" }, { "restore", "back" }, { "load", "x.txt" },
                        { "raw", "read", "0", "10", "x.bin" }, { "raw", "write", "0", "x.txt" },

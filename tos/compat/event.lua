@@ -106,8 +106,10 @@ local function nextSignal(filter, timeout)
     local sig
     if routed then sig = table.pack(sandbox._safePullSignal(left))
     else sig = table.pack(kEvent.pull(left)) end
-    if sig[1] == nil then return nil end
-    if mayHave(sig, routed, sandbox)
+    if sig[1] == nil then
+      -- kEvent.pull also answers nil when a timer was due, with time left.
+      if routed or computer.uptime() >= deadline then return nil end
+    elseif mayHave(sig, routed, sandbox)
        and (not filter or filter(table.unpack(sig, 1, sig.n))) then
       return table.unpack(sig, 1, sig.n)
     end

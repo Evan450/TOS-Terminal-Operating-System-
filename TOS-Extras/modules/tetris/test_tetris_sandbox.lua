@@ -109,6 +109,7 @@ local function makeFixture(opts)
     uptime = function() t = t + 0.05; return t end,
     pullSignal = function()
       local s = table.remove(queue, 1)
+      if s == "^C" then error("interrupted", 0) end   -- how the sandbox stops a program
       if s then return table.unpack(s) end
       return nil
     end,
@@ -235,6 +236,19 @@ do
     if c[1] == "set" and tostring(c[4]):find("TETRIS", 1, true) then drew = true; break end
   end
   test("playfield frame drawn via component GPU", true, drew)
+end
+
+-- ── Stopped with two ^C ──────────────────────────────────────
+-- It caught the stop as it catches a fault in the game, and said that it
+-- had crashed.
+fx = makeFixture({ signals = { "^C" } })
+mod = loadTetris(fx)
+do
+  local okStop, why = pcall(mod.commands.tetris, {}, fx.o)
+  test("^C is no crash", nil, fx.out[1])
+  test("the shell gets to say what it was", "false interrupted", tostring(okStop) .. " " .. tostring(why))
+  local last = fx.gpuCalls[#fx.gpuCalls]
+  test("the screen is cleared first", "fill 1 1 80 25", table.concat(last or {}, " ", 1, 5))
 end
 
 -- ── Graceful degradation paths ───────────────────────────────

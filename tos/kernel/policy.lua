@@ -102,6 +102,11 @@ policy.BLOCKED_MODULES = {
   ["shell.panels.mouse"]      = true,
   ["shell.panels.ui"]         = true,
   ["shell.panels.desktop"]    = true,
+  ["shell.panels.desktiles"]  = true,
+  ["shell.panels.deskmodel"]  = true,
+  ["shell.panels.deskedit"]   = true,
+  ["shell.panels.desktopcmd"] = true,
+  ["shell.panels.form"]       = true,
   ["shell.panels.settingsapp"] = true,
   ["shell.panels.apps"]       = true,
   ["shell.panels.monitorapp"] = true,
@@ -115,12 +120,20 @@ policy.BLOCKED_MODULES = {
   ["mail"]                    = true,
   ["mailui"]                  = true,
   ["mailapp"]                 = true,
+  -- HELPER runs in the shell and knows what a person does all day.
+  ["helper"]                  = true,
+  ["helperapp"]               = true,
+  ["helper.book"]             = true,
+  ["helper.model"]            = true,
+  ["helper.command"]          = true,
   -- The RBMK controller's libraries, for the same reason and then some:
   -- they hold raw console access and the SCRAM path. A sandboxed package
   -- must not be able to require its way to a reactor.
   ["rbmk-cmd"]                = true,
   ["rbmk-controld"]           = true,
   ["rbmk.core"]               = true,
+  ["reactor-guard"]           = true,
+  ["rbmk.guard"]              = true,
   -- The SKALA panel is only a renderer, but it is blocked with the
   -- rest anyway: it reaches kernel.screen and can paint every seat on
   -- the machine, which is not something sandboxed package code should

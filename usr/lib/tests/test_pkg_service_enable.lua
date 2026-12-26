@@ -152,6 +152,48 @@ do
     #pkg.serviceStems("nosuch") == 0)
 end
 
+-- Two services in one package, as rbmk-control 1.1.0 ships them: the
+-- controller, and the guard that lets another machine ask for a rod level.
+-- Starting or upgrading one must never start the other.
+do
+  local pkg, fs = newPkg()
+  local function version(v, stems)
+    local bodies, files = { ["/usr/lib/ctl.lua"] = "return {}" }, { "/usr/lib/ctl.lua" }
+    for _, s in ipairs(stems) do
+      files[#files + 1] = "/etc/rc.d/" .. s .. ".lua"
+      bodies["/etc/rc.d/" .. s .. ".lua"] = "-- " .. s .. " " .. v
+    end
+    return putPkg(fs, "two", { name = "two", version = v, kind = "service", files = files,
+      service = { defaultState = "disabled" } }, bodies)
+  end
+  local function off(s) return fs.exists("/etc/rc.d/" .. s .. ".disabled") end
+
+  test("two services install", (pkg.install(version("1.1.0", { "ctl", "guard" }), { session = ROOT })))
+  local stems = pkg.serviceStems("two")
+  test("both are the package's", #stems == 2 and table.concat(stems, " ") == "ctl guard")
+  test("both are off at boot", off("ctl") and off("guard"))
+  fs.remove("/etc/rc.d/ctl.disabled")                 -- what `service start ctl` does
+  test("starting one enables the package", pkg.noteServiceStarted("ctl", { session = ADMIN }) == "two")
+  test("...and leaves the other off", off("guard"))
+  version("1.2.0", { "ctl", "guard" })                -- on the repo pkg.upgrade looks in
+  local up, uerr = pkg.upgrade("two", { session = ROOT })
+  test("an upgrade (" .. tostring(type(uerr) == "table" and uerr.to or uerr) .. ") keeps each as it was",
+    up and not off("ctl") and off("guard"))
+  test("removing it removes both scripts", (pkg.uninstall("two", { session = ROOT }))
+    and not fs.exists("/etc/rc.d/ctl.lua") and not fs.exists("/etc/rc.d/guard.lua")
+    and #pkg.serviceStems("two") == 0)
+
+  -- From a version that had one service, already running, to one with two.
+  pkg, fs = newPkg()
+  assert(pkg.install(version("1.0.0", { "ctl" }), { session = ROOT }))
+  fs.remove("/etc/rc.d/ctl.disabled")
+  pkg.noteServiceStarted("ctl", { session = ADMIN })
+  version("1.1.0", { "ctl", "guard" })
+  test("upgrading to a version that adds a service", (pkg.upgrade("two", { session = ROOT })))
+  test("...keeps the running one on", not off("ctl") and pkg.isEnabled("two"))
+  test("...and brings the new one in switched off", fs.exists("/etc/rc.d/guard.lua") and off("guard"))
+end
+
 do
   local pkg, fs = newPkg()
   local dir = putPkg(fs, "tool", { name = "tool", version = "1.0.0", kind = "app",

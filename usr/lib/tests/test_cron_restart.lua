@@ -46,7 +46,8 @@ package.loaded["component"] = {
   type = function() return nil end,
 }
 _G.RAN = {}
-package.loaded["kernel.sandbox"] = { build = function() return { RAN = _G.RAN } end }
+package.loaded["kernel.sandbox"] = { build = function() return { RAN = _G.RAN } end,
+  load = function(src, name, env) return load(src, name, "t", env) end }
 local me = { user = "root", tier = 3 }
 package.loaded["kernel.users"] = {
   currentSession = function() return me end,
@@ -156,6 +157,46 @@ test("adding is refused", nil, id)
 test("...and the file is named", true,
   type(why) == "string" and why:find("/etc/cron.dat", 1, true) ~= nil)
 test("...and is as it was", "{ jobs = { [1] = { name = ", files["/etc/cron.dat"])
+
+print("=== one job in the file that is no job ===")
+--! One entry that is not a table stopped the scheduler from loading, and with
+--! it every job in the file. A table that lacks its interval let it load, and
+--! then every look at the jobs ended there.
+local said = {}
+local LOG = { info = function() end, error = function() end,
+  warn = function(_, line) said[#said + 1] = line end }
+files["/etc/cron.dat"] = '{ nextID = 2, jobs = { [1] = "backup /home", [2] = { name = "good", interval = 60, '
+  .. 'enabled = true, user = "root", script = "RAN.good = (RAN.good or 0) + 1" }, '
+  .. '[3] = { name = "halfway", enabled = true, user = "root", script = "RAN.half = true" }, '
+  .. '[4] = { interval = 60, enabled = true, user = "root", script = "RAN.nameless = true" }, '
+  .. 'five = { name = "five", interval = 60, enabled = true, user = "root", script = "RAN.five = true" } } }'
+boot(false)
+cron = require("kernel.cron")
+local okI, errI = pcall(cron.init, { fs = F, event = ev, log = LOG })
+test("the scheduler loads", "true nil", tostring(okI) .. " " .. tostring(not okI and errI or nil))
+run(130)
+test("the good job runs", true, (RAN.good or 0) >= 1)
+test("...and the one without a name", true, RAN.nameless)
+local text = table.concat(said, "\n")
+test("the log names the job that is not a table", true,
+  text:find("job 1 in /etc/cron.dat", 1, true) ~= nil)
+test("...and the one without an interval", true, text:find("job 3 in /etc/cron.dat (halfway)", 1, true) ~= nil)
+test("`cron list` shows the good ones", 2, okI and #cron.list() or 0)
+test("...and `cron skipped` the others", 3, cron.skipped and #cron.skipped() or 0)
+id = cron.add("new", 60, "RAN.x = true")
+test("a new job does not take a number that is in use", 5, id)
+test("saving keeps what was skipped", true,
+  files["/etc/cron.dat"]:find("backup /home", 1, true) ~= nil
+  and files["/etc/cron.dat"]:find("halfway", 1, true) ~= nil)
+test("...until it is removed", true, (cron.remove(1)))
+test("...for good", nil, files["/etc/cron.dat"]:find("backup /home", 1, true))
+files["/etc/cron.dat"] = '{ jobs = "none" }'
+boot(false)
+cron = require("kernel.cron")
+okI, errI = pcall(cron.init, { fs = F, event = ev, log = LOG })
+test("a file with no table of jobs in it: the scheduler loads", "true", tostring(okI))
+id, why = cron.add("new", 60, "RAN.x = true")
+test("...and does not write over it", '{ jobs = "none" }', files["/etc/cron.dat"])
 
 print(string.format("\nResults: %d passed, %d failed", passed, failed))
 if failed > 0 then print("*** TESTS FAILED ***"); os.exit(1) end

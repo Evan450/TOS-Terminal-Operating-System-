@@ -59,7 +59,13 @@ end
 --! timer it made to that shell, and logging out killed them while `service
 --! list` went on saying running. Boot has no process to be run as, which is
 --! why only a start by hand showed it. (test_rc_service_owner.lua)
-local function runDetached(fn)
+--- What it registers is listed under `name` in the Monitor (event.asService).
+local function runDetached(name, fn)
+  local ev = package.loaded["kernel.event"]
+  if type(ev) == "table" and ev.asService then
+    local inner = fn
+    fn = function() return ev.asService(name, inner) end
+  end
   if proc and proc.detached then return pcall(proc.detached, fn) end
   return pcall(fn)
 end
@@ -70,8 +76,8 @@ end
 --! with the reason gone.
 --- Run a service's start(). True when it started; false and why when it
 --- threw, returned false, or returned nil and a reason.
-local function launch(svc)
-  local ok, res, why = runDetached(svc.start)
+local function launch(name, svc)
+  local ok, res, why = runDetached(name, svc.start)
   if ok and res ~= false and not (res == nil and type(why) == "string") then
     svc.running = true
     svc.startedAt = now()
@@ -203,7 +209,8 @@ local function stripComments(src)
   src = src:gsub("%-%-%[(=*)%[.-%]%1%]", "")
   local out = {}
   for line in (src .. "\n"):gmatch("([^\n]*)\n") do
-    local i, inS, inD, cut = 1, false, false, #line
+    -- Most lines have no comment, and boot reads every service this way.
+    local i, inS, inD, cut = line:find("--", 1, true) and 1 or #line + 1, false, false, #line
     while i <= #line do
       local c = line:sub(i, i)
       if not inS and not inD and c == "-" and line:sub(i + 1, i + 1) == "-" then
@@ -307,7 +314,7 @@ local function kernelTokenOutsideComments(src)
     local code = {}
     local i = 1
     local inS, inD = false, false
-    while i <= #line do
+    while i <= #line and line:find("_kernel_", 1, true) do
       local c = line:sub(i, i)
       if not inS and not inD and c == "-" and line:sub(i+1, i+1) == "-" then
         break  -- rest of line is comment
@@ -450,7 +457,7 @@ local function loadService(name)
       end
       local fn, err = load(source, "=" .. path, "t", svcEnv)
       if fn then
-        local ok, result = runDetached(fn)
+        local ok, result = runDetached(svcName, fn)
         if ok then
           if type(result) == "table" and result.start then
             -- #SVC — a sibling `<name>.disabled` marker (written by pkg.install
@@ -541,7 +548,7 @@ function rc.runAll()
       -- Registered but intentionally not started (disabled-by-default package).
       if log then log.info("rc", "Service registered (disabled): " .. svcName) end
     elseif svc and not svc.running then
-      local sok, serr = launch(svc)
+      local sok, serr = launch(svcName, svc)
       if sok then
         if log then log.info("rc", "Service started: " .. svcName) end
       else
@@ -569,12 +576,21 @@ end
 --- Start a specific service by name
 -- The shipped services carry a load-order prefix (20-netfsd), and the man
 -- pages and anyone typing call them netfsd.
+--! #SEC — an exact name on disk comes first. A package's own rshd, installed
+--! since the boot, is not in `services` yet, and `service start rshd`, which
+--! `pkg install` prints, started the shipped 20-rshd: the remote shell that is
+--! switched off on purpose. (test_rc_reload.lua)
 local function fullName(name)
   if services[name] then return name end
-  for known in pairs(services) do
-    if known:match("^%d+%-(.+)$") == name then return known end
+  if fs and type(name) == "string" and name:match("^[%w_][%w_.%-]*$")
+     and fs.exists(RC_DIR .. "/" .. name .. ".lua") then
+    return name
   end
-  return name
+  local found
+  for known in pairs(services) do
+    if known:match("^%d+%-(.+)$") == name and (not found or known < found) then found = known end
+  end
+  return found or name
 end
 
 function rc.start(name)
@@ -607,7 +623,7 @@ function rc.start(name)
     svc = nil
   end
   if not svc then return false, "Unknown service: " .. name end
-  local ok, err = launch(svc)
+  local ok, err = launch(name, svc)
   if ok then
     -- An operator's start is a fresh start: the restart budget is theirs
     -- to give back (see RESTART_DECAY).
@@ -661,7 +677,12 @@ function rc.setBootEnabled(name, on)
   end
   local svc = services[name]
   if not svc and not fs.exists(RC_DIR .. "/" .. name .. ".lua") then
-    return false, "Unknown service: " .. name
+    local known          -- none is loaded in Safe Mode, so the short name is looked up on disk
+    for _, s in ipairs(rc.saved()) do
+      if s.name:match("^%d+%-(.+)$") == name then known = known or s.name end
+    end
+    if not known then return false, "Unknown service: " .. name end
+    name = known
   end
   local marker = RC_DIR .. "/" .. name .. ".disabled"
   if on and fs.exists(marker) then
@@ -681,6 +702,20 @@ function rc.setBootEnabled(name, on)
   return true
 end
 
+--- The service files on disk, for a boot that loaded none of them:
+--- { { name, enabled }, ... }.
+function rc.saved()
+  local result = {}
+  for _, f in ipairs(fs and fs.list(RC_DIR) or {}) do
+    local name = tostring(type(f) == "table" and f.name or f):match("^(.+)%.lua$")
+    if name then
+      result[#result + 1] = { name = name, enabled = not fs.exists(RC_DIR .. "/" .. name .. ".disabled") }
+    end
+  end
+  table.sort(result, function(a, b) return a.name < b.name end)
+  return result
+end
+
 --- List all known services
 function rc.list()
   local result = {}
@@ -696,6 +731,8 @@ function rc.list()
       caps         = svc.caps,
       user         = svc.user,
       unavailable  = svc.unavailable,
+      startedAt    = svc.running and svc.startedAt or nil,   -- uptime
+      lastError    = not svc.running and svc.lastError or nil,
     }
   end
   table.sort(result, function(a, b) return a.name < b.name end)
@@ -718,7 +755,7 @@ function rc.tryRestart(name)
   end
   svc.restartCount = svc.restartCount + 1
   if log then log.info("rc", "Restarting service: " .. name .. " (attempt " .. svc.restartCount .. ")") end
-  local ok, err = launch(svc)
+  local ok, err = launch(name, svc)
   if ok then return true end
   if log then log.warn("rc", "Restart failed: " .. name .. ": " .. err) end
   return false

@@ -105,6 +105,26 @@ test("...and nothing ran", nil, sharedEnv.RAN)
 ok, why = rc.start("plain")
 test("a plain rc.d script is not started as a service", false, ok)
 
+-- A package brings a service with the short name of a shipped one, and
+-- `pkg install` says to start it by that name. It must be that one: rshd is
+-- TOS's remote shell, installed switched off.
+files["/etc/rc.d/20-rshd.lua"] = "return { start = function() SHIPPED = true end, stop = function() SHIPPED = false end }"
+rc.init({ fs = makeFs(files) })
+rc.runAll()
+rc.stop("20-rshd")
+sharedEnv.SHIPPED = nil
+test("the short name of a shipped service starts it", true, (rc.start("rshd")))
+test("...", true, sharedEnv.SHIPPED)
+rc.stop("rshd")
+sharedEnv.SHIPPED, sharedEnv.RAN = nil, nil
+files["/etc/rc.d/rshd.lua"] = svc(9)
+ok, why = rc.start("rshd")
+test("a file of exactly that name is the one that is started", 9, sharedEnv.RAN)
+test("...and the shipped one is left alone", nil, sharedEnv.SHIPPED)
+rc.stop("rshd")
+test("...by `service enable` and `disable` too", true, (rc.setBootEnabled("rshd", false)))
+test("...", true, files["/etc/rc.d/rshd.disabled"] ~= nil and files["/etc/rc.d/20-rshd.disabled"] == nil)
+
 -- #SEC: the name is a path inside /etc/rc.d, never outside it.
 files["/tmp/x.lua"] = "return { start = function() ESCAPED = true end, stop = function() end }"
 for _, bad in ipairs({ "../tmp/x", "../../tmp/x", "/tmp/x", "a/../../tmp/x" }) do

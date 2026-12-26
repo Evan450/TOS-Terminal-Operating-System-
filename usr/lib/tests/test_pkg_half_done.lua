@@ -132,6 +132,65 @@ do
   test("...so the next install works" .. (ok and "" or ": " .. tostring(why)), true, ok)
 end
 
+do
+  -- Boot starts every script in /etc/rc.d that has no .disabled beside it,
+  -- whatever became of its package. The power goes at each write in turn.
+  local function cuts(from, go)
+    local n, on, both = 0, {}, 0
+    while true do
+      local D = machine()
+      for v = 1, from do D.put("/usr/repo", svc(v), svcBodies(v)); if v < from then assert(D.install("svc")) end end
+      local real, off, left = {}, false, n
+      for _, op in ipairs({ "open", "write", "remove", "rename", "makeDirectory", "list", "read",
+                            "exists", "isDirectory", "size" }) do
+        real[op] = D.disk[op]
+        D.disk[op] = function(a, b)
+          if op == "write" or op == "remove" or op == "rename" or op == "makeDirectory"
+             or op == "open" and b == "w" then
+            off, left = off or left == 0, left - 1
+          end
+          if off then error("power cut", 0) end
+          return real[op](a, b)
+        end
+      end
+      pcall(go, D)
+      for op, f in pairs(real) do D.disk[op] = f end
+      if D.files["/etc/rc.d/svc.lua"] then
+        both = both + 1
+        if not D.files["/etc/rc.d/svc.disabled"] then on[#on + 1] = n end
+      end
+      if not off then break end
+      n = n + 1
+    end
+    return table.concat(on, " "), both
+  end
+  local on, both = cuts(1, function(D) D.install("svc") end)
+  test("setup: some cuts leave the script there", true, both > 3)
+  test("no cut in an install leaves a service that starts switched off to start at the next boot", "", on)
+  on, both = cuts(2, function(D) D.upgrade("svc") end)
+  test("setup: ...and so in an upgrade", true, both > 3)
+  test("no cut in its upgrade does either", "", on)
+end
+do
+  -- The mark is made first, and goes again with an install that fails.
+  local D = machine()
+  D.put("/usr/repo", svc(1), svcBodies(1))
+  D.files["/usr/repo/svc/usr/lib/svc.lua"] = "damaged"
+  test("setup: a damaged file fails it", false, (D.install("svc")))
+  test("...and no mark is left", "", D.find("svc"))
+  -- One the operator switched on stays on, and a script that is gone needs none.
+  D.put("/usr/repo", svc(1), svcBodies(1))
+  assert(D.install("svc"))
+  D.fs.remove("/etc/rc.d/svc.disabled")
+  D.put("/usr/repo", svc(2), svcBodies(2))
+  assert(D.upgrade("svc"))
+  test("an upgrade leaves on what was on", nil, D.files["/etc/rc.d/svc.disabled"])
+  D.fs.writeFile("/etc/rc.d/svc.disabled", "1")
+  D.put("/usr/repo", { name = "svc", version = "3.0.0", kind = "lib" }, { ["/usr/lib/svc.lua"] = "return 3" })
+  assert(D.upgrade("svc"))
+  test("...and no mark for a service the new version does not have", "", D.find("/etc/rc.d"))
+end
+
 print()
 print("-- an upgrade that cannot be made --")
 do
@@ -171,6 +230,17 @@ do
   ok, why = D.upgrade("svc")
   has("a copy with a file missing is refused", why, "E-604")
   test("...and version 3 is still installed", "3.0.0", (D.pkg.info("svc") or {}).version)
+
+  -- One this machine cannot run. Only the install looked, after the old
+  -- version had gone.
+  local m5 = svc(5)
+  m5.lua = "9.9"
+  D.put("/usr/repo", m5, svcBodies(5))
+  ok, why = D.upgrade("svc")
+  test("a version for a newer Lua is refused", false, ok)
+  has("...for that", why, "needs the Lua 9.9 architecture")
+  test("...and version 3 is still installed", "3.0.0", (D.pkg.info("svc") or {}).version)
+  test("...with its files", b3["/usr/lib/svc.lua"], D.files["/usr/lib/svc.lua"])
 end
 
 print()
@@ -292,6 +362,29 @@ do
   ok, sum = D.pkg.exportDisk("/mnt/disk", { session = D.root, only = { "solid" } })
   has("a program that is not as it was installed is a warning, not a success",
     table.concat(sum.problems, "; "), "/usr/lib/solid.lua")
+end
+
+print()
+print("-- a folder that cannot be listed is not an empty one --")
+do
+  --! A listing that failed (a machine short of memory, a share of another
+  --! machine) is an empty table and a reason. Only the table was looked at, so
+  --! an uninstall took the folder for one it had emptied, and OpenComputers
+  --! removes a folder with everything in it.
+  local D = machine()
+  D.put("/usr/repo", { name = "app", version = "1.0.0", kind = "lib" },
+    { ["/usr/modules/shared/app.lua"] = "return 1" })
+  assert(D.install("app"))
+  D.fs.writeFile("/usr/modules/shared/mine.txt", "somebody's own")
+  local list = D.disk.list
+  D.disk.list = function(p)
+    if p:find("shared", 1, true) then error("not enough memory", 0) end
+    return list(p)
+  end
+  test("the uninstall works", true, (D.uninstall("app")))
+  D.disk.list = list
+  test("...and what else is in the folder is still there", "somebody's own",
+    D.files["/usr/modules/shared/mine.txt"])
 end
 
 print()

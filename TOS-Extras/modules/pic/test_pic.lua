@@ -586,8 +586,31 @@ do
 end
 
 do
-  -- Where a converted picture goes, through the real sandbox and disk.
+  -- Names without a folder, through the real sandbox and disk.
   local m = dofile("build/rig.lua")("./").machine({ cap = 1024 * 1024 })
+  m.install("modules/pic")
+  m.proc.session = m.alice
+  assert(m.fs.makeDirectory("/home/alice/shots"))
+  assert(m.fs.writeFile("/home/alice/shots/a.png", FIX.big))
+  m.cwd = "/home/alice/shots"
+  local out = m.run("pic", "info", "a.png")
+  test("a name is one in the folder the shell is in", has(out, "PNG, 96x64 pixels"), out)
+  out = m.run("pic", "convert", "a.png", "../a.pic")
+  test("...to read and to write", has(out, "Wrote /home/alice/a.pic") and m.raw("/home/alice/a.pic") ~= nil, out)
+  m.keys("q")
+  local shown
+  m.onKey = function() shown = m.screen.text() end
+  out = m.run("pic", "a.png")
+  m.onKey = nil
+  test("...and to look at", has(shown or "", "a.png"), out)
+  out = m.run("pic", "b.png")
+  test("one that is not there is named in full", has(out, "No such file: /home/alice/shots/b.png"), out)
+end
+
+do
+  -- Where a converted picture goes, on a TOS that cannot say which folder
+  -- the shell is in.
+  local m = dofile("build/rig.lua")("./").machine({ cap = 1024 * 1024, noFolder = true })
   m.install("modules/pic")
   m.proc.session = m.alice
   assert(m.fs.writeFile("/home/alice/a.png", FIX.big))

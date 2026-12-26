@@ -34,7 +34,7 @@ RESOLUTION
               screenRowsPerBlock in /etc/tos.cfg.
       max     Use the hardware maximum (the old behavior).
       WxH     An explicit resolution, e.g. 80x25. Clamped to the max, with a
-              warning if the request didn't fit.
+              warning if the request didn't fit. 50x16 is the smallest.
 
 PROGRAMS
     A packaged program can declare the resolution it needs in its manifest:

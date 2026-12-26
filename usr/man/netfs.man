@@ -72,7 +72,9 @@ SECURITY
 EXAMPLES
     Share a read-only directory with one machine:
 
+      protect off
       edit /etc/netfs-exports.cfg
+      protect on
       service start netfsd
       netfs status
 

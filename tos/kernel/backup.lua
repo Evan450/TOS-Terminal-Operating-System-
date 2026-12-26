@@ -118,13 +118,14 @@ local function walkTree(srcRoot, session, excludes, skipped)
       end
       local list, listErr = securefs.list(full, session)
       if type(list) ~= "table" or listErr then
-        leaveOut("cannot be listed: " .. tostring(listErr or "no answer"))
-      else
-        for _, name in ipairs(list) do
-          local clean = name:gsub("/$", "")
-          if not excludes[clean] then
-            visit(rel .. "/" .. clean)
-          end
+        leaveOut((type(list) == "table" and list[1] and "cannot all be listed: " or "cannot be listed: ")
+          .. tostring(listErr or "no answer"))
+      end
+      -- What a pool with a disk out can still list is worth keeping.
+      for _, name in ipairs(type(list) == "table" and list or {}) do
+        local clean = name:gsub("/$", "")
+        if not excludes[clean] then
+          visit(rel .. "/" .. clean)
         end
       end
     else

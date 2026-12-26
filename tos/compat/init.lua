@@ -10,6 +10,42 @@
 
 local compat = {}
 
+-- Map of OpenOS module name -> TOS compat module path
+local shims = {
+  ["sides"]         = "compat.sides",
+  ["colors"]        = "compat.colors",
+  ["keyboard"]      = "compat.keyboard",
+  ["text"]          = "compat.text",
+  ["serialization"] = "compat.serialization",
+  ["buffer"]        = "compat.buffer",
+  ["term"]          = "compat.term",
+  ["filesystem"]    = "compat.filesystem",
+  ["event"]         = "compat.event",
+  ["shell"]         = "compat.shell_api",
+  ["io"]            = "compat.io",
+  -- Registering the name is harmless without a card: the library loads
+  -- and every call reports "no primary internet card found", which is
+  -- exactly what OpenOS does on a machine without one. Whether a
+  -- SANDBOXED caller can reach the card is decided by the `internet`
+  -- capability, not by this table.
+  ["internet"]      = "compat.internet",
+  -- Measured 2026-09-20 against the nine OpenComputers loot disks and the
+  -- OpenPrograms corpus: `robot`, `process` and `note` were the ONLY
+  -- OpenOS module names that real programs require and we did not answer
+  -- to. thread, uuid, rc, bit32, tty, sh, vt100, devfs, transforms,
+  -- package and pipe were required by no program in either corpus, so
+  -- they stay unshimmed until something asks. (docs/OS-SURVEY-2026-09.md)
+  --
+  -- Same reasoning as `internet` above for a machine with no robot: the
+  -- library loads and every call reports "no robot component". Whether a
+  -- SANDBOXED caller reaches the robot is decided by the
+  -- `peripheral.robot` capability, checked per call inside
+  -- kernel.peripheral.robot, not by this table.
+  ["robot"]         = "compat.robot",
+  ["process"]       = "compat.process",
+  ["note"]          = "compat.note",
+}
+
 --- Register all compatibility modules in the require() cache.
 -- After this, require("term"), require("filesystem"), etc. work
 -- as OpenOS programs expect.
@@ -31,41 +67,6 @@ function compat.init(opts)
   -- We need to pre-register our shims so they're found before
   -- the search path lookup (which wouldn't find "term" etc.)
 
-  -- Map of OpenOS module name -> TOS compat module path
-  local shims = {
-    ["sides"]         = "compat.sides",
-    ["colors"]        = "compat.colors",
-    ["keyboard"]      = "compat.keyboard",
-    ["text"]          = "compat.text",
-    ["serialization"] = "compat.serialization",
-    ["buffer"]        = "compat.buffer",
-    ["term"]          = "compat.term",
-    ["filesystem"]    = "compat.filesystem",
-    ["event"]         = "compat.event",
-    ["shell"]         = "compat.shell_api",
-    ["io"]            = "compat.io",
-    -- Registering the name is harmless without a card: the library loads
-    -- and every call reports "no primary internet card found", which is
-    -- exactly what OpenOS does on a machine without one. Whether a
-    -- SANDBOXED caller can reach the card is decided by the `internet`
-    -- capability, not by this table.
-    ["internet"]      = "compat.internet",
-    -- Measured 2026-09-20 against the nine OpenComputers loot disks and the
-    -- OpenPrograms corpus: `robot`, `process` and `note` were the ONLY
-    -- OpenOS module names that real programs require and we did not answer
-    -- to. thread, uuid, rc, bit32, tty, sh, vt100, devfs, transforms,
-    -- package and pipe were required by no program in either corpus, so
-    -- they stay unshimmed until something asks. (docs/OS-SURVEY-2026-09.md)
-    --
-    -- Same reasoning as `internet` above for a machine with no robot: the
-    -- library loads and every call reports "no robot component". Whether a
-    -- SANDBOXED caller reaches the robot is decided by the
-    -- `peripheral.robot` capability, checked per call inside
-    -- kernel.peripheral.robot, not by this table.
-    ["robot"]         = "compat.robot",
-    ["process"]       = "compat.process",
-    ["note"]          = "compat.note",
-  }
 
   local loaded = 0
   local failed = 0
@@ -296,14 +297,13 @@ end
 --- Get the list of registered shims.
 function compat.list()
   local result = {}
-  local names = {"sides","colors","keyboard","text","serialization",
-                  "buffer","term","filesystem","event","shell","io"}
-  for _, name in ipairs(names) do
+  for name in pairs(shims) do
     result[#result + 1] = {
       name = name,
       loaded = package.loaded[name] ~= nil,
     }
   end
+  table.sort(result, function(a, b) return a.name < b.name end)
   return result
 end
 

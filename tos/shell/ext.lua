@@ -37,8 +37,14 @@ function X.hostname(a,ctx)
       ctx.o("Setting the hostname requires admin (it is this machine's name on the network).",0xFF0000)
       return
     end
-    local name = a[1]
-    if #name > 32 or name:find("%c") then
+    --! `hostname ""` took the machine's name away, and `hostname my box`
+    --! named it "my" and said nothing of the rest. (test_command_answers.lua)
+    if a[2] then
+      ctx.o('One name, please: put it in quotes if it has a space.',0xFF0000)
+      return
+    end
+    local name = a[1]:match("^%s*(.-)%s*$")
+    if name == "" or #name > 32 or name:find("%c") then
       ctx.o("Hostname must be 1-32 printable characters.",0xFF0000)
       return
     end
@@ -85,7 +91,8 @@ end
 
 -- Resolve a user-supplied identifier (alias / full uuid / scan-index)
 -- to a full address. Falls through to the raw string when no helper
--- resolves it, so the existing trust APIs can still reject it.
+-- resolves it, so the existing trust APIs can still reject it, and says so
+-- in a second value: a line the caller can print.
 local function resolvePeer(s)
   if type(s) ~= "string" or s == "" then return s end
   -- Scan-index form: a bare integer references the last scan's nth peer.
@@ -95,6 +102,8 @@ local function resolvePeer(s)
   if A and A.resolve then
     local addr = A.resolve(s)
     if addr then return addr end
+    return s, "No machine here goes by '" .. s
+      .. "'. Use its number in 'net peers', its alias or its address."
   end
   return s
 end
@@ -361,7 +370,10 @@ function X.net(a,ctx)
     if ok2 then ctx.o("Forgot peer "..fmtAddr(addr).." (record removed).",0x00FF00)
     else ctx.o(err2 or "Forget failed",0xFF0000) end
   elseif s=="request" and a[2] then
-    local addr = resolvePeer(a[2])
+    --! `net request bravo` answered "Trust request sent to bravo....", and
+    --! it had gone to nobody: that is not an address. (test_net_no_such_peer.lua)
+    local addr, none = resolvePeer(a[2])
+    if none then ctx.o(none,0xFF0000) return end
     local ok2, err2 = NM.requestTrust(addr)
     if ok2 then
       ctx.o("Trust request sent to "..fmtAddr(addr)..".",0x00FF00)
@@ -393,10 +405,11 @@ function X.net(a,ctx)
     local sub2 = a[2]
     if sub2 == "add" or sub2 == "set" then
       local name = a[3]
-      local addr = resolvePeer(a[4])  -- accept "alias add foo 3" if scan was run
+      local addr, none = resolvePeer(a[4])  -- accept "alias add foo 3" if scan was run
       if not name or not addr then
         ctx.o("Usage: net alias add <name> <peer>",0xFFFF00); return
       end
+      if none then ctx.o(none,0xFF0000) return end
       local ok2, err2 = A.set(name, addr)
       if ok2 then
         ctx.o(string.format("alias %s -> %s", name, fmtAddr(addr)), 0x00FF00)
@@ -445,7 +458,9 @@ function X.net(a,ctx)
     if sub2 == "start" then
       -- With a peer, the window pairs that one address, and only such a
       -- window pairs over the mesh (kernel/net/chatpair.lua, "Over the mesh").
-      local forPeer = a[3] and resolvePeer(a[3]) or nil
+      local forPeer, none
+      if a[3] then forPeer, none = resolvePeer(a[3]) end
+      if none then ctx.o(none,0xFF0000) return end
       local code, expiresAt = CP.startWindow(forPeer)
       if not code then
         ctx.o("could not open pairing window: " .. tostring(expiresAt), 0xFF0000)
@@ -504,7 +519,8 @@ function X.ping(a,ctx)
   end
   local protocol = NM.getProtocol and NM.getProtocol()
   if not protocol then ctx.o("Network protocol unavailable",0xFF0000) return end
-  local addr = resolvePeer(a[1])
+  local addr, none = resolvePeer(a[1])
+  if none then ctx.o(none,0xFF0000) return end
   local got, t0 = false, computer.uptime()
   local lid = NM.onceFrom and NM.onceFrom(protocol.TYPE.PONG, addr, function() got = true end)
   local ok, err = NM.send(addr, protocol.ping())

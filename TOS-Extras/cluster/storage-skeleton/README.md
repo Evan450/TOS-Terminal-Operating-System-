@@ -1,19 +1,25 @@
 # cluster-storage — the cluster's scratch store (Storage Node)
 
 A Storage Node holds the data the Master would otherwise have to push through
-a 6 KB packet: when a job's task list for one Manager is too big to send
-inline, the Master writes it here under `job-<id>/tasks/assignment-<n>`, sends
-the Manager a pointer, and releases the key when the job finishes. The design
+a 6 KB packet: when a job's task list for one Manager, or the job's inputs, are
+too big to send inline, the Master writes them here under `job-<id>/`, sends
+the Manager a pointer, and releases them when the job finishes. A job with
+`result_sink = "public"` leaves its results here too, for as long as the Master
+has the job on record (`cluster result` reads them back). The design
 is [storage-spec-draft.md](../storage-spec-draft.md); the wire format is
 §4.5 of [cluster-protocol-spec-draft.md](../cluster-protocol-spec-draft.md).
 
 **What it is:** one node over its own disk (the spec's §9 step 3), or one member of a
 **storage pool** (§9 step 4, built 2026-11-07, 1.1.0 here and cluster-master 1.2.0). In a
 pool the Master places every key itself, so a node never knows it is in one; see
-[A pool](#a-pool) below. **What it is not:** `inputs_ref` or `result_sink = "public"`,
-which are still dead. Nothing in the Master needs a node — with none configured, or one
-that is full or unreachable, jobs fall back to inline payloads, so a missing scratch tier
-costs a bigger packet, never a failed job.
+[A pool](#a-pool) below. Nothing in the Master needs a node: with none configured, or one
+that is full or unreachable, jobs fall back to inline payloads. What a job loses is size.
+Without a node one task, the job's inputs with it, must fit in 4 KB and one assignment's
+results in 32 KB; with one, a task and its own result may each be 32 KB, the inputs
+another 32 KB, and one assignment's results together as much as its Manager can hold.
+
+**What it is not: private.** Anyone on the network can read a stored task list, input or
+result, and they are sent unsealed. Small ones stay in the sealed assignment instead.
 
 ## What's here
 
@@ -66,7 +72,8 @@ Master), the answers the operator approved in the spec's §10:
 
 | Key | Goes to | Stands when |
 |---|---|---|
-| `job-<id>/...` (task lists) | the top two members by rendezvous hash | **both** have it. One copy is less safe than the inline payload it would replace, so a short write is released and the job stays inline. |
+| `job-<id>/...` (task lists, inputs) | the top two members by rendezvous hash of the job, so all of one job is on the same two | **both** have it. One copy is less safe than the inline payload it would replace, so a short write is released and the job stays inline. |
+| `job-<id>/results/...` | the same two | one has it; the Master records which did. |
 | `shared/...` | every member | a majority have it. Each write is versioned (counter, Master's address); a node refuses an older version, and the Master's repair sweep (`storage_repair_interval`, 120 s) brings the rest up. |
 | anything else | the top member by hash | it has it |
 
@@ -78,6 +85,9 @@ every member and names any that did not answer rather than returning a short lis
 were whole. Adding a member changes where new keys go, and only the ones it now ranks
 for. Nothing is migrated: a key already written stays where it is, the assignment names
 its members, and job keys end with their job.
+
+The Master extends a job's keys, and releases them, by prefix: one packet to each member
+for everything under `job-<id>/`.
 
 Each member's `/etc/cluster-storage.cfg` names the same Master, and the Master trusts each
 member, as for one node. A Manager running a node on its own box reports that node's free
@@ -91,6 +101,12 @@ space in its heartbeat.
   closed ports and silently discarded, while the Master quietly fell back to inline payloads —
   so nothing ever looked broken. The tests had hidden it by faking a delivery the radio would
   not make, which is why `test_storage_wire.lua` models the air instead.
+- **Results are written on 2100, signed.** kernel.net drops a `STORE_PUT` from a machine the
+  node does not trust before this daemon hears of it, so on 2101 each Manager would need
+  pairing with each node. Instead the Master stores a random word at `job-<id>/pass` and
+  sends it to the job's Managers, sealed; a `PUT` on 2100 must carry the HMAC of its key and
+  data under that word, and can only land in `job-<id>/results/`. The word itself is never
+  given out, by either plane.
 - **Replies go out on the node's default port, not 2101.** The Master opens only its own
   listen port, so a reply addressed to 2101 would never arrive. kernel.net ignores the port
   on inbound TOS traffic and dispatches on packet type, so the requester hears it wherever it

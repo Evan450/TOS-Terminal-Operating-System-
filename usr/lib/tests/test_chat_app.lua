@@ -158,6 +158,8 @@ typeLine("alpha:psst")
 eq("directed send", 1, #sent)
 eq("directed resolves hostname to address", "aaaa1111", sent[1].addr)
 eq("directed text", "psst", sent[1].text)
+eq("...and the line on screen says who got it", "[myhost -> alpha] psst",
+  tab.messages[#tab.messages].text)
 
 sent = {}
 typeLine("beta:psst")

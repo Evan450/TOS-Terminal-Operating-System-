@@ -9,7 +9,7 @@ local env = {}
 
 -- System-wide defaults (inherited by all processes if not overridden)
 local defaults = {
-  PATH     = "/usr/bin:/bin:/tos/shell",
+  PATH     = "/usr/bin:/bin",
   HOME     = "/",
   SHELL    = "/tos/shell/init.lua",
   TERM     = "tos",

@@ -357,6 +357,13 @@ def test_manual_headings_do_not_come_from_code_fences(real):
     assert not [d for d in real.docs if d.kind == "manual" and len(d.title) < 4]
 
 
+def test_documents_do_not_push_the_same_report_off_the_list():
+    docs = [T.Doc("changelog", "Unreleased", "Mesh mail stuck in the outbox", "part %d" % i) for i in range(5)]
+    docs.append(T.Doc("issue", "#7", "Mesh mail stuck at a neighbour", "it never leaves", state="open"))
+    got = [d.ref for d, _ in T.rank_related("mesh mail stuck in outbox", docs)]
+    assert len(got) == 3 and got[-1] == "#7"
+
+
 @pytestmark_real
 def test_duplicate_of_an_existing_issue_is_suggested_not_decided(real):
     other = T.Doc("issue", "#7", "Mail to a neighbour is never delivered over the mesh",

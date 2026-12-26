@@ -19,9 +19,9 @@
 -- Run: lua usr/lib/tests/test_rc_peek_decay.lua   (from TOS-Dev)
 
 local passed, failed = 0, 0
-local function test(name, cond)
+local function test(name, cond, detail)
   if cond then passed = passed + 1; print("  PASS: " .. name)
-  else failed = failed + 1; print("  FAIL: " .. name) end
+  else failed = failed + 1; print("  FAIL: " .. name .. (detail and "  (" .. tostring(detail) .. ")" or "")) end
 end
 
 package.path = "tos/?.lua;tos/?/init.lua;" .. package.path
@@ -88,6 +88,22 @@ test("no caps means rc's defaults", s and s.caps and s.caps.net and s.caps.compo
   and s.caps["fs.read"])
 
 print()
+print("-- the peek costs little --")
+do
+  -- Instructions to start a service with this much code before its table.
+  local function work(lines)
+    local src, n = ("local x = 'a' .. 'b'\n"):rep(lines) .. "return { " .. BODY .. " }", 0
+    src = src:gsub("local x", "x", lines - 1)
+    debug.sethook(function() n = n + 100 end, "", 100)
+    local svc = boot(src)
+    debug.sethook()
+    assert(svc and svc.running, svc and svc.error)
+    return n
+  end
+  local a, b = work(10), work(260)
+  test("250 more lines of code cost under 60 instructions each (250 before)", b - a < 250 * 60, (b - a) / 250)
+end
+
 print("-- the peek ignores comments --")
 s = boot('-- old: caps = { "load" }\nreturn { caps = { "net" }, ' .. BODY .. ' }')
 test("a commented-out caps table is not the one read", s and s.caps and s.caps.net

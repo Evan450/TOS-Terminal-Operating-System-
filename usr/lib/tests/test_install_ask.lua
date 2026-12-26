@@ -45,9 +45,11 @@ local function lift(src, name)
   local to = cstart and select(2, src:find("\nend\n", cstart, true))
   test(name .. ": answerOf..confirm can be lifted out", from and to)
   if not (from and to) then return nil end
-  local reads = {}
+  local reads, warned = {}, {}
   local env = setmetatable({
     color = function() end,
+    warn = function(s) warned[#warned + 1] = s end,
+    t = function(_, english) return english end,
     io = { write = function() end, read = function() return nil end },
     print = function() end,
     term = { read = function()
@@ -56,11 +58,12 @@ local function lift(src, name)
       return r
     end },
   }, { __index = _G })
-  local chunk = assert(load(src:sub(from, to) .. "\nreturn answerOf, ask, confirm, CANCELLED",
+  local chunk = assert(load(src:sub(from, to) .. "\nreturn answerOf, ask, confirm, CANCELLED, askNumber",
     "=" .. name, "t", env))
-  local answerOf, ask, confirm, CANCELLED = chunk()
-  return { answerOf = answerOf, ask = ask, confirm = confirm, CANCELLED = CANCELLED,
-           script = function(...) reads = { ... } end }
+  local answerOf, ask, confirm, CANCELLED, askNumber = chunk()
+  return { answerOf = answerOf, askNumber = askNumber, ask = ask, confirm = confirm, CANCELLED = CANCELLED,
+           script = function(...) reads, warned = { ... }, {} end,
+           left = function() return #reads end, warned = function() return table.concat(warned, "|") end }
 end
 
 for _, which in ipairs({ { "install.lua", install }, { "bootstrap.lua", bootstrap } }) do
@@ -102,6 +105,43 @@ for _, which in ipairs({ { "install.lua", install }, { "bootstrap.lua", bootstra
     test("y is yes", L.confirm("Remove?", "n") == true)
     L.script("n\n")
     test("n is no", L.confirm("Continue?") == false)
+
+    --! At "Choice [1/2/3]" anything that was not 2 or 3 was 1, so a `y` meant
+    --! for the next question picked Computer, or Standard security.
+    local three = { "1", "2", "3" }
+    L.script("y\n", "4\n", "2\n")
+    test("a choice that is not listed is asked for again", L.ask("Choice", three, "1") == "2")
+    test("...both times", L.left() == 0)
+    test("...and it says what is listed", L.warned():find("1, 2, 3", 1, true) ~= nil, L.warned())
+    L.script("y\n", "\n")
+    test("Enter then is still the default", L.ask("Choice", three, "3") == "3")
+    L.script(" 3 \n")
+    test("a space beside the answer is not another answer", L.ask("Choice", three, "1") == "3")
+    L.script("ok\n", "n\n")
+    test("neither is a word at a yes or no question", L.confirm("Continue?") == false)
+    test("...it asks again", L.left() == 0)
+    L.script("YES\n")
+    test("yes in full is a yes", L.confirm("Remove?", "n") == true)
+    L.script("No\n")
+    test("...and no a no", L.confirm("Continue?") == false)
+    L.script("y\n", false)
+    okC, res = pcall(L.ask, "Choice", three, "1")
+    test("Ctrl+C at the second asking still means stop", name == "install.lua" and not okC
+      and res == L.CANCELLED or name ~= "install.lua" and okC and res == nil, tostring(res))
+    L.script(" tos-7 \n")
+    test("a question with no list takes what is typed", L.ask("Hostname", nil, "tos-1") == " tos-7 ")
+    if L.askNumber then
+      -- `Listen port: 4 2` was the old port, and so was 70000.
+      L.script("4 2\n", "70000\n", "0\n", "42.5\n", " 43 \n")
+      test("a number that will not do is asked for again", L.askNumber("Listen port", 1, 65535, 42) == 43)
+      test("...each time", L.left() == 0)
+      test("...and it says what will", L.warned():find("1 - 65535", 1, true) ~= nil, L.warned())
+      L.script("\n")
+      test("Enter is what it was", L.askNumber("Listen port", 1, 65535, 42) == 42)
+      L.script("x\n", false)
+      okC, res = pcall(L.askNumber, "Listen port", 1, 65535, 42)
+      test("Ctrl+C stops there too", not okC and res == L.CANCELLED, tostring(res))
+    elseif name == "install.lua" then test("install.lua has askNumber", false) end
   end
 end
 

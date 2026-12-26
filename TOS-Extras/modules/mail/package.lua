@@ -21,9 +21,28 @@
 return {
   -- 1.0.2 — a mailbox over 256 KB came back as "no mail", and the next message
   -- replaced everything in it; on a full disk a delivery emptied the box and
-  -- was still acknowledged. A box is read at any size and kept to the newest
-  -- 200 messages or 200 KB, and what cannot be stored is refused, so the
-  -- sender keeps trying. (test_mail_box_limits.lua)
+  -- was still acknowledged. What cannot be stored is refused now, so the
+  -- sender keeps trying. A box is read and written one mail at a time, so a
+  -- 2 MB machine opens any size: with a 292 KB box on the screen, a new mail
+  -- stopped the machine. The screens keep the list, 24 KB for that box, and
+  -- read a mail's text when it is opened. A box is kept to the newest 200
+  -- messages or a sixteenth of the memory (at most 200 KB). A mail that cannot
+  -- be deleted says why, where the inbox used to look empty. A mail offered
+  -- again after a power cut is acknowledged: it is in the box already.
+  -- Marking a mail read no longer drops what arrived since the screen opened
+  -- the box, and a trusted machine's hostname is a recipient, as the README
+  -- says. (test_mail_box_limits.lua) A reply is addressed to the writer's
+  -- machine as well as their name, which on its own was refused every time,
+  -- and mail for a name with no account goes to the machine's box, where an
+  -- admin finds it, not to a box nobody can open. (test_mail_reply.lua)
+  -- Ctrl+C leaves the mailbox, or gives up the message being written; twice,
+  -- it ended the session, message and all. A power cut in the first save of a
+  -- mailbox left half a mail, which came back as a damaged box.
+  -- The tab has a menu of its own, and says on its bottom row how many mails
+  -- are unread and being sent, on a TOS whose tabs can. What became of a mail
+  -- stands in the tab until the next key, where "Send failed" was gone at once
+  -- and the text with it: it is kept, and Write offers it again. A mail can be
+  -- written in Russian, or any language, and is folded between its letters.
   --
   name        = "mail",
   version     = "1.0.2",

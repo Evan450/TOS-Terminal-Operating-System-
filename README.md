@@ -7,7 +7,7 @@
 - **OpenComputers 1.7.5 or newer on Minecraft 1.12.2.** TOS is developed against 1.8.10, the current release.
 - **A CPU set to the Lua 5.3 or 5.4 architecture.**
 - **1 MB of memory**, or 1.25 MB with a network card. The full interface needs 1.5 MB.
-- **A hard drive with about 1.6 MB free.**
+- **A hard drive with about 1.8 MB free.**
 
 The details are under [Requirements](#requirements).
 
@@ -38,7 +38,7 @@ wget -f https://raw.githubusercontent.com/Evan450/TOS-Terminal-Operating-System-
 > [!IMPORTANT]
 > Keep the leading slash in `/bootstrap.lua`. `wget` saves the file at the root of the drive, and the root is not on OpenOS's search path, so plain `bootstrap.lua` answers "command not found".
 
-With OPPM instead: `oppm register Evan450/TOS-Terminal-Operating-System-`, then `oppm install tos`, then `bootstrap`. Either way the download is staged first, wherever OpenOS has the most room (`/tmp`, `/home` or `/`), and needs about 1.6 MB there.
+With OPPM instead: `oppm register Evan450/TOS-Terminal-Operating-System-`, then `oppm install tos`, then `bootstrap`. Either way the download is staged first, wherever OpenOS has the most room (`/tmp`, `/home` or `/`), and needs about 1.8 MB there.
 
 The installer asks which drive TOS goes on when the machine has more than one (`/bootstrap.lua --help` explains it in the game), then a few setup questions — among them what kind of machine this is, how strict logins should be and, with a network card, whether to encrypt network traffic — and then offers to write the TOS BIOS: type `flash` to accept. No Internet Card, or want to know what each question does? [MANUAL §1.2](MANUAL.md#12-installing-tos) covers installing from a disk and every question.
 
@@ -77,9 +77,9 @@ It is **keyboard-first and built to run infrastructure**: a base that has to kee
 
 **A network card needs another 256 KB.** A network card or linked card brings up the network stack and its services: about 170 KB that a machine without one never loads. With one, 1 MB starts the command line but none of its commands load, so the minimum is 1.25 MB, which also runs the package manager. The panels still run at 1.5 MB, with about 280 KB free.
 
-Below 1 MB TOS does not reach a usable shell. At 768 KB the command line starts, but its commands do not load; at 384 KB or less the kernel itself does not fit. (Measured on a fresh install with a T1 CPU, logged in, after one command; free memory moves by tens of KB from one boot to the next, so each figure is about the lowest seen. `python tos.py floorcheck` re-checks every memory floor in this section on headless machines; it reports the free-memory figures but does not fail on them, and it does not measure the drive.)
+Below 1 MB TOS does not reach a usable shell. At 768 KB you can log in, but no shell fits and the emergency terminal comes up instead; at 384 KB or less the kernel itself does not fit. (Measured on a fresh install with a T1 CPU, logged in, after one command; free memory moves by tens of KB from one boot to the next, so each figure is about the lowest seen. `python tos.py floorcheck` re-checks every memory floor in this section on headless machines; it reports the free-memory figures but does not fail on them, and it does not measure the drive.)
 
-- **Drive**: about 1.6 MB free. A Tier 2 drive (2 MB) holds TOS on its own, with about 500 KB left after first boot: room for add-ons and for `srm baseline --full` (about 150 KB). On a smaller drive, `install.lua --profile minimal` installs the command line and the core of TOS, about 530 KB, and the installer offers it when nothing else fits ([MANUAL §1.2](MANUAL.md#12-installing-tos)). Installing from OpenOS onto the same drive needs a Tier 3 drive (4 MB), since OpenOS is still there while TOS copies. TOS does not fit on a floppy.
+- **Drive**: about 1.8 MB free. A Tier 2 drive (2 MB) holds TOS on its own, with about 400 KB left after first boot: room for add-ons and for `srm baseline --full` (about 150 KB). On a smaller drive, `install.lua --profile minimal` installs the command line and the core of TOS, about 530 KB, and the installer offers it when nothing else fits ([MANUAL §1.2](MANUAL.md#12-installing-tos)). Installing from OpenOS onto the same drive needs a Tier 3 drive (4 MB), since OpenOS is still there while TOS copies. TOS does not fit on a floppy.
 - **CPU**: any tier, on the Lua 5.3 or 5.4 architecture. A new CPU is 5.3; to switch one, hold it and sneak + right-click until it names the architecture you want. Lua 5.4 is offered only on OpenComputers 1.8.0 or later, and only where the server has turned it on (`enableLua54` is off by default), so 5.3 is the one to expect. On a 5.2 CPU the installer, the BIOS and TOS all stop and say so.
 - **GPU**: any tier, detected automatically. Tier 1 is monochrome, so themes are off there; Tier 2 snaps themes to its 16 colours; Tier 3 shows them closely, snapping each colour to the nearest of its 256.
 - **Several screens**: each GPU and screen pair is its own seat, with its own login. One computer has one CPU, so it works best when people take turns — see [MANUAL Chapter 1](MANUAL.md#1-what-tos-is).
@@ -104,7 +104,7 @@ Or insert an Optional Utilities disk and run `pkg install` to pick from a menu. 
 - **An unverified package needs a deliberate yes.** `pkg install` refuses a package that does not list a SHA-256 for every file, unless you add `--allow-unverified`. A *service* package runs at boot outside the sandbox, as the account it declares or as root, so only root may install one, and installing one trusts its author with the machine.
 - **An unsigned package installs on an admin's say-so.** TOS checks a signature when a package has one and refuses one that does not verify, but by default it installs an unsigned package, and one signed by a key you have not trusted, with a warning. `pkg trust require on` refuses both.
 - **Seats are bound at boot.** Swapping or renaming screens while TOS runs can leave a seat without input until the next reboot.
-- **TOS cannot stop a runaway program.** OpenComputers keeps the hook that preemption would need, so a program that never yields runs until OpenComputers restarts the computer.
+- **TOS cannot interrupt its own code or a service.** OpenComputers keeps the hook that would need. Programs are given countdowns in their loops as they load, so one that computes shares the machine and Ctrl+C ends one that never waits; a kernel function, a service or a function that only calls itself holds every seat until it is done, or until OpenComputers ends it after 5 seconds.
 - **The boot files are not signed.** The BIOS checks that `/init.lua` parses, not what it contains, so anyone who can write the boot files (an admin) can run code before login.
 - **Without a Tier 2 or 3 data card, network encryption is weak.** A Tier 1 card has no cipher, so TOS falls back to XOR with a hashed key. A sealed packet is still authenticated and protected against replay, but its contents are poorly hidden. A machine with a Tier 2 or 3 card refuses XOR packets, so it cannot exchange sealed traffic with one that has a Tier 1 card or none.
 - **Turning network encryption off turns off authentication too.** Packets between TRUSTED peers are sealed (encrypted, authenticated and replay-protected) only while encryption is on, and a peer that has it on drops unsealed packets from a peer it shares a secret with.

@@ -34,6 +34,9 @@ local MANIFESTS = {
   mail = { kind = "service", files = { "/usr/lib/mail.lua", "/etc/rc.d/mail.lua" } },
   rshish = { kind = "service", files = { "/etc/rc.d/rshish.lua" },
              service = { defaultState = "disabled" } },
+  -- Two services in one package (rbmk-control ships two).
+  two = { kind = "service", files = { "/etc/rc.d/ctl.lua", "/etc/rc.d/guard.lua" },
+          service = { defaultState = "disabled" } },
   tetris = { kind = "command", files = { "/usr/modules/tetris/init.lua" } },
   nodaemon = { kind = "service", files = { "/usr/lib/x.lua" } },
 }
@@ -56,6 +59,10 @@ out = {}; env.o = function(s) out[#out + 1] = s end
 hint({ "rshish" })
 test("one installed disabled says it is switched off",
   (out[1] or ""):find("switched off", 1, true) and (out[1] or ""):find("service start rshish", 1, true), out[1])
+out = {}
+hint({ "two" })
+test("two services are two commands, each one that can be typed", #out == 2
+  and out[1]:find("service start ctl$") and out[2]:find("service start guard$"), table.concat(out, " | "))
 out = {}
 hint({ "tetris", "nodaemon", "gone" })
 test("a command, a service with no rc.d script, and an unknown name say nothing", #out == 0, out[1])

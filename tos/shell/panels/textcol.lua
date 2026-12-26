@@ -36,6 +36,24 @@ local function isAscii(s)
 end
 M.isAscii = isAscii
 
+--- What a key types: its character, or nil for a key that is none. `ch` is a
+--- key_down's third value, the number of a character in Unicode; half of a
+--- pair, and the range some systems number their arrow keys in, are none.
+--! The prompt, the editor, the questions and Chat took 32 to 126 and dropped
+--! the rest without a word, so nobody could write a line of Russian in Chat,
+--! or name a file, except by pasting it. (test_any_letter.lua)
+function M.typed(ch)
+  if type(ch) ~= "number" or ch < 32 or ch >= 127 and ch < 160 or ch >= 0xD800 and ch < 0xF900 then return nil end
+  return utf8.char(ch)
+end
+
+--- `s` in small letters, for comparing. Lua's own lower knows only English.
+function M.lower(s)
+  if isAscii(s) then return s:lower() end
+  local ok, u = pcall(require, "unicode")
+  return ok and type(u) == "table" and u.lower and u.lower(s) or s:lower()
+end
+
 -- Length in bytes of the unit starting at byte i, and whether it is a
 -- well-formed character (false: an invalid byte, drawn as "?").
 local function unitAt(s, i)

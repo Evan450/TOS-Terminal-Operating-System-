@@ -34,7 +34,9 @@ local function entrySrc(n)
 end
 
 local FREE = 1e6
+package.loaded["component"] = {}
 package.loaded["computer"] = { freeMemory = function() return FREE end, uptime = function() return 0 end }
+require("kernel.hal")
 package.loaded["kernel.serialize"] = {
   encode = function() return "" end, decode = function() return nil end,
   saveFile = function() return true end,
@@ -45,6 +47,7 @@ package.loaded["kernel.serialize"] = {
 }
 local builds = 0
 package.loaded["kernel.sandbox"] = {
+  load = function(src, name, env) return load(src, name, "t", env) end,
   build = function() builds = builds + 1; return { string = string } end,
 }
 package.loaded["kernel.users"] = { currentSession = function() return nil end }
@@ -74,6 +77,9 @@ local function run(name) local f = pkg.getCommand(name); return f and f() end
 
 print("=== the package-command cache is bounded ===")
 print()
+-- The first command loads kernel.process, which is not the cache's: about 50 KB
+-- of the 260 allowed below were its, and one more function in it failed this.
+require("kernel.process")
 local base = kb()
 test("a package command resolves and runs", run("cmdpa") == "ran-pa")
 run("cmdpb"); run("cmdpc"); run("cmdpd")

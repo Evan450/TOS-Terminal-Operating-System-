@@ -14,7 +14,7 @@ answers off the real screen.
         [--os tos|openos] [--install-disk] [--boot-tier N]
         [--extra-disk DIR] [--extra-disk-tier N]
         [--floppy NAME=DIR]... [--floppy-in NAME]
-        [--trace] [--keep] [--internet] [--geolyzer] [--transposer]
+        [--trace|--trace-ticks] [--keep] [--internet] [--geolyzer] [--transposer]
         [--robot [--robot-chest [--robot-rubbish]]]
         [--chip FILE [--chip-data TEXT]]
         [--arch 5.2|5.3|5.4]
@@ -23,7 +23,8 @@ answers off the real screen.
 A script is one step per line (HeadlessTOS.java's runScript lists them):
 `wait SECS REGEX`, `gone SECS REGEX`, `maybe SECS REGEX` (run the next step
 only if the text appears), `type TEXT` (\\n is Enter), `key NAME [N]`
-(ctrl+q, f10, up, ...), `paste TEXT`, `click X Y`, `sleep SECS`, `mark NAME`,
+(ctrl+q, f10, up, ...), `paste TEXT`, `click X Y [right]`,
+`drag X Y X2 Y2 [X3 Y3 ...]`, `sleep SECS`, `mark NAME`,
 `snap NAME`, `off SECS`, `powercycle`, `eject`, `insert NAME`, `pullcard`
 (the internet card out of its slot), `resolution W H` (resize the screen
 from outside, which raises the same screen_resized a real resize does),
@@ -276,6 +277,9 @@ def main(argv: list[str] | None = None) -> int:
                          "--put '/etc/boot.cfg=return { ui = \"cli\" }' (repeatable)")
     ap.add_argument("--timeout", type=float, default=600.0, help="seconds for the whole script (600)")
     ap.add_argument("--trace", action="store_true", help="keep every distinct screen in frames.txt")
+    ap.add_argument("--trace-ticks", action="store_true",
+                    help="like --trace, but looking every tick instead of every fifth: "
+                    "what a player sees of something as quick as the BIOS's POST")
     ap.add_argument("--keep", action="store_true", help="keep the run directory even on success")
     ap.add_argument("--internet", action="store_true", help="give the machine an internet card")
     ap.add_argument("--line", action="store_true",
@@ -442,6 +446,8 @@ def main(argv: list[str] | None = None) -> int:
     cmd += floppy_args
     if args.trace:
         cmd.append("--trace")
+    if args.trace_ticks:
+        cmd.append("--trace-ticks")
     stamp = hs.build_stamp(hs.RELEASE)
     print(f"release: build {stamp or '?'}   os: {args.os}   profile: {args.profile}   machine: {run}")
 

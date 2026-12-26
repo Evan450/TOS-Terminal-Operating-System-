@@ -42,8 +42,8 @@ function power.init(modules)
   isTablet = config and config.isTablet() or false
 
   if config then
-    LOW_THRESHOLD  = config.get("lowBatWarn") or 15
-    CRIT_THRESHOLD = config.get("critBatWarn") or 5
+    LOW_THRESHOLD  = tonumber(config.get("lowBatWarn")) or 15
+    CRIT_THRESHOLD = tonumber(config.get("critBatWarn")) or 5
   end
 
   if isTablet then

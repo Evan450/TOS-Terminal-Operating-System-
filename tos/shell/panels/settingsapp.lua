@@ -61,6 +61,9 @@ function M.buildPages(deps)
     sb[#sb + 1] = { kind = "toggle", id = "widget:" .. wname, label = wname,
                     value = (deps.widgetsEnabled or {})[wname] or false }
   end
+  if (deps.userTier or 0) >= 2 then
+    sb[#sb + 1] = { kind = "button", id = "widgets_all", label = "Use mine for everybody who has not picked" }
+  end
   pages[#pages + 1] = { id = "statusbar", label = "Status Bar", rows = sb }
 
   -- One surface now, so this picks a VIEW of it rather than which of two
@@ -89,7 +92,7 @@ function M.buildPages(deps)
     { kind = "info",   text = "Applies now; saved to your profile. Catalogs live in /usr/lang." },
   }
   if deps.langName and deps.langName ~= "" then
-    table.insert(lang, 3, { kind = "info", text = "Current: " .. deps.langName })
+    table.insert(lang, 3, { kind = "info", id = "langname", text = "Current: " .. deps.langName })
   end
   pages[#pages + 1] = { id = "language", label = "Language", rows = lang }
 
@@ -246,37 +249,35 @@ local function saveLanguage(S, tab, code)
     tab.msg = { "Cannot set '" .. tostring(code) .. "': " .. tostring(err), S.T.error }
     return
   end
+  for _, r in ipairs(tab.pages[tab.page].rows) do
+    if r.id == "langname" then r.text = "Current: " .. i18nMod.languageName() end
+  end
   -- Persist to the caller's profile (same contract as the lang command).
   local sess = sessionOf(S)
   local okP, profileMod = pcall(require, "kernel.profile")
   if okP and profileMod and profileMod.load and profileMod.save then
     local p = profileMod.load(sess)
-    p.lang = (i18nMod.language() ~= "en") and i18nMod.language() or nil
+    p.lang = i18nMod.language()     -- "en" too: the machine's may be another
     local okSave, sErr = profileMod.save(p, sess)
+    S.langTried = not okSave
     tab.msg = okSave and { "Language: " .. i18nMod.language() .. " (saved)", S.T.highlight }
                or { "Language set (profile save failed: " .. tostring(sErr) .. ")", S.T.warning }
   else
     tab.msg = { "Language: " .. i18nMod.language() .. " (this session)", S.T.highlight }
+    S.langTried = true
   end
 end
 
 local function saveStatusbar(S, tab)
   -- Collect the enabled set from the CURRENT page rows (they carry the
-  -- live toggle state) and persist system-wide, matching the old
-  -- menu-bar checkbox behaviour.
+  -- live toggle state).
   local page = tab.pages[tab.page]
   local result = {}
   for _, row in ipairs(page.rows) do
     local wname = type(row.id) == "string" and row.id:match("^widget:(.+)$")
     if wname and row.value then result[#result + 1] = wname end
   end
-  if S.SC and S.SC.set then
-    S.SC.set("statusbar_widgets", result)
-    local saved, why = require("shell.panels.helpers").saveConfig(S.SC)
-    tab.msg = saved and { "Status bar updated", S.T.highlight } or { why, S.T.warning }
-  else
-    tab.msg = { "Config unavailable", S.T.error }
-  end
+  tab.msg = require("shell.panels.widgets").setWidgetList(S, result)
 end
 
 local function applyTheme(S, tab, name)
@@ -294,8 +295,9 @@ local function applyTheme(S, tab, name)
     S.T = S.D.getTheme()
     tab.msg = { "Previewing: " .. name .. "  (use Save to keep it)", S.T.highlight }
   else
-    tab.msg = { "Theme failed: " .. tostring(err), S.T.error }
+    tab.msg = { "Themes: " .. tostring(err), S.T.error }
   end
+  return ok
 end
 
 --- Act on the selected row. dir: -1/+1 for choice cycling (Enter = +1).
@@ -312,10 +314,11 @@ local function activateRow(S, tab, row, dir, deps)
   end
 
   if row.kind == "choice" then
-    local newVal = ui.cycle(row.values, row.value, dir)
-    if newVal == row.value then return 0 end
+    local was, newVal = row.value, ui.cycle(row.values, row.value, dir)
+    if newVal == was then return 0 end
     row.value = newVal
-    if row.id == "theme" then applyTheme(S, tab, newVal)
+    if row.id == "theme" then
+      if not applyTheme(S, tab, newVal) then row.value = was end   -- it names the one on the screen
     elseif row.id == "landing" then saveLanding(S, tab, newVal)
     elseif row.id == "uilang" then saveLanguage(S, tab, newVal) end
     return 3
@@ -341,6 +344,10 @@ local function activateRow(S, tab, row, dir, deps)
       end
       return 3
     end
+    if row.id == "widgets_all" then
+      tab.msg = require("shell.panels.widgets").setForAll(S)
+      return 3
+    end
     if row.id == "theme_reset" then
       local okT, themeMod = pcall(require, "kernel.theme")
       if okT and themeMod and themeMod.clearForUser then
@@ -358,6 +365,13 @@ end
 -- ============================================================
 -- Drawing
 -- ============================================================
+
+--- What is on this screen and in no file, or nil.
+function M.unsaved(S)
+  local ok, themeMod = pcall(require, "kernel.theme")
+  if ok and themeMod.current and themeMod.current().tried then return "theme not saved" end
+  return S.langTried and "language not saved" or nil
+end
 
 -- Page-chip layout (mirrored by click hit-testing so they can't drift).
 local function chipSpans(pages)
@@ -409,9 +423,8 @@ function M.draw(S, tab)
     D.fill(1, H - 1, W, 1, " ", T.fg, T.bg)
     D.set(2, H - 1, tostring(tab.msg[1]):sub(1, W - 2), tab.msg[2] or T.dim, T.bg)
   end
-  ui.drawRampBar(D, T, H, W,
-    "Arrows Move · Left/Right Change · Enter Apply · Tab Page · " .. require("shell.keys").quitHint(S.who) .. " Close",
-    nil, T.statusbar_fg or T.bar_fg, T.statusbar_bg or T.bar_bg)
+  ui.statusRow(S, { M.unsaved(S) or "saved" }, { "Enter Apply", "Left/Right Change", "Tab Page", "F9 Menus",
+    "Arrows Move", require("shell.keys").quitHint(S.who) .. " Close" })
 end
 
 -- ============================================================
@@ -425,6 +438,41 @@ local function switchPage(S, tab, dir)
   tab.scroll = 0
   tab.msg = nil
   tab.sel = ui.firstSelectable(tab.pages[tab.page].rows) or 1
+end
+
+M.bar = { "Page", "Theme" }
+
+--- The menus of this tab (apps.lua).
+function M.menus(S, tab)
+  if not tab.pages then M.refresh(S, tab) end
+  local list = {}
+  for i, p in ipairs(tab.pages) do
+    list[i] = { label = p.label, off = i == tab.page and "it is the page you see" or nil,
+                run = function() switchPage(S, tab, i - tab.page); return 3 end }
+  end
+  list[#list + 1] = { sep = true }
+  list[#list + 1] = { label = "Close", key = require("shell.keys").quitHint(S.who), press = "quit" }
+
+  -- What the rows of the Appearance page do, from any page.
+  local rows, at = tab.pages[1].rows, {}
+  for _, r in ipairs(rows) do if r.id then at[r.id] = r end end
+  local function act(id, dir)
+    return function()
+      switchPage(S, tab, 1 - tab.page)
+      return activateRow(S, tab, at[id], dir or 1)
+    end
+  end
+  local grey = S.D.isMonochrome and S.D.isMonochrome() and "this screen has one colour" or nil
+  return { { label = "Page", items = list }, { label = "Theme", items = {
+    { label = "Next",     run = act("theme", 1), off = grey },
+    { label = "Previous", run = act("theme", -1), off = grey },
+    { sep = true },
+    { label = "Save as My Theme", run = act("theme_save"), cmd = "theme set " .. tostring(at.theme.value),
+      off = M.unsaved(S) ~= "theme not saved" and "the theme is as it was saved" or nil },
+    { label = "Forget My Theme",  run = act("theme_reset"), cmd = "theme clear" },
+    { sep = true },
+    { label = "List", action = "run:theme list" },
+  } } }
 end
 
 --- Keyboard. Returns (drawLevel[, result]).

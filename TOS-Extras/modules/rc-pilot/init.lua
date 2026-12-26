@@ -268,9 +268,9 @@ mod.commands = {
         -- #FIX (real Minecraft, 2026-08-11) — ^Q or F10, not Esc: Esc
         -- closes the screen GUI and never reaches the computer, and a
         -- pilot you cannot exit keeps flying a robot. Plain Q is TURN
-        -- LEFT here, so it cannot be the quit key. Esc and ^C stay
-        -- accepted in case anything ever delivers them.
-        if stdQuit(char, code) or char == 3 then
+        -- LEFT here, so it cannot be the quit key. Esc stays accepted in
+        -- case anything ever delivers it.
+        if stdQuit(char, code) then
           modem.close(PORT)
           o("RC pilot exited.")
           return
@@ -279,6 +279,10 @@ mod.commands = {
         if op then
           modem.send(full, PORT, packFrame(op, arg, secret))
         end
+      elseif sig == "interrupted" then     -- ^C: the kernel keeps the key
+        modem.close(PORT)
+        o("RC pilot exited.")
+        return
       elseif sig == "modem_message" then
         -- (name, local, remote, port, distance, data): the reply is a6.
         local data = a6

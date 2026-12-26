@@ -416,6 +416,8 @@ end
 --! to yield to (boot, off-box) does it fall back to a raw pull, bounded.
 local function nextSignal()
   if coroutine.isyieldable and coroutine.isyieldable() then
+    local P = package.loaded["kernel.process"]
+    if P and P.asProgram then return P.asProgram(coroutine.yield) end
     return coroutine.yield()
   end
   return computer.pullSignal(0.5)
@@ -493,6 +495,10 @@ local function readLine(history, dobreak, hint, pwchar)
       elseif char >= 32 and char ~= 127 and char <= 0x10FFFF then
         line = line .. utf8.char(char)
       end
+    elseif evType == "tos_interrupt" then
+      -- Ctrl-C again: the kernel takes the key and sends this.
+      if dobreak then nextRow(c, D) end
+      return nil
     elseif evType == "clipboard" then
       -- Paste from clipboard
       local text = ev[3]

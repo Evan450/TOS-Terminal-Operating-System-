@@ -279,7 +279,7 @@ end
 
 --- A path quoted for a command line when it needs it.
 function M.quote(path)
-  if path:find("[%s\"'|<>]") then return '"' .. path:gsub('"', '\\"') .. '"' end
+  if path:find("[%s\"'|<>&$\\]") then return '"' .. path:gsub('["$\\]', "\\%0") .. '"' end
   return path
 end
 

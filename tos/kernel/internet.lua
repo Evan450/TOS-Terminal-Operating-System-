@@ -42,7 +42,9 @@
 --!     status poller has no business being confined to pkg's list. A
 --!     transport that hardcoded one policy would either break the honest
 --!     callers or lie to the dangerous one.
---!   * It does not follow redirects blindly (see MAX_REDIRECTS).
+--!   * It does not follow redirects. The card does, by itself and without a
+--!     word, while the scheme stays the same; a change of scheme (http to
+--!     https) comes back as an error, and meta.headers says where to.
 --!   * It does not touch the filesystem except through the caller's own
 --!     `download` destination path, which the caller must have vetted.
 
@@ -63,7 +65,6 @@ local config = nil
 local DEFAULT_MAX_BYTES   = 64 * 1024   -- string reads (internet.get)
 local HARD_MAX_BYTES      = 512 * 1024  -- ceiling on any configured value
 local DEFAULT_TIMEOUT     = 15          -- seconds of no progress
-local MAX_REDIRECTS       = 3
 local READ_CHUNK_YIELD    = 8           -- yield to other seats every N chunks
 
 internet.DEFAULT_MAX_BYTES = DEFAULT_MAX_BYTES
@@ -423,6 +424,10 @@ end
 --! seal one to a machine it holds below TRUSTED. Such a page crosses the air
 --! in the clear, and its meta says cache_only so the caller can say so.
 local PROXY_TIMEOUT  = 15     -- seconds for one reply
+--! For the reply to a fetch. The proxy gives a silent host DEFAULT_TIMEOUT and
+--! answers then, with the reason or the copy it kept; a client that waited no
+--! longer than that had just hung up. (test_internet_proxy.lua)
+local PROXY_FETCH_TIMEOUT = DEFAULT_TIMEOUT + 5
 local PROXY_RETRIES  = 2      -- per chunk: chunks are idempotent by (key, idx)
 local PROXY_MAX_CHUNKS = 192  -- 576 KB at 3 KB a chunk, above HARD_MAX_BYTES
 local PROXY_LIST_SECS = 20    -- proxies() stops asking KNOWN peers after this
@@ -441,16 +446,15 @@ end
 
 local function short(a) return tostring(a):sub(1, 8) end
 
--- One WEB_REQ, its WEB_RES. `match(payload)` picks our reply out of any
--- others from the same proxy.
-local function proxyAsk(net, P, proxy, payload, match, timeout)
+-- One WEB_REQ, its WEB_RES.
+local function proxyAsk(net, P, proxy, payload, timeout)
   _proxyReq = _proxyReq + 1
   payload.req_id = _proxyReq
   local got
   local id = net.on(P.TYPE.WEB_RES, function(packet, from)
     if from ~= proxy or got then return end
     local p = type(packet) == "table" and packet.payload
-    if type(p) == "table" and p.req_id == payload.req_id and (not match or match(p)) then got = p end
+    if type(p) == "table" and p.req_id == payload.req_id then got = p end
   end)
   local okS = net.send(proxy, P.makePacket(P.TYPE.WEB_REQ, payload, { to = proxy }))
   if okS ~= false and net.waitFor then net.waitFor(function() return got ~= nil end, timeout or PROXY_TIMEOUT) end
@@ -470,12 +474,43 @@ local function proxyErr(proxy, err)
   return err
 end
 
+--- Ask for pieces `first` to `last` of a page and put what comes in `parts`.
+--- Returns how many bytes came, then why it is no use asking again.
+--! Several for one asking. One at a time, each cost the way there and back,
+--! and a relay passes on one packet in a quarter of a second, in both
+--! directions together: a page of 120 KB took half a minute. A proxy that
+--! sends several says `n` in each; before webproxy 1.0.2 it sends the first
+--! and is not waited for. (test_internet_proxy.lua)
+local PROXY_AT_ONCE = 8
+local function proxyPieces(net, P, proxy, key, parts, first, last)
+  _proxyReq = _proxyReq + 1
+  local req, open, bytes, err = _proxyReq, last - first + 1, 0, nil
+  local id = net.on(P.TYPE.WEB_RES, function(packet, from)
+    local p = from == proxy and type(packet) == "table" and packet.payload
+    if type(p) ~= "table" or p.req_id ~= req then return end
+    local idx = tonumber(p.idx) or 0
+    if p.err then err, open = proxyErr(proxy, p.err), 0
+    elseif idx >= first and idx <= last and not parts[idx] then
+      if type(p.data) ~= "string" then err, open = "proxy sent a chunk with no data", 0
+      else parts[idx], bytes, open = p.data, bytes + #p.data, p.n and open - 1 or 0 end
+    end
+  end)
+  local okS = net.send(proxy, P.makePacket(P.TYPE.WEB_REQ,
+    { op = "chunk", key = key, idx = first, n = last - first + 1, req_id = req }, { to = proxy }))
+  while okS ~= false and open > 0 do
+    local before = open
+    if not net.waitFor(function() return open < before end, PROXY_TIMEOUT) then break end
+  end
+  pcall(net.off, P.TYPE.WEB_RES, id)
+  return bytes, err
+end
+
 --- What a proxy reports about itself, or nil and why. This is what tells
 --- "no proxy will serve me" from "the proxy is there and said no".
 function internet.proxyStatus(proxy, timeout)
   local net, P, tm = proxyNet()
   if not net then return nil, P end
-  local r, err = proxyAsk(net, P, proxy, { op = "status" }, nil, timeout or PROXY_TIMEOUT)
+  local r, err = proxyAsk(net, P, proxy, { op = "status" }, timeout)
   if not r then return nil, err end
   if r.err then return nil, proxyErr(proxy, r.err) end
   r.trusted = tm.getLevel(proxy) >= tm.LEVEL.TRUSTED     -- answer 1: only these fetch
@@ -510,7 +545,8 @@ function internet.proxies(timeout)
 end
 
 --- Fetch `url` through `proxy`. Returns body, err, meta as get() does;
---- meta adds { proxy, cached, stale, age (seconds), mime, fetch_err }.
+--- meta adds { proxy, cached, stale, age (seconds), mime, fetch_err }. For a
+--- page that moved it is { status, headers = { Location } } beside the error.
 --- A fetch the proxy cannot make (no card, rate limit, far host down) is
 --- answered from its cache when it has the page, marked stale (§7). A proxy
 --- held at KNOWN is read for its cache alone, and meta.cache_only says so.
@@ -525,7 +561,8 @@ function internet.viaProxy(proxy, url, opts)
   local cacheOnly = level < tm.LEVEL.TRUSTED
   local limit = maxBytesLimit(opts)
 
-  local r, err = proxyAsk(net, P, proxy, { op = cacheOnly and "cache_get" or "fetch", url = url })
+  local r, err = proxyAsk(net, P, proxy, { op = cacheOnly and "cache_get" or "fetch", url = url },
+    not cacheOnly and PROXY_FETCH_TIMEOUT)
   if cacheOnly then
     if not r then
       -- It may have answered: a machine that TRUSTS this one seals its
@@ -542,28 +579,39 @@ function internet.viaProxy(proxy, url, opts)
     if c and not c.err then c.stale, c.fetch_err = true, r.err; r = c end
   end
   if not r then return nil, err end
-  if r.err then return nil, proxyErr(proxy, r.err) end
+  if r.err then
+    local moved = type(r.location) == "string" and tonumber(r.status)
+    return nil, proxyErr(proxy, r.err),
+      moved and { proxy = proxy, status = moved, headers = { Location = r.location } } or nil
+  end
 
   local size, total = tonumber(r.size) or 0, math.tointeger(tonumber(r.total_chunks)) or 0
   if size > limit then
     return nil, string.format("the page is %d KB, over the %d KB limit", size // 1024, limit // 1024)
   end
   if total < 1 or total > PROXY_MAX_CHUNKS then return nil, "proxy sent a bad chunk count" end
-  local parts, have = {}, 0
-  for idx = 1, total do
-    local c, cerr
-    for _ = 0, PROXY_RETRIES do
-      c, cerr = proxyAsk(net, P, proxy, { op = "chunk", key = r.key, idx = idx },
-        function(p) return p.idx == idx end)
-      if c then break end
+  local parts, have, idx, silent = {}, 0, 1, 0
+  while idx <= total do
+    if parts[idx] then idx = idx + 1
+    else
+      local last = idx
+      while last < total and last < idx + PROXY_AT_ONCE - 1 and not parts[last + 1] do last = last + 1 end
+      local came, cerr = proxyPieces(net, P, proxy, r.key, parts, idx, last)
+      if cerr then return nil, cerr end
+      have, silent = have + came, came > 0 and 0 or silent + 1
+      if have > limit then return nil, "the page grew past the limit while it arrived" end
+      if silent > PROXY_RETRIES then
+        return nil, "page incomplete at chunk " .. idx .. " of " .. total .. ": proxy "
+          .. short(proxy) .. " did not answer"
+      end
+      coopYield()
     end
-    if not c then return nil, "page incomplete at chunk " .. idx .. " of " .. total .. ": " .. tostring(cerr) end
-    if c.err then return nil, proxyErr(proxy, c.err) end
-    if type(c.data) ~= "string" then return nil, "proxy sent a chunk with no data" end
-    have = have + #c.data
-    if have > limit then return nil, "the page grew past the limit while it arrived" end
-    parts[idx] = c.data
-    if idx % READ_CHUNK_YIELD == 0 then coopYield() end
+  end
+  --! webproxy 1.0.1 and before lose 1 KB of every 3 KB they send. Read as the
+  --! page, that is a text with holes and no sign of it.
+  if have ~= size then
+    return nil, string.format("only %d of the page's %d bytes arrived (update webproxy on %s)",
+      have, size, short(proxy))
   end
   return table.concat(parts), nil, {
     status = 200, bytes = have, proxy = proxy, cached = r.cached == true,

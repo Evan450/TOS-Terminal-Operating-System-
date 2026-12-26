@@ -205,6 +205,33 @@ do
   end
 end
 
+print("=== it is read to the end on every screen ===")
+do
+  --! A page is up to 16 rows and the box of a 50x16 screen holds 10: the rest
+  --! of each page was not drawn, Alt+1-9 and Ctrl+P among it, and nothing said
+  --! that there was more.
+  local function read(W, H)
+    local said, pagesSeen, keysDown = {}, 0, 0
+    local D = { getTheme = function() return {} end, clear = function() pagesSeen = pagesSeen + 1 end, dbox = function() end,
+      set = function(_, y, s)
+        if not s:find("^%d+/%d+ ") then for w in s:gmatch("%S+") do said[#said + 1] = w end end
+      end }
+    package.loaded["kernel.process"] = { nextInput = function()
+      keysDown = keysDown + 1
+      assert(keysDown < 200, "it does not end")
+      return "key_down", "kb", 13, 28
+    end }
+    tut.run({ D = D, F = fsWith(), U = { getSession = function() return ROOT end }, st = "t", W = W, H = H })
+    package.loaded["kernel.process"] = nil
+    return table.concat(said, " "), pagesSeen
+  end
+  local wide, pages = read(80, 25)
+  test("(it is long)", #wide > 2000 and pages >= 12)
+  local small, more = read(50, 16)
+  test("a small one says the same words (" .. #small .. " letters of " .. #wide .. ")", wide == small)
+  test("...on more pages", more > pages)
+end
+
 print()
 print(string.format("Results: %d passed, %d failed", passed, failed))
 if failed > 0 then print("*** TESTS FAILED ***"); os.exit(1)

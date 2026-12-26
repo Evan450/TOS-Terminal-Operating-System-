@@ -1,7 +1,7 @@
 -- ╔══════════════════════════════════════════════════════════╗
 -- ║  Regression Test: System Monitor pure helpers              ║
--- ║  (kernel.monitor) — process labelling, the unified row     ║
--- ║  list, header-skipping navigation, mem bar + uptime fmt.   ║
+-- ║  (kernel.monitor) — process labelling, who may act, mem    ║
+-- ║  bar + uptime fmt. The rows are in test_proctree.lua.      ║
 -- ╚══════════════════════════════════════════════════════════╝
 -- Run: lua usr/lib/tests/test_monitor.lua
 
@@ -24,12 +24,9 @@ test("describe login broker", "Login broker — seat 2", m.describe({ name = "lo
 test("describe shell", "Shell — root (seat 1)", m.describe({ name = "shell:root@1" }))
 test("describe kernel daemon", "sshd  (kernel)", m.describe({ name = "sshd", source = "kernel" }))
 test("describe plain user program", "edit", m.describe({ name = "edit", user = "bob" }))
-
--- ── kindTag ─────────────────────────────────────────────────────────
-test("kindTag shell", "shell", m.kindTag({ name = "shell:root@1" }))
-test("kindTag login is sys", "sys", m.kindTag({ name = "login@1" }))
-test("kindTag kernel source is sys", "sys", m.kindTag({ name = "x", user = "_kernel_" }))
-test("kindTag user", "user", m.kindTag({ name = "edit", user = "bob" }))
+test("describe a full-screen program", "tetris", m.describe({ name = "prog:tetris@1", user = "bob" }))
+test("describe a background task", "sync.lua  (bg)", m.describe({ name = "bg:sync.lua", user = "bob" }))
+test("describe a scheduled job", "backup  (scheduled)", m.describe({ name = "cron:backup", user = "root" }))
 
 -- ── memBar ──────────────────────────────────────────────────────────
 test("memBar half", "#####-----", m.memBar(50, 100, 10))
@@ -44,41 +41,6 @@ test("uptime minutes", "4m05s", m.fmtUptime(245))
 test("uptime hours", "1h23m", m.fmtUptime(3600 + 23 * 60 + 9))
 test("uptime negative -> 0s", "0s", m.fmtUptime(-5))
 
--- ── buildRows: processes + Services header + service rows ───────────
-local procs = { { name = "shell:root@1", pid = 2 }, { name = "login@2", pid = 5 } }
-local svcs  = { { name = "sshd", running = true }, { name = "clusterd", running = false } }
-local rows  = m.buildRows(procs, svcs)
-test("rows total (2 proc + header + 2 svc)", 5, #rows)
-test("row 1 is proc", "proc", rows[1].kind)
-test("row 3 is the Services header", "header", rows[3].kind)
-test("row 4 is a service", "svc", rows[4].kind)
--- No services -> no header.
-test("no services -> no header row", 2, #m.buildRows(procs, {}))
-
--- ── nextSelectable / firstSelectable: skip the header row ───────────
-test("first selectable is 1", 1, m.firstSelectable(rows))
-test("down from 2 skips header to 4", 4, m.nextSelectable(rows, 2, 1))
-test("up from 4 skips header to 2", 2, m.nextSelectable(rows, 4, -1))
-test("down clamps at end", 5, m.nextSelectable(rows, 5, 1))
-test("up clamps at start", 1, m.nextSelectable(rows, 1, -1))
--- A list that starts with a header -> firstSelectable skips it.
-test("firstSelectable skips a leading header", 2,
-  m.firstSelectable({ { kind = "header" }, { kind = "svc" } }))
-
--- ── textRows: render rows as { text, tone } for the live monitor tab ─
-local tr = m.textRows(procs, svcs)
-test("textRows count matches buildRows", 5, #tr)
-test("textRows proc tone", "proc", tr[1].tone)
-test("textRows proc text has pid + label", true,
-  tr[1].text:find("2", 1, true) ~= nil and tr[1].text:find("Shell", 1, true) ~= nil)
-test("textRows header tone", "header", tr[3].tone)
-test("textRows svc tone", "svc", tr[4].tone)
-test("textRows running service labelled", true, tr[4].text:find("running", 1, true) ~= nil)
-local trDis = m.textRows({}, { { name = "x", running = false, enabled = false } })
-local annotated = false
-for _, l in ipairs(trDis) do if l.text:find("disabled", 1, true) then annotated = true end end
-test("textRows disabled service annotated", true, annotated)
-
 -- ── svcStatus: one wording for every view that lists services ─────────
 -- On the headless machine (no network card) the Monitor tab listed the
 -- four network services as "stopped", as if Enter would start them, while
@@ -90,14 +52,6 @@ test("svcStatus: a service whose need is missing says so",
 test("svcStatus: disabled", "disabled", m.svcStatus({ running = false, enabled = false }))
 test("svcStatus: stopped", "stopped", m.svcStatus({ running = false, enabled = true }))
 test("svcStatus: nothing known is stopped, not a crash", "stopped", m.svcStatus(nil))
-local trNeed = m.textRows({}, { { name = "20-fileshare", running = false, enabled = true,
-  unavailable = "needs network hardware" } })
-local saysWhy = false
-for _, l in ipairs(trNeed) do
-  if l.text:find("not loaded: needs network hardware", 1, true) then saysWhy = true end
-end
-test("textRows says why a service was not loaded", true, saysWhy)
-
 -- ── svcToggle: a refusal is not a success ─────────────────────────────
 -- rc.start refuses by RETURNING (false, why). On the headless machine
 -- Enter on 10-discoveryd (no network card) said "Starting 10-discoveryd"
@@ -131,10 +85,6 @@ test("svcToggle: a start that raises is not done", false, d2)
 test("...and says what raised", true, tostring(w2):find("boom", 1, true) ~= nil)
 test("svcToggle: no rc at all is a reason, not a crash", false, (m.svcToggle(nil, { name = "x" })))
 package.loaded["kernel.log"] = nil
-local trEmpty = m.textRows({}, {})
-test("textRows empty -> one placeholder", 1, #trEmpty)
-test("textRows empty placeholder is dim", "dim", trEmpty[1].tone)
-
 -- ── canAct: ONE kill/TSR policy for the Ctrl+T switcher AND the Monitor
 -- tab (kernel.monitorAct) — pinned here so the surfaces can't drift. ────
 test("root acts on anything (even kernel)", true,

@@ -101,7 +101,8 @@ end                                             --[[/TEST-EXTRACT]]
 -- main flow at the bottom of this file, which prints "Cancelled." and stops.
 local CANCELLED = setmetatable({}, { __tostring = function() return "Cancelled." end })
 
-local function ask(question, options, default)
+--- One question, asked once.
+local function askOnce(question, options, default)
   color(0xFFFF00)
   io.write(question)
   if options then
@@ -123,10 +124,34 @@ local function ask(question, options, default)
   return answer
 end
 
+--! With `options`, only one of them is an answer: it is asked again until it
+--! gets one. What was not 2 or 3 used to be 1, so a "y" at "Choice [1/2/3]"
+--! chose, and a "yes " was a no. (test_install_ask.lua)
+local SHORT = { yes = "y", no = "n" }
+local function ask(question, options, default)
+  while true do
+    local answer = askOnce(question, options, default)
+    if not options then return answer end
+    local said = answer:lower():match("^%s*(.-)%s*$")
+    for _, option in ipairs(options) do
+      if said == option or SHORT[said] == option then return option end
+    end
+    warn(t("install.one_of", "Type one of these: ") .. table.concat(options, ", "))
+  end
+end
+
+--- A whole number from `low` to `high`; anything else is asked again.
+local function askNumber(question, low, high, default)
+  while true do
+    local n = tonumber(askOnce(question, nil, tostring(default)))
+    if n and n % 1 == 0 and n >= low and n <= high then return math.floor(n) end
+    warn(t("install.a_number", "Type a whole number:") .. " " .. low .. " - " .. high)
+  end
+end
+
 -- `default` is "y" unless given: a destructive or optional question passes "n".
 local function confirm(question, default)
-  local answer = ask(question, {"y", "n"}, default or "y")
-  return answer:lower() == "y" or answer:lower() == "yes"
+  return ask(question, {"y", "n"}, default or "y") == "y"
 end
 
 --! The key the Optional Utilities are signed with, and the one bootstrap.lua
@@ -644,6 +669,36 @@ local function manifestText(entries)           --[[TEST-EXTRACT]]
   end
   lines[#lines + 1] = "}"
   return table.concat(lines, "\n") .. "\n"
+end                                            --[[/TEST-EXTRACT]]
+
+--- Put the list of a trimmed install in place of the whole one. False when
+--- the whole one is still what is there.
+--! Beside it first, so a failed write costs nothing. But a minimal install is
+--! for a 1 MB drive with OpenOS on it, and that has about 4 KB left when the
+--! copy is done: the new list (5 KB) did not fit beside the old (24 KB), was
+--! given up with an empty file left behind, and `verify` called 142 files of
+--! a sound system missing. It takes the old one's place now, which is put
+--! back if that fails too. (test_install_profile.lua)
+local function trimManifest(path, text)        --[[TEST-EXTRACT]]
+  local function put(h, p, data)
+    local okW, res = pcall(function() return h:write(data) and h:flush() end)
+    if h then pcall(h.close, h) end
+    if okW and res and fs.size(p) == #data then return true end
+    fs.remove(p)
+    return false
+  end
+  if put(io.open(path .. ".tmp", "w"), path .. ".tmp", text) then
+    fs.remove(path)
+    return fs.rename(path .. ".tmp", path) and true or false
+  end
+  local h = io.open(path, "rb")
+  local whole = h and h:read("*a")
+  if h then h:close() end
+  if not whole then return false end
+  fs.remove(path)
+  if put(io.open(path, "wb"), path, text) then return true end
+  put(io.open(path, "wb"), path, whole)
+  return false
 end                                            --[[/TEST-EXTRACT]]
 
 -- Every path the mounted drives are reachable at, by component address.
@@ -1333,9 +1388,7 @@ local function runQuestionnaire(hw, old)
     cfg.encryptComms = confirm(t("install.encrypt", "Encrypt network communications?"),
       old.encryptComms == false and "n" or "y")
     ok("Encryption: " .. (cfg.encryptComms and "on" or "off"))
-    local oldPort = tonumber(old.listenPort) or 42
-    local port = ask(t("install.port", "Listen port"), nil, tostring(oldPort))
-    cfg.listenPort = tonumber(port) or oldPort
+    cfg.listenPort = askNumber(t("install.port", "Listen port"), 1, 65535, tonumber(old.listenPort) or 42)
     ok("Port: " .. cfg.listenPort)
     print()
   else
@@ -1350,8 +1403,8 @@ local function runQuestionnaire(hw, old)
     color(0xFFFFFF)
     print()
     local low, crit = tonumber(old.lowBatWarn) or 15, tonumber(old.critBatWarn) or 5
-    cfg.lowBatWarn = tonumber(ask("Low battery warning %", nil, tostring(low))) or low
-    cfg.critBatWarn = tonumber(ask("Critical battery warning %", nil, tostring(crit))) or crit
+    cfg.lowBatWarn = askNumber("Low battery warning %", 0, 100, low)
+    cfg.critBatWarn = askNumber("Critical battery warning %", 0, 100, crit)
     ok("Battery warnings: " .. cfg.lowBatWarn .. "% / " .. cfg.critBatWarn .. "%")
     print()
   end
@@ -1404,11 +1457,13 @@ end
 
 --! Beside the old file and then over it: opened for writing, the old one is
 --! empty at once, and on a drive with no room the settings would be gone
---! rather than unchanged. The name is the one the kernel's own saves use, so
---! TOS finishes one that a power cut left half done.
+--! rather than unchanged. The names are the ones the kernel's own saves use, so
+--! TOS clears up after a power cut: a .tos-tmp whose settings are gone is whole
+--! and becomes them, a .tos-part never is and goes.
 local function writeConfig(cfg, root)
   local path = root .. "/etc/tos.cfg"
-  local text, tmp = "return " .. literal(cfg, ""), path .. ".tos-tmp"
+  local text = "return " .. literal(cfg, "")
+  local tmp = path .. (fs and fs.exists(path) and ".tos-tmp" or ".tos-part")
   local f = io.open(tmp, "w")
   if not (f and fs) then return false end
   pcall(f.write, f, text)
@@ -1517,8 +1572,12 @@ if diskMode and fs.exists(srcDisk .. "/usr/lang") then
   end)
   if #langs > 1 then
     print()
-    for i, l in ipairs(langs) do print("  " .. i .. ". " .. l.name) end
-    local pick = langs[tonumber(ask("Language", nil, "1")) or 1] or langs[1]
+    local numbers = {}
+    for i, l in ipairs(langs) do
+      print("  " .. i .. ". " .. l.name)
+      numbers[i] = tostring(i)
+    end
+    local pick = langs[tonumber(ask("Language", numbers, "1"))]
     if pick.strings then catalog = pick.strings end
     language = pick.code
     print()
@@ -1610,13 +1669,7 @@ if diskMode then
   -- the source's. Temp first: a failed write must not take the one that is
   -- there with it.
   if copyOk and profile == "minimal" then
-    local path = TARGET .. "/tos/system_manifest.lua"
-    local h = io.open(path .. ".tmp", "w")
-    local wrote = h and h:write(manifestText(preloadedManifest))
-    if h then h:close() end
-    if wrote and fs.size(path .. ".tmp") > 0 then
-      fs.remove(path)
-      fs.rename(path .. ".tmp", path)
+    if trimManifest(TARGET .. "/tos/system_manifest.lua", manifestText(preloadedManifest)) then
       ok("Minimal system: " .. #preloadedManifest .. " files")
     else
       warn("Could not trim the manifest, so `verify` will list the rest as missing.")
@@ -1877,7 +1930,10 @@ elseif diskMode then
 else
   print("Configuration applied!")
 end
-print(t("install.first_boot", "First boot asks you to set the root password before anything else."))
+-- Not when there are accounts already: --configure, or a TOS installed over.
+if not fs.exists(TARGET .. "/etc/users.dat") then
+  print(t("install.first_boot", "First boot asks you to set the root password before anything else."))
+end
 if cleanInstall then
   color(0xFFFF00)
   print("Clean install: reboot now — OpenOS libraries were removed.")

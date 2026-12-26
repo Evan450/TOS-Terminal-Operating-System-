@@ -78,6 +78,7 @@ local deps = {
   promptInput = function() return "card passphrase" end,
 }
 local C = {}
+deps.command = function(n) return C[n] end      -- commands.lua: from any file
 local chunk
 for _, p in ipairs({ base .. "../../../tos/shell/panels/commands/core.lua",
                      "tos/shell/panels/commands/core.lua" }) do

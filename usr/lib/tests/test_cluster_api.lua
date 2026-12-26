@@ -241,6 +241,22 @@ do
   test("...as wrong_state",          "wrong_state", codeOf(rErr))
   test("retry(nil) -> missing_argument", "missing_argument",
     codeOf(errOf(api.retryJob(nil))))
+
+  -- A program that runs small jobs of its own takes them out of the list
+  -- once it has read them, or a hundred of them push out everybody else's.
+  local heard
+  st.onForget = function(id) heard = id end
+  local running = api.submit({ tasks = { { id = 1 } } })
+  local okF, errF = api.forgetJob(running)
+  test("a job that has not ended is not forgotten", "wrong_state", not okF and codeOf(errF))
+  test("...and is still there", true, st.getJob(running) ~= nil)
+  test("one that has ended is", true, api.forgetJob(job_id))
+  test("...it is gone from the list", nil, st.getJob(job_id))
+  test("...what it had in storage is let go too", job_id, heard)
+  test("...a second time there is no such job", "no_such_job", errOf(api.forgetJob(job_id)))
+  test("it is not among the calls a program may make over ipc", false,
+    (api.endpoint({ user = "root", tier = 3 }, "forgetJob", job_id)))
+  st.onForget = nil
 end
 
 do
@@ -398,6 +414,8 @@ do
     { "cancelJob/no arg",    errOf(api.cancelJob(nil)) },
     { "cancelJob/missing",   errOf(api.cancelJob(4242)) },
     { "cancelJob/terminal",  errOf(api.cancelJob(job_id)) },
+    { "forgetJob/no arg",    errOf(api.forgetJob(nil)) },
+    { "forgetJob/missing",   errOf(api.forgetJob(4242)) },
     { "retryJob/no arg",     errOf(api.retryJob(nil)) },
     { "retryJob/missing",    errOf(api.retryJob(4242)) },
     { "retryJob/wrong state",errOf(api.retryJob(job_id)) },

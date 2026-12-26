@@ -514,6 +514,9 @@ local function clampN(v, lo, hi)
   if v < lo then return lo elseif v > hi then return hi else return v end
 end
 
+-- The least a policy may ask for: a Tier 1 screen, the smallest TOS draws on.
+screen.MIN_W, screen.MIN_H = 50, 16
+
 --- Build a resolution spec from the system config (safe with no config).
 function screen.specFromConfig(cfg)
   local spec = {
@@ -529,7 +532,13 @@ function screen.specFromConfig(cfg)
     elseif rl == "auto" then spec.mode = "auto"
     else
       local w, h = rl:match("^(%d+)%s*[x×]%s*(%d+)$")
-      if w then spec.mode = "size"; spec.w = tonumber(w); spec.h = tonumber(h) end
+      --! Never under a Tier 1 screen's 50x16. `screen res 5x5` was applied and
+      --! saved, and after it no screen of TOS could be read, the login screen
+      --! at the next boot included. (test_screen_res.lua)
+      if w then
+        spec.mode = "size"
+        spec.w = math.max(screen.MIN_W, tonumber(w)); spec.h = math.max(screen.MIN_H, tonumber(h))
+      end
     end
   end
   local cpb = tonumber(cfg.get("screenColsPerBlock")); if cpb and cpb > 0 then spec.colsPerBlock = cpb end

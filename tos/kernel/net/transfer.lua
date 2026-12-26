@@ -252,6 +252,8 @@ local function tooLarge(size)
     .. " can be copied this way. Mount the folder with netfs for more"
 end
 
+local serve
+
 --- Process an incoming file request.
 -- @param packet table: The deserialized FILE_REQ packet
 -- @param fromAddr string: The sender's modem address
@@ -280,23 +282,23 @@ function transfer.handleRequest(packet, fromAddr)
   -- kernel.net.remote for the full threat model. Same 60s cache
   -- means batched FILE_REQs from the same peer don't all incur
   -- the verification round-trip.
-  if net.verifyPeer then
-    local vOk, vErr = net.verifyPeer(fromAddr)
-    if not vOk then
-      if log then
-        log.warn("transfer", "Refusing FILE_REQ from " ..
-          fromAddr:sub(1, 8) .. ": " .. tostring(vErr))
-      end
-      -- Send DENY so the requester gets a clean error rather than
-      -- a silent timeout. The reason text is intentionally vague —
-      -- "Insufficient trust" rather than "verification failed" —
-      -- to avoid signalling that we have a secret with this peer
-      -- (which would let an attacker map the secret-set graph).
-      deny("Insufficient trust level")
-      return
+  net.whenVerified(fromAddr, function(vOk, vErr)
+    if vOk and enabled then return serve(payload, fromAddr, deny) end
+    if not vOk and log then
+      log.warn("transfer", "Refusing FILE_REQ from " ..
+        fromAddr:sub(1, 8) .. ": " .. tostring(vErr))
     end
-  end
+    -- Send DENY so the requester gets a clean error rather than
+    -- a silent timeout. The reason text is intentionally vague —
+    -- "Insufficient trust" rather than "verification failed" —
+    -- to avoid signalling that we have a secret with this peer
+    -- (which would let an attacker map the secret-set graph).
+    deny("Insufficient trust level")
+  end)
+end
 
+-- What handleRequest let through.
+serve = function(payload, fromAddr, deny)
   local path = payload.path
 
   if not path or path == "" then

@@ -1,5 +1,15 @@
 -- CLUSTER-3 — installable manifest for the cluster Manager daemon.
 --
+-- 1.5.0 — reads a job's inputs, and values longer than a packet, from
+--   Public storage, and writes the results of a `result_sink = "public"`
+--   job there, signed with the pass the Master gives it for that job. A
+--   task the machine ended for computing too long says so. Each task it runs
+--   itself has 5 seconds of its own, where an assignment's tasks shared them,
+--   and a task can call pause() and take as long as it needs, here and on a
+--   worker with the new openos/cluster-worker.lua. On a TOS that gives
+--   programs time slices a task needs no pause() here, and a cancel ends one
+--   that would never stop. The Master shows a Manager by its machine's name;
+--   they were all called "manager".
 -- 1.4.2 — a daemon that refuses to start is not listed as running. A result
 --   is kept until the Master has it, goes in parts when it is large, and one
 --   that cannot be sent is a failure that says why; the heartbeat names what
@@ -8,6 +18,8 @@
 --   here, and a worker stuck in a task is not handed the next one. A task
 --   gets the same input and gives the same result here and on a worker: copy
 --   the new openos/cluster-worker.lua to the workers too (spec §3.5, §3.6).
+--   A task that is no task ("tasks = { 5 }") fails alone, and no fault in a
+--   job keeps a place that later jobs need.
 -- 1.4.1 — the Master's undrain (CLUSTER_DRAIN with undrain = true) ends a
 --   drain; before, only `cluster-manager undrain` on this box could.
 -- 1.4.0 — a task list in a storage pool is read from its second member
@@ -28,7 +40,7 @@
 -- much more common in OC.
 return {
   name        = "cluster-manager",
-  version     = "1.4.2",
+  version     = "1.5.0",
   kind        = "service",
   category    = "network",
   description = "Cluster Manager: registers with Master, accepts assignments, dispatches to workers.",

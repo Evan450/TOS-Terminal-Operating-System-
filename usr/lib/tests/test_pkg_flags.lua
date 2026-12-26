@@ -147,6 +147,9 @@ local REMOTE = {
     return dst, nil, { repo = "test", files = 1, bytes = 1 }
   end,
   cleanup = function(dir) package.loaded["kernel.fs"].remove(dir) end,
+  -- One repo: nothing to compare it with (test_pkg_mirrors.lua has several).
+  listed = function() return {} end,
+  behind = function() return {} end,
 }
 package.loaded["kernel.pkgremote"] = REMOTE
 

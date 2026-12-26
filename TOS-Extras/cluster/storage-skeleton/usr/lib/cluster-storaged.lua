@@ -14,6 +14,8 @@
 --                                        can hit it in ~20 lines, which
 --                                        is the entire reason it is a
 --                                        separate, dumber protocol.
+--                                        One write (PUT): a result, signed
+--                                        with its job's pass.
 --
 -- Reads being unauthenticated is a SPEC DECISION (§2.2), not an
 -- oversight here: everything in Public is readable by everyone by
@@ -95,12 +97,9 @@ function storaged.config() return _cfg end
 --- own domain_id would have no namespace isolation at all, since the
 --- claim is the only thing the ACL turns on.
 ---
---- v1 does not populate `job_assignee`, so a Manager cannot write to
---- job-<id>/. That matches §4.6's own stated convention -- "Master
---- always writes assignment task lists and collected results to
---- job-<id>/" -- so nothing legitimate is blocked. Granting it would
---- need the Master to tell the node which Manager holds which job, and
---- inventing that flow here would be guessing at a protocol.
+--- `job_assignee` stays empty here: who works on a job changes with every
+--- retry, and an address says nothing about it. A Manager writes a result
+--- under job-<id>/ by showing the job's pass (mayWriteResult below).
 function storaged.writerFor(addr)
   if not _cfg then return nil, "not_configured" end
   if _cfg.master and addr == _cfg.master then
@@ -143,6 +142,24 @@ local function authorize(from, key)
   return writer
 end
 
+-- A JOB'S PASS (§4.6). For a job whose results go to storage the Master
+-- writes job-<id>/pass, a random word, and hands the same word to each
+-- Manager it gives a part of the job, sealed. That Manager signs each write
+-- with it (§3.2's PUT), so the word itself never travels to here, and the
+-- Manager needs neither an entry in this node's config nor its trust: with
+-- port 2101 every Manager would have to be paired with every node.
+local PASS = "^job%-%d+/pass$"
+local MOST_PARTS = 16         -- answers to one asking: a relay has room for 20
+
+--- May this write go to job-<id>/results/, whoever sent it?
+local function mayWriteResult(p)
+  local job = p.key:match("^(job%-%d+)/results/.")
+  if not job or type(p.sig) ~= "string" or type(p.data) ~= "string" then return false end
+  local pass = store.get(job .. "/pass")
+  local crypto = pass and firstRequire("kernel.crypto")
+  return crypto ~= nil and crypto.hmac(pass, p.key .. "\0" .. p.data) == p.sig
+end
+
 function storaged._onPut(packet, from)
   local p = packet.payload or {}
   if type(p.key) ~= "string" then return storeError(from, nil, "invalid_key: missing") end
@@ -163,10 +180,25 @@ function storaged._onPut(packet, from)
   })
 end
 
+-- `prefix = true`: every key that begins with `key`, of one job, for its
+-- Master. True when that was the request, and it has been answered.
+local function wholeJob(p, from, writer, act)
+  if p.prefix ~= true then return false end
+  if writer.role ~= "master" or not tostring(p.key):match("^job%-%d+/") then
+    storeError(from, p.key, "namespace_denied: only a job's Master may name it whole")
+  else
+    reply(from, protocol.TYPE.STORE_PUT_ACK, { key = p.key, count = act(p.key) })
+  end
+  return true
+end
+
 function storaged._onExtend(packet, from)
   local p = packet.payload or {}
   local writer, werr = authorize(from, p.key or "")
   if not writer then return storeError(from, p.key, werr) end
+  if wholeJob(p, from, writer, function(key)
+    return store.extendPrefix(key, tonumber(p.extend_by))
+  end) then return end
   local res, err = store.extend(p.key, p.lease_id, tonumber(p.extend_by))
   if not res then return storeError(from, p.key, err) end
   reply(from, protocol.TYPE.STORE_PUT_ACK,
@@ -177,6 +209,7 @@ function storaged._onRelease(packet, from)
   local p = packet.payload or {}
   local writer, werr = authorize(from, p.key or "")
   if not writer then return storeError(from, p.key, werr) end
+  if wholeJob(p, from, writer, store.releasePrefix) then return end
   local res, err = store.release(p.key, p.lease_id)
   if not res then return storeError(from, p.key, err) end
   reply(from, protocol.TYPE.STORE_PUT_ACK, { key = p.key, released = true })
@@ -188,6 +221,21 @@ end
 --- data to anyone regardless.
 function storaged._onList(packet, from)
   local p = packet.payload or {}
+  -- `data = true` asks for the value of the key `prefix` instead: the Master
+  -- reading a result back without the read plane's port and framing. With
+  -- `parts`, for the keys <prefix>/<part>, an answer each.
+  if p.data == true then
+    local names, base = {}, tostring(p.prefix)
+    for i = 1, type(p.parts) == "table" and math.min(#p.parts, MOST_PARTS) or 0 do
+      names[i] = base .. "/" .. tostring(p.parts[i])
+    end
+    if p.parts == nil then names[1] = base end
+    for _, key in ipairs(names) do
+      reply(from, protocol.TYPE.STORE_LIST_RES, { prefix = key, keys = {},
+        data = not key:match(PASS) and store.get(key) or nil })
+    end
+    return
+  end
   local limit = tonumber(p.limit) or 128
   -- A row is about 100 bytes, so 128 of them do not fit one packet: send as
   -- many as do, and say there are more, instead of not answering at all.
@@ -223,7 +271,9 @@ function storaged._onPubMessage(fromAddr, rawData, viaAddr)
   end
 
   if msg.op == "GET" then
-    local data, err = store.get(msg.key)
+    -- Everything here is for anyone to read, except what lets one write.
+    local data, err
+    if msg.key:match(PASS) then err = "no_such_key" else data, err = store.get(msg.key) end
     if not data then
       return send({ magic = cproto.PUB_MAGIC, op = "RES", key = msg.key,
                     req_id = msg.req_id, err = err })
@@ -253,6 +303,15 @@ function storaged._onPubMessage(fromAddr, rawData, viaAddr)
                chunk = i, total = total, version = version })
       end
     end
+  elseif msg.op == "PUT" then
+    local ack, err
+    if mayWriteResult(msg) then
+      ack, err = store.put(msg.key, msg.data, { ttl = tonumber(msg.ttl), overwrite = true })
+    else
+      err = "namespace_denied: not signed with its job's pass"
+    end
+    send({ magic = cproto.PUB_MAGIC, op = "PUT_RES", key = msg.key, req_id = msg.req_id,
+           err = not ack and tostring(err) or nil })
   elseif msg.op == "LIST" then
     local rows = store.list(msg.prefix or "", 128)
     local keys, bytes = {}, 0

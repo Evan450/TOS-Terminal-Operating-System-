@@ -78,6 +78,10 @@ local defaults = {
   rackSlot     = 0,            -- Which slot (1-4) in the rack; 0 = auto-detect / N/A
   autoServices = true,         -- Auto-start /etc/rc.d/ services on headless boot
 
+  -- Programs give the others a turn every 50 ms while they compute
+  -- (kernel.instrument). false: they yield when they choose to, only.
+  timeSlices   = true,
+
   -- Misc
   verbose      = false,        -- Verbose boot logging
   timezone     = 0,            -- Offset from server time (cosmetic)

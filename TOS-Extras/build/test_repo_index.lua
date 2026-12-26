@@ -177,13 +177,18 @@ end
 --! Signing is opt-in, so an unsigned pack is fine; a half-advertised one
 --! is not.
 do
-  local unadvertised, sigCount = nil, 0
+  local unadvertised, unnamed, sigCount = nil, nil, 0
   for name, entry in pairs(index) do
     local meta = set and set.packages and set.packages[name]
     local disk = meta and tonumber(meta.disk) or 1
     local sigRel = name .. "/package.sig"
-    if readAll(string.format("%s/disk%d/%s", DIST, disk, sigRel)) then
+    local sigSrc = readAll(string.format("%s/disk%d/%s", DIST, disk, sigRel))
+    if sigSrc then
       sigCount = sigCount + 1
+      -- Whose signature it is, so a machine with several repos can tell an old
+      -- mirror from another publisher (TOS-Dev test_pkg_mirrors.lua).
+      local sig = serialize.decode(sigSrc, { maxBytes = 4096 })
+      if type(sig) ~= "table" or sig.key == nil or entry.key ~= sig.key then unnamed = unnamed or name end
       if type(entry.files) ~= "table" or entry.files[sigRel] == nil then
         unadvertised = unadvertised or sigRel
       end
@@ -192,6 +197,8 @@ do
   if sigCount > 0 then
     test(("every built signature is advertised (%d signed)"):format(sigCount)
       .. (unadvertised and (" -- " .. unadvertised) or ""), unadvertised == nil)
+    test("...and the index says whose key it is"
+      .. (unnamed and (" -- " .. unnamed .. " (lua build/make-repo-index.lua)") or ""), unnamed == nil)
   else
     print("  SKIP: pack is unsigned (build with --sign to exercise this)")
   end

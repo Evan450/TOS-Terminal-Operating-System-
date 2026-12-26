@@ -57,8 +57,11 @@ end
 --- Re-pump the mesh (retries + arrivals) and refresh the badge.
 function M.refresh(S, tab)
   mailLib.tick()
-  local b, err = box(S, tab)
-  tab._box, tab._err = b, err
+  if not (tab._box and tab._box.changed) or tab._box.changed() then
+    tab._box = nil                  -- first: there may not be room for both
+    tab._box, tab._err = box(S, tab)
+  end
+  local b = tab._box
   local unread = (b and b.unread and b:unread()) or 0
   tab.unread = unread
   if S.tabs[S.activeTab] == tab then
@@ -91,15 +94,13 @@ end
 
 -- ── Reading ─────────────────────────────────────────────────
 
-local function wrapBody(text, W)
-  local out = {}
-  for raw in (tostring(text or "") .. "\n"):gmatch("(.-)\n") do
-    if raw == "" then out[#out + 1] = ""
-    else
-      while #raw > 0 do out[#out + 1] = raw:sub(1, W - 1); raw = raw:sub(W) end
-    end
+-- Delete a mail. When it cannot be done the tab says why until the next key.
+local function deleteMessage(S, tab, idx)
+  local ok, done, why = pcall(function() return tab._box:delete(idx) end)
+  if not (ok and done) then
+    tab.note = "Not deleted: " .. tostring(why or (not ok and done) or "that mail is no longer there")
   end
-  return out
+  M.refresh(S, tab)
 end
 
 local function openMessage(S, tab, idx)
@@ -112,7 +113,8 @@ local function openMessage(S, tab, idx)
   tab.bodyLines = {
     { "From:    " .. mailLib.senderName(m)
       .. (m.from and ("  (" .. tostring(m.from):sub(1, 12) .. ")") or ""), T.fg },
-    { "Subject: " .. (m.subject ~= "" and m.subject or "(no subject)"), T.title },
+    { "Subject: " .. (m.subject ~= "" and m.subject or "(no subject)")
+      .. mailLib.strayNote(m, S.who), T.title },
     { "Sent:    " .. mailLib.formatTs(m.ts) .. " (sender's uptime)", T.dim },
   }
   if not m.readable then
@@ -120,7 +122,7 @@ local function openMessage(S, tab, idx)
       { "[sealed — no shared secret to open this]", T.warning }
   end
   tab.bodyLines[#tab.bodyLines + 1] = { "", T.fg }
-  for _, l in ipairs(wrapBody(m.body, S.W)) do
+  for _, l in ipairs(mailLib.fold(m.body, S.W - 1)) do
     tab.bodyLines[#tab.bodyLines + 1] = { l, T.fg }
   end
   tab.readScroll = 0
@@ -130,11 +132,14 @@ end
 
 -- ── Compose (blocking field editor, like the old TUI) ───────
 
-local function pullSignal(timeout)
+local function pullSignal()
   if coroutine.isyieldable and coroutine.isyieldable() then
+    -- As the shell waits, or two ^C end it. (mailui.lua says more)
+    local P = package.loaded["kernel.process"]
+    if P and P.promptWait then return P.promptWait() end
     return coroutine.yield()
   end
-  return computer.pullSignal(timeout or 0.1)
+  return computer.pullSignal(0.1)
 end
 
 local function readField(S, label, initial, maxLen, y)
@@ -144,34 +149,40 @@ local function readField(S, label, initial, maxLen, y)
     D.fill(1, y, W, 1, " ", T.fg, T.bg)
     D.set(1, y, label, T.highlight, T.bg)
     local avail = math.max(1, W - #label - 1)
-    local shown = #buf > avail and buf:sub(#buf - avail + 1) or buf
-    D.set(#label + 1, y, shown .. "_", T.fg, T.bg)
+    D.set(#label + 1, y, mailLib.tail(buf, avail) .. "_", T.fg, T.bg)
     local sig, _, c, co = pullSignal()
     if sig == "key_down" then
       if co == 28 then return buf
       elseif isQuit(c, co, true) then return nil           -- quit cancels
-      elseif co == 14 then if #buf > 0 then buf = buf:sub(1, -2) end
-      elseif c and c >= 32 and c < 127 and #buf < (maxLen or 256) then
-        buf = buf .. string.char(c)
+      elseif co == 14 then buf = mailLib.shorter(buf)
+      elseif mailLib.typed(c) and #buf < (maxLen or 256) then
+        buf = buf .. mailLib.typed(c)
       end
+    elseif sig == "tos_interrupt" then return nil
     elseif sig == "clipboard" and type(c) == "string" then
       buf = buf .. c:gsub("\n", "")
     end
   end
 end
 
+--! What became of the mail stands in row 3 until the next key. It was written
+--! to the last row for 1.4 seconds, but the wait for them is over at the next
+--! signal, which was the key coming up again: "Send failed" was painted over at
+--! once, and what had been written was gone with it. Refused, it is kept and
+--! offered again. (test_mail.lua)
 local function compose(S, tab, prefillTo, prefillSubject)
   local D, T, W, H, NM = S.D, S.T, S.W, S.H, S.NM
+  local draft = not prefillTo and tab.draft or { to = prefillTo, subject = prefillSubject }
   D.fill(1, 2, W, H - 1, " ", T.fg, T.bg)
   D.set(1, 2, " Compose mail   (Enter = next field/line, " .. quitHint() .. " = cancel)", T.title, T.bg)
-  local to = readField(S, " To (peer / alias / user@peer / * = all): ", prefillTo, 64, 4)
+  local to = readField(S, " To (peer / alias / user@peer / * = all): ", draft.to, 64, 4)
   if not to or to == "" then return end
-  local subj = readField(S, " Subject: ", prefillSubject, 100, 6)
+  local subj = readField(S, " Subject: ", draft.subject, 100, 6)
   if subj == nil then return end
   D.set(1, 8, " Body — Enter for a new line, a blank line sends, " .. quitHint() .. " cancels:", T.dim, T.bg)
   local lines, y = {}, 10
   while #lines < 64 and y <= H - 1 do
-    local ln = readField(S, "  ", "", 200, y)
+    local ln = readField(S, "  ", draft[#lines + 1], 200, y)
     if ln == nil then return end
     if ln == "" then break end
     lines[#lines + 1] = ln
@@ -181,16 +192,45 @@ local function compose(S, tab, prefillTo, prefillSubject)
     NM and NM.aliases and NM.aliases.resolve)
   local id, sealed = mailLib.send({ to = toAddr, user = ruser,
     fromUser = S.who or "user", subject = subj, body = table.concat(lines, "\n") })
-  D.fill(1, H, W, 1, " ", T.fg, T.bg)
   if id then
-    D.set(1, H, "Queued " .. tostring(id):sub(1, 18)
-      .. (sealed and "  (sealed)" or "  (PLAINTEXT bulletin)"),
-      sealed and T.highlight or T.warning, T.bg)
+    tab.draft = nil
+    tab.note = "Queued " .. tostring(id):sub(1, 18) .. (sealed and "  (sealed)" or "  (PLAINTEXT bulletin)")
+    tab.noteColor = sealed and T.highlight or T.warning
   else
     -- Refuse-plaintext lands here for an unpaired unicast peer.
-    D.set(1, H, "Send failed: " .. tostring(sealed), T.error, T.bg)
+    lines.to, lines.subject = to, subj
+    tab.draft = lines
+    tab.note = "Not sent (C has your text): " .. tostring(sealed)
   end
-  pullSignal(1.4)
+end
+
+-- ── Menus and the bottom row (tos/shell/panels/apps.lua) ────
+
+--- The same bottom row as every tab of TOS, on one that has it (1.4.7 has not).
+local function bottomRow(S, facts, keys)
+  if ui.statusRow then return ui.statusRow(S, facts, keys) end
+  local T = S.T
+  ui.drawRampBar(S.D, T, S.H, S.W, table.concat(keys, " \194\183 "),
+    nil, T.statusbar_fg or T.bar_fg, T.statusbar_bg or T.bar_bg)
+end
+
+M.bar = { "Mail" }
+
+function M.menus(S, tab)
+  local reading = tab.mode == "read"
+  local none = not reading and #msgs(tab) == 0 and "there is no mail" or nil
+  return { { label = "Mail", items = {
+    { label = "Write", key = not reading and "C" or nil,
+      run = function() compose(S, tab); tab.mode = "list"; M.refresh(S, tab); return 3 end },
+    { sep = true },
+    { label = "Read",   key = "Enter", off = none or reading and "it is open" or nil },
+    { label = "Reply",  key = "r", off = none },
+    { label = "Delete", key = "D", off = none },
+    { label = "Back to the List", press = "q", off = not reading and "this is the list" or nil },
+    { sep = true },
+    { label = "Look for New Mail", run = function() M.refresh(S, tab); return 3 end },
+    { label = "Close", key = quitHint(), press = "quit" },
+  } } }
 end
 
 -- ── Drawing ─────────────────────────────────────────────────
@@ -212,6 +252,12 @@ function M.draw(S, tab)
   D.set(2, 3, string.format("%d message(s), %d unread%s%s", #list, unread,
     pend > 0 and (", " .. pend .. " sending") or "", svcNote),
     svcNote ~= "" and T.warning or T.dim, T.bg)
+  local facts = { unread .. " unread", #list .. (#list == 1 and " mail" or " mails"),
+    pend > 0 and pend .. " sending", svcNote ~= "" and "service stopped" }
+  if tab.note then
+    D.fill(1, 3, W, 1, " ", T.fg, T.bg)
+    D.set(2, 3, tostring(tab.note):sub(1, W - 2), tab.noteColor or T.error, T.bg)
+  end
 
   local listH = listHeight(H)
   if tab.mode == "read" then
@@ -219,12 +265,10 @@ function M.draw(S, tab)
     for r = 0, listH - 1 do
       local e = body[(tab.readScroll or 0) + r + 1]
       if e then
-        D.set(1, LIST_TOP + r, tostring(e[1]):sub(1, W), e[2] or T.fg, T.bg)
+        D.set(1, LIST_TOP + r, mailLib.fold(e[1], W)[1], e[2] or T.fg, T.bg)
       end
     end
-    ui.drawRampBar(D, T, H, W,
-      "q Back · Arrows Scroll · R Reply · D Delete · " .. quitHint() .. " Close",
-      nil, T.statusbar_fg or T.bar_fg, T.statusbar_bg or T.bar_bg)
+    bottomRow(S, facts, { "q Back", "r Reply", "D Delete", "Arrows Scroll", quitHint() .. " Close" })
   else
     if #list == 0 then
       local why = not b and tab._err
@@ -244,32 +288,23 @@ function M.draw(S, tab)
           local y = LIST_TOP + r
           if idx == tab.sel then
             D.fill(1, y, W, 1, " ", T.sel_fg or T.bg, T.sel_bg or T.highlight)
-            D.set(1, y, line:sub(1, W), T.sel_fg or T.bg, T.sel_bg or T.highlight)
+            D.set(1, y, line, T.sel_fg or T.bg, T.sel_bg or T.highlight)
           else
-            D.set(1, y, line:sub(1, W), m.read and T.dim or T.fg, T.bg)
+            D.set(1, y, line, m.read and T.dim or T.fg, T.bg)
           end
         end
       end
     end
-    ui.drawRampBar(D, T, H, W,
-      "Enter Read · C Compose · R Reply · D Delete · " .. quitHint() .. " Close",
-      nil, T.statusbar_fg or T.bar_fg, T.statusbar_bg or T.bar_bg)
+    bottomRow(S, facts, { "Enter Read", "C Write", "r Reply", "D Delete", quitHint() .. " Close" })
   end
   tab.label = M.label(0)     -- looking at it = seen
 end
 
 -- ── Input ───────────────────────────────────────────────────
 
-local function replyTo(m)
-  local to = (m.fromUser and m.fromUser ~= "" and m.fromUser)
-    or (m.from and tostring(m.from)) or ""
-  local subj = (m.subject and not m.subject:match("^[Rr][Ee]:"))
-    and ("Re: " .. m.subject) or (m.subject or "")
-  return to, subj
-end
-
 --- Keyboard. Returns (drawLevel[, result]).
 function M.handleKey(S, tab, ch, co, deps)
+  tab.note, tab.noteColor = nil, nil
   if not tab._box then M.refresh(S, tab) end
   local listH = listHeight(S.H)
 
@@ -293,7 +328,7 @@ function M.handleKey(S, tab, ch, co, deps)
       local b = tab._box
       local m = tab.openIdx and b and b.get and b:get(tab.openIdx)
       if m then
-        local to, subj = replyTo(m)
+        local to, subj = mailLib.replyTo(m)
         compose(S, tab, to, subj)
         tab.mode = "list"
         M.refresh(S, tab)
@@ -302,9 +337,8 @@ function M.handleKey(S, tab, ch, co, deps)
     elseif ch == 100 or ch == 68 then                 -- d = delete + back
       local b = tab._box
       if tab.openIdx and b and b.delete then
-        pcall(function() b:delete(tab.openIdx) end)
         tab.mode = "list"
-        M.refresh(S, tab)
+        deleteMessage(S, tab, tab.openIdx)
       end
       return 3
     end
@@ -329,7 +363,7 @@ function M.handleKey(S, tab, ch, co, deps)
   elseif ch == 114 then                               -- r = reply to selected
     local m = list[tab.sel]
     if m then
-      local to, subj = replyTo(m)
+      local to, subj = mailLib.replyTo(m)
       compose(S, tab, to, subj)
       M.refresh(S, tab)
     end
@@ -340,8 +374,7 @@ function M.handleKey(S, tab, ch, co, deps)
   elseif ch == 100 or ch == 68 then                   -- d = delete
     local b = tab._box
     if #list > 0 and b and b.delete then
-      pcall(function() b:delete(tab.sel) end)
-      M.refresh(S, tab)
+      deleteMessage(S, tab, tab.sel)
     end
     return 3
   end

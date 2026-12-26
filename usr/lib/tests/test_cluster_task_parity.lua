@@ -172,6 +172,15 @@ fails("an error in a line", "local x = 1\nreturn x.y.z", ":2:")
 fails("an error that says cancelled is still an error", "error('order cancelled')", "order cancelled")
 fails("an error of 20 KB", "error(('x'):rep(20000))", "xxx...")
 fails("an error that is a table", "error({ code = 5 })", "table")
+do
+  -- OpenComputers ends code that computes for 5 s without a pause, with an
+  -- error that is a table; its own pcall makes a text of it.
+  local stop = setmetatable({}, { __tostring = function() return "too long without yielding" end })
+  math.stop = function(text) error(text and tostring(stop) or stop, 0) end
+  fails("computing for too long says so", "math.stop()", "split it into smaller tasks")
+  fails("...however the machine puts it", "math.stop(true)", "split it into smaller tasks")
+  math.stop = nil
+end
 fails("code that does not parse", "return return", "compile")
 fails("a result that cannot be sent", "return { f = pairs }", "a function cannot be sent")
 fails("one that holds itself", "local t = {} t.t = t return t", "holds itself")

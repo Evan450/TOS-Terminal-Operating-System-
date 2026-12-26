@@ -24,10 +24,11 @@
 -- ║      tested exhaustively here rather than in-world.          ║
 -- ║                                                              ║
 -- ║  DESIGN RULE (Plan.md §Safety): the controller is            ║
--- ║  authoritative, displays are strictly read-only, and NOTHING ║
--- ║  that arrives over the network may move a rod. v1 is         ║
--- ║  READ-ONLY + SCRAM (Plan.md open question #4): the only      ║
--- ║  write this code will ever emit is the shutdown.             ║
+-- ║  authoritative, displays are strictly read-only, and nothing ║
+-- ║  that arrives over the network may move a rod -- unless the  ║
+-- ║  operator starts the separate reactor-guard service, which   ║
+-- ║  lets ONE named machine ask for a rod level inside limits    ║
+-- ║  written here (rbmk/guard.lua). It ships switched off.       ║
 -- ╚══════════════════════════════════════════════════════════════╝
 
 local C = {}
@@ -63,6 +64,11 @@ C.MAX_REASONS = 8
 --                         within 7 blocks of the core centre. Returns
 --                         "No control rods found" if there were none.
 --   getRBMKPos()          the linked core's centre, nil if unlinked.
+--   setLevel(l)           sets the target of every MANUAL control rod in
+--                         the same 7 blocks: 0 fully IN, 1 fully out.
+--   setColorLevel(c, l)   the same for the rods painted colour c, 0 to 4.
+--                         Both return nothing, or a string when there was
+--                         no such rod. Only reactor-guard uses them.
 --
 -- "hbm-generic" is the old candidate-name profile. It stays because a
 -- fork or a future build might expose per-reading getters, and because
@@ -102,6 +108,7 @@ C.PROFILES = {
 --- getColumnData reports a fill for but not a capacity.
 C.NTM = {
   columns = "getColumnData", scram = "pressAZ5", pos = "getRBMKPos",
+  setAll = "setLevel", setColor = "setColorLevel",
   size = 15,
   hullMax = 1500,
   boilerWater = 10000, boilerSteam = 1000000,
@@ -158,7 +165,11 @@ function C.bind(profile, methods)
     else missing[#missing + 1] = D.scram end
     return { bound = bound, missing = missing, driver = profile.driver,
              columns = have[D.columns] and D.columns or nil,
-             pos = have[D.pos] and D.pos or nil }
+             pos = have[D.pos] and D.pos or nil,
+             --! Not in `missing`: a console that cannot be told a level is
+             --! still fully supervised.
+             setAll = have[D.setAll] and D.setAll or nil,
+             setColor = have[D.setColor] and D.setColor or nil }
   end
   local bound, missing = {}, {}
   local LOGICAL = { "temp", "flux", "rodDepth", "steam", "water", "fuel", "scram" }
@@ -496,6 +507,9 @@ function C.scanCore(getColumn)
           if level < 0 then level = 0 elseif level > 1 then level = 1 end
           c.rodDepth = (1 - level) * 100
           lvlSum = lvlSum + level; lvlN = lvlN + 1
+          --! Where the rod IS, and its colour (-1: unpainted). The console
+          --! has no way to ask where a rod was told to go.
+          c.level, c.color, c.manual = level, num(t.color), t.type == "CONTROL"
         end
         if c.kind == "boiler" then
           local w, s = num(t.water), num(t.steam)
@@ -520,6 +534,31 @@ function C.scanCore(getColumn)
     unread = unread,
   }
   return snap, cols, { read = read, unread = unread }
+end
+
+--- The measured withdrawal of one group of MANUAL control rods in a scan:
+--- `rods` is a colour (0 to 4) or "all". Returns { n, mean, lo, hi }, or nil
+--- when the scan has no such rod. Automatic rods are not in it: neither
+--- setLevel nor AZ-5 drives them.
+function C.rodLevels(cols, rods)
+  local n, sum, lo, hi = 0, 0, nil, nil
+  for _, c in ipairs(cols or {}) do
+    if c.manual and c.level and rods ~= nil and (rods == "all" or c.color == rods) then
+      n, sum = n + 1, sum + c.level
+      if not lo or c.level < lo then lo = c.level end
+      if not hi or c.level > hi then hi = c.level end
+    end
+  end
+  if n == 0 then return nil end
+  return { n = n, mean = sum / n, lo = lo, hi = hi }
+end
+
+C.ROD_COLOURS = { [0] = "red", "yellow", "green", "blue", "purple" }
+--- A rod group in words, for a log line or a person.
+function C.rodsName(rods)
+  if rods == nil then return "no rods" end
+  if rods == "all" then return "every manual rod" end
+  return "rod group " .. tostring(rods) .. " (" .. (C.ROD_COLOURS[rods] or "?") .. ")"
 end
 
 --- Index a column array by "x,y" for O(1) lookup by the renderer.

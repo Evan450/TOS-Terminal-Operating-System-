@@ -323,11 +323,6 @@ function proc.spawn(name, func, opts)
     created   = computer.uptime(),
     lastRun   = 0,
     cpuTime   = 0,
-    -- #SEC M31/CORE3 — per-resume Lua-instruction budget. nil = use
-    -- scheduler default. math.huge = disable preemption (rare; kernel
-    -- daemons that legitimately spin). The scheduler's debug.sethook
-    -- in proc.tick reads this field on each resume.
-    cpuBudget = opts.cpuBudget,
     -- #REV review finding #9 — optional signal-type interests. nil =
     -- wake on every broadcast signal (the default; nothing changes for
     -- processes that don't declare). A set means: do NOT burn a resume
@@ -370,7 +365,7 @@ end
 -- ── Cooperative mid-work yield (#REV multi-seat freeze) ─────
 -- TOS is a cooperative scheduler: a command that runs to completion in
 -- one resume freezes every OTHER seat for its whole duration (and
--- risks the 0.5s wall-budget preempt-kill). Long loops call this every
+-- after 5 seconds OpenComputers ends it). Long loops call this every
 -- iteration; it only actually yields once the current resume has been
 -- running longer than one slice, so the cost of calling it eagerly is
 -- a table lookup + uptime compare. The scheduler resumes a
@@ -406,7 +401,7 @@ function proc.yieldCooperative()
   if not p then return kernelSlice ~= nil and canYield() and kernelSlice() or false end
   if not canYield() then return false end
   if computer.uptime() - (p._resumeStart or 0) < COOP_SLICE then return false end
-  p._coopYield = true
+  p._coopYield, p._pausedTo = true, nil
   coroutine.yield()
   return true
 end
@@ -414,6 +409,73 @@ end
 -- Exposed for the regression test (drives the 5.2 fallback with isyieldable
 -- temporarily nil'd).
 proc._canYield = canYield
+
+-- ── A program's time slices (kernel.instrument) ─────────────
+-- A program has countdowns in its loops, put there as it was loaded, and
+-- calls this when one runs out. It is yieldCooperative for code that never
+-- asked to yield, so it is more careful about where:
+--   * never inside a listener or timer callback: the kernel's loop runs
+--     those, and it is the loop that would stop;
+--   * never where Lua cannot (a sort's comparison, a gsub's function);
+--   * inside a coroutine of the program's own only when the sandbox's resume
+--     is what runs it. That one knows TURN and hands it outward; to any
+--     other it would look like a value the program had yielded.
+-- The program meets nothing new while it is set aside: its keys and signals
+-- stay queued, and the event loop keeps its timers and listeners back
+-- (p.midWork), as when it held the machine until it was done.
+local TURN = {}
+local LET_BY = 8          -- signals of others' keys between two slices (proc.tick)
+local carrying = nil      -- the coroutine the sandbox's resume is running
+
+function proc.turn()
+  local p = currentPID and processes[currentPID]
+  if p and p.stops == 2 and not listenerPID then error("interrupted", 0) end   -- proc.interrupt
+  if not p or listenerPID or computer.uptime() - (p._resumeStart or 0) < COOP_SLICE
+     or not canYield() then return false end
+  local co = coroutine.running()
+  if co ~= p.coroutine then
+    if co ~= carrying then return false end
+    coroutine.yield(TURN)
+    return true
+  end
+  p._coopYield, p._pausedTo, p.midWork = true, nil, true
+  p.slices = (p.slices or 0) + 1
+  -- ^C ends the program here, as it does one that waits (proc.asProgram).
+  local waits = p.programWaits
+  p.programWaits = true
+  coroutine.yield()
+  p.programWaits, p.midWork = waits, nil
+  if p.stopProgram then
+    p.stopProgram = nil
+    error("interrupted", 0)
+  end
+  return true
+end
+
+local function carry(before, co, ok, first, ...)
+  carrying = before
+  if ok and first == TURN and coroutine.status(co) == "suspended" then
+    proc.turn()
+    before, carrying = carrying, co
+    return carry(before, co, coroutine.resume(co))
+  end
+  return ok, first, ...
+end
+
+--- coroutine.resume for programs: the same, but a program's time slice may
+--- end inside the coroutine.
+function proc.resume(co, ...)
+  local before = carrying
+  carrying = co
+  return carry(before, co, coroutine.resume(co, ...))
+end
+
+--- Is this process set aside in the middle of its work, not at a yield of
+--- its own?
+function proc.midWork(pid)
+  local p = processes[pid]
+  return p ~= nil and p.midWork == true
+end
 
 --- True only while a PROCESS's own coroutine is running (resumed by
 --- proc.tick), i.e. when a plain coroutine.yield() hands control back to
@@ -438,15 +500,48 @@ end
 --- other work -- audio's gaps between tones -- where proc.sleep would
 --- swallow a keystroke. False (and no wait) outside a process; the caller
 --- decides what to do there.
+---
+--- pause(0) is one turn of the kernel's loop and no rest at all. To wait
+--- for something in a loop give it a time, or the machine never rests.
+---
+--- False too when ^C^C ended it: a loop that pauses for something to happen
+--- gives up then (proc.waitTurn).
 function proc.pause(seconds)
   local p = currentPID and processes[currentPID]
   if not p or not canYield() then return false end
   local deadline = computer.uptime() + (tonumber(seconds) or 0)
   repeat
-    p._coopYield = true
-    coroutine.yield()
+    p._coopYield, p._pausedTo = true, deadline
+    if proc.waitTurn() then return false end
   until computer.uptime() >= deadline
   return true
+end
+
+--- Has ^C^C asked for the end of what this process runs, and not been heard
+--- yet? For long work in a service's handler, which waits for nothing.
+function proc.stopAsked()
+  local p = currentPID and processes[currentPID]
+  return p ~= nil and p.stopProgram == true
+end
+
+--- One yield of a wait in kernel code that ^C^C may end: true when it did,
+--- then what the yield returned. The wait gives up as at the end of its time.
+--! Those waits run inside the shell, for a command of its own (`net scan`) or
+--! for a service a program asked (`foreman train`, `ai`), and the scheduler
+--! took them for the shell itself: two ^C at a machine that did not answer
+--! logged the user out, with what was open in the other tabs.
+--! (test_interrupt.lua)
+function proc.waitTurn()
+  local p = currentPID and processes[currentPID]
+  if not p then return false, coroutine.yield() end
+  local around = p.programWaits
+  p.programWaits = true
+  local sig = table.pack(coroutine.yield())
+  p.programWaits = around
+  local stop = p.stopProgram == true
+  -- With a program around it, that one is to hear it as well (asProgram).
+  if stop and not around then p.stopProgram = nil end
+  return stop, table.unpack(sig, 1, sig.n)
 end
 
 --- Declare (or clear, with nil) the CALLING process's signal interests
@@ -531,6 +626,21 @@ local function callerMayControl(caller, p)
   return callerUser == targetUser  -- regular user / guest: same-user only
 end
 
+--- What a process registered goes with it, once, however it ended: its ports,
+--- listeners and timers, and its mesh listeners.
+--! The ports were only let go of when a program ended by itself: a killed one
+--! was marked as seen to and its ports stayed open for good.
+local function letGo(pid, p)
+  if p._purged then return end
+  p._purged = true
+  local sb = p.modemPorts and package.loaded["kernel.sandbox"]
+  if type(sb) == "table" and sb.releasePorts then pcall(sb.releasePorts, p) end
+  local okEv, evMod = pcall(require, "kernel.event")
+  if okEv and type(evMod) == "table" and evMod.purgeOwner then evMod.purgeOwner(pid) end
+  local net = package.loaded["kernel.net"]
+  if type(net) == "table" and net.purgeOwner then net.purgeOwner(pid) end
+end
+
 function proc.kill(pid, opts)
   local p = processes[pid]
   if not p then return false, "No such process" end
@@ -593,10 +703,8 @@ function proc.kill(pid, opts)
   end
   local event = require("kernel.event")
   event.removeSource("proc:" .. pid)
-  -- #MEM — and whatever it registered under any other source (see
-  -- event.purgeOwner); flagged so the scheduler's sweep does not repeat it.
-  if event.purgeOwner then event.purgeOwner(pid) end
-  p._purged = true
+  -- #MEM — and whatever it registered under any other source.
+  letGo(pid, p)
   if alreadyDead then return false, "No such process (it had already ended)" end
   return true
 end
@@ -698,6 +806,113 @@ function proc.signalKernel(pid, ...)
   return true
 end
 
+-- ── Ctrl+C ────────────────────────────────────────────────────────
+--! The kernel's loop is nobody, and proc.signal refuses nobody: for as long
+--! as it was used here the first ^C did nothing. The second killed the
+--! foreground process, and a program typed at the prompt runs INSIDE the
+--! shell, so stopping one that looped logged its user out, with whatever was
+--! open in the other tabs. (test_interrupt.lua)
+local TWICE = 1.5    -- seconds within which a second ^C means it
+local AGAIN = 5      -- ...and a second pair of them: it is still there
+
+--! `while true do pcall(main) end` caught the stop and went on, whatever was
+--! pressed: the seat was gone until the machine was restarted. A second pair is
+--! raised at every countdown until the program is out of all its pcalls, and a
+--! third ends the process. The prompt (promptWait) forgets them.
+--! (test_time_slices.lua)
+
+--- ^C on the seat `pid` is in front on. The first is only told to it. A second
+--- one stops what did not listen: the program it is running, or else the
+--- process. Returns "signal", "program" or "killed"; nil when it is gone.
+--- Kernel only, like signalKernel.
+function proc.interrupt(pid)
+  local p = processes[pid]
+  if not p or p.state == STATE.DEAD then return nil end
+  local now = computer.uptime()
+  local again = p.interruptAt and now - p.interruptAt < TWICE
+  p.interruptAt = now
+  if not again then
+    enqueueSignal(p, "tos_interrupt")
+    return "signal"
+  end
+  p.interruptAt = nil
+  if p.programWaits and not p.stopProgram then
+    p.stops = p.stops and now - p.stoppedAt < AGAIN and p.stops + 1 or 1
+    p.stoppedAt = now
+    if p.stops < 3 then
+      p.stopProgram = true       -- asProgram raises when it is resumed
+      return "program"
+    end
+  end
+  proc.kill(pid, { kernel = true })
+  return "killed"
+end
+
+--! ^C pressed before the shell began to wait was for what it ran. A program
+--! that ended at the first of two left the second to end the session.
+--! (test_interrupt.lua)
+
+--- The next signal, for what the shell itself waits at: a prompt, a dialog, the
+--- login. A ^C that gets here was heard, so the next one is a first one again:
+--- two in a row, from a hand used to ^C for copy, are no reason to end a
+--- session and what is open in its tabs.
+function proc.promptWait()
+  local p = currentPID and processes[currentPID]
+  if p then p.interruptAt, p.stops = nil, nil end
+  local function heard(name, ...)
+    if name == "tos_interrupt" and p then p.interruptAt = nil end
+    return name, ...
+  end
+  return heard(coroutine.yield())
+end
+
+--- The next key, click or tos_focus ("the screen is yours again: draw") for a
+--- part of the shell that has the whole screen, or nil after `timeout`.
+--! Those read computer.pullSignal themselves, and that stops every other
+--! process and takes their signals: a machine at the kiosk's prompt answered
+--! no ping, and a second seat was dead while someone read the tutorial.
+--! (test_screen_waits.lua)
+function proc.nextInput(timeout)
+  if not proc.inProcess() then return computer.pullSignal(timeout) end
+  local deadline = computer.uptime() + (timeout or math.huge)
+  repeat
+    local sig = table.pack(proc.promptWait())
+    if sig[1] == "key_down" or sig[1] == "touch" or sig[1] == "tos_focus" then
+      return table.unpack(sig, 1, sig.n)
+    end
+  until computer.uptime() >= deadline
+end
+
+--- Put back what a wait took and had no use for: `signals`, packed, oldest
+--- first, go in front of whatever is queued for this process. Too many, and it
+--- is the oldest that are lost, as in enqueueSignal.
+function proc.unread(signals)
+  local p = currentPID and processes[currentPID]
+  for i = #signals, 1, -1 do
+    if not p or sigCount(p) >= MAX_SIGNAL_QUEUE then return end
+    p.sigHead = p.sigHead - 1
+    p.signals[p.sigHead] = signals[i]
+  end
+end
+
+--- Run fn(...), which may wait, on behalf of a program rather than of the
+--- shell it runs in. Raises "interrupted" when ^C ended the program meanwhile:
+--- inside another such call, in both.
+function proc.asProgram(fn, ...)
+  local p = currentPID and processes[currentPID]
+  if not p then return fn(...) end
+  local around = p.programWaits
+  p.programWaits = true
+  local r = table.pack(pcall(fn, ...))
+  p.programWaits = around
+  if p.stopProgram then
+    if not around then p.stopProgram = nil end
+    error("interrupted", 0)
+  end
+  if not r[1] then error(r[2], 0) end
+  return table.unpack(r, 2, r.n)
+end
+
 function proc.setForeground(pid, displayIdx, opts)
   -- #REV multi-seat — kernel bypass, mirroring proc.kill({kernel=true}).
   -- The System Monitor now runs AS a seat process (so it no longer
@@ -788,54 +1003,13 @@ end
 -- Scheduler
 -- ============================================================
 
--- Preemption watchdog breadcrumb (#REV review finding #2). Written the
--- FIRST time a process blows its wall-clock budget, removed as soon as
--- the scheduler regains control. If it still exists at next boot, the
--- machine died to OC's "too long without yielding" watchdog and this
--- names the culprit (doctor's power section surfaces it). Best-effort:
--- raw writes, fully pcall'd — a failed write just loses attribution.
-local PREEMPT_CRUMB = "/var/crash/preempt.txt"
-
---- Can the scheduler actually preempt on this host?
----
---- False on OpenComputers, which does not export debug.sethook (see the long
---- note at the resume site). Exposed so `doctor`, `ps` and the tests can
---- state the real position instead of inheriting an assumption: a caller that
---- wants to promise "a runaway process gets killed" has to ask first.
-function proc.preemptionAvailable()
-  return type(debug) == "table" and type(debug.sethook) == "function"
-end
-
-local function preemptCrumb(p)
-  pcall(function()
-    local f = _G._TOS and _G._TOS.fs
-    if not f or not f.writeFile then return end
-    pcall(f.makeDirectory, "/var/crash")
-    f.writeFile(PREEMPT_CRUMB,
-      "pid=" .. tostring(p.pid) .. " name=" .. tostring(p.name or "?") ..
-      " user=" .. tostring(p.principal and p.principal.user or "?") ..
-      " uptime=" .. tostring(computer.uptime()) .. "\n" ..
-      "This process exceeded its CPU budget and trapped the preemption\n" ..
-      "error; if the machine then rebooted via the OC watchdog, it was\n" ..
-      "the likely cause.\n")
-  end)
-end
-
-local function clearPreemptCrumb()
-  pcall(function()
-    local f = _G._TOS and _G._TOS.fs
-    if f and f.remove and f.exists and f.exists(PREEMPT_CRUMB) then
-      f.remove(PREEMPT_CRUMB)
-    end
-  end)
-end
-
--- Once a process has blown its budget AND trapped the kill error, this
--- replaces the counting hook at count=1: every instruction raises, so
--- the trap loop starves instead of computing (see the hook body below).
-local function starveHook()
-  error("scheduler: preempted (wall-clock budget exceeded)", 0)
-end
+--! Nothing here can interrupt a process: OpenComputers keeps debug.sethook for
+--! its own "too long without yielding" deadline and does not hand it out. Until
+--! 2026-12-25 this file armed a 0.5 second budget with it all the same, which
+--! never existed on a real machine. A PROGRAM gives way by the countdowns it is
+--! loaded with (proc.turn above, kernel.instrument); the kernel, the shell and
+--! rc.d services yield by hand (yieldCooperative), and what stops one of those
+--! that does not is the machine itself. (test_sethook_absent.lua)
 
 -- ============================================================
 -- Background lifecycle for full-screen PROGRAMS
@@ -901,6 +1075,23 @@ function proc.bgState(pid, now)
   return state
 end
 
+--- End the full-screen programs of a seat whose person has gone. Kernel only.
+--! ^B leaves a program as a tab, and leaving closes the tabs, but only the
+--! shell was ended: the program ran on with no tab anywhere, as the person who
+--! had left, and its memory was gone for whoever logged in next, who could
+--! neither see what it was nor stop it.
+--! (test_logout_ends_programs.lua)
+function proc.endPrograms(displayIdx)
+  local n = 0
+  for pid, p in pairs(processes) do
+    if p.background and p.display == displayIdx and p.state ~= STATE.DEAD then
+      proc.kill(pid, { kernel = true })
+      n = n + 1
+    end
+  end
+  return n
+end
+
 --- Should this tick skip a backgrounded program? Advances the process's
 --- own background tick counter as a side effect, so the divisor counts
 --- ticks the program was ELIGIBLE for rather than wall time.
@@ -946,7 +1137,8 @@ local function wakeSkipped(p, signal, isInput)
 end
 
 --- True while some live process still has signals queued for it and not
---- yet delivered. The kernel loop asks before each pull how long to wait.
+--- yet delivered, or is in the middle of its work. The kernel loop asks
+--- before each pull how long to wait.
 --!
 --! A resume hands a process ONE queued signal (proc.tick, below), and the
 --! loop used to wait up to 0.1 s for the next real signal between ticks
@@ -959,15 +1151,46 @@ end
 --! spin for long: every live process is resumed on every tick and each
 --! resume pops one, so the backlog is gone in as many ticks as it is long.
 --! (test_typeahead_drain.lua)
+--!
+--! All but one that sits out a proc.pause: it is handed nothing until its time
+--! is up, so its queue is no reason to hurry. Counted, one key typed at a
+--! program that waits by pausing would keep the machine from ever resting.
+--! (test_pause_rest.lua)
 function proc.hasQueued()
+  local now = computer.uptime()
   for _, p in pairs(processes) do
-    if p.state ~= STATE.DEAD and type(p.signals) == "table" then
+    if p.state ~= STATE.DEAD and type(p.signals) == "table"
+       and not (p._coopYield and p._pausedTo and p._pausedTo > now) then
       local head = p.sigHead or 1
       local tail = p.sigTail or #p.signals
       if tail >= head then return true end
     end
   end
   return false
+end
+
+--! The loop waited 0.1 s between the slices of a program at work too, so a busy
+--! machine rested most of the time: a 205 KB page took 25 s to fetch in `web`
+--! (headless runner, 2026-12-24). A slice of work is followed
+--! by the next at once now, and a proc.pause ends when its time is up.
+--! Two that must NOT keep the machine awake, or it never rests again: one
+--! killed in the middle of a pause, whose mark nobody clears, and a program
+--! in the background, which is resumed at its own rate or, frozen, not at all.
+--! The pull itself is never skipped: it is where keys, timers and the host's
+--! "too long without yielding" clock are served. (test_pause_rest.lua)
+
+--- How long the kernel loop may wait for a signal when nothing is queued:
+--- `most`, or less while a process is only pausing in the middle of its work.
+function proc.restFor(most)
+  local now = computer.uptime()
+  for _, p in pairs(processes) do
+    if p._coopYield and p.state ~= STATE.DEAD and not p.bgSince then
+      local left = (p._pausedTo or 0) - now
+      if left <= 0 then return 0 end
+      if left < most then most = left end
+    end
+  end
+  return most
 end
 
 function proc.tick(signal)
@@ -1018,6 +1241,13 @@ function proc.tick(signal)
       elseif coStatus == "suspended" and wakeSkipped(p, signal, isInput) then
         -- Declared interests exclude this broadcast type — don't burn a
         -- resume. (Queued/directed signals and input ticks still wake.)
+      elseif coStatus == "suspended" and isInput and p.midWork and pid ~= inputFgPID
+             and (p.letBy or 0) < LET_BY then
+        --! Somebody else's key goes before a program's next slice. With a slice
+        --! after each, and a key is two signals, a 25-letter command typed beside
+        --! a program that computes took 4.5 seconds to appear. Only so many in
+        --! a row, so the program goes on whatever is typed. (test_time_slices.lua)
+        p.letBy = (p.letBy or 0) + 1
       elseif coStatus == "suspended" and bgSkipped(p, pid, inputFgPID) then
         -- A backgrounded PROGRAM that is drowsy-between-ticks or frozen.
         -- Its counter advanced inside bgSkipped; a queued signal would
@@ -1025,6 +1255,7 @@ function proc.tick(signal)
       elseif coStatus == "suspended" then
         currentPID = pid
         p.state = STATE.RUNNING
+        p.letBy = nil
         local startTime = computer.uptime()
         -- Slice reference for proc.yieldCooperative (elapsed-this-resume).
         p._resumeStart = startTime
@@ -1090,143 +1321,11 @@ function proc.tick(signal)
           resumeData = signal
         end
 
-        --! PREEMPTION DOES NOT HAPPEN ON OPENCOMPUTERS. Everything below
-        --! hangs off debug.sethook, and OC's sandbox does not export it:
-        --! machine.lua's `debug = {` table is exactly getinfo, traceback,
-        --! getlocal and getupvalue. The machine keeps sethook for its own
-        --! "too long without yielding" deadline and does not hand guest code
-        --! a way to disarm that. So `debug.sethook` is nil, the guard below
-        --! is false, and no budget is ever armed.
-        --!
-        --! The comment that follows was written believing otherwise: it said
-        --! the hook was available "on every Lua version OC ships" and that
-        --! the wall-clock fallback therefore worked here. The reasoning about
-        --! yielding across a C boundary is correct and worth keeping; the
-        --! conclusion drawn from it is not.
-        --!
-        --! What actually bounds a runaway process on OC is the machine
-        --! watchdog, which kills the WHOLE COMPUTER rather than the process
-        --! -- which is precisely the "blast radius" this code was written to
-        --! shrink, and does not. The preemptCrumb breadcrumb below still
-        --! earns its keep for exactly that reason: on OC the watchdog reboot
-        --! IS the outcome, so a note naming the culprit is the only thing
-        --! that survives to explain it -- except that it too is only written
-        --! from inside the hook, so it never fires either.
-        --!
-        --! Kept rather than deleted: it is correct on any host that does
-        --! export sethook (every off-box test run, and the suite exercises
-        --! it), and TOS is not exclusively an OC target in principle. But
-        --! nothing may describe this as a live guarantee. (test_sethook_absent.lua)
-        --
-        -- #SEC M31/CORE3 — Preemptive scheduling, wall-clock variant.
-        -- The original plan was to install a `debug.sethook` count hook
-        -- that yielded the coroutine after N instructions, but Lua's
-        -- `coroutine.yield` raises "attempt to yield across a C-call
-        -- boundary" from inside a hook on every Lua version OC ships
-        -- (the hook runs in the C VM's instruction loop). We fall back
-        -- to a wall-clock approach that works wherever sethook exists:
-        --
-        --   1. Record start time before the resume.
-        --   2. Use debug.sethook to install a hook that, after the
-        --      coroutine has been running for too long, calls
-        --      error("preempted") — that's allowed from a hook on
-        --      every Lua version.
-        --   3. The coroutine dies; the scheduler sees state=DEAD on
-        --      next tick and reclaims the slot. The user gets a clear
-        --      "process killed: scheduler preemption" entry in the log.
-        --
-        -- This is heavier-handed than instruction preemption (the
-        -- process dies rather than yielding), but it's defensive of
-        -- LAST RESORT: a well-behaved process voluntarily yields long
-        -- before the budget.
-        --
-        -- WHAT THIS COMMENT USED TO SAY, AND WHY IT WAS WRONG.
-        -- It concluded "real preemption (no kill) needs C-side support
-        -- OC doesn't provide." The premise above is true — you cannot
-        -- yield from inside a debug hook — but the conclusion does not
-        -- follow, and Ocawesome101's Cynosure 2 is the counter-example:
-        -- it gets yield-not-kill preemption with no hook at all. Its
-        -- loader REWRITES THE SOURCE before loading, injecting a
-        -- sysyield() call at every loop header, function entry and goto
-        -- label, so the yield happens in ordinary Lua and never crosses
-        -- a C boundary. The hook was never the only way in.
-        --
-        -- We are NOT adopting it, on three counts and none of them is
-        -- "impossible":
-        --   * the rewriter is a regex approximation of a Lua lexer. It
-        --     does not handle comments at all — they survive by
-        --     accident, because --[[ happens to look like a long string
-        --     to its scanner;
-        --   * every load() pays a full-source rewrite, slow enough that
-        --     Cynosure has to yield INSIDE the rewriter to dodge OC's
-        --     5-second watchdog;
-        --   * every function entry pays a call plus an uptime compare,
-        --     forever, on a box where the memory gate is already tight.
-        --
-        -- It is recorded rather than deleted because there is one class
-        -- where the trade might invert later: untrusted PACKAGE code,
-        -- where killing something mid-write is worse than slowing it
-        -- down. If that day comes, this is the technique — the option is
-        -- open, and the old comment claimed it was closed.
-        --
-        --   * Budget is per RESUME wall-clock time, in seconds.
-        --   * Per-process tunable via opts.cpuBudget at spawn time
-        --     (in seconds — different unit from the design-doc draft
-        --     since we're wall-clock not instruction count).
-        --   * math.huge disables preemption for kernel daemons.
-        local PROC_WALL_BUDGET = 0.5  -- 500 ms — well above any
-                                       -- legitimate cooperative resume.
-        local budget = (p.cpuBudget == nil) and PROC_WALL_BUDGET or p.cpuBudget
-        local hookInstalled = false
-        local hookFired = false
-        if budget ~= math.huge and type(debug) == "table" and debug.sethook then
-          local deadline = startTime + budget
-          local ok2 = pcall(debug.sethook, co, function()
-            if computer.uptime() > deadline then
-              -- #REV review finding #2 — the raised error is an ordinary
-              -- Lua error, so a process spinning inside its OWN pcall
-              -- traps it and never returns control; the whole machine
-              -- then dies to OC's "too long without yielding" watchdog.
-              -- Full preemption isn't achievable in pure Lua (yield
-              -- can't cross the C hook boundary), so shrink the blast
-              -- radius instead, once, on the first firing:
-              --   1. persist a breadcrumb naming the culprit, so the
-              --      otherwise-unattributed watchdog reboot can be
-              --      pinned on this process next boot (doctor reads it);
-              --   2. re-arm the hook at count=1 — every subsequent
-              --      instruction raises, so a pcall trap makes ~zero
-              --      forward progress (hostile → merely wasteful).
-              if not hookFired then
-                hookFired = true
-                p._preempted = true
-                preemptCrumb(p)
-                pcall(debug.sethook, starveHook, "", 1)
-              end
-              error("scheduler: process exceeded wall-clock budget (" ..
-                budget .. "s)", 0)
-            end
-          end, "", 10000)  -- check every 10k instructions; cheap
-          if ok2 then hookInstalled = true end
-        end
-
         local ok, result
         if resumeData then
           ok, result = coroutine.resume(co, table.unpack(resumeData, 1, resumeData.n or #resumeData))
         else
           ok, result = coroutine.resume(co)
-        end
-
-        -- Tear down the hook so its budget doesn't leak across resumes.
-        if hookInstalled then
-          pcall(debug.sethook, co)
-        end
-        if hookFired then
-          -- Control came back — the preemption resolved cleanly (the
-          -- process died or finally yielded), no watchdog reboot. Drop
-          -- the breadcrumb: it must only survive when the machine died
-          -- before this line ran, so its presence at next boot MEANS
-          -- "watchdog death, and here's who caused it".
-          clearPreemptCrumb()
         end
 
         p.cpuTime = p.cpuTime + (computer.uptime() - startTime)
@@ -1261,21 +1360,10 @@ function proc.tick(signal)
   -- exit never goes through proc.kill, and the event dispatcher only ever
   -- SKIPPED a dead process's entries, each one pinning that program's
   -- environment. (#MEM, pentest Sep 2026 -- see event.purgeOwner.)
-  local okEv, evMod = nil, nil
   for pid, p in pairs(processes) do
     if p.state == STATE.DEAD then
       if p.coroutine then p.coroutine = nil end
-      if not p._purged then
-        p._purged = true
-        if okEv == nil then okEv, evMod = pcall(require, "kernel.event") end
-        if p.modemPorts then
-          local sb = package.loaded["kernel.sandbox"]
-          if type(sb) == "table" and sb.releasePorts then pcall(sb.releasePorts, p) end
-        end
-        if okEv and type(evMod) == "table" and evMod.purgeOwner then
-          evMod.purgeOwner(pid)
-        end
-      end
+      letGo(pid, p)
     end
   end
   -- GC dead processes (keep last 3)
@@ -1324,17 +1412,26 @@ end
 --! waits in bounded slices now, pumping kernel.event when it is loaded so
 --! listeners and timers still run: net.waitFor's answer to the same
 --! question. (test_inprocess_callers.lua)
+--!
+--! os.sleep(0) is how an OpenOS program that computes for long lets the
+--! machine go on: there it is a turn. Here it returned at once, so the whole
+--! computation was one resume: the other seats stood still, Ctrl+C was not
+--! heard, and after 5 seconds OpenComputers stopped the program. It is the
+--! same turn the shell's own long work takes, at most one every 50 ms, and
+--! keeps the program's signals. (test_pause_rest.lua)
 function proc.sleep(seconds)
   local deadline = computer.uptime() + (tonumber(seconds) or 0)
   if proc.inProcess() then
-    while computer.uptime() < deadline do coroutine.yield() end
+    if deadline <= computer.uptime() then proc.yieldCooperative(); return end
+    local p = processes[currentPID]
+    while computer.uptime() < deadline and not p.stopProgram do coroutine.yield() end
     return
   end
   while computer.uptime() < deadline do
     local slice = math.min(0.05, deadline - computer.uptime())
     local E = package.loaded["kernel.event"]
     if type(E) == "table" and type(E.pull) == "function" then
-      E.pull(slice)
+      if E.keep then E.keep(E.pull(slice)) else E.pull(slice) end
     else
       computer.pullSignal(slice)
     end
@@ -1347,6 +1444,40 @@ function proc.count()
     if p.state ~= STATE.DEAD then alive = alive + 1 end
   end
   return alive
+end
+
+--- What proc.list() leaves out, for the Monitor and `ps`, or nil for a process
+--- that has ended: gen, created (uptime), cmd (the line it was started with, when
+--- whoever started it said so), cwd, queued (signals not delivered yet), ports
+--- (modem ports it opened, sorted), wants (the only signals that wake it, sorted;
+--- nil for all of them) and doing, one word for what it is at:
+---   "running"  it is the one asking      "busy"     long work, a slice at a time
+---   "pausing"  .left seconds more        "program"  runs a program, which waits
+---   "drowsy"   in the background, at half speed
+---   "frozen"   in the background, stopped until it is looked at
+---   "waiting"  for a signal
+function proc.vitals(pid)
+  local p = processes[pid]
+  if not p or p.state == STATE.DEAD then return nil end
+  local now = computer.uptime()
+  local function sorted(set)
+    if type(set) ~= "table" then return nil end
+    local out = {}
+    for k, on in pairs(set) do if on then out[#out + 1] = k end end
+    table.sort(out, function(a, b) return tostring(a) < tostring(b) end)
+    return out
+  end
+  local left = p._coopYield and p._pausedTo and p._pausedTo - now or 0
+  local bg = proc.bgState(pid, now)
+  return {
+    gen = p.gen, created = p.created, cmd = p.cmd, cwd = p.cwd,
+    queued = math.max(0, (p.sigTail or #p.signals) - (p.sigHead or 1) + 1),
+    ports = sorted(p.modemPorts), wants = sorted(p.signalInterest),
+    left = left > 0 and left or nil,
+    doing = (pid == currentPID and "running") or (bg ~= "live" and bg)
+      or (left > 0 and "pausing") or (p._coopYield and "busy")
+      or (p.programWaits and "program") or "waiting",
+  }
 end
 
 proc.STATE = STATE

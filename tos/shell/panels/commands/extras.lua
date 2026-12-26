@@ -30,10 +30,9 @@ end
 return function(C, S, deps)
   -- Stable references aliased as locals (avoids per-call S/deps lookup).
   local K, E, P, F, D, U = S.K, S.E, S.P, S.F, S.D, S.U
-  local SC, NM, st        = S.SC, S.NM, S.st
+  local SC, NM            = S.SC, S.NM
   local T                 = S.T
   local tier              = S.tier
-  local W, H              = S.W, S.H
   local rp                = deps.rp
   local openViewTab       = deps.openViewTab
   local openEditTab       = deps.openEditTab
@@ -161,21 +160,23 @@ return function(C, S, deps)
     -- deps.dialog (not dialogs.dialog directly): the shell's wrapper repaints
     -- the screen under the box afterwards, so a wizard that raises several in
     -- a row doesn't leave holes behind.
-    ctx.choose = function(title, lines, opts)
+    ctx.choose = function(title, lines, opts, given)
+      local fallback = given or #opts
       if not dialog then                      -- CLI shell: no modal available
         ctx.say(title, "title")
         for _, l in ipairs(type(lines) == "table" and lines or { lines }) do
           ctx.say(l, nil)
         end
         for i, label in ipairs(opts) do ctx.say("  " .. i .. ". " .. label, nil) end
-        local pick = tonumber(promptInput and promptInput("Choice: ", 4) or "")
-        return (pick and opts[pick]) and pick or #opts
+        local pick = tonumber(promptInput and promptInput("Choice [" .. fallback .. "]: ", 4) or "")
+        return (pick and opts[pick]) and pick or fallback
       end
       local body = type(lines) == "table" and table.concat(lines, "\n") or tostring(lines or "")
       local okD, pick = pcall(dialog, {
         title = title, message = body, buttons = opts, style = "install",
+        default = given, escIndex = fallback,
       })
-      return okD and pick or #opts
+      return okD and pick or fallback
     end
     ctx.ask = function(prompt, default)
       local label = prompt .. (default and (" [" .. default .. "]") or "") .. ": "
@@ -207,6 +208,29 @@ return function(C, S, deps)
       if not fsMod then return false, "filesystem unavailable" end
       if fsMod.writeFileAtomic then return fsMod.writeFileAtomic(path, data) end
       return fsMod.writeFile(path, data)
+    end
+
+    -- The settings a daemon would read from this file: nil when there is
+    -- none, nil and why when it could not read it either.
+    ctx.readConfig = function(path)
+      if not (fsMod and fsMod.exists(path)) then return nil end
+      local text, rerr = fsMod.readFile(path)
+      if not text then return nil, rerr or "unreadable" end
+      local fn, lerr = load(text, "=" .. path, "t", {})
+      local okC, t = false, lerr
+      if fn then okC, t = pcall(fn) end
+      if not okC then return nil, tostring(t) end
+      if type(t) ~= "table" then return nil, "it returns no table" end
+      return t
+    end
+    -- Under a name whose secrets kernel.users keeps from others, as pkg's are.
+    ctx.keepOld = function(path)
+      local text = fsMod and fsMod.readFile(path)
+      if text and ctx.writeFile(path .. ".old", text) then return path .. ".old" end
+    end
+    ctx.random = function(n)
+      local okC, crypto = pcall(require, "kernel.crypto")
+      return okC and crypto.salt and crypto.salt(n) or nil
     end
 
     ctx.startService = function(svcName)
@@ -292,6 +316,23 @@ return function(C, S, deps)
     local okRun, res = pcall(wiz.run, ctx)
     if not okRun then o("Setup failed: " .. tostring(res), T.error) end
     refreshBrowser()
+  end
+
+  -- HELPER, the add-on that offers what a person usually does now. It is
+  -- loaded for one command and given back.
+  C.helper = function(args, o)
+    -- Its own files want 60 KB beside this one, which has done its part.
+    if S.roomForProgram then S.roomForProgram() end
+    local ok, run = pcall(require, "helper.command")
+    if not ok and tostring(run):find("memory", 1, true) then
+      o(helpers.loadFailure("HELPER", run), T.error)
+      return
+    elseif not ok then
+      o("HELPER is an add-on and isn't installed on this machine.", T.error)
+      o("Install it from the Optional Utilities disk:  pkg install helper", T.dim)
+      return
+    end
+    return run(S, args, o, confirmBox)
   end
 
   -- Intercom — thin BASE stub for the intercom ADD-ON (same shape as the
@@ -383,8 +424,8 @@ return function(C, S, deps)
       local cues = loadCues()
       if #cues == 0 then
         o("No cues catalogued yet.", T.warning)
-        o("Edit " .. ic.CUES_PATH .. " and describe what is on the tape:", T.dim)
-        o('  fuel-low  [0001] "Warning: Reactor fuel low." [0005]  warn', T.dim)
+        o("Say what is on the tape and where, here or in " .. ic.CUES_PATH .. ":", T.dim)
+        o('  intercom cue add fuel-low 1 "Warning: Reactor fuel low." 5 warn', T.dim)
         return
       end
       o(string.format(" %-16s %-7s %-7s %-8s %s", "name", "start", "end", "severity", "says"), T.title)
@@ -392,6 +433,59 @@ return function(C, S, deps)
         o(string.format(" %-16s %-7d %-7d %-8s %s",
           c.name, c.start, c.stop, c.severity, c.text), T.fg)
       end
+
+    elseif sub == "cue" then
+      if not adminOnly(o) then return end
+      local what, name = (rest[1] or ""):lower(), rest[2]
+      if not name or (what ~= "add" and what ~= "rm") then
+        o('Usage: intercom cue add <name> <start> "<what it says>" <end> [severity]', T.dim)
+        o("       intercom cue rm <name>", T.dim)
+        o("Positions count bytes on the tape. Severities: " .. table.concat(ic.SEVERITIES, " "), T.dim)
+        return
+      end
+      -- Line by line, not ic.saveCatalog: that writes the cues it understood,
+      -- and the file is somebody's own, with comments and a typo or two.
+      local text = ""
+      if fsMod.exists(ic.CUES_PATH) then
+        local raw, rerr = fsMod.readFile(ic.CUES_PATH)
+        if not raw then o("Cannot read " .. ic.CUES_PATH .. ": " .. tostring(rerr), T.error); return end
+        text = raw
+      end
+      name = name:lower()
+      local had = ic.findCue((ic.parseCatalog(text)), name)
+      local done
+      if what == "add" then
+        if had then
+          o("There is a cue '" .. name .. "' already. To change it: intercom cue rm " .. name .. ", then add it.", T.error)
+          return
+        end
+        local function at(s) return tonumber((tostring(s or ""):gsub("^%[(.*)%]$", "%1"))) end
+        local from, says, to, sev = at(rest[3]), rest[4], at(rest[5]), (rest[6] or "info"):lower()
+        if not (from and says and to) or from % 1 ~= 0 or to % 1 ~= 0 or from < 0 or rest[7] then
+          o('Usage: intercom cue add <name> <start> "<what it says>" <end> [severity]', T.dim); return
+        end
+        local line = ic.formatCueLine({ name = name, start = from, text = says, stop = to, severity = sev })
+        local cue, why = ic.parseCueLine(line)
+        -- Read back as it will be: text with both kinds of quote cannot be.
+        if not cue or cue.text ~= says or cue.name ~= name then
+          o("Cannot add that: " .. (why or "the file has no way to write that text or name") .. ".", T.error)
+          return
+        end
+        if text ~= "" and text:sub(-1) ~= "\n" then text = text .. "\n" end
+        text, done = text .. line .. "\n", "Added. Check it with: intercom test " .. name
+      else
+        if not had then o("No such cue: " .. name, T.error); return end
+        local out, gone = {}, false
+        for line, nl in text:gmatch("([^\n]*)(\n?)") do
+          local cue = not gone and ic.parseCueLine(line)
+          if cue and cue.name == name then gone = true       -- the one that counts is the first
+          else out[#out + 1] = line .. nl end
+        end
+        text, done = table.concat(out), "Removed " .. name .. "."
+      end
+      local okW, werr = (fsMod.writeFileAtomic or fsMod.writeFile)(ic.CUES_PATH, text)
+      if okW then o(done, T.highlight)
+      else o("Cannot write " .. ic.CUES_PATH .. ": " .. tostring(werr), T.error) end
 
     elseif sub == "say" then
       local text = table.concat(rest, " ")
@@ -473,11 +567,12 @@ return function(C, S, deps)
       if ok2 then o("Saved.", T.highlight) else o("Save failed: " .. tostring(err), T.error) end
 
     else
-      o("Usage: intercom [status|cues|say|play|test|log|set] ...", T.title)
+      o("Usage: intercom [status|cues|cue|say|play|test|log|set] ...", T.title)
       o("  intercom say \"text\" [--severity <lvl>]  announce text right now", T.dim)
       o("  intercom play <cue>                      play a tape cue AND announce it", T.dim)
       o("  intercom test <cue>                      play it here only, to check it", T.dim)
       o("  intercom cues                            what's catalogued on the tape", T.dim)
+      o("  intercom cue add|rm <name> ...           change that list (admin)", T.dim)
       o("  intercom log [N]                         what this box has heard", T.dim)
       o("  intercom set <key> <value>               receive policy (admin)", T.dim)
     end
@@ -509,7 +604,18 @@ return function(C, S, deps)
     -- persistent tab. The send/list/read/delete subcommands stay for
     -- scripting and the minimal CLI shell. `mail ui`/`mail tui` also open
     -- the tab (kept as spellings operators learned).
-    if sub and (sub == "ui" or sub == "tui") and helpers.needsTabs(S, o, "mail") then return end
+    if S.isCLI and (sub == "ui" or sub == "tui") then
+      --! The package's own screen for the command line, as the manual says.
+      --! It was refused here ("a full-screen app") while nothing opened it.
+      --! (test_mail_reply.lua)
+      local okU, mailUI = pcall(require, "mailui")
+      if okU and type(mailUI) == "table" and mailUI.run then
+        mailUI.run({ display = D, event = E, me = me, aliases = NM and NM.aliases })
+        if deps.drawAll then deps.drawAll() end
+        return
+      end
+      if helpers.needsTabs(S, o, "mail") then return end
+    end
     if not sub or sub == "ui" or sub == "tui" then
       -- The command line has no tabs to show it in (test_cli_tab_apps.lua).
       local okM, mailApp = pcall(S.isCLI and error or require, "mailapp")
@@ -550,22 +656,31 @@ return function(C, S, deps)
 
     elseif sub == "read" then
       local i   = tonumber(args[2])
-      local box = mailLib.inboxBox(me)
-      local m   = box and i and box:get(i)
+      local box, boxErr = mailLib.inboxBox(me)
+      if not box then o(tostring(boxErr), T.error); return end
+      local m   = i and box:get(i)
       if not m then o("No message #" .. tostring(args[2]), T.error); return end
       box:markRead(i)
-      o(string.rep("-", math.min(W, 50)), T.dim)
+      o(string.rep("-", math.min(S.W, 50)), T.dim)
       o("From:    " .. (m.fromUser and (m.fromUser .. " @ ") or "") .. tostring(m.from):sub(1, 12), T.fg)
-      o("Subject: " .. (m.subject ~= "" and m.subject or "(no subject)"), T.title)
+      o("Subject: " .. (m.subject ~= "" and m.subject or "(no subject)")
+        .. (mailLib.strayNote and mailLib.strayNote(m, me) or ""), T.title)
       if not m.readable then o("[sealed - no shared secret to open this]", T.warning) end
-      o(string.rep("-", math.min(W, 50)), T.dim)
+      o(string.rep("-", math.min(S.W, 50)), T.dim)
       for line in (tostring(m.body) .. "\n"):gmatch("(.-)\n") do o(line, T.fg) end
 
     elseif sub == "delete" or sub == "rm" then
       local i   = tonumber(args[2])
-      local box = mailLib.inboxBox(me)
-      if box and i and box:delete(i) then o("Deleted #" .. i, T.highlight)
+      local box, boxErr = mailLib.inboxBox(me)
+      if not box then o(tostring(boxErr), T.error); return end
+      local gone, why
+      if i then gone, why = box:delete(i) end
+      if gone then o("Deleted #" .. i, T.highlight)
+      elseif why then o("Not deleted: " .. tostring(why), T.error)
       else o("No message #" .. tostring(args[2]), T.error) end
+
+    elseif sub and not ({ list = 1, ls = 1, inbox = 1, ui = 1, tui = 1 })[sub] then
+      o("Usage: mail [ui | send <to> [subject] [body...] | list | read <n> | delete <n>]", T.warning)
 
     else  -- list (default)
       local box, boxErr = mailLib.inbox(me)
@@ -574,7 +689,7 @@ return function(C, S, deps)
       else
         o("Inbox for " .. me .. ":", T.title)
         for i, m in ipairs(box) do
-          o(mailLib.inboxRow(m, i, W - 1), m.read and T.dim or T.fg)
+          o(mailLib.inboxRow(m, i, S.W - 1), m.read and T.dim or T.fg)
         end
       end
       local pend = mailLib.pending()
@@ -596,14 +711,16 @@ return function(C, S, deps)
       o("Then:  rbmk survey   (identifies the console's real API)", T.dim)
       return
     end
-    --! The third argument is the shell context, and only the
-    --! full-screen subcommands (`rbmk skala`, `rbmk wall`) use it. The
-    --! line-based ones ignore it, so `rbmk status` keeps working from
-    --! a script or an rc shim where there is no screen to own.
+    --! The third argument is the shell context. The full-screen
+    --! subcommands (`rbmk skala`, `rbmk wall`) use its screen, and `rbmk
+    --! guard on|off` asks whose session this seat is. The line-based ones
+    --! ignore it, so `rbmk status` keeps working from a script or an rc
+    --! shim where there is no screen to own.
     local okScr, scrMod = pcall(require, "kernel.screen")
     rbmk.run(args, o, {
       display = D, event = E,
       screen  = okScr and scrMod or nil,
+      session = helpers.sessionOf(S),
     })
   end
 
@@ -654,10 +771,11 @@ return function(C, S, deps)
           .. " has an inventory.", T.warning)
         return
       end
+      local inventory = C.inventory   -- C may be empty by the second side (test_release_while_running.lua)
       for i, sd in ipairs(found) do
         if i > 1 then o("", T.fg) end
         o(string.format("%s (%d slots):", sd.name, sd.size), T.dim)
-        C.inventory({ tostring(sd.side) }, o)
+        inventory({ tostring(sd.side) }, o)
       end
       return
     end
@@ -672,7 +790,7 @@ return function(C, S, deps)
       for _, item in ipairs(items) do
         if item.count > 0 then iw = math.max(iw, #(item.name or "?")) end
       end
-      iw = math.min(iw, math.max(24, (tonumber(W) or 80) - 14))
+      iw = math.min(iw, math.max(24, (tonumber(S.W) or 80) - 14))
       local function fit(s)
         if #s <= iw then return s end
         return s:sub(1, iw - 1) .. "~"
@@ -958,7 +1076,8 @@ return function(C, S, deps)
       o("disk info <mnt> for details  ·  df for space  ·  jbod to pool disks", T.dim)
     elseif sub == "info" then
       if not args[2] then o("Usage: disk info <mount-point>", T.dim); return end
-      local mnt = F.normalize(args[2])
+      local at = helpers.findMount(S, args[2])
+      local mnt = at and at.mountPoint or F.normalize(args[2])
       if not F.exists(mnt) or not F.isDirectory(mnt) then
         o("Not a valid mount point: " .. mnt, T.error); return
       end
@@ -989,7 +1108,8 @@ return function(C, S, deps)
       o("For a full TOS image, use 'deploy <mount>' instead.", T.dim)
     elseif sub == "eject" then
       if not args[2] then o("Usage: disk eject <mount-point>", T.dim); return end
-      local mnt = F.normalize(args[2])
+      local at = helpers.findMount(S, args[2])
+      local mnt = at and at.mountPoint or F.normalize(args[2])
       local ok3, err = F.unmount(mnt)
       if ok3 then o("Ejected: " .. mnt, T.highlight)
       else o("Eject failed: " .. tostring(err), T.error) end
@@ -1006,6 +1126,24 @@ return function(C, S, deps)
   -- always work — but format/mount/check/defrag need the `blockfs`
   -- package (TBFS), which lays a real hierarchical filesystem onto the
   -- bare sectors so the drive mounts like any other TOS disk.
+
+  --! What a volume stamps its files with: the host's clock, read when it is
+  --! mounted and once an hour after, carried on by the uptime. It was the
+  --! uptime alone, so everything on a TBFS drive was from 1970.
+  --! (test_drive_unmount_flow.lua)
+  local function hostClock()
+    local base, at
+    return function()
+      local up = K.uptime and K.uptime() or 0
+      if not at or up - at > 3600 then
+        at = up                        -- first: on a /tmp that IS this volume, asking writes
+        local kfs = _G._TOS and _G._TOS.fs    -- F is securefs, which has no such call
+        base = kfs and kfs.hostTime and kfs.hostTime()
+      end
+      return base and math.floor(base + up - at) or 0
+    end
+  end
+
   C.drive = function(args, o)
     local sub = args[1]
     local function bf()
@@ -1021,6 +1159,13 @@ return function(C, S, deps)
       local matches = {}
       for addr in component.list("drive", true) do
         if not prefix or addr:sub(1, #prefix) == prefix then matches[#matches + 1] = addr end
+      end
+      -- Or where its volume is mounted, which is the name `df` has for it.
+      local at = prefix and #matches == 0 and helpers.findMount(S, prefix)
+      if at then
+        for addr in component.list("drive", true) do
+          if addr == at.address then matches[1] = addr end
+        end
       end
       table.sort(matches)
       if #matches == 0 then return nil, "no unmanaged drive found" .. (prefix and (" for '" .. prefix .. "'") or "") end
@@ -1180,8 +1325,7 @@ return function(C, S, deps)
       local aok, aerr = pcall(action)
 
       -- Back in the mount table, whatever happened above.
-      local nowfn = function() return math.floor(K.uptime and K.uptime() or 0) end
-      local proxy, mErr = lib.mount(px, { now = nowfn })
+      local proxy, mErr = lib.mount(px, { now = hostClock() })
       if proxy then
         local rok, rerr = F.mount(mp, proxy, sess)
         if rok == false then
@@ -1237,7 +1381,7 @@ return function(C, S, deps)
       end
       if not okFmt then o("Cancelled.", T.dim); return end
       withUnmounted(addr, px, "format", function()
-        local ok2, err = lib.format(px, { label = label, now = function() return math.floor(K.uptime and K.uptime() or 0) end })
+        local ok2, err = lib.format(px, { label = label, now = hostClock() })
         if ok2 then o('Formatted as TBFS "' .. label .. '".', T.highlight)
         else o("Format failed: " .. tostring(err), T.error) end
       end)
@@ -1251,8 +1395,7 @@ return function(C, S, deps)
       if not adminOnly(o) then return end
       local px, addr = proxyFor(args[2])
       if not px then o(tostring(addr), T.error); return end
-      local nowfn = function() return math.floor(K.uptime and K.uptime() or 0) end
-      local proxy, fsOrErr = lib.mount(px, { now = nowfn })
+      local proxy, fsOrErr = lib.mount(px, { now = hostClock() })
       if not proxy then o("Mount failed: " .. tostring(fsOrErr), T.error); return end
       -- The label belongs to whoever formatted the volume: sanitised the
       -- way the hot-plug mount does it (#SEC — see helpers.safeMountName).
@@ -1317,11 +1460,14 @@ return function(C, S, deps)
       if not adminOnly(o) then return end
       local px, addr = proxyFor(args[2])
       if not px then o(tostring(addr), T.error); return end
-      -- --if-over N : only defrag when fragmentation ≥ N% (cron-friendly
-      -- automatic mode). No flag = always (manual mode).
+      -- --if-over N : only defrag when fragmentation ≥ N%, for a line that
+      -- runs at every login. No flag = always (manual mode).
       local threshold = nil
-      for i = 3, #args do
-        if args[i] == "--if-over" and args[i + 1] then threshold = tonumber(args[i + 1]) end
+      if args[3] then
+        threshold = args[3] == "--if-over" and tonumber(args[4])
+        if not threshold or args[5] then
+          o("Usage: drive defrag <addr> [--if-over <percent>]", T.error); return
+        end
       end
       if threshold then
         local s = lib.stats(px)
@@ -1333,7 +1479,7 @@ return function(C, S, deps)
       end
       o("Defragmenting...", T.title)
       withUnmounted(addr, px, "defrag", function()
-        local dr, derr = lib.defrag(px, { now = function() return math.floor(K.uptime and K.uptime() or 0) end })
+        local dr, derr = lib.defrag(px, { now = hostClock() })
         if not dr then o("Defrag failed: " .. tostring(derr), T.error); return end
         o(string.format("Defragmented %d block(s): %d%% -> %d%% fragmented.",
           dr.moved, math.floor(dr.before * 100 + 0.5), math.floor(dr.after * 100 + 0.5)), T.highlight)
@@ -1378,7 +1524,7 @@ return function(C, S, deps)
     -- Delegate to the tape package's command if it's installed + enabled.
     local ok2, pkgMod = pcall(require, "kernel.pkg")
     if ok2 and pkgMod and pkgMod.getCommand then
-      local fn = pkgMod.getCommand("tape")
+      local fn = pkgMod.getCommand("tape", S.cwd)
       if fn then fn(args, o); return end
       -- Installed but disabled?
       if pkgMod.info and pkgMod.info("tape") then
@@ -1562,7 +1708,7 @@ return function(C, S, deps)
       end
       if not okInst then o("Cancelled.", T.dim); return end
 
-      local nowfn = function() return math.floor((K.uptime and K.uptime()) or 0) end
+      local nowfn = hostClock()
       o("Formatting " .. addr:sub(1, 8) .. "... as bootable TBFS...", T.title)
       local okF, ferr = blockfs.format(drive,
         { label = "tos", bootBytes = bootBytes, now = nowfn, inodeRatio = inodeRatio })
@@ -1633,7 +1779,8 @@ return function(C, S, deps)
       o("    # /mnt/<disk>/install.lua", T.dim)
       return
     end
-    target = F.normalize(target)
+    local at = helpers.findMount(S, target)
+    target = at and at.mountPoint or F.normalize(target)
     if #target > 1 and target:sub(-1) == "/" then
       target = target:sub(1, -2)
     end
@@ -1887,8 +2034,9 @@ return function(C, S, deps)
       end)
       local env = makeProgramEnv{ name = "lua", caps = REPL_CAPS,
         stdout = function(line) o(line, T.fg) end }
-      local fn, err = load("return " .. src, "=lua", "t", env)
-      if not fn then fn, err = load(src, "=lua", "t", env) end
+      local compile = require("shell.progenv").load
+      local fn, err = compile("return " .. src, "=lua", env)
+      if not fn then fn, err = compile(src, "=lua", env) end
       if not fn then o("Error: " .. tostring(err), T.error); return end
       local res = table.pack(pcall(fn))
       local okSb, sbMod = pcall(require, "kernel.sandbox")
@@ -1907,6 +2055,7 @@ return function(C, S, deps)
       return
     end
     local replOpenedAt = computer.uptime()
+    local W, H = S.W, S.H
     D.fill(1, 1, W, H, " ", T.fg, T.bg)
     D.fill(1, 1, W, 1, " ", T.bar_fg, T.bar_bg)
     D.set(1, 1, " Lua REPL  type 'exit' to quit", T.bar_fg, T.bar_bg)
@@ -1914,15 +2063,21 @@ return function(C, S, deps)
       T.bar_fg, T.bar_bg)
     local row   = 2
     local hist  = {}
+    local tc = require("shell.panels.textcol")
+    -- Wrapped: the end of a long answer was cut off at the edge.
     local function reout(text, color)
-      if row > H - 1 then
-        local gpu2 = D.getGpu()
-        if gpu2 and gpu2.copy then gpu2.copy(1, 3, W, H-3, 0, -1) end
-        D.fill(1, H-1, W, 1, " ", T.fg, T.bg)
-        row = H - 1
+      for part in helpers.linesOf(tostring(text)) do
+        for _, l in ipairs(helpers.wrapLine(part, W)) do
+          if row > H - 1 then
+            local gpu2 = D.getGpu()
+            if gpu2 and gpu2.copy then gpu2.copy(1, 3, W, H-3, 0, -1) end
+            D.fill(1, H-1, W, 1, " ", T.fg, T.bg)
+            row = H - 1
+          end
+          D.set(1, row, l, color or T.fg, T.bg)
+          row = row + 1
+        end
       end
-      D.set(1, row, tostring(text):sub(1,W), color or T.fg, T.bg)
-      row = row + 1
     end
     -- #REV (#13) — multi-line REPL. Lines accumulate into `chunkLines`; the
     -- buffer is run only once it compiles. An "unexpected <eof>" compile
@@ -1954,17 +2109,18 @@ return function(C, S, deps)
       local px = #prompt + 1
       while true do
         D.fill(px, row, W - px + 1, 1, " ", T.fg, T.bg)
-        D.set(px, row, buf .. "_", T.fg, T.bg)
+        local n = tc.cells(buf)
+        D.set(px, row, tc.slice(buf, math.max(1, n + px + 1 - W), n) .. "_", T.fg, T.bg)
         local sig, _, ch2, co2 = deps.pullSignal()
         if sig == "key_down" then
           if okQ and quitkey.is(ch2, co2, true) then quitting = true; break
           elseif co2 == 28 then break
-          elseif co2 == 14 then if #buf > 0 then buf = buf:sub(1,-2) end
+          elseif co2 == 14 then if #buf > 0 then buf = buf:sub(1, tc.prevCol(buf, #buf + 1) - 1) end
           elseif co2 == 200 then if hidx2 > 1 then hidx2 = hidx2 - 1 buf = hist[hidx2] or "" end
           elseif co2 == 208 then
             if hidx2 < #hist then hidx2 = hidx2 + 1 buf = hist[hidx2] or ""
             else hidx2 = #hist + 1 buf = "" end
-          elseif ch2 and ch2 >= 32 and ch2 < 127 then buf = buf .. string.char(ch2) end
+          else buf = buf .. (tc.typed(ch2) or "") end
         elseif sig == "clipboard" and type(ch2) == "string" then
           -- A pasted multi-line block: split on newlines and queue each.
           buf = buf .. ch2:gsub("\r", "")
@@ -2018,8 +2174,9 @@ return function(C, S, deps)
         -- Compile against the sandbox env (the earlier compile used no env
         -- purely to detect incompleteness). Expression form first so the
         -- value prints; then statement form.
-        local fn3, err3 = load("return " .. src, "=repl", "t", replEnv)
-        if not fn3 then fn3, err3 = load(src, "=repl", "t", replEnv) end
+        local compile = require("shell.progenv").load
+        local fn3, err3 = compile("return " .. src, "=repl", replEnv)
+        if not fn3 then fn3, err3 = compile(src, "=repl", replEnv) end
         if fn3 then
           local ok3, res = pcall(fn3)
           --! os.exit() ends the REPL, as it ends a program. It raises the
@@ -2044,6 +2201,9 @@ return function(C, S, deps)
           tostring(S.who or "?"), computer.uptime() - replOpenedAt, #hist))
       end
     end)
+    --! The command line does not know what was drawn: its prompt came back on
+    --! the row it had before, in the middle of it. (test_lua_repl.lua)
+    if deps.drawAll then pcall(deps.drawAll) end
   end
 
 
@@ -2058,7 +2218,7 @@ return function(C, S, deps)
     if not NM then o("No network available", T.error); return end
     local ok2, remoteMod = pcall(require, "kernel.net.remote")
     if not ok2 then o("Remote module unavailable", T.error); return end
-    local addr = peerAddress(args[1])
+    local addr, none = peerAddress(args[1])
     --! The Lua as typed (the executor's S.curRest), not args glued back
     --! together: the tokenizer had already taken " and ' as shell quotes,
     --! so `rsh 1 print("RESULT-"..(1+2))` reached the peer as
@@ -2067,7 +2227,12 @@ return function(C, S, deps)
     o("Executing on " .. addr:sub(1,8) .. "...", T.dim)
     local result, err = remoteMod.execute(addr, cmd)
     if result then o(result, T.fg)
-    else o("Error: " .. tostring(err), T.error) end
+    else
+      o("Error: " .. tostring(err), T.error)
+      -- "Peer is not TRUSTED" sends the operator to `net trust`, for a peer
+      -- they have trusted and only named wrongly.
+      if none then o(none, T.warning) end
+    end
   end
   C.ssh = C.rsh
 
@@ -2089,7 +2254,7 @@ return function(C, S, deps)
     local name, rpath = args[1]:match("^([^:]+):(.+)$")
     if name then
       -- Download: scp peer:remote local
-      local addr = peerAddress(name)
+      local addr, none = peerAddress(name)
       local lpath = rp(args[2])
       o("Downloading " .. rpath .. " from " .. name
         .. (addr ~= name and (" (" .. addr:sub(1, 8) .. ")") or "") .. "...", T.dim)
@@ -2097,7 +2262,10 @@ return function(C, S, deps)
       if ok3 then
         refreshBrowser()
         o("Downloaded: " .. rpath .. " -> " .. lpath, T.highlight)
-      else o("Transfer failed: " .. tostring(err), T.error) end
+      else
+        o("Transfer failed: " .. tostring(err), T.error)
+        if none then o(none, T.warning) end
+      end
     else
       o("Usage: scp <peer>:<remote_path> <local_path>", T.dim)
     end
@@ -2129,6 +2297,16 @@ return function(C, S, deps)
         o("No overlay: writes land on the real root.", T.fg)
         o("Usage: overlay on <disk> [--reset] | off | changes | merge | drop", T.dim)
       end
+      -- What is set for the next boot, when that is something else. A read-only
+      -- root is asked at each boot instead.
+      local disk, reset = cowfs.config(real)
+      local cur = running and now.disk or (now and now.missing) or nil
+      if real.isReadOnly and real.isReadOnly() then cur = disk end
+      if disk ~= cur or (disk and running and (reset or false) ~= (now.reset or false)) then
+        o(not disk and "From the next boot: no overlay."
+          or string.format("From the next boot: writes land on %s%s.", disk:sub(1, 8),
+            reset and " and are forgotten at every boot" or ""), T.highlight)
+      end
 
     elseif sub == "on" then
       local ref, reset
@@ -2140,28 +2318,24 @@ return function(C, S, deps)
         else ref = args[i] end
       end
       if not ref then o("Usage: overlay on <disk> [--reset]", T.dim); return end
-      local hits = {}
-      for addr in component.list("filesystem") do
-        local okP, px = pcall(component.proxy, addr)
-        if okP and px and (addr:sub(1, #ref) == ref or (px.getLabel and px.getLabel() == ref)) then
-          hits[#hits + 1] = addr
-        end
-      end
-      if #hits ~= 1 then
-        o(#hits == 0 and ("No disk matches: " .. ref) or ("Several disks match: " .. ref), T.error)
+      local disk, why, several = helpers.findDisk(S, ref)
+      if not disk then
+        o(several and ("Several disks match: " .. ref)
+          or why:find("is a pool", 1, true) and why .. "."
+          or ("No disk matches: " .. ref), T.error)
         return
       end
-      local px = component.proxy(hits[1])
-      if hits[1] == real.address or hits[1] == computer.tmpAddress() then
+      local px = component.proxy(disk)
+      if disk == real.address or disk == computer.tmpAddress() then
         o("That disk cannot hold the writes: it is what they would change, or it is tmpfs.", T.error)
       elseif px.isReadOnly() then
         o("That disk is read-only.", T.error)
       elseif real.isReadOnly and real.isReadOnly() then
         o("The real root is read-only, so this is chosen at each boot instead.", T.warning)
       else
-        local ok2, err2 = cowfs.saveConfig(real, hits[1], reset)
+        local ok2, err2 = cowfs.saveConfig(real, disk, reset)
         if not ok2 then o(tostring(err2), T.error); return end
-        o("From the next boot, writes land on " .. hits[1]:sub(1, 8)
+        o("From the next boot, writes land on " .. disk:sub(1, 8)
           .. (reset and " and are forgotten at every boot." or "."), T.highlight)
         o("It is no longer mounted from then on: whoever can write it can change the kernel.", T.dim)
       end
@@ -2191,7 +2365,12 @@ return function(C, S, deps)
         return
       end
       cowfs.drop(now)
-      o(n .. " change(s) written to the real root. Reboot to finish.", T.highlight)
+      o(n .. " change(s) written to the real root.", T.highlight)
+      local open = 0
+      for _ in pairs(now.left or {}) do open = open + 1 end
+      if open > 0 then
+        o(open .. " of them in use and still in the layer too. Run this again when nothing has them open.", T.dim)
+      end
 
     elseif sub == "drop" then
       local ok3, err4 = cowfs.drop(now)
@@ -2242,8 +2421,10 @@ return function(C, S, deps)
       if flags.from == true or flags.from == "" then
         o("--from needs the mount of a TOS disk, e.g. --from /mnt/disk_5e55", T.error); return
       end
+      local at = flags.from and helpers.findMount(S, flags.from)
       local okR, rep = stripMod.restore(nil, name, { online = flags.online,
-        unanchored = flags.unanchored, from = flags.from and rp(flags.from) or nil,
+        unanchored = flags.unanchored,
+        from = at and at.mountPoint or flags.from and rp(flags.from) or nil,
         unverified = flags.unverified })
       if okR == false and type(rep) == "string" then o(rep, T.error); return end
       for _, l in ipairs(rep.lines or {}) do o(tostring(l.text), T.dim) end
@@ -2325,6 +2506,12 @@ return function(C, S, deps)
       if vl ~= "auto" and vl ~= "max" and not vl:match("^%d+%s*[x×]%s*%d+$") then
         o("Usage: screen res <auto|max|WxH>", T.error); return
       end
+      local ww, wh = vl:match("^(%d+)%D+(%d+)$")
+      if ww and (tonumber(ww) < screenMod.MIN_W or tonumber(wh) < screenMod.MIN_H) then
+        o(string.format("%s is too small for TOS to draw on. The smallest is %dx%d.",
+          vl, screenMod.MIN_W, screenMod.MIN_H), T.error)
+        return
+      end
       local saved, why = true, nil
       if cfg and cfg.set then cfg.set("screenRes", vl); saved, why = helpers.saveConfig(cfg) end
       -- Apply live to THIS seat: refresh the policy from config, fit the
@@ -2362,7 +2549,10 @@ return function(C, S, deps)
     return function(args, o)
       local ok2, m2 = pcall(require, "shell.ext")
       if ok2 and m2[name] then
-        m2[name](args, { K=K, E=E, P=P, F=F, D=D, U=U, o=o, st=st,
+        --! S.st now, not as this file found it: `sudo hostname x` was refused
+        --! as "requires admin", and an admin was refused ever after a sudo had
+        --! loaded the file. (test_sudo_token.lua)
+        m2[name](args, { K=K, E=E, P=P, F=F, D=D, U=U, o=o, st=S.st,
                         computer=computer, cwd=S.cwd })
       else
         if name == "logout" then E.push("tos_logout", S.displayIdx)

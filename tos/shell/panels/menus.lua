@@ -17,18 +17,30 @@ local M = {}
 
 local function pullSignal()
   if coroutine.isyieldable and coroutine.isyieldable() then
+    local P = package.loaded["kernel.process"]
+    if P and P.promptWait then return P.promptWait() end
     return coroutine.yield()
   end
   return require("computer").pullSignal(0.05)
 end
 
 function M.execute(S, action, deps)
+  local onDesk = type(action) == "string" and action:match("^desk:(.+)$")
+  if onDesk then
+    S.menuOpen, S.menuFocused, S._overMenu = nil, false, true
+    return select(2, require("shell.panels.home").act(S, onDesk, { exec = deps.exec }))
+  end
+  -- What these say goes on Home. The Desktop tab has a menu bar too.
+  local tab = S.tabs[S.activeTab]
+  if tab and tab.type ~= nil and tab.type ~= "shell" then
+    for i, t in ipairs(S.tabs) do if t.type == "shell" then S.activeTab = i; break end end
+  end
   local T = S.T
   local D = S.D
   local K = S.K
   local E = S.E
   local W = S.W
-  local SC = S.SC
+
   local exec = deps.exec
   local drawAll = deps.drawAll
   local widgetDefs = deps.widgetDefs
@@ -50,19 +62,16 @@ function M.execute(S, action, deps)
   elseif action == "delete" then filebrowser.doDelete(S)
   elseif action == "refresh" then helpers.refreshBrowser(S)
   elseif action == "viewfile" then
-    local path, f = helpers.selPath(S)
-    if path and f and not f.dir and helpers.canRead(S, path) then
-      local content = S.F.readFile(path)
-      if content then
-        local buf = { { " Viewing: " .. f.name, T.title } }
-        for l in content:gmatch("([^\n]*)\n?") do buf[#buf + 1] = { l, T.fg } end
-        editor.openViewTab(S, buf, f.name)
-      else S.lastOut = { "Cannot read: " .. f.name, T.error } end
-    end
+    --! What F3 does. The copy that was here read a file whole, with no eye on
+    --! free memory, and did nothing at all when nothing was selected.
+    deps.viewFile()
   elseif action == "editfile" then
     local path, f = helpers.selPath(S)
-    if path and f and not f.dir then editor.openEditTab(S, path) end
+    if not (path and f) then S.lastOut = { "Nothing selected", T.warning }
+    elseif f.dir then S.lastOut = { f.name .. " is a folder: Enter opens it in the file list", T.warning }
+    else editor.openEditTab(S, path) end
   elseif action == "logout" then
+    if not dialogs.mayLeave(S) then return nil end
     helpers.logout(S); return "exit"
   elseif action == "quit" then
     drawAll()
@@ -79,8 +88,10 @@ function M.execute(S, action, deps)
           if not ok then
             D.fill(1, S.OUT_ROW, W, 1, " ", T.fg, T.bg)
             D.set(1, S.OUT_ROW, reason:sub(1, W), T.error, T.bg)
+          elseif not dialogs.mayLeave(S) then return nil
           elseif c2 == 49 then K.reboot(); return "exit"
           else K.shutdown(); return "exit" end
+        elseif (c2 == 51 or c2 == 52) and not dialogs.mayLeave(S) then return nil
         elseif c2 == 51 then helpers.logout(S); return "exit"
         elseif c2 == 52 then return "cli"
         elseif keys.isQuit(c2, k2, true, S.who) then S.lastOut = nil; return nil end
@@ -90,7 +101,7 @@ function M.execute(S, action, deps)
   elseif action == "verify" then exec("verify")
   elseif action == "flash" then
     local fpath = dialogs.promptInput(S, "Flash file: ", 60)
-    if fpath and #fpath > 0 then exec("flash " .. fpath) end
+    if fpath and #fpath > 0 then exec("flash " .. helpers.quoteWord(fpath)) end
   elseif action == "ps" then exec("ps")
   elseif action == "mem" then exec("mem")
   elseif action == "hw" then exec("hw")
@@ -98,10 +109,12 @@ function M.execute(S, action, deps)
   elseif action == "log" then exec("log")
   elseif action == "reboot" then
     local ok, reason = helpers.canPowerOff(S)
-    if ok then K.reboot() else S.lastOut = { reason, T.error } end
+    if not ok then S.lastOut = { reason, T.error }
+    elseif dialogs.mayLeave(S) then K.reboot() end
   elseif action == "shutdown" then
     local ok, reason = helpers.canPowerOff(S)
-    if ok then K.shutdown() else S.lastOut = { reason, T.error } end
+    if not ok then S.lastOut = { reason, T.error }
+    elseif dialogs.mayLeave(S) then K.shutdown() end
   -- Help menu — all of these run an existing guest-accessible command,
   -- except keyhelp which renders a static read-only key reference.
   elseif action == "help" then exec("help")
@@ -135,6 +148,8 @@ function M.execute(S, action, deps)
       add("   Enter            Open the selection, or run the typed command")
       add("   Alt+1-9          Quick-launch a tile on this page")
       add("   PgUp / PgDn      Page the tiles / the file list")
+      add("   F3               What a tile can do: open, move, name, hide")
+      add("   F6 F7 F8         Move a tile, make a shortcut, hide a tile")
       add("   " .. cycle .. string.rep(" ", math.max(1, 17 - #cycle))
             .. "Next tab (on an empty command line)", key)
       add("")
@@ -150,13 +165,26 @@ function M.execute(S, action, deps)
       add("   Backspace        Go up a directory (empty command line)")
     end
     add("")
+    add(" The Actions tab (F9, Help, Find an Action)", title)
+    add("   Letters          Search what can be done")
+    add("   Left / Right     The next subject, or the one before")
+    add("   Enter            Do it: a box asks for what it needs")
+    add("")
     add(" Function keys", title)
+    if merged then add(" (F3 and F5 to F8 as here while the file list is up)", T.dim or body) end
     add("   F1   Help            " .. viewKey .. "   "
           .. (merged and "Flip view (tiles/files)" or "Next pane / tab"), key)
     add("   F3   View file       F4   Close tab", key)
     add("   F5   Copy a FILE      F6   Move a FILE", key)
     add("   F7   New directory   F8   Delete", key)
     add("   F9   Menu bar        F10  Power menu (reboot/off/logout)", key)
+    add("")
+    add(" Menus (F9): every tab has its own, then the general ones", title)
+    add("   Arrows           Choose. Enter does it")
+    add("   A letter         Goes to the entry that begins with it, and does")
+    add("                    it when it is the only one")
+    add("   Grey, or in ( )  Cannot be used now. The last row says why, and")
+    add("                    otherwise what to type for the same")
     add("")
     add(" Command line", title)
     add("   Type a command, then Enter to run it.")
@@ -181,14 +209,17 @@ function M.execute(S, action, deps)
     add("   With the mouse driver, click and drag selects.")
     add("")
     add("   Copy is Ctrl+Insert, not Ctrl+C: the kernel takes Ctrl+C to")
-    add("   interrupt the running program, so it never reaches a program")
-    add("   at all. DOS moved copy to Ctrl+Insert for the same reason.",
+    add("   interrupt the running program (twice stops it), so the key")
+    add("   itself reaches nobody. DOS moved copy for the same reason.",
         T.dim or body)
     add("   F5 and F6 in the file list are a separate FILE clipboard:")
     add("   they mark and copy files, not text.", T.dim or body)
     add("")
     add(" Editor / viewer", title)
-    add("   Ctrl+S  Save     Ctrl+F  Find     Ctrl+Q  Close", key)
+    add("   Ctrl+S  Save     Ctrl+F  Find     " .. ck("quit"):gsub(" /.*", "") .. "  Close", key)
+    add("   Ctrl+Z  Undo     F3      Next match", key)
+    add("   Ctrl+G  Go to a line             Ctrl+H  Replace all", key)
+    add("   Tab, in the viewer, goes to the next tab.")
     add("")
     add(" Tip: type 'help' for commands, or 'man <topic>' for detail.", T.dim or body)
     editor.openViewTab(S, buf, "Keyboard")
@@ -242,28 +273,13 @@ function M.execute(S, action, deps)
           for _, wname in ipairs(available) do
             if enabled[wname] then result[#result + 1] = wname end
           end
-          S.lastOut = { "Status bar updated", T.highlight }
-          if SC and SC.set then
-            SC.set("statusbar_widgets", result)
-            local saved, why = helpers.saveConfig(SC)
-            if not saved then S.lastOut = { why, T.warning } end
-          end
+          S.lastOut = widgets.setWidgetList(S, result)
           break
         end
       end
     end
   end
   return nil
-end
-
-function M.menuNextItem(S, dir)
-  if not S.menuOpen then return end
-  local items = (S.menuDefs or draw.menuDefs)[S.menuOpen].items
-  local n = S.menuSel + dir
-  while n >= 1 and n <= #items do
-    if not items[n].sep then S.menuSel = n; return end
-    n = n + dir
-  end
 end
 
 return M

@@ -73,8 +73,6 @@ local SANDBOX = {
 --! Exceptions. Each needs a REASON, and the only good one is "the call site
 --! guards and falls back". A guard with no fallback is the bug, not the fix.
 local ALLOWED = {
-  ["debug.sethook"] = "guarded; the budget is a no-op on OC and says so (test_sethook_absent)",
-  ["debug.gethook"] = "guarded, and only reached when sethook exists",
   ["os.getenv"]     = "install.lua, `os.getenv and os.getenv(...)`; also runs off-box",
   ["os.sleep"]      = "redstone pulse, guarded with a computer.pullSignal fallback",
   ["os.tmpname"]    = "compat/init.lua implements it; the hit is its own error text",

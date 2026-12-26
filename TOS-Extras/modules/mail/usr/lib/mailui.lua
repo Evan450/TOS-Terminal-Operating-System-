@@ -49,8 +49,13 @@ function M.run(opts)
   -- only correct read is coroutine.yield() — raw pullSignal would drain
   -- the global queue and starve other seats. E.pull/pullSignal are the
   -- non-process fallbacks.
+  --! And of a process it is promptWait: this runs inside the shell, and a
+  --! plain yield left two ^C to end the session, with the mail being written.
+  --! (TOS-Dev/usr/lib/tests/test_interrupt.lua)
   local function pull(timeout)
     if coroutine.isyieldable and coroutine.isyieldable() then
+      local P = package.loaded["kernel.process"]
+      if P and P.promptWait then return P.promptWait() end
       return coroutine.yield()
     end
     if E and E.pull then return E.pull(timeout) end
@@ -81,6 +86,7 @@ function M.run(opts)
   local function list() return (box and box.list and box:list()) or {} end
   local function refresh()
     mailLib.tick()
+    if box and box.changed and not box.changed() then return end
     box = mailLib.inboxBox(me) or box
   end
 
@@ -90,6 +96,7 @@ function M.run(opts)
   local openIdx    = nil        -- index being read
   local bodyLines  = {}         -- wrapped body of the open message
   local readScroll = 0
+  local note       = nil        -- what went wrong, until the next key
 
   local HELP_ROW = H
   local LIST_TOP = 3
@@ -102,16 +109,16 @@ function M.run(opts)
       D.fill(1, y, W, 1, " ", T.fg, T.bg)
       D.set(1, y, label, T.highlight, T.bg)
       local avail = math.max(1, W - #label - 1)
-      local shown = #buf > avail and buf:sub(#buf - avail + 1) or buf
-      D.set(#label + 1, y, shown .. "_", T.fg, T.bg)
+      D.set(#label + 1, y, mailLib.tail(buf, avail) .. "_", T.fg, T.bg)
       local sig, _, c, co = pull()
       if sig == "key_down" then
         if co == 28 then return buf
         elseif isQuit(c, co, true) then return nil           -- quit cancels
-        elseif co == 14 then if #buf > 0 then buf = buf:sub(1, -2) end
-        elseif c and c >= 32 and c < 127 and #buf < (maxLen or 256) then
-          buf = buf .. string.char(c)
+        elseif co == 14 then buf = mailLib.shorter(buf)
+        elseif mailLib.typed(c) and #buf < (maxLen or 256) then
+          buf = buf .. mailLib.typed(c)
         end
+      elseif sig == "tos_interrupt" then return nil
       elseif sig == "clipboard" and type(c) == "string" then
         buf = buf .. c:gsub("\n", "")
       end
@@ -169,6 +176,7 @@ function M.run(opts)
   local function drawList()
     header()
     D.fill(1, 2, W, 1, " ", T.fg, T.bg)
+    if note then D.set(2, 2, tostring(note):sub(1, W - 2), T.error, T.bg) end
     local msgs = list()
     if #msgs == 0 then
       D.set(2, LIST_TOP, "(inbox empty)", T.dim, T.bg)
@@ -200,15 +208,12 @@ function M.run(opts)
       T.dim, T.menubar_bg)
   end
 
-  local function wrapBody(text)
-    local out = {}
-    for raw in (tostring(text or "") .. "\n"):gmatch("(.-)\n") do
-      if raw == "" then out[#out + 1] = ""
-      else
-        while #raw > 0 do out[#out + 1] = raw:sub(1, W - 1); raw = raw:sub(W) end
-      end
+  local function deleteMessage(idx)
+    local ok, done, why = pcall(function() return box:delete(idx) end)
+    if not (ok and done) then
+      note = "Not deleted: " .. tostring(why or (not ok and done) or "that mail is no longer there")
     end
-    return out
+    refresh()
   end
 
   local function openMessage(idx)
@@ -219,14 +224,15 @@ function M.run(opts)
     local hdr = {
       { "From:    " .. mailLib.senderName(m)
         .. (m.from and ("  (" .. tostring(m.from):sub(1, 12) .. ")") or ""), T.fg },
-      { "Subject: " .. (m.subject ~= "" and m.subject or "(no subject)"), T.title },
+      { "Subject: " .. (m.subject ~= "" and m.subject or "(no subject)")
+        .. mailLib.strayNote(m, me), T.title },
       { "Sent:    " .. mailLib.formatTs(m.ts) .. " (sender's uptime)", T.dim },
     }
     if not m.readable then hdr[#hdr + 1] = { "[sealed — no shared secret to open this]", T.warning } end
     bodyLines = {}
     for _, l in ipairs(hdr) do bodyLines[#bodyLines + 1] = l end
     bodyLines[#bodyLines + 1] = { "", T.fg }
-    for _, l in ipairs(wrapBody(m.body)) do bodyLines[#bodyLines + 1] = { l, T.fg } end
+    for _, l in ipairs(mailLib.fold(m.body, W - 1)) do bodyLines[#bodyLines + 1] = { l, T.fg } end
     readScroll = 0
     mode = "read"
     return true
@@ -261,7 +267,9 @@ function M.run(opts)
   while true do
     local sig, _, ch, co = pull(0.5)
 
+    if sig == "tos_interrupt" then break end
     if sig == "key_down" then
+      note = nil
       if isQuit(ch, co, true) then break                      -- the quit key
       elseif mode == "list" then
         local msgs = list()
@@ -278,16 +286,11 @@ function M.run(opts)
         elseif ch == 114 or ch == 82 then                                  -- r = reply
           local m = msgs[sel]
           if m then
-            local rt = (m.fromUser and m.fromUser ~= "" and m.fromUser)
-              or (m.from and ("@" .. tostring(m.from))) or ""
-            local subj = (m.subject and not m.subject:match("^[Rr][Ee]:"))
-              and ("Re: " .. m.subject) or (m.subject or "")
-            compose(rt:gsub("^@", ""), subj); refresh(); redraw()
+            compose(mailLib.replyTo(m)); refresh(); redraw()
           end
         elseif ch == 100 or ch == 68 then                                  -- d = delete
           if #msgs > 0 and box and box.delete then
-            pcall(function() box:delete(sel) end)
-            refresh(); drawList()
+            deleteMessage(sel); drawList()
           end
         end
       else  -- read mode
@@ -300,15 +303,12 @@ function M.run(opts)
         elseif ch == 114 or ch == 82 then                                  -- r = reply
           local m = openIdx and box and box.get and box:get(openIdx)
           if m then
-            local rt = (m.fromUser and m.fromUser ~= "" and m.fromUser) or ""
-            local subj = (m.subject and not m.subject:match("^[Rr][Ee]:"))
-              and ("Re: " .. m.subject) or (m.subject or "")
-            compose(rt, subj); mode = "list"; refresh(); redraw()
+            compose(mailLib.replyTo(m)); mode = "list"; refresh(); redraw()
           end
         elseif ch == 100 or ch == 68 then                                  -- d = delete + back
           if openIdx and box and box.delete then
-            pcall(function() box:delete(openIdx) end)
-            mode = "list"; refresh(); redraw()
+            deleteMessage(openIdx)
+            mode = "list"; redraw()
           end
         end
       end

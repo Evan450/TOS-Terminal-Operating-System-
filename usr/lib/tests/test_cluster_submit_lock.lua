@@ -83,15 +83,13 @@ local puts, heldDuringPut = {}, 0
 local store = {
   available = function() return true end,
   address   = function() return "node-a" end,
-  tasksKey  = function(job_id, idx) return string.format("job-%d/tasks/assignment-%d", job_id, idx) end,
-  put = function(key, blob)
+  putJob = function(job_id, name, blob)
     if state._data._runtime.lock_held then heldDuringPut = heldDuringPut + 1 end
-    puts[#puts + 1] = { key = key, size = #blob }
+    puts[#puts + 1] = { key = "job-" .. job_id .. "/" .. name, size = #blob }
     clock = clock + 1                          -- a round trip takes time
-    return { lease_id = "L" .. #puts, members = { "node-a", "node-b" },
-             leases = { ["node-a"] = "L" .. #puts } }
+    return { ref = "public://" .. puts[#puts].key, parts = 1, addrs = { "node-a", "node-b" } }
   end,
-  releaseAll = function() end,
+  releaseJob = function() end,
 }
 jobs.setStore(store, serialize)
 

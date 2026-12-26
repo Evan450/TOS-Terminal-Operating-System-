@@ -876,8 +876,12 @@ local freeKB  = math.floor(computer.freeMemory() / 1024)
 -- branding at all (the operator: "the System Configuration screen removes
 -- the logo"). The header is re-drawn after the POST screen closes so the
 -- composition the splash is supposed to be actually survives to the
--- kernel hand-off.
+-- kernel hand-off. When that screen is coming, the header waits for it
+-- (showPost below): drawn before AND after, it was the same eleven lines
+-- twice in two seconds.
+local headerDrawn = false
 local function drawBootHeader()
+headerDrawn = true
 if verbosity ~= "silent" then
   -- Branded splash: the shared kernel.logo wordmark. On a "splash" boot the
   -- whole composition (wordmark, status lines, progress bar below) is
@@ -898,8 +902,8 @@ if verbosity ~= "silent" then
     earlyPrint("  TOS", tc(0x00AAFF))
     earlyPrint(bar, tc(0x00AAFF))
   end
-  earlyPrint(splashPad("TOS v" .. _G._TOS.version .. " [" .. _G._TOS.codename .. "]"), tc(0x00AAFF))
-  earlyPrint(splashPad("Memory: " .. freeKB .. "K free / " .. totalKB .. "K total"), tc(0xAAAAAA))
+  earlyPrint(splashPad("TOS v" .. _G._TOS.version .. " [" .. _G._TOS.codename .. "]  "
+    .. freeKB .. "K of " .. totalKB .. "K free"), tc(0x00AAFF))
 end
 -- #SEC H1 — visible confirmation that the operator's Shift+Enter one-time
 -- boot took effect: this session runs from the fallback drive but the EEPROM
@@ -921,7 +925,29 @@ elseif totalKB < 256 then
 end
 end   -- drawBootHeader
 
-drawBootHeader()
+-- The System Configuration screen is shown (its rules are at its own stage,
+-- below). It clears the display, so everything else that wants to be read
+-- comes after it.
+local showPost = ((bootCfg and bootCfg.showConfig) or verbosity == "verbose") and gpu ~= nil
+if not showPost then drawBootHeader() end
+
+-- A line that fills in, the way the BIOS's POST line does: the words, then a
+-- dot for each thing done. Taking the row on the first call only.
+--! Not on "silent" (no boot-log lines), and "verbose" keeps a stamped line
+--! for each, because its timings are what that mode is for.
+local function dotLine(text)
+  if not gpu or verbosity == "silent" then return function() end end
+  local row, line = nil, text
+  return function()
+    if not row then
+      earlyPrint("", nil)
+      row = cursorY - 1
+    end
+    line = line .. "."
+    gpu.setForeground(tc(0xAAAAAA))
+    gpu.set(1, row, line)
+  end
+end
 
 --! THE WAY OUT OF A BOOT LOOP. The EEPROM boots its saved disk without
 --! asking, so a disk whose install is broken was booted, refused below,
@@ -1068,7 +1094,7 @@ end
 -- forces it, since the bootcfg contract lists "the hardware table" as part of
 -- verbose (and a diagnostic boot should show diagnostics). Either trigger,
 -- plus a GPU, opens it.
-if ((bootCfg and bootCfg.showConfig) or verbosity == "verbose") and gpu then
+if showPost then
   pcall(function()
     local sysinfo = require("kernel.sysinfo")
     -- Shared palette + GPU draw primitives (raw GPU; pre-kernel).
@@ -1088,9 +1114,14 @@ if ((bootCfg and bootCfg.showConfig) or verbosity == "verbose") and gpu then
 
     -- Pass BOTH operator tier overrides so the POST screen honours a manually
     -- set Data Card tier (Boot Settings) instead of reporting "unknown tier".
+    local step
+    if verbosity == "verbose" then
+      step = function(msg) earlyPrint(msg .. "...", tc(0xAAAAAA)) end
+    else
+      step = dotLine("Hardware")
+    end
     local inv = sysinfo.gather(nil,
-      { cpuTier = bootCfg.cpuTier, dataTier = bootCfg.dataTier },
-      function(msg) earlyPrint("  Standby - " .. msg .. "...", tc(0xAAAAAA)) end)
+      { cpuTier = bootCfg.cpuTier, dataTier = bootCfg.dataTier }, step)
     earlyClear()
     -- Title line. sysinfo.render lays the screen out as a rigid two-column
     -- config table showing only REAL hardware (no PC-BIOS flavor). Vendor
@@ -1158,18 +1189,25 @@ if ((bootCfg and bootCfg.showConfig) or verbosity == "verbose") and gpu then
         }
         local action, newCfg = bootsettings.run(bootCfg, ctx)
         if action == "save" or action == "reboot" then
-          local cfgFS = {
-            exists   = function(p) return bootFS.exists(p) end,
-            readFile = readFile,
-            writeFile = function(p, d)
-              if not bootFS.exists("/etc") then pcall(bootFS.makeDirectory, "/etc") end
-              local h = bootFS.open(p, "w"); if not h then return false end
-              bootFS.write(h, d); bootFS.close(h); return true
-            end,
-          }
-          pcall(function() require("kernel.bootcfg").save(cfgFS, newCfg) end)
+          --! Written beside the old file and then put in its place. It was
+          --! opened for writing first and nothing looked at the result: on
+          --! a full disk every setting was gone and the screen said "Saved."
+          --! (test_boot_first_lines.lua)
+          local ran, rec = pcall(require, "kernel.recovery")
+          local saved, why = rec, nil
+          if ran then
+            ran, saved, why = pcall(function()
+              return require("kernel.bootcfg").save(rec.fsOver(bootFS), newCfg)
+            end)
+          end
           earlyClear()
-          if action == "reboot" then
+          if not (ran and saved) then
+            gset(2, 2, "Not saved: " .. tostring(ran and why or saved), tc(0xFF5555))
+            gset(2, 3, "The old settings stay.", tc(0xAAAAAA))
+            computer.pullSignal(4)
+            earlyClear()
+            drawBootHeader()
+          elseif action == "reboot" then
             gset(2, 2, "Saved. Rebooting to apply...", tc(0x00FF00))
             computer.pullSignal(1)
             computer.shutdown(true)
@@ -1184,6 +1222,9 @@ if ((bootCfg and bootCfg.showConfig) or verbosity == "verbose") and gpu then
     end
   end)
 end
+
+-- The screen above failed part way, before it could put the header back.
+if not headerDrawn then drawBootHeader() end
 
 -- ============================================================
 -- Stage 4: Verify & load kernel
@@ -1318,10 +1359,12 @@ if #missingFiles > 0 then
   otherDisk()
 end
 
+-- One line, short enough for a 50-column screen. Which list the files were
+-- checked against is for whoever is debugging a boot, so "verbose" says it.
 if verbosity ~= "silent" then
-  earlyPrint(splashPad("Verifying: " .. (#criticalFiles - #missingFiles) .. "/" .. #criticalFiles
-    .. " system files OK [" .. criticalSource .. "]"), tc(0x00FF00))
-  earlyPrint(splashPad("Loading kernel..."), tc(0x00FF00))
+  earlyPrint(splashPad("System files " .. #criticalFiles .. "/" .. #criticalFiles .. " OK"
+    .. (verbosity == "verbose" and (" [" .. criticalSource .. "]") or "")
+    .. ", loading kernel..."), tc(0x00FF00))
 end
 
 -- Splash-mode boot progress bar. In "splash" verbosity the per-stage boot

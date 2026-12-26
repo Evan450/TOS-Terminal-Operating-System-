@@ -2,7 +2,7 @@
 
 A base designer, two ways. Lay out a base from ready-made hallways and rooms, which fit together because they all share one grid. Or draw a building yourself: a screen is flat and a building isn't, so you draw one slice at a time, looking along X, Y or Z, with the slice behind it showing faintly under the one you're drawing. Either way it counts what a build takes, finds any block a robot couldn't place, reads a real site with a geolyzer to find the best place for the floor, and writes a program for a robot to build it.
 
-**Not on the pack yet.** This is 0.7.1: it has been tested against simulations of a geolyzer and a robot, but never in a real world. `docs/PREFAB.md` on the `dev` branch has what was checked against OpenComputers itself, and what's left.
+**Not on the pack yet.** This is 0.7.2: it has been tested against simulations of a geolyzer and a robot, but never in a real world. `docs/PREFAB.md` on the `dev` branch has what was checked against OpenComputers itself, and what's left.
 
 ## Use
 
@@ -21,7 +21,9 @@ prefab check camp.base          doors that lead nowhere, rooms cut off
 prefab compile camp.base out.bp the base as one blueprint
 ```
 
-The file names here are short to read. On the command line `prefab` wants the full path, as in `prefab /home/alice/hut.bp`, because a program isn't told which folder the shell is in. In the designer, a name with no folder is one in your home folder, and a name that's already taken is asked about before it's written over.
+On the command line, a name without a folder is one in the folder you are in. An older TOS cannot tell the program which folder that is: there, give the full path. In the designer, a name with no folder is one in your home folder, and a name that's already taken is asked about before it's written over.
+
+`compile`, `export` and `csv` leave a file that's already there alone. The program and the list may replace an earlier one of their own.
 
 `open hut.bp` works too, once `prefab` is installed, and so does `open camp.base`. A box can be up to 64 on each side.
 

@@ -151,11 +151,27 @@ local HINTS = {
   "open it with:%s+([%a][%w_%-]*)", -- Then open it with:  tape-menu
 }
 
+--! `lang` ended with "see 'man lang'", and there is no such page.
+local function hasPage(topic)
+  if readText("usr/man/" .. topic .. ".man") then return true end
+  for _, rel in ipairs(extras and { "modules/" .. topic .. "/usr/man/", "" } or {}) do
+    if rel ~= "" and readText(extras .. rel .. topic .. ".man") then return true end
+  end
+  return false
+end
+local pages, noPage = 0, {}
+
 local seen, bad = 0, {}
 for _, path in ipairs(sources) do
   local src = readText(path)
   if src then
     for _, lit in ipairs(literals(src)) do
+      for topic in lit.text:gmatch("['`]man ([%a][%w_%-]*)['`]") do
+        pages = pages + 1
+        if not hasPage(topic) then
+          noPage[#noPage + 1] = path .. ":" .. lit.line .. " sends you to 'man " .. topic .. "'"
+        end
+      end
       for _, pat in ipairs(HINTS) do
         for name in lit.text:gmatch(pat) do
           seen = seen + 1
@@ -169,6 +185,7 @@ for _, path in ipairs(sources) do
 end
 test("found the hints (" .. seen .. ")", seen >= 10, seen)
 test("every hint names a command that exists", #bad == 0, table.concat(bad, "; "))
+test("every 'man' page named is there", pages > 0 and #noPage == 0, table.concat(noPage, "; "))
 
 print(string.format("\nResults: %d passed, %d failed", passed, failed))
 if failed > 0 then print("*** TESTS FAILED ***"); os.exit(1) end

@@ -33,12 +33,16 @@ That is the start position, what it says, the end position and how urgent it is.
 intercom                         open the Intercom tab: cues and what was heard
 intercom status                  the tape drive, the catalogue, whether this machine is listening
 intercom cues                    list the catalogue
+intercom cue add evac 11 "Evacuate the facility." 20 critical
+intercom cue rm evac             add and remove a line of it (admin)
 intercom test evac               play it here only, and tell nobody
 intercom play evac               the real thing: the tape plays and everyone is told
 intercom say "we are out of iron" --severity warn
 intercom log [N]                 the last N announcements heard here (default 20)
 intercom set <key> <value>       change how this machine is interrupted (admin)
 ```
+
+The tab's own menu (F9, on a TOS whose tabs have one) announces or tests the cue that is lit, and shows the command that does the same.
 
 `intercom test` is how you check that hand-written positions really bracket the recording before you trust them. `say` needs no tape at all. `play`, `test` and `say` take `--to <peer>` to address one machine instead of everyone, and `play` and `test` take `--drive <address>` when there is more than one tape drive.
 

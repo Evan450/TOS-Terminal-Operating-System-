@@ -35,7 +35,8 @@ local F = {
   exists = function(p) return files[p] ~= nil end,
   normalize = function(p) return p end,
 }
-local EV = { timer = function() return 1 end, cancelTimer = function() end, every = function() return 1 end }
+local EV = { timer = function() return 1 end, interval = function() return 1 end,
+             cancelTimer = function() end, every = function() return 1 end }
 _G._TOS = { fs = F, event = EV }
 -- cron refuses to schedule for nobody, so there is somebody.
 package.loaded["kernel.users"] = {
@@ -97,6 +98,57 @@ test("the interval-first form the manual used to show gets the usage line",
 
 out = run("add", "name", "soon", "print(1)")
 test("a word for an interval says what is wanted", out:find("<seconds>", 1, true) ~= nil, out)
+
+print()
+print("=== the job is the line as it was typed ===")
+-- The shell's own tokenizer and the line it keeps, as the executor does it.
+local function stored(rest)
+  S.curRest = rest
+  run(table.unpack(helpers.splitLine(rest)))
+  S.curRest = nil
+  local newest
+  local saved = require("kernel.serialize").decode(files["/etc/cron.dat"], { maxBytes = 65536 })
+  for id, j in pairs(saved.jobs) do
+    if not newest or id > newest.id then newest = { id = id, name = j.name, script = j.script } end
+  end
+  return newest.script, newest.name
+end
+local s, n = stored('add q1 60 print("hello there")')
+test("quotes in the Lua are kept", s == 'print("hello there")', s)
+s = stored("add q2 60 local s = 'a' print(s .. \"b\")")
+test("...both kinds, over several words", s == "local s = 'a' print(s .. \"b\")", s)
+s, n = stored('add "my job" 60 print("x")')
+test("...after a name with a space in it", s == 'print("x")' and n == "my job", tostring(n) .. ": " .. tostring(s))
+s = stored('add q3 60 "/home/me/my file.lua"')
+test("a path in quotes is that path", s == "/home/me/my file.lua", s)
+s = stored("add q4 60 'print(1|2)'")
+test("one quoted word is what is in it", s == "print(1|2)", s)
+
+print()
+print("=== cron rm ===")
+--! `cron list` shows an entry whose ID is not a number, and `cron rm` with
+--! that ID said "Invalid ID": seen on a booted machine.
+files["/etc/cron.dat"] = '{ nextID = 3, jobs = { broken = { name = "b", script = "x" }, '
+  .. '["2"] = { name = "text", script = "x" }, '
+  .. '[2] = { name = "good", interval = 60, enabled = true, user = "root", script = "print(1)" } } }'
+cron.init({ fs = F, event = EV })
+out = run("list")
+test("an entry whose ID is a word is listed", out:find("Job broken in", 1, true) ~= nil, out)
+out = run("rm", "broken")
+test("...and goes by that word", out:find("Removed", 1, true) ~= nil
+  and not files["/etc/cron.dat"]:find("broken", 1, true), out)
+out = run("rm", "2")
+test("a number is the job that runs", #cron.list() == 0, out)
+out = run("rm", "2")
+test("...and then the text that looks like it", #cron.skipped() == 0, out)
+out = run("rm", "nosuch")
+test("one that is not there is said to be missing", out:find("No such job", 1, true) ~= nil, out)
+files["/etc/cron.dat"] = '{ jobs = { [2.5] = { name = "half", interval = 60, enabled = true, user = "root", script = "x" } } }'
+cron.init({ fs = F, event = EV })
+out, ok, err = run("list")
+test("half a number for an ID does not end `cron list`", ok and out:find("Job 2.5 in", 1, true) ~= nil, out .. tostring(err))
+out = run("rm", "2.5")
+test("...and can be removed", out:find("Removed", 1, true) ~= nil and #cron.skipped() == 0, out)
 
 print()
 print(string.format("Results: %d passed, %d failed", passed, failed))

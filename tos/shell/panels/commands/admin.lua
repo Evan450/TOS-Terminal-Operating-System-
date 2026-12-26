@@ -19,10 +19,9 @@ local helpers    = require("shell.panels.helpers")
 return function(C, S, deps)
   -- Stable references aliased as locals (avoids per-call S/deps lookup).
   local K, E, P, F, D, U = S.K, S.E, S.P, S.F, S.D, S.U
-  local SC, NM, st        = S.SC, S.NM, S.st
+  local SC, NM            = S.SC, S.NM
   local T                 = S.T
   local tier              = S.tier
-  local W, H              = S.W, S.H
   local rp                = deps.rp
   local openViewTab       = deps.openViewTab
   local openEditTab       = deps.openEditTab
@@ -51,9 +50,19 @@ return function(C, S, deps)
     -- dispatch-level tier check, so a missing guard here let any logged-in
     -- user (including GUEST) invoke kill directly.
     if not adminOnly(o) then return end
-    if not args[1] then o("Usage: kill <pid>", T.dim); return end
-    local pid = tonumber(args[1])
-    if pid then
+    local whole = args[1] == "-t"       -- and everything under it
+    local pid = tonumber(args[whole and 2 or 1])
+    if not args[whole and 2 or 1] then o("Usage: kill [-t] <pid>    -t: and what it started", T.dim); return end
+    if pid and whole then
+      -- By the same rule as `kill`: root ends what is on another seat too.
+      local had = package.loaded["kernel.proctree"]
+      local okT, tree = pcall(require, "kernel.proctree")
+      if not okT then o("-t is not on this system, or there is no memory for it. 'ps' has the PIDs.", T.error); return end
+      local ok2, n = tree.killBranch(pid)
+      if not had then package.loaded["kernel.proctree"] = nil end
+      if ok2 then o("Killed PID " .. pid .. (n > 1 and " and " .. (n - 1) .. " under it" or ""), T.highlight)
+      else o(tostring(n), T.error) end
+    elseif pid then
       local ok2, err = P.kill(pid)
       if ok2 then o("Killed PID " .. pid, T.highlight) else o(tostring(err), T.error) end
     else o("Invalid PID", T.error) end
@@ -145,7 +154,7 @@ return function(C, S, deps)
   C.backup = function(args, o)
     if not adminOnly(o) then return end
     local bmod = _G._TOS and _G._TOS.backup
-    if not bmod then o("backup module unavailable", T.error); return end
+    if not bmod or not bmod.snapshot then o("backup module unavailable", T.error); return end
     local sub = args[1]
     local sess = helpers.sessionOf(S)  -- #SEC CR-9 — seat-bound principal
     --! What was left out, by name. A backup or a restore that is missing a
@@ -251,7 +260,7 @@ return function(C, S, deps)
     -- We can't cleanly hand the panels shell over to kiosk in-place
     -- (panels owns the event loop). Suggest the operator log out and
     -- log back in as the kiosk user, which is the supported path.
-    o("To test: log out, log in as the 'kiosk' user.", T.dim)
+    o("To test: 'useradd kiosk' if there is no such account, then log in as it.", T.dim)
     o("Config: /etc/kiosk.cfg", T.dim)
     o("", T.fg)
     -- v1.4.0 retired `launcher`; the Desktop is the operator's menu now.
@@ -276,7 +285,17 @@ return function(C, S, deps)
     -- doctor = RUNTIME HEALTH: memory headroom, power state, disks, peripherals,
     -- services, users, recent log warnings, security posture, trash. Distinct
     -- from `verify` (static file integrity vs the manifest).
-    local only = args[1]  -- optional: run a single section
+    local only = args[1] and args[1]:lower()  -- optional: run a single section
+    if only then
+      --! A name that is no section ran nothing and summed up "0 warn, 0 err",
+      --! which reads as healthy. (test_command_answers.lua)
+      local names, known = diagMod.sections(), false
+      for _, n in ipairs(names) do known = known or n == only end
+      if not known then
+        o("No section '" .. args[1] .. "'. There are: " .. table.concat(names, ", "), T.error)
+        return
+      end
+    end
     o("=== TOS doctor \226\128\148 runtime health ===", T.title)
     local counts = diagMod.run(function(line, sev)
       o(line, severityColor[sev] or T.fg)
@@ -444,13 +463,16 @@ return function(C, S, deps)
       -- Everything, in the order a diagnosis actually proceeds: what
       -- happened last boot, is the hardware healthy, are the files intact,
       -- have they changed since we knew them to be good.
+      --! Taken before the work: memory short, the shell gives this file back
+      --! meanwhile, and C is empty then. (test_release_while_running.lua)
+      local doctor, verify = C.doctor, C.verify
       o("=== SRM full report ===", T.title)
       o("", T.dim)
       o("-- status --", T.title);  show(srmMod.status())
       o("", T.dim)
-      o("-- health --", T.title);  C.doctor({}, o)
+      o("-- health --", T.title);  doctor({}, o)
       o("", T.dim)
-      o("-- integrity --", T.title); C.verify({}, o)
+      o("-- integrity --", T.title); verify({}, o)
       o("", T.dim)
       o("-- baseline --", T.title); totals(show(srmMod.scan()))
 
@@ -518,7 +540,7 @@ return function(C, S, deps)
       o("Profiles: " .. table.concat(bootcfg.PROFILE_ORDER
         or { "minimal", "normal", "full", "diagnostic" }, " | "), T.dim)
       o("Verbosity: silent | splash | text | verbose | auto", T.dim)
-      o("Set: bootsettings <profile|verbosity|ui|repair|show|cputier|datatier|ramgate|"
+      o("Set: bootsettings <profile|verbosity|ui|repair|showconfig|cputier|datatier|ramgate|"
         .. table.concat(bootcfg.FEATURES, "/") .. "> <value>", T.dim)
       o("DEL during boot opens the full visual editor; S = Safe Mode once.", T.dim)
       local okS, sysinfo = pcall(require, "kernel.sysinfo")
@@ -547,7 +569,12 @@ return function(C, S, deps)
         else o("verbosity: silent splash text verbose (or auto)", T.error); return end
       end
     elseif sub == "show" or sub == "showconfig" then
-      cfg.showConfig = (val == "on" or val == "true" or val == "1"); changed = true
+      --! Anything but "on" was off, "yes" and no word at all included, and it
+      --! said Saved: the boot screen was gone, and DEL, S and R with it.
+      --! (test_command_answers.lua)
+      if val == "on" or val == "true" or val == "1" then cfg.showConfig = true; changed = true
+      elseif val == "off" or val == "false" or val == "0" then cfg.showConfig = false; changed = true
+      else o("showconfig: on | off   (the boot screen, with its DEL, S and R keys)", T.error); return end
     elseif sub == "cputier" or sub == "cpu" then
       if val == "auto" then cfg.cpuTier = nil; changed = true
       elseif val == "1" or val == "2" or val == "3" then cfg.cpuTier = tonumber(val); changed = true
@@ -574,13 +601,14 @@ return function(C, S, deps)
     elseif sub == "reset" then
       cfg = bootcfg._normalize({}); changed = true
     else
-      local isFeat = false
-      for _, f in ipairs(bootcfg.FEATURES) do if f == sub then isFeat = true end end
-      if isFeat then
+      -- `sub` is in lower case; integrityCheck is not.
+      local feat
+      for _, f in ipairs(bootcfg.FEATURES) do if f:lower() == sub then feat = f end end
+      if feat then
         cfg.advanced = cfg.advanced or {}
-        if val == "auto" then cfg.advanced[sub] = nil
-        elseif val == "on" then cfg.advanced[sub] = true
-        elseif val == "off" then cfg.advanced[sub] = false
+        if val == "auto" then cfg.advanced[feat] = nil
+        elseif val == "on" then cfg.advanced[feat] = true
+        elseif val == "off" then cfg.advanced[feat] = false
         else o(sub .. ": auto | on | off", T.error); return end
         changed = true
       else
@@ -898,10 +926,17 @@ return function(C, S, deps)
           o("  Power          not loaded", T.dim)
         end
       end
+      do
+        local okI, ins = pcall(require, "kernel.instrument")
+        local on = okI and type(ins) == "table" and ins.on()
+        o("  Time slices    " .. (on and "on" or "off"), T.fg)
+        o("    a program that computes gives the others a turn every 50 ms", T.dim)
+      end
       o("", T.dim)
       o("swap [status|keys|now|clear|on|off|auto]  boot toggle needs reboot", T.dim)
       o("optimize power  <off|balanced|save>       conservation profile", T.dim)
       o("optimize buffer <on|off|auto>             display; applies immediately", T.dim)
+      o("optimize slices <on|off>                  for programs started from now on", T.dim)
       return
     end
 
@@ -926,8 +961,23 @@ return function(C, S, deps)
       return
     end
 
+    if sub == "slices" then
+      if not adminOnly(o) then return end
+      local cfg = K.getConfig and K.getConfig()
+      if val ~= "on" and val ~= "off" then o("Usage: optimize slices <on|off>", T.dim); return end
+      if not (cfg and cfg.set) then o("No writable config available.", T.error); return end
+      cfg.set("timeSlices", val == "on")
+      local saved, why = helpers.saveConfig(cfg)
+      o("Time slices are " .. val .. " for programs started from now on.", T.highlight)
+      if val == "off" then
+        o("A program that computes without a pause holds every seat until it is done.", T.dim)
+      end
+      if not saved then o(why, T.warning) end
+      return
+    end
+
     o("Usage: optimize [show | power <off|balanced|save> | buffer <on|off|auto>"
-      .. " | swap <on|off|auto>]", T.dim)
+      .. " | slices <on|off> | swap <on|off|auto>]", T.dim)
     o("       `swap` on its own is the same as `optimize swap`.", T.dim)
   end
 
@@ -1156,7 +1206,11 @@ return function(C, S, deps)
     local refused = helpers.safeModeRefusal(path)
     if refused then o(refused, T.error); return end
     local data = F.readFile(path)
-    if not data then o("Cannot read: " .. args[1], T.error); return end
+    if not data then
+      o((not F.exists(path) and "No such file: " or F.isDirectory(path) and "Is a folder: "
+        or "Cannot read: ") .. args[1], T.error)
+      return
+    end
     local fn2, err2 = load(data, "=" .. args[1], "t", makeProgramEnv{name=args[1]})
     if not fn2 then o("Compile error: " .. tostring(err2), T.error); return end
     local runArgs = {}
@@ -1188,7 +1242,7 @@ return function(C, S, deps)
         bgTab.offset = math.max(0, bgTab.offset - trim)
       end
       -- Auto-scroll if user is at the end
-      local viewH2 = H - 3
+      local viewH2 = S.H - 3
       if bgTab.offset >= #bgTab.content - viewH2 - 2 then
         bgTab.offset = math.max(0, #bgTab.content - viewH2)
       end
@@ -1196,7 +1250,7 @@ return function(C, S, deps)
     local pid = P.spawn("bg:" .. name, function()
       -- Build sandboxed env with custom print for background output
       local taskEnv = makeProgramEnv{ name = args[1], stdout = bgPrint }
-      local taskFn = load(data, "=" .. args[1], "t", taskEnv)
+      local taskFn = require("shell.progenv").load(data, "=" .. args[1], taskEnv)
       -- #MEM — the source was only needed to compile it; as an upvalue of
       -- this closure it would otherwise stay resident for as long as the
       -- task runs.
@@ -1212,6 +1266,8 @@ return function(C, S, deps)
       tsr      = true,
     })
     bgTab.pid = pid
+    local task = P.get and P.get(pid)
+    if task then task.cmd = helpers.lineArg(S, args, 1) end    -- for `ps` and the Monitor
     bgTab.content[2] = "PID: " .. pid
     o("Started background task: " .. name .. " (PID " .. pid .. ")", T.highlight)
     local okH, home = pcall(require, "shell.panels.home")
@@ -1227,11 +1283,15 @@ return function(C, S, deps)
     local refused = helpers.safeModeRefusal(path)
     if refused then o(refused, T.error); return end
     local data = F.readFile(path)
-    if not data then o("Cannot read: " .. args[1], T.error); return end
+    if not data then
+      o((not F.exists(path) and "No such file: " or F.isDirectory(path) and "Is a folder: "
+        or "Cannot read: ") .. args[1], T.error)
+      return
+    end
     local stdout, beforeRead = function(line) o(line, T.fg) end, nil
     if S.programIO then stdout, beforeRead = S.programIO(o) end
     local runEnv = makeProgramEnv{ name = args[1], stdout = stdout, beforeRead = beforeRead }
-    local fn2, err2 = load(data, "=" .. args[1], "t", runEnv)
+    local fn2, err2 = require("shell.progenv").load(data, "=" .. args[1], runEnv)
     if not fn2 then o("Compile error: " .. tostring(err2), T.error); return end
     local runArgs = {}
     for i = 2, #args do runArgs[#runArgs+1] = args[i] end
@@ -1245,6 +1305,10 @@ return function(C, S, deps)
     -- files through the editor's lower-friction interface.
     if not adminOnly(o) then return end
     if not args[1] then o("Usage: edit <file>", T.dim); return end
+    if args[2] then
+      o('One file, please: put a name that has a space in it in quotes, edit "my file.txt"', T.error)
+      return
+    end
     local path = rp(args[1])
     openEditTab(path)
   end
@@ -1766,9 +1830,12 @@ return function(C, S, deps)
   -- log and any tier-based fine-grained checks got "root" for every
   -- entry. We now pass the actual caller so audit is correct and any
   -- later ACL tightening in users.lua sees the real principal.
+  --! S.st as it is NOW. The one kept from when this file was loaded may have
+  --! been a sudo's, which has ended, and nobody is "root" below: an admin's
+  --! `useradd` was signed for root. (test_sudo_token.lua)
   local function currentActor()
     if not U then return "root" end
-    local s = U.getSession(st)
+    local s = U.getSession(S.st)
     return (s and s.user) or "root"
   end
 
@@ -1776,13 +1843,24 @@ return function(C, S, deps)
     if not accountsGate(o) then return end
     if not U then o("No user system", T.error); return end
     local name = args[1]
-    if not name then o("Usage: useradd <username>", T.dim); return end
+    if not name or args[2] then o("Usage: useradd <username>", T.dim); return end
+    -- Before the password, not after it has been typed twice.
+    if U.nameFree then
+      local free, why = U.nameFree(name)
+      if not free then o(why, T.error); return end
+    end
     local pass = promptInput("Password for " .. name .. ": ", 64, true)
     if not pass or pass == "" then o("Aborted.", T.dim); return end
     local pass2 = promptInput("Confirm password: ", 64, true)
     if pass2 ~= pass then o("Passwords do not match.", T.error); return end
+    -- `userdel` leaves the folder, and whoever has the name next owns it.
+    local okH, hadHome = pcall(F.exists, "/home/" .. name)
     local ok2, err2 = U.create(currentActor(), name, pass, 1)
-    if ok2 then S.lastOut = { "User '" .. name .. "' created.", T.highlight }
+    if ok2 then
+      if okH and hadHome then
+        o("/home/" .. name .. " was already there; what is in it is now this account's.", T.warning)
+      end
+      o("User '" .. name .. "' created.", T.highlight)
     else      S.lastOut = { tostring(err2), T.error } end
   end
 
@@ -1991,6 +2069,7 @@ return function(C, S, deps)
             #candidates, target, found:sub(1, 8) .. "..."), T.warning)
         end
       end
+      found = found or helpers.findDisk(S, target)
       if not found then o("Device not found: " .. target, T.error); return end
       local mnt = mntArg:sub(1,1) == "/" and mntArg or ("/" .. mntArg)
       local ok2, px2 = pcall(component.proxy, found)
@@ -2005,15 +2084,20 @@ return function(C, S, deps)
         o(tostring(merr or "Mount failed"), T.error); return
       end
       S.lastOut = { "Mounted at " .. mnt, T.highlight }
+    elseif args[1] then
+      -- It printed the list, as if nothing had been asked.
+      o("Where? mount " .. args[1] .. " /mnt/<name>", T.error)
     else
       local mnts = F.mounts()
-      o(string.format(" %-18s %-14s %s", "Mount", "Label", "Space"), T.title)
-      o(string.rep("-", 46), T.dim)
+      local mw = 18
+      for _, m in ipairs(mnts) do mw = math.max(mw, #(m.mountPoint or "?")) end
+      o(string.format(" %-" .. mw .. "s %-14s %s", "Mount", "Label", "Space"), T.title)
+      o(string.rep("-", mw + 28), T.dim)
       for _, m in ipairs(mnts) do
         local kb = m.total and math.floor(m.total/1024) or 0
         local used = m.used and math.floor(m.used/1024) or 0
-        o(string.format(" %-18s %-14s %dK/%dK",
-          (m.mountPoint or "?"):sub(1,18),
+        o(string.format(" %-" .. mw .. "s %-14s %dK/%dK",
+          m.mountPoint or "?",
           (m.label or ""):sub(1,14),
           used, kb), T.fg)
       end
@@ -2041,7 +2125,8 @@ return function(C, S, deps)
   C.umount = function(args, o)
     if not args[1] then o("Usage: umount <mountpoint>", T.dim); return end
     if not adminOnly(o) then return end
-    local mnt = args[1]:sub(1,1) == "/" and args[1] or ("/" .. args[1])
+    local at = helpers.findMount(S, args[1])
+    local mnt = at and at.mountPoint or args[1]:sub(1,1) == "/" and args[1] or ("/" .. args[1])
     local sess = helpers.sessionOf(S)  -- #SEC CR-9 — seat-bound principal
     local ok2, err2 = F.unmount(mnt, sess)
     if ok2 then S.lastOut = { "Unmounted " .. mnt, T.highlight }
@@ -2059,28 +2144,6 @@ return function(C, S, deps)
     end
     local sub = (args[1] or "list"):lower()
 
-    -- Resolve a user-typed disk reference (address prefix or label) to a
-    -- full filesystem-component address. Mirrors the `mount` command's
-    -- deterministic matching so duplicate labels don't flip-flop.
-    local function resolveFs(ref)
-      local addrMatches, labelMatches = {}, {}
-      for addr in component.list("filesystem") do
-        if addr:sub(1, #ref) == ref then
-          addrMatches[#addrMatches + 1] = addr
-        else
-          local ok2, px = pcall(component.proxy, addr)
-          if ok2 and px and px.getLabel and px.getLabel() == ref then
-            labelMatches[#labelMatches + 1] = addr
-          end
-        end
-      end
-      table.sort(addrMatches); table.sort(labelMatches)
-      if #addrMatches == 1 then return addrMatches[1] end
-      if #addrMatches == 0 and #labelMatches == 1 then return labelMatches[1] end
-      if #addrMatches > 1 then return nil, "ambiguous address prefix: " .. ref end
-      if #labelMatches > 1 then return nil, "ambiguous label: " .. ref end
-      return nil, "no filesystem matches: " .. ref
-    end
 
     if sub == "list" or sub == "status" then
       local cfg = jb.loadConfig(F) or { pools = {} }
@@ -2103,7 +2166,7 @@ return function(C, S, deps)
       local mount = args[2]
       if not mount or not args[3] then
         o("Usage: jbod create <mountpoint> <disk> [disk...]", T.dim)
-        o("  <disk> = fs address prefix or label (see lsdev)", T.dim)
+        o("  <disk> = as df shows it (disk_5e55), its label, or the start of its address", T.dim)
         return
       end
       if mount:sub(1, 1) ~= "/" then mount = "/" .. mount end
@@ -2118,10 +2181,34 @@ return function(C, S, deps)
       end
       -- Build member proxies from the requested disks.
       local bootAddr = _G._TOS and _G._TOS.bootAddr
+      local overlay = _G._TOS and _G._TOS.overlay
+      local cfg = jb.loadConfig(F) or {}
+      cfg.pools = cfg.pools or {}
+      --! A disk belongs to one pool, once. Named twice it counted as two disks,
+      --! and in two pools it filled up from both. (test_jbod_create.lua)
+      local poolOf, has = {}, {}
+      for _, p in ipairs(cfg.pools) do
+        if p.mount ~= mount then for _, a in ipairs(p.members or {}) do poolOf[a] = p.mount end end
+      end
       local members, addrs = {}, {}
       for i = 3, #args do
-        local addr, rerr = resolveFs(args[i])
+        local addr, rerr = helpers.findDisk(S, args[i])
         if not addr then o(tostring(rerr), T.error); return end
+        if has[addr] then
+          o("The same disk twice: " .. args[i], T.error); return
+        end
+        has[addr] = true
+        if poolOf[addr] then
+          o(args[i] .. " is already in the pool " .. poolOf[addr] .. ". A disk can be in one pool.", T.error)
+          return
+        end
+        --! securefs keeps this disk off the mount table, asked of the first
+        --! member's address. As the second one, any admin could write to what
+        --! lies over the kernel. (test_disk_names.lua)
+        if overlay and addr == overlay.disk then
+          o("That disk holds the overlay's writes, and cannot be in a pool.", T.error)
+          return
+        end
         -- #REV (#7) — refuse the BOOT disk as a pool member. Pooling it
         -- exposed the whole TOS install inside the pool ("cd /mnt/pool
         -- showed a copy of TOS") and risks the system files. Data disks only.
@@ -2142,25 +2229,32 @@ return function(C, S, deps)
       local sess = helpers.sessionOf(S)
       local mok, merr = F.mount(mount, proxy, sess)
       if not mok then o(tostring(merr or "Mount failed"), T.error); return end
-      -- Persist so the pool re-mounts on the next boot.
-      local cfg = jb.loadConfig(F) or { pools = {} }
-      cfg.pools = cfg.pools or {}
-      -- Replace any existing entry for this mount point.
+      -- Persist so the pool re-mounts on the next boot, replacing any existing
+      -- entry for this mount point.
       for i = #cfg.pools, 1, -1 do
         if cfg.pools[i].mount == mount then table.remove(cfg.pools, i) end
       end
       cfg.pools[#cfg.pools + 1] = { mount = mount, members = addrs }
-      jb.saveConfig(F, cfg)
+      local saved, serr = jb.saveConfig(F, cfg)
       S.lastOut = { string.format("JBOD pool at %s (%d disks)", mount, #addrs), T.highlight }
+      if saved == false then
+        o("It could not be saved, so it is gone at the next boot: " .. tostring(serr), T.warning)
+      end
 
     elseif sub == "destroy" or sub == "remove" then
       if not adminOnly(o) then return end
       local mount = args[2]
       if not mount then o("Usage: jbod destroy <mountpoint>", T.dim); return end
+      local at = helpers.findMount(S, mount)
+      if at then mount = at.mountPoint end
       if mount:sub(1, 1) ~= "/" then mount = "/" .. mount end
+      if #mount > 1 then mount = mount:gsub("/+$", "") end
       local sess = helpers.sessionOf(S)
-      F.unmount(mount, sess)  -- best-effort; may already be unmounted
       local cfg = jb.loadConfig(F) or { pools = {} }
+      --! Only a pool: a mistyped mount point unmounted whatever was there.
+      for _, p in ipairs(cfg.pools or {}) do
+        if p.mount == mount then F.unmount(mount, sess); break end  -- may already be unmounted
+      end
       local removed = false
       for i = #(cfg.pools or {}), 1, -1 do
         if cfg.pools[i].mount == mount then table.remove(cfg.pools, i); removed = true end
@@ -2279,11 +2373,12 @@ return function(C, S, deps)
       if not NM then o("Networking is not available.", T.error); return end
 
       -- Resolve a hostname or address prefix the same way `share` does.
-      local addr = host
+      local addr, none = host, nil
       local okE, ext = pcall(require, "shell.ext")
-      if okE and type(ext) == "table" and ext.resolvePeer then addr = ext.resolvePeer(host) end
+      if okE and type(ext) == "table" and ext.resolvePeer then addr, none = ext.resolvePeer(host) end
       local peer = NM.findPeer and NM.findPeer(addr)
-      if peer and peer.addr then addr = peer.addr end
+      if peer and peer.addr then addr, none = peer.addr, nil end
+      if none then o(none, T.error); return end
 
       -- The server refuses anything below TRUSTED, but failing here with
       -- the real reason beats a timeout the operator has to guess at.
@@ -2359,7 +2454,7 @@ return function(C, S, deps)
     -- "theme manager unavailable" message is still surfaced first.
     local themeMod = _G._TOS and _G._TOS.theme
     if not themeMod then
-      o("Theme manager unavailable (T1 / monochrome or low-RAM boot)", T.warning)
+      o("Themes are off: the minimal system, a Tier 1 screen, Safe Mode, or too little memory at boot.", T.warning)
       return
     end
     -- #FIX (per-user themes) — any regular user may pick a PRESET theme for
@@ -2396,6 +2491,8 @@ return function(C, S, deps)
     local function fmtHex(n) return string.format("0x%06X", n) end
 
     local sub = args[1] and args[1]:lower() or "show"
+    -- `theme nord` is `theme set nord`: the manual gives `theme [name]`.
+    if not args[2] and themeMod.preset(sub) then args, sub = { "set", sub }, "set" end
     -- #SEC CR-9 — save to the SEAT-bound user, not the global currentSession
     -- (which in multi-seat is some other seat's session). This is what makes
     -- "each user's own theme" correct on login restore.
@@ -2502,6 +2599,21 @@ return function(C, S, deps)
     if args[1] and args[1] ~= "list" and not adminOnly(o) then return end
     local ok2, rcMod = helpers.requireRoomy(S, "kernel.rc", "admin")
     if not ok2 then o(helpers.loadFailure("service", rcMod), T.error); return end
+    --! Safe Mode loads no service, and rc never got a disk: the list said "No
+    --! services registered", and `service disable`, for the one that spoils
+    --! the boot, said "No filesystem". (test_service_safe_mode.lua)
+    if _G._TOS and _G._TOS.servicesOff then
+      rcMod.init({ fs = _G._TOS.fs })
+      if args[1] ~= "disable" and args[1] ~= "enable" then
+        o("Services are off in this boot: none runs, and none can be started."
+          .. "  [E-404 ERR_SAFE_MODE]", T.warning)
+        for _, s in ipairs(rcMod.saved()) do
+          o(string.format(" %-16s %s", s.name, s.enabled and "starts at a normal boot" or "disabled"), T.dim)
+        end
+        o("`service disable <name>` keeps one from starting at the next boot.", T.dim)
+        return
+      end
+    end
     -- `service restart` is the stop and start that edited settings or an
     -- upgrade need: the stop here, then `start` with both halves reported.
     local stopped, was = nil, nil
@@ -2515,6 +2627,13 @@ return function(C, S, deps)
     end
     if not args[1] or args[1] == "list" then
       local svcs = rcMod.list()
+      --! rc knows what it has seen at boot or started. A package's service,
+      --! just installed and switched off, was in no list until one of those.
+      local known = {}
+      for _, s in ipairs(svcs) do known[s.name] = true end
+      for _, s in ipairs(rcMod.saved and rcMod.saved() or {}) do
+        if not known[s.name] then svcs[#svcs + 1] = s end
+      end
       if #svcs == 0 then o("No services registered", T.dim); return end
       o(string.format(" %-16s %s", "Service", "Status"), T.title)
       o(string.rep("-", 28), T.dim)
@@ -2543,17 +2662,6 @@ return function(C, S, deps)
           local owner = pkgMod.noteServiceStarted(args[2], { session = helpers.sessionOf(S) })
           if owner then o("Package '" .. owner .. "' enabled with it.", T.dim) end
         end
-        -- Said here as well as in the log, because this is where someone
-        -- decides to run it believing in a budget OC has no way to enforce.
-        if args[2]:find("rshd", 1, true) then
-          local okR, remoteMod = pcall(require, "kernel.net.remote")
-          if okR and type(remoteMod) == "table" and remoteMod.stepBudgetAvailable
-             and not remoteMod.stepBudgetAvailable() then
-            o("OpenComputers gives remote commands no CPU or memory limit:",
-              T.warning)
-            o("a runaway one stops this whole machine.", T.warning)
-          end
-        end
       end
     elseif args[1] == "stop" and args[2] then
       local ok3, err = rcMod.stop(args[2])
@@ -2571,7 +2679,8 @@ return function(C, S, deps)
       local ok3, err = rcMod.setBootEnabled(args[2], false)
       if not ok3 then o(tostring(err), T.error); return end
       local okS, errS = rcMod.stop(args[2])
-      if okS or tostring(errS) == "Not running" then
+      -- One whose file does not load was never registered, so it isn't running.
+      if okS or tostring(errS) == "Not running" or tostring(errS):find("^Unknown service") then
         o("Disabled: " .. args[2] .. (okS and " (stopped; " or " (") .. "it will not start at boot)",
           T.highlight)
         o("`service enable " .. args[2] .. "` lets it start at boot again.", T.dim)
@@ -2581,8 +2690,8 @@ return function(C, S, deps)
     elseif args[1] == "enable" and args[2] and rcMod.setBootEnabled then
       local ok3, err = rcMod.setBootEnabled(args[2], true)
       if not ok3 then o(tostring(err), T.error); return end
-      o("Enabled: " .. args[2] .. " starts at the next boot. `service start "
-        .. args[2] .. "` starts it now.", T.highlight)
+      o("Enabled: " .. args[2] .. (_G._TOS and _G._TOS.servicesOff and " starts at the next normal boot."
+        or (" starts at the next boot. `service start " .. args[2] .. "` starts it now.")), T.highlight)
       -- As with `service start`: the operator has chosen to run it, so a
       -- package that installed disabled follows.
       local okP, pkgMod = pcall(require, "kernel.pkg")
@@ -2630,6 +2739,9 @@ return function(C, S, deps)
     if not ok2 then o(helpers.loadFailure("cron", cronMod), T.error); return end
     if not args[1] or args[1] == "list" then
       local jobs = cronMod.list()
+      for _, s in ipairs(cronMod.skipped and cronMod.skipped() or {}) do
+        o("Job " .. tostring(s.id) .. " in /etc/cron.dat does not run: " .. s.why .. ".", T.warning)
+      end
       if #jobs == 0 then o("No scheduled jobs", T.dim); return end
       o(string.format(" %-4s %-16s %-8s %s", "ID", "Name", "Every", "Enabled"), T.title)
       for _, j in ipairs(jobs) do
@@ -2640,7 +2752,10 @@ return function(C, S, deps)
     elseif args[1] == "add" and args[2] and args[3] and args[4] then
       local name = args[2]
       local interval = tonumber(args[3])
-      local script = table.concat(args, " ", 4)
+      --! As typed: glued back together from args it had lost its quotes, and
+      --! `cron add hi 60 print("hello")` stored print(hello), which printed
+      --! nil every minute. (test_cron_add_report.lua)
+      local script = helpers.codeArg(S, args, 4)
       if not interval then
         o("Invalid interval. Usage: cron add <name> <seconds> <script>", T.error)
         o("  (whole seconds; jobs are checked every 10 seconds)", T.dim)
@@ -2649,13 +2764,20 @@ return function(C, S, deps)
       local id, addErr = cronMod.add(name, interval, script)
       if not id then o(tostring(addErr), T.error); return end
       o("Added job #" .. id .. ": " .. name, T.highlight)
+      -- Not refused: the script may be written next, or be on a disk that is
+      -- out. But a misspelt path is a job that never runs.
+      if script:sub(1, 1) == "/" and F.exists and not F.exists(script) then
+        o("There is no " .. script .. ": the job does nothing until there is.", T.warning)
+      elseif script:sub(1, 1) == "/" and F.isDirectory and F.isDirectory(script) then
+        o(script .. " is a folder: the job does nothing.", T.warning)
+      end
     elseif args[1] == "rm" and args[2] then
-      local id = tonumber(args[2])
-      if id then
-        local rok, rerr = cronMod.remove(id)
-        if rok then o("Removed job #" .. id, T.highlight)
-        else o("cron rm: " .. tostring(rerr or "no such job"), T.error) end
-      else o("Invalid ID", T.error) end
+      local id = args[2]
+      local rok, rerr = cronMod.remove(tonumber(id) or id)
+      -- An entry in a file edited by hand can have a word for an ID.
+      if not rok and rerr == "No such job" then rok, rerr = cronMod.remove(id) end
+      if rok then o("Removed job #" .. id, T.highlight)
+      else o("cron rm: " .. tostring(rerr or "no such job"), T.error) end
     else
       o("Usage: cron [list|add <name> <seconds> <script>|rm <id>]", T.dim)
     end

@@ -17,7 +17,7 @@
 
 local sha256 = {}
 
-local function rrot(x, n) return ((x >> n) | (x << (32 - n))) & 0xFFFFFFFF end
+local unpack, WORDS = string.unpack, ">" .. ("I4"):rep(16)
 
 local K = {
   0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,
@@ -36,8 +36,8 @@ local function tohex32(x) return string.format("%08x", x & 0xFFFFFFFF) end
 function sha256.hex(msg)
   local bitLen = #msg * 8
 
-  -- The padded message is built as a STRING and indexed in place, the way
-  -- sha512.lua does it. This used to be
+  -- The message is read in place, a block at a time, the way sha512.lua
+  -- does it. This used to be
   --     local bytes = { msg:byte(1, #msg) }
   -- which returns ONE LUA VALUE PER BYTE and raises "stack overflow
   -- (string slice too long)" past a few hundred thousand of them -- it
@@ -46,55 +46,43 @@ function sha256.hex(msg)
   -- sha512.lua already carried a note calling this latent "on the grounds
   -- that nothing feeds it a file today". That premise expired:
   -- kernel/backup.lua hashes file BODIES through crypto.hash, and
-  -- crypto.hash falls back to this pure-Lua path whenever there is no
-  -- data card to do it in hardware.
-  local padLen = 56 - ((#msg + 1) % 64)
-  if padLen < 0 then padLen = padLen + 64 end
-  local lenBytes = {}
-  for i = 7, 0, -1 do
-    lenBytes[#lenBytes + 1] = string.char((bitLen >> (i * 8)) & 0xFF)
-  end
-  local m = msg .. "\128" .. string.rep("\0", padLen) .. table.concat(lenBytes)
+  -- crypto.hash comes here without a data card, and with one for anything
+  -- over 8 KB.
+  --! Only the last, padded piece is a string of its own. Padding the whole
+  --! message made a second copy of every file hashed, on a machine where a
+  --! 200 KB file is a tenth of the memory.
+  local whole = #msg - #msg % 64
+  local tail = msg:sub(whole + 1) .. "\128"
+  tail = tail .. ("\0"):rep((56 - #tail) % 64) .. string.pack(">I8", bitLen)
 
   local h0,h1,h2,h3,h4,h5,h6,h7 =
     0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19
 
   local w = {}
 
-  for chunk = 1, #m, 64 do
-    -- message schedule
-    for i = 0, 15 do
-      local j = chunk + i*4
-      w[i+1] =
-        ((m:byte(j)   << 24) |
-         (m:byte(j+1) << 16) |
-         (m:byte(j+2) <<  8) |
-         (m:byte(j+3)      )) & 0xFFFFFFFF
-    end
-    for i = 16, 63 do
-      local s0 = (rrot(w[i-15+1], 7) ~ rrot(w[i-15+1], 18) ~ (w[i-15+1] >> 3)) & 0xFFFFFFFF
-      local s1 = (rrot(w[i-2+1], 17) ~ rrot(w[i-2+1], 19) ~ (w[i-2+1] >> 10)) & 0xFFFFFFFF
-      w[i+1] = (w[i-16+1] + s0 + w[i-7+1] + s1) & 0xFFFFFFFF
+  --! A rotation is a shift of the word written twice, side by side in a
+  --! 64-bit integer, and the masks wait until a value would outgrow it. One
+  --! function call and three masks a rotation, twelve rotations a round, was
+  --! most of the cost of hashing in Lua.
+  local function block(s, at)
+    w[1], w[2], w[3], w[4], w[5], w[6], w[7], w[8],
+    w[9], w[10], w[11], w[12], w[13], w[14], w[15], w[16] = unpack(WORDS, s, at)
+    for i = 17, 64 do
+      local x, y = w[i-15], w[i-2]
+      local xx, yy = x | x << 32, y | y << 32
+      w[i] = (w[i-16] + w[i-7] + ((xx >> 7 ~ xx >> 18 ~ x >> 3) & 0xFFFFFFFF)
+        + ((yy >> 17 ~ yy >> 19 ~ y >> 10) & 0xFFFFFFFF)) & 0xFFFFFFFF
     end
 
     local a,b,c,d,e,f,g,h = h0,h1,h2,h3,h4,h5,h6,h7
 
-    for i = 0, 63 do
-      local S1  = (rrot(e, 6) ~ rrot(e,11) ~ rrot(e,25)) & 0xFFFFFFFF
-      local ch  = ((e & f) ~ ((~e) & g)) & 0xFFFFFFFF
-      local t1  = (h + S1 + ch + K[i+1] + w[i+1]) & 0xFFFFFFFF
-      local S0  = (rrot(a, 2) ~ rrot(a,13) ~ rrot(a,22)) & 0xFFFFFFFF
-      local maj = ((a & b) ~ (a & c) ~ (b & c)) & 0xFFFFFFFF
-      local t2  = (S0 + maj) & 0xFFFFFFFF
-
-      h = g
-      g = f
-      f = e
-      e = (d + t1) & 0xFFFFFFFF
-      d = c
-      c = b
-      b = a
-      a = (t1 + t2) & 0xFFFFFFFF
+    for i = 1, 64 do
+      local ee, aa = e | e << 32, a | a << 32
+      local t1 = h + ((ee >> 6 ~ ee >> 11 ~ ee >> 25) & 0xFFFFFFFF)
+        + (g ~ e & (f ~ g)) + K[i] + w[i]
+      h, g, f, e = g, f, e, (d + t1) & 0xFFFFFFFF
+      d, c, b, a = c, b, a, (t1 + ((aa >> 2 ~ aa >> 13 ~ aa >> 22) & 0xFFFFFFFF)
+        + (a & b | c & (a | b))) & 0xFFFFFFFF
     end
 
     h0 = (h0 + a) & 0xFFFFFFFF
@@ -106,6 +94,9 @@ function sha256.hex(msg)
     h6 = (h6 + g) & 0xFFFFFFFF
     h7 = (h7 + h) & 0xFFFFFFFF
   end
+
+  for at = 1, whole, 64 do block(msg, at) end
+  for at = 1, #tail, 64 do block(tail, at) end
 
   return tohex32(h0)..tohex32(h1)..tohex32(h2)..tohex32(h3)..tohex32(h4)..tohex32(h5)..tohex32(h6)..tohex32(h7)
 end

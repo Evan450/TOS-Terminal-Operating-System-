@@ -295,6 +295,31 @@ do
   test("[wiring] the dead refreshRate key is gone", not declaresKey(csrc, "refreshRate"))
 end
 
+-- ── The battery thresholds ──────────────────────────────────────────
+--! `critBatWarn = "5"` in a hand-edited /etc/tos.cfg made every check of a
+--! tablet's battery end in an error: no warning, and no clean shutdown before
+--! it ran out.
+for _, case in ipairs({ { "text", '"', 70, 65 }, { "no number at all", "x", 15, 5 } }) do
+  local pw = loadMod("tos/kernel/power.lua")
+  local as = case[2] == "x" and function() return "x" end or tostring
+  local cfg = { isTablet = function() return true end,
+    get = function(k) return ({ lowBatWarn = as(70), critBatWarn = as(65) })[k] end }
+  local said = {}
+  pw.init({ config = cfg })
+  pw.onLow(function() said[#said + 1] = "low" end)
+  pw.onCritical(function() said[#said + 1] = "critical" end)
+  local real, computer = package.loaded["computer"].energy, package.loaded["computer"]
+  for i, percent in ipairs({ 90, case[3], case[4] }) do
+    uptimeNow = uptimeNow + 1000 * i
+    computer.energy = function() return percent * 5 end
+    local ok, err = pcall(pw.check)
+    if not ok then said[#said + 1] = tostring(err) end
+  end
+  computer.energy = real
+  eq("[battery] a threshold that is " .. case[1] .. ": both warnings come", "low critical",
+    table.concat(said, " "))
+end
+
 print(string.format("\n%d passed, %d failed", passed, failed))
 if failed > 0 then print("*** TESTS FAILED ***"); os.exit(1)
 else print("All tests passed.") end

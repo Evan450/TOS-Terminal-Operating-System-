@@ -173,9 +173,24 @@ local function newCtx(opts)
   c.installed = function(n) return c._have[n] == true end
   c.install = function(n)
     if opts.installFails then return false, "no repo" end
-    c._have[n] = true; c.installedPkgs[#c.installedPkgs + 1] = n; return true
+    c._have[n] = true; c.installedPkgs[#c.installedPkgs + 1] = n
+    if opts.brings then for p, d in pairs(opts.brings) do c.files[p] = d end end
+    return true
   end
   c.writeFile = function(p, d) c.files[p] = d; return true end
+  -- As the command does it: the file run with nothing in reach.
+  c.readConfig = function(p)
+    if not c.files[p] then return nil end
+    local fn, err = load(c.files[p], "=cfg", "t", {})
+    if not fn then return nil, err end
+    return fn()
+  end
+  c.keepOld = function(p) c.files[p .. ".old"] = c.files[p]; return p .. ".old" end
+  c.random = opts.random or function(n)
+    local s = {}
+    for i = 1, n do s[i] = string.char(math.random(33, 126)) end
+    return table.concat(s)
+  end
   c.startService = function(s) c.started[#c.started + 1] = s; return true end
   c.setBootStart = function(s, on) c.bootStart[s] = on; return true end
   c.modemCount = function() return opts.modems or 1, opts.wireless or 1 end
@@ -305,6 +320,100 @@ do
   test("setup survives a failed pair round-trip", wiz.run(c))
   test("...and explains what to check",
     saidText(c):find("re%-run cluster%-setup") ~= nil)
+end
+
+print()
+print("-- run a second time --")
+package.loaded["computer"] = package.loaded["computer"] or { uptime = function() return 0 end }
+package.loaded["kernel.serialize"] = package.loaded["kernel.serialize"]
+  or dofile("tos/kernel/serialize.lua")
+local MASTER, MANAGER = "/etc/cluster-master.cfg", "/etc/cluster-manager.cfg"
+local function readBack(c, path) return load(c.files[path], "=c", "t", {})() end
+
+do
+  -- As the manual says to, for another pairing window.
+  local c = newCtx({ picks = { 1 }, have = { ["cluster-master"] = true } })
+  local theirs = 'return { host_thread_budget = 99, heartbeat_interval = 7, storage_pool = { "aa", "bb" },'
+    .. ' note = "mine" } -- by hand\n'
+  c.files[MASTER] = theirs
+  test("a Master is set up again", wiz.run(c) and c.pairingOpened)
+  local cfg = readBack(c, MASTER)
+  test("its storage pool is still there", type(cfg.storage_pool) == "table" and cfg.storage_pool[2] == "bb")
+  eq("...and whatever else was written by hand", "mine", cfg.note)
+  eq("Enter keeps a number the wizard would not have taken", 99, cfg.host_thread_budget)
+  eq("what the file did not say is filled in", 15, cfg.heartbeat_degraded_after)
+  eq("the file as it was is kept beside it", theirs, c.files[MASTER .. ".old"])
+
+  c.files[MASTER .. ".old"] = nil
+  local now = c.files[MASTER]
+  wiz.run(c)
+  test("with nothing changed the file is not touched", c.files[MASTER] == now
+    and c.files[MASTER .. ".old"] == nil)
+  test("...and it says so", saidText(c):find("stays as it is", 1, true) ~= nil)
+end
+
+do
+  local c = newCtx({ picks = { 1 }, have = { ["cluster-master"] = true } })
+  c.files[MASTER] = "return { storage_pool = "
+  test("a file that cannot be read does not stop it", wiz.run(c) and readBack(c, MASTER).heartbeat_interval == 5)
+  test("...nor is it thrown away", c.files[MASTER .. ".old"] == "return { storage_pool = "
+    and saidText(c):find("cannot be read", 1, true) ~= nil)
+end
+
+print()
+print("-- a Manager's OpenOS workers --")
+
+do
+  local c = newCtx({ picks = { 2, 2, 1 },
+    answers = { FULL_ADDR, "\0DEFAULT", "\0DEFAULT", "1000", "3", "PAIR-CODE-42" } })
+  test("a Manager can be given workers", wiz.run(c))
+  local cfg = readBack(c, MANAGER)
+  test("the bridge is on, and used", cfg.worker_bridge_enabled == true and cfg.worker_bridge_mode == "prefer"
+    and cfg.task_execution == "inline")
+  eq("with the domain asked for, a wrong one asked again", 3, cfg.worker_bridge_domain)
+  local secret = cfg.worker_bridge_secret
+  test("and a secret nobody had to think of", type(secret) == "string"
+    and secret:match("^%u?[%u%d]+%-[%u%d]+%-[%u%d]+%-[%u%d]+$") ~= nil and #secret == 23, secret)
+  test("...with no two letters that look alike", not tostring(secret):find("[01ILO]"), secret)
+  local text = saidText(c)
+  test("it says what to give the workers", text:find(tostring(secret), 1, true) and text:find("Domain id:      3", 1, true)
+    and text:find("cluster-worker-setup", 1, true) ~= nil)
+
+  -- Again, with Enter all the way.
+  c._picks, c._answers = { 2, 1 }, {}
+  local now = c.files[MANAGER]
+  test("a second run leaves the secret its workers have", wiz.run(c) and c.files[MANAGER] == now)
+  c._picks = { 3, 1 }
+  wiz.run(c)
+  cfg = readBack(c, MANAGER)
+  test("...even when the place changes", cfg.worker_bridge_secret == secret and cfg.task_execution == "bridge")
+  c._picks = { 1, 1 }
+  wiz.run(c)
+  cfg = readBack(c, MANAGER)
+  test("back to running them here", cfg.worker_bridge_enabled == false and cfg.task_execution == "inline"
+    and cfg.worker_bridge_secret == secret)
+end
+
+do
+  -- The settings a package brings are defaults, not something to keep.
+  local c = newCtx({ picks = { 2, 1, 1 }, answers = { FULL_ADDR }, brings = {
+    [MANAGER] = "return { worker_count = 4, worker_bridge_enabled = false, task_timeout_seconds = 30 }" } })
+  wiz.run(c)
+  test("a first run does not claim to keep anything", not saidText(c):find("already says", 1, true)
+    and c.files[MANAGER .. ".old"] == nil)
+  eq("...but has the package's own settings", 30, readBack(c, MANAGER).task_timeout_seconds)
+end
+
+do
+  local c = newCtx({ picks = { 2, 1, 1 }, answers = { FULL_ADDR } })
+  wiz.run(c)
+  test("one without workers says nothing of them", readBack(c, MANAGER).worker_bridge_enabled == nil
+    and not saidText(c):find("Shared secret", 1, true))
+end
+
+do
+  local c = newCtx({ picks = { 2, 3, 1 }, answers = { FULL_ADDR }, random = function() return nil end })
+  test("no random numbers, no weak secret", wiz.run(c) == false and c.files[MANAGER] == nil)
 end
 
 print()

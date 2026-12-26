@@ -196,6 +196,11 @@ local st = selftest.run({ fs = F, computer = comp, cfg = { shutdown = false },
 test("...and passes under the real runner", st.pass == 1 and st.fail == 0)
 cmd("template", "/home/dev/99-mine.lua")
 test("template <file> writes it out", files["/home/dev/99-mine.lua"] == tmpl)
+-- A second time put the bare template over the check written from it.
+files["/home/dev/99-mine.lua"] = "my own check"
+local again = cmd("template", "/home/dev/99-mine.lua")
+test("...and not over a file that is there", files["/home/dev/99-mine.lua"] == "my own check"
+  and tostring(again):find("Already exists", 1, true) ~= nil)
 
 print()
 print(string.format("Results: %d passed, %d failed", passed, failed))

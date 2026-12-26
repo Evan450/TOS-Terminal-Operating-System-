@@ -115,6 +115,27 @@ do
 end
 
 print()
+print("=== a file of the system ===")
+--! The refusal is a paragraph and the row is a row: it ended before the part
+--! that says what to do ("... path. This gu").
+for who, want in pairs({ root = "`protect off`", adam = "only root can" }) do
+  local b = bench.new({ ui = "panels", user = who, put = { ["/etc/some.cfg"] = "x" } })
+  b.type("edit /etc/some.cfg"); b.key("enter")
+  b.type("y"); b.ctrl("s")
+  local function row() return b.rows(25, 25)[1]:sub(1, utf8.offset(b.rows(25, 25)[1], 47) - 1) end  -- 50 columns show this
+  test(who .. ": ^S says what it takes", has(row(), "NOT SAVED") and has(row(), want), row())
+  b.ctrl("q"); b.type("y")
+  test("...and so does the last question", has(row(), "NOT SAVED") and has(row(), want)
+    and b.S.tabs[b.S.activeTab].type == "edit", row())
+  if who == "root" then
+    b.key("f2"); b.type("why"); b.key("enter")
+    test("`why` on Home explains it", has(b.screen(), "a guard, not a permission problem"), b.screen())
+    b.ctrl("q"); b.key("f2"); b.type("protect off"); b.key("enter"); b.key("tab"); b.ctrl("s")
+    test("...and doing that saves it", b.disk.data("/etc/some.cfg") == "yx", b.screen())
+  end
+end
+
+print()
 print("=== ^F in a view tab ===")
 do
   local t = {}

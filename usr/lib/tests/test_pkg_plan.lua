@@ -86,14 +86,16 @@ local function makeFs()
   return F
 end
 
--- A hashed, unsigned package at root/name. `requires` is Lua source.
-local function put(F, root, name, version, requires)
+-- A hashed, unsigned package at root/name. `requires` is Lua source, and so
+-- is `extra`, more fields of the manifest.
+local function put(F, root, name, version, requires, extra)
   local body = "-- " .. name .. " " .. version .. " from " .. root
   F._f[root .. "/" .. name .. "/package.lua"] = string.format(
     'return { name = %q, version = %q, kind = "lib",\n'
     .. '  files = { "/usr/lib/%s.lua" },\n'
     .. '  hashes = { ["/usr/lib/%s.lua"] = %q },\n'
-    .. '  requires = %s }\n', name, version, name, name, sha256.hex(body), requires or "nil")
+    .. '  requires = %s, %s }\n', name, version, name, name, sha256.hex(body), requires or "nil",
+    extra or "")
   F._f[root .. "/" .. name .. "/usr/lib/" .. name .. ".lua"] = body
 end
 
@@ -113,8 +115,8 @@ end
 local function install(pkg, name, extra) return pkg.installByName(name, opts(extra)) end
 -- Install `name` from a scratch root that is then removed, so later
 -- lookups cannot find it on a disk.
-local function preinstall(pkg, F, name, version, requires)
-  put(F, "/tmp/seed", name, version, requires)
+local function preinstall(pkg, F, name, version, requires, extra)
+  put(F, "/tmp/seed", name, version, requires, extra)
   local okI, err = pkg.installByName(name, { extraRoots = { "/tmp/seed" }, session = KERNEL })
   assert(okI, "setup: " .. name .. ": " .. tostring(err))
   F.remove("/tmp/seed")
@@ -215,6 +217,28 @@ do
   test("lib is still 1.5.0", "1.5.0", version(pkg, "lib"))
   ok("--force goes past it", (pkg.upgrade("lib", opts({ force = true }))) == true)
   test("to 2.1.0", "2.1.0", version(pkg, "lib"))
+end
+
+print("-- an upgrade that stops providing what an installed package needs --")
+do
+  -- backup wants "tape-storage", which only tape provides. brokenDependents
+  -- looked at the names the NEW version answers, so one it no longer did was
+  -- never missed, and backup was left without it.
+  local pkg, F = machine()
+  preinstall(pkg, F, "tape", "1.0.0", nil, 'provides = { "tape-storage" }')
+  preinstall(pkg, F, "backup", "1.0.0", '{ "tape-storage" }')
+  put(F, "/x/a", "tape", "2.0.0")
+  local okU, err = pkg.upgrade("tape", opts())
+  test("refused", false, okU)
+  ok("naming the package it would leave without", has(err,
+    "the installed backup requires 'tape-storage', which tape 2.0.0 does not provide"))
+  test("tape stays as it was", "1.0.0", version(pkg, "tape"))
+  put(F, "/x/a", "tape", "2.0.0", nil, 'provides = { "tape-storage" }')
+  ok("one that still provides it goes in", (pkg.upgrade("tape", opts())) == true)
+  put(F, "/x/a", "tape", "3.0.0")
+  preinstall(pkg, F, "reel", "1.0.0", nil, 'provides = { "tape-storage" }')
+  ok("and so does one that drops it while another package provides it",
+    (pkg.upgrade("tape", opts())) == true)
 end
 
 print("-- an upgrade whose new requirements are not met --")

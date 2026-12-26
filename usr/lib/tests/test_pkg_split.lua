@@ -153,6 +153,18 @@ test("if the operations cannot load, a call fails with the reason",
   okF == false and tostring(whyF):find("not enough memory", 1, true) ~= nil, whyF)
 test("...a constant reads as nil, not as a function", pkg.DEFAULT_REPO_ROOTS == nil)
 test("...and nothing is cached", rawget(pkg, "install") == nil)
+-- One that answers with a list, or says how things stand, has no place for
+-- "false, why": the caller loops over it, or takes it for the answer.
+do
+  local wrong = {}
+  for n in ([[listAllAvailable listRemoteAvailable searchRemote outdated repos knownRepos
+      listRepo repoRoots trustList trustRequired discoveredPolicy outsideSandbox]]):gmatch("%S+") do
+    local okL, whyL = pcall(function() return pkg[n]({ name = "x" }) end)
+    if okL or not tostring(whyL):find("not enough memory", 1, true) then wrong[#wrong + 1] = n end
+  end
+  test("a list that cannot be read is an error with the reason, never an answer", #wrong == 0,
+    table.concat(wrong, " "))
+end
 failWith = nil
 package.loaded["kernel.pkgops"] = nil
 test("once they can load, the next call does", type(pkg.install) == "function"

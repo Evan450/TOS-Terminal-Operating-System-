@@ -287,6 +287,7 @@ for _, p in ipairs({
   "/etc/trust.dat", "/etc/elevate.dat", "/etc/entropy", "/etc/cluster-manager.cfg",
   "/var/log/kernel.log", "/var/crash/crash-1.txt", "/var/swap/k1",
   "/var/pkg/secrets/mail", "/etc/users.dat.tos-tmp", "/etc/trust.dat.tos-tmp",
+  "/etc/users.dat.tos-part", "/etc/trust.dat.tos-part",
   -- Where pkg puts edited settings on an uninstall, and a new default.
   "/etc/cluster-manager.cfg.old", "/etc/cluster-manager.cfg.old2",
   "/etc/cluster-manager.cfg.new", "/etc/cluster-manager.cfg.old.tos-tmp",

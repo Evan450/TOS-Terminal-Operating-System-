@@ -313,7 +313,7 @@ function net.init(modules)
       clock  = function() return computer.uptime() end,
       -- Relay copies are held while memory allows (meshctl.RELAY_FLOOR), and
       -- what a reset must not lose is kept on disk (meshStore, above).
-      freeMemory = computer.freeMemory,
+      freeMemory = require("kernel.hal").freeMemory,
       store  = meshStore(modules and modules.fs or (_G._TOS and _G._TOS.fs)),
       -- Opportunistic routing (TODO.txt's deferred mesh item): if a past
       -- envelope's path taught us a direct neighbour toward env.to, aim
@@ -633,7 +633,7 @@ function net.send(address, packet, port)
 
   -- Serialize and send
   local data = protocol.serialize(packet)
-  if #data > protocol.MAX_SIZE then
+  if #data > protocol.MAX_SIZE - protocol.CARD_ADDS then
     return false, "Packet too large"
   end
 
@@ -647,8 +647,8 @@ function net.send(address, packet, port)
     ok, err2 = pcall(tunnel.send, data)
   end
   if not ok then
-    -- The card counts a few bytes more than #data, so the last few under
-    -- MAX_SIZE are still refused: the same answer, so a caller can send less.
+    -- A server may set its cards a lower limit: the same answer, so a caller
+    -- can send less.
     if tostring(err2):find("packet too big", 1, true) then return false, "Packet too large" end
     return false, "Send failed: " .. tostring(err2)
   end
@@ -1064,7 +1064,8 @@ function net.handleIncoming(remoteAddr, port, distance, rawData)
     -- of HMAC inputs. Cap at 1 per second per peer.
     net._challengeRate = net._challengeRate or {}
     local now = computer.uptime()
-    local last = net._challengeRate[remoteAddr] or 0
+    -- None yet is not "at 0": a machine ignored the first in its first second.
+    local last = net._challengeRate[remoteAddr] or -math.huge
     if now - last < 1.0 then
       if log then log.warn("net", "CHALLENGE throttled from " .. remoteAddr:sub(1,8)) end
       return
@@ -1095,6 +1096,10 @@ function net.handleIncoming(remoteAddr, port, distance, rawData)
     resp.payload.serverNonce = serverNonce
     net.send(remoteAddr, resp)
     return
+  end
+
+  if packet.type == protocol.TYPE.CHALLENGE_RES then
+    net._proofCame(remoteAddr, packet.payload)
   end
 
   -- ══════════════════════════════════════════════
@@ -1192,17 +1197,34 @@ function net.getServiceArm(name)
   return armFlags[name] == true
 end
 
+local listenerNextID = 1
+
 --- Register a listener for a specific message type
 -- @return number: Listener ID for removal via net.off()
-local listenerNextID = 1
-function net.on(msgType, callback)
+--- `mine` ties it to the calling process, and it goes when that ends. Without
+--- it a listener is the machine's: a service is often armed by whoever first
+--- asked for it, and has to outlive them.
+--! A chat tab open at logout listened on for good: it answered every message
+--! with "received", into a tab nobody had, and kept that whole shell in memory.
+function net.on(msgType, callback, mine)
   if not listeners[msgType] then
     listeners[msgType] = {}
   end
   local id = listenerNextID
   listenerNextID = listenerNextID + 1
-  listeners[msgType][#listeners[msgType] + 1] = { cb = callback, id = id }
+  local P = mine and package.loaded["kernel.process"]
+  listeners[msgType][#listeners[msgType] + 1] =
+    { cb = callback, id = id, pid = P and P.caller and P.caller() or nil }
   return id
+end
+
+--- Drop what a process that has ended registered as its own.
+function net.purgeOwner(pid)
+  for _, list in pairs(listeners) do
+    for i = #list, 1, -1 do
+      if list[i].pid == pid then table.remove(list, i) end
+    end
+  end
 end
 
 --- Remove a listener by message type + ID
@@ -1294,10 +1316,28 @@ end
 
 function net.waitFor(predicate, timeout)
   local deadline = computer.uptime() + (timeout or 10)
+  --! What is typed meanwhile is for whoever reads next, here too. A yield takes
+  --! it: `net trust 1 full`, typed while `net scan` listened, ran as ` 1 full`.
+  --! (test_keys_during_kernel_wait.lua)
+  local typed
+  local function turned(stop, ...) return stop, table.pack(...) end
+  local function done(answer)
+    local P = typed and package.loaded["kernel.process"]
+    if P and P.unread then P.unread(typed) end
+    return answer
+  end
   while not predicate() do
-    if computer.uptime() >= deadline then return false end
+    if computer.uptime() >= deadline then return done(false) end
     if inProcess() then
-      coroutine.yield()
+      local P = package.loaded["kernel.process"]
+      local stop, signal
+      if P and P.waitTurn then stop, signal = turned(P.waitTurn())
+      else signal = table.pack(coroutine.yield()) end
+      if signal[1] == "key_down" or signal[1] == "clipboard" then
+        typed = typed or {}
+        typed[#typed + 1] = signal
+      end
+      if stop then return done(false) end
     else
       --! The event module is looked up, not only taken from net.init.
       --! `event` is assigned in net.init, and a Safe Mode boot skips the
@@ -1309,13 +1349,14 @@ function net.waitFor(predicate, timeout)
       --! (test_waitfor_without_net_init.lua, selftest 96-waitfor)
       local E = (event and event.pull) and event or package.loaded["kernel.event"]
       if type(E) == "table" and type(E.pull) == "function" then
-        E.pull(0.5)
+        -- Kept for the kernel loop: a key popped here is still somebody's.
+        if E.keep then E.keep(E.pull(0.5)) else E.pull(0.5) end
       else
         computer.pullSignal(0.5)
       end
     end
   end
-  return true
+  return done(true)
 end
 
 -- ============================================================
@@ -1333,16 +1374,17 @@ end
 
 local verifyCache = {}  -- addr → expiry timestamp (computer.uptime)
 local VERIFY_CACHE_TTL = 60
-
 --! addr → the challenge that is out to that peer now, shared by everyone who
 --! asks meanwhile. A peer answers one challenge a second (#SEC H16), and two
 --! requests from it that arrive together are both verified at once, the second
 --! inside the first one's wait. Each used to send its own: the second went
 --! unanswered, timed out and was refused, so two programs opening files on one
---! share after a quiet minute got one file and one "File not found".
---! (test_netfs_honest.lua)
+--! share after a quiet minute got one file and one "File not found", and a
+--! reactor's guard dropped one of the Master's two orders once a minute.
+--! (test_netfs_honest.lua, test_verify_peer_shared.lua)
 local verifying = {}
 local CHALLENGE_AGAIN = 1.6     -- one or the other packet was lost: ask again
+local MAX_WAITING = 32          -- requests from one peer that may wait for its proof
 
 -- Constant-time string compare. Prefers the crypto module's
 -- constant-time primitive; the inline fallback is itself
@@ -1362,22 +1404,17 @@ local function safeEquals(a, b, crypto)
   return diff == 0
 end
 
---- Verify a peer's identity via challenge-response.
----
---- Sends CHALLENGE, awaits CHALLENGE_RES, validates the HMAC
---- proof. Returns true if the peer demonstrably holds the shared
---- secret; false + reason otherwise.
----
---- Pre-conditions:
----   • Peer must be at TRUSTED level (lower trust = no shared
----     secret to verify against).
----   • A shared secret must be set with the peer.
----
---- Use `force = true` to bypass the positive cache.
-function net.verifyPeer(addr, timeout, force)
+-- true, or false and why, or the challenge that is out.
+local function askForProof(addr, timeout, force)
   if not protocol then return false, "protocol unavailable" end
   if not addr or addr == "" then return false, "no address" end
   if not trustMgr then return false, "trust manager unavailable" end
+
+  -- Before the cache: a proof remembered from before trust was taken away
+  -- is not one.
+  if trustMgr.getLevel(addr) < trustMgr.LEVEL.TRUSTED then
+    return false, "peer not trusted"
+  end
 
   -- Cache hit fast-path
   if not force then
@@ -1385,9 +1422,6 @@ function net.verifyPeer(addr, timeout, force)
     if exp and computer.uptime() < exp then return true end
   end
 
-  if trustMgr.getLevel(addr) < trustMgr.LEVEL.TRUSTED then
-    return false, "peer not trusted"
-  end
   local secret = trustMgr._internalGetSecret and
                  trustMgr._internalGetSecret(addr, net._trustToken) or nil
   if not secret or secret == "" then
@@ -1396,8 +1430,7 @@ function net.verifyPeer(addr, timeout, force)
 
   local now = computer.uptime()
   local flight = verifying[addr]
-  local mine = not (flight and flight.secret == secret and now < flight.deadline)
-  if mine then
+  if not (flight and flight.secret == secret and now < flight.deadline) then
     -- Fresh nonce per challenge — replay protection. salt() pulls
     -- from the entropy-mixed kernel RNG. Fall back to a less-good
     -- source only if crypto.salt is unavailable; in that case the
@@ -1415,47 +1448,38 @@ function net.verifyPeer(addr, timeout, force)
     end
     flight = { secret = secret, nonce = nonce, deadline = now + (timeout or 5),
       again = now + CHALLENGE_AGAIN }
-  end
-
-  -- #SEC H16/CR-2 — also capture the server-chosen nonce that the
-  -- responder mixes into the HMAC input. The proof signs
-  -- (clientNonce || "|" || serverNonce); we verify the same
-  -- composite. A server nonce is MANDATORY: accepting an empty one
-  -- would let an attacker who can produce HMAC(secret, clientNonce)
-  -- for a chosen client nonce pass verification, collapsing the
-  -- oracle bound. Every TOS responder sends one (see CHALLENGE
-  -- handler above); there is no pre-H16 compatibility path.
-  local lid
-  if mine then
-    -- net.on, not onceFrom: a late answer to an earlier challenge would be
-    -- the "once", and the answer to this one would never be looked at.
-    lid = net.on(protocol.TYPE.CHALLENGE_RES, function(pkt, from)
-      local p = pkt.payload
-      if from == addr and not flight.got and type(p) == "table" and p.nonce == flight.nonce then
-        flight.proof, flight.serverNonce, flight.got = p.proof, p.serverNonce, true
-      end
-    end)
     local sent, sErr = net.send(addr, protocol.challenge(flight.nonce))
-    if not sent then
-      net.off(protocol.TYPE.CHALLENGE_RES, lid)
-      return false, "send failed: " .. tostring(sErr)
-    end
+    if not sent then return false, "send failed: " .. tostring(sErr) end
     verifying[addr] = flight
   end
+  return flight
+end
 
-  net.waitFor(function()
-    if not flight.got and computer.uptime() >= flight.again then
-      flight.again = computer.uptime() + CHALLENGE_AGAIN
-      net.send(addr, protocol.challenge(flight.nonce))
-    end
-    return flight.got
-  end, flight.deadline - now)
-  if mine then
-    net.off(protocol.TYPE.CHALLENGE_RES, lid)
-    if verifying[addr] == flight then verifying[addr] = nil end
+local function askAgain(addr, flight)
+  if not flight.got and computer.uptime() >= flight.again then
+    flight.again = computer.uptime() + CHALLENGE_AGAIN
+    net.send(addr, protocol.challenge(flight.nonce))
   end
+  return flight.got
+end
+
+-- Answered or out of time: what the challenge says, for each who waited.
+--! #SEC H16/CR-2: the proof signs (clientNonce || "|" || serverNonce), and a
+--! server nonce is MANDATORY: accepting an empty one would let an attacker who
+--! can produce HMAC(secret, clientNonce) for a chosen client nonce pass,
+--! collapsing the oracle bound. Every TOS responder sends one (see the
+--! CHALLENGE handler above); there is no pre-H16 compatibility path.
+local function weighProof(addr, flight)
+  local secret = flight.secret
+  if verifying[addr] == flight then verifying[addr] = nil end
 
   if not flight.got then return false, "challenge timeout" end
+  --! An operator who changed the secret or the trust while we waited did not
+  --! mean the old one to count, let alone to be remembered for a minute.
+  if trustMgr.getLevel(addr) < trustMgr.LEVEL.TRUSTED
+     or trustMgr._internalGetSecret(addr, net._trustToken) ~= secret then
+    return false, "trust changed while asking"
+  end
   if flight.proven then return true end
   local nonce, gotProof, gotServerNonce = flight.nonce, flight.proof, flight.serverNonce
 
@@ -1486,13 +1510,84 @@ function net.verifyPeer(addr, timeout, force)
   return true
 end
 
+--- Verify a peer's identity via challenge-response.
+---
+--- Sends CHALLENGE, awaits CHALLENGE_RES, validates the HMAC
+--- proof. Returns true if the peer demonstrably holds the shared
+--- secret; false + reason otherwise.
+---
+--- Pre-conditions:
+---   • Peer must be at TRUSTED level (lower trust = no shared
+---     secret to verify against).
+---   • A shared secret must be set with the peer.
+---
+--- Use `force = true` to bypass the positive cache.
+---
+--- Waits, so it is for programs. A service that is handed a request runs in
+--- the kernel, where a wait stops every program and every screen: that uses
+--- net.whenVerified, below.
+function net.verifyPeer(addr, timeout, force)
+  local flight, why = askForProof(addr, timeout, force)
+  if type(flight) ~= "table" then return flight, why end
+  net.waitFor(function() return askAgain(addr, flight) end, flight.deadline - computer.uptime())
+  return weighProof(addr, flight)
+end
+
+-- Every request that waited for this proof, in the order they came.
+local function answerWaiting(addr, flight)
+  local waiting = flight.waiting
+  if not waiting then return end
+  flight.waiting = nil
+  event.cancelTimer(flight.timer)
+  for _, fn in ipairs(waiting) do
+    local okV, ok, why = pcall(weighProof, addr, flight)
+    if not okV then ok, why = false, ok end
+    local okF, err = pcall(fn, ok, why)
+    if not okF and log then
+      log.warn("net", "Request from " .. addr:sub(1, 8) .. " failed: " .. tostring(err))
+    end
+  end
+end
+
+--- Ask a peer to prove who it is, as net.verifyPeer does, and call
+--- fn(ok, reason) when that is known: at once if it proved it within the last
+--- minute, else when its answer comes or the time is up. Does not wait, so a
+--- service may use it on the request it was just handed.
+--! verifyPeer in such a handler ran the wait inside the kernel loop. No
+--! program got a turn and no key showed until the peer answered: each minute's
+--! first request on a file share stood every screen still for the round trip,
+--! and for 5 s if the peer had gone. (test_verify_without_waiting.lua)
+function net.whenVerified(addr, fn, timeout)
+  if not (event and event.interval) then return fn(net.verifyPeer(addr, timeout)) end
+  local flight, why = askForProof(addr, timeout)
+  if type(flight) ~= "table" then return fn(flight, why) end
+  if not flight.waiting then
+    flight.waiting = {}
+    flight.timer = event.interval(0.5, function()
+      askAgain(addr, flight)
+      if computer.uptime() >= flight.deadline then answerWaiting(addr, flight) end
+    end, "net-proof")
+  end
+  if #flight.waiting >= MAX_WAITING then return fn(false, "too many requests waiting") end
+  flight.waiting[#flight.waiting + 1] = fn
+end
+
+-- From the CHALLENGE_RES handler. A late answer to an earlier challenge has
+-- another nonce, and is not looked at.
+function net._proofCame(addr, p)
+  local flight = verifying[addr]
+  if not flight or flight.got or type(p) ~= "table" or p.nonce ~= flight.nonce then return end
+  flight.proof, flight.serverNonce, flight.got = p.proof, p.serverNonce, true
+  answerWaiting(addr, flight)
+end
+
 --- Invalidate the challenge-response cache for one peer (or all
 --- peers if `addr` is nil). Use after a peer's secret rotates,
 --- after a suspected key compromise, or to force re-verification
 --- before a particularly sensitive operation.
 function net.invalidateVerification(addr)
-  if addr then verifyCache[addr] = nil
-  else verifyCache = {} end
+  if addr then verifyCache[addr], verifying[addr] = nil, nil
+  else verifyCache, verifying = {}, {} end
 end
 
 -- ============================================================

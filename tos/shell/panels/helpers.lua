@@ -41,7 +41,9 @@ function M.loadFiles(S, b)
   if b.path ~= "/" then
     b.files[1] = { name = "..", dir = true, sz = 0 }
   end
-  local ok, list = pcall(S.F.list, b.path)
+  local ok, list, short = pcall(S.F.list, b.path)
+  -- Why the disk could not list all of it, for whoever opens the folder.
+  b.short = ok and short and tostring(short) or nil
   if not ok or not list then return end
   local raw = {}
   if type(list) == "table" then
@@ -108,7 +110,12 @@ function M.safeModeRefusal(path)
   local owner = okP and type(pkgMod) == "table" and pkgMod.ownerOfFile
     and pkgMod.ownerOfFile(path) or nil
   if not owner then return nil end
-  return "Safe Mode: " .. tostring(path) .. " belongs to the package '" .. tostring(owner)
+  return M.safeModeText(path, owner)
+end
+
+--- The same words for a package's command, whose gate is pkg's dispatch.
+function M.safeModeText(what, owner)
+  return "Safe Mode: " .. tostring(what) .. " belongs to the package '" .. tostring(owner)
     .. "', and package code does not run in this boot. Reboot normally to use it."
     .. "  [E-404 ERR_SAFE_MODE]"
 end
@@ -155,6 +162,12 @@ function M.loadFailure(what, err)
   if why:find("Out of memory", 1, true) or why:find("not enough memory", 1, true) then
     return what .. " cannot load: not enough free memory on this machine."
   end
+  -- One that is not there came with the loader's whole search path, seven lines.
+  local missing = why:match("^Module not found: ([%w_.]+)")
+  if missing then
+    return what .. " is not on this machine. The minimal system leaves it out: "
+      .. missing
+  end
   return what .. " module unavailable: " .. why
 end
 
@@ -186,9 +199,12 @@ end
 --- an "Error: exit 0" -- kernel.sandbox knows the difference, and every
 --- runner (PATH, run, bg, the file browser) asks it the same way. `env`,
 --- when given, is the program's sandbox: its last unterminated line of
---- output is flushed first, so it lands before the end report.
+--- output is flushed first, so it lands before the end report. One that
+--- Ctrl+C stopped is noted in S.interrupted: the line it was on stops there
+--- (executor.lua).
 function M.reportProgramEnd(S, o, ok, result, errPrefix, env)
   local T = S.T
+  if not ok and result == "interrupted" then S.interrupted = true end
   local text, isError
   local okSB, sb = pcall(require, "kernel.sandbox")
   if okSB and type(sb) == "table" and env and sb.finish then sb.finish(env) end
@@ -264,9 +280,10 @@ end
 --! 2026-11-15 C4, C5). (test_code_args.lua)
 function M.codeArg(S, args, from)
   local rest = S and S.curRest
-  for _ = 2, from do
-    if not rest then break end
-    rest = rest:match("^%S+%s+(.*)$")
+  if rest and from > 1 then
+    local starts = {}
+    M.splitLine(rest, starts)        -- a word before it can be quoted too
+    rest = starts[from] and rest:sub(starts[from])
   end
   if not rest or rest == "" or (#args == from and rest:match("^([\"']).*%1$")) then
     return table.concat(args, " ", from)
@@ -278,7 +295,7 @@ end
 function M.quoteWord(w)
   w = tostring(w)
   if w ~= "" and not w:find("[%s\"'\\|<>&$]") then return w end
-  if w:find("'", 1, true) then return '"' .. w:gsub('[\\"]', "\\%0") .. '"' end
+  if w:find("'", 1, true) then return '"' .. w:gsub('[\\"$]', "\\%0") .. '"' end
   return "'" .. w .. "'"
 end
 
@@ -322,6 +339,59 @@ function M.selPath(S)
   local f = S.browser.files[S.browser.sel]
   if f.name == ".." then return nil, nil end
   return S.F.join(S.browser.path, f.name), f
+end
+
+-- ── Naming a disk ───────────────────────────────────
+--! `df` shows /mnt/disk_5e55, and the commands that take a disk wanted the
+--! start of its address or its label: typed as shown, `jbod create` and
+--! `overlay on` said that there was no such disk. All of them ask here now.
+--! (test_disk_names.lua)
+
+--- The mount that goes by `ref`: "/mnt/disk_5e55" or "disk_5e55". Its entry
+--- in the mount table, or nil.
+function M.findMount(S, ref)
+  local list = S.F and S.F.mounts and S.F.mounts() or {}
+  local path = tostring(ref or ""):gsub("(.)/+$", "%1")
+  for _, want in ipairs({ path, "/" .. path, "/mnt/" .. path }) do
+    for _, m in ipairs(list) do
+      if path ~= "" and m.mountPoint == want then return m end
+    end
+  end
+  return nil
+end
+
+--- The disk a person means by `ref`: the start of its address, its label, or
+--- where it is mounted. Its address; or nil, why, and the addresses that match
+--- when several do.
+function M.findDisk(S, ref)
+  local component = require("component")
+  ref = tostring(ref or "")
+  local byAddr, byLabel, all = {}, {}, {}
+  for addr in component.list("filesystem", true) do
+    all[addr] = true
+    if ref ~= "" and addr:sub(1, #ref) == ref then byAddr[#byAddr + 1] = addr
+    else
+      local ok, px = pcall(component.proxy, addr)
+      if ok and px and px.getLabel and px.getLabel() == ref then byLabel[#byLabel + 1] = addr end
+    end
+  end
+  table.sort(byAddr); table.sort(byLabel)
+  if #byAddr == 1 then return byAddr[1] end
+  if #byAddr > 1 then return nil, "ambiguous address prefix: " .. ref, byAddr end
+  if #byLabel == 1 then return byLabel[1] end
+  if #byLabel > 1 then return nil, "ambiguous label: " .. ref, byLabel end
+  local m = M.findMount(S, ref)
+  if m and tostring(m.label or ""):find("^JBOD%(%d+%)$") then
+    -- It answers with the address of its first disk.
+    return nil, m.mountPoint .. " is a pool of disks, not a disk"
+  end
+  if m and all[m.address] then return m.address end
+  -- One with no label is shown as disk_ and the start of its address
+  -- (kernel/diskmount.lua), and unmounted it is in no table to find that in.
+  local stub = ref:match("^disk_(%w+)$") or ref:match("^/mnt/disk_(%w+)$")
+  local addr = stub and M.findDisk(S, stub)
+  if addr then return addr end
+  return nil, "no filesystem matches: " .. ref
 end
 
 -- ── Removable-disk classification ──────────────────
@@ -571,20 +641,77 @@ end
 
 -- ── Text helpers ──────────────────────────────────
 
+--! Walked by position. It used to cut the front off the text and keep the
+--! rest, a new string for every row: 5 MB of them for one 30 KB line.
+--! In CELLS where the text is not ASCII. Bytes broke a Russian line at half
+--! the screen, and between the two bytes of a letter. (test_expandbuf_cli.lua)
+local function wrapCells(text, width)
+  local lines, from, n = {}, 1, #text
+  while from <= n do
+    local at, space = from, nil
+    for i = 1, width do
+      if at > n then break end
+      if i >= width - 20 and text:byte(at) == 32 then space = at end
+      -- A byte that starts no character is drawn too, in a cell of its own.
+      at = at + (text:byte(at) > 127 and utf8.len(text, at, at)
+        and #utf8.char(utf8.codepoint(text, at)) or 1)
+    end
+    if at > n then lines[#lines + 1] = text:sub(from); break end
+    lines[#lines + 1] = text:sub(from, (space or at) - 1)
+    from = space and space + 1 or at
+  end
+  return lines
+end
+
 function M.wrapLine(text, width)
   if #text <= width then return { text } end
-  local lines = {}
-  while #text > width do
-    local cut = width
-    local foundSpace = false
-    for i = width, math.max(1, width - 20), -1 do
-      if text:sub(i, i) == " " then cut = i - 1; foundSpace = true; break end
-    end
-    lines[#lines + 1] = text:sub(1, cut)
-    text = text:sub(cut + (foundSpace and 2 or 1))
+  for at = 1, #text, 400 do             -- in pieces: see linesOf
+    if text:sub(at, at + 399):find("[\128-\255]") then return wrapCells(text, width) end
   end
-  if #text > 0 then lines[#lines + 1] = text end
+  local lines = {}
+  local from = 1
+  while #text - from + 1 > width do
+    local cut, foundSpace = width, false
+    for i = width, math.max(1, width - 20), -1 do
+      if text:byte(from + i - 1) == 32 then cut = i - 1; foundSpace = true; break end
+    end
+    lines[#lines + 1] = text:sub(from, from + cut - 1)
+    from = from + cut + (foundSpace and 1 or 0)
+  end
+  if from <= #text then lines[#lines + 1] = text:sub(from) end
   return lines
+end
+
+--! OpenComputers runs a pattern on a text of 500 characters or more in Lua,
+--! about 540 instructions a character, and gsub there builds its answer a
+--! character at a time: `gsub("\n$", "")` on 64 KB takes over a second and on
+--! 200 KB gets the machine stopped. A plain find is native at any length, so
+--! long text is taken apart with these two. (test_pipe_work.lua)
+
+--- The lines of `text`, split on "\n". What follows the last one is a line
+--- too, empty or not: "a\n" is "a" and "".
+function M.linesOf(text)
+  local at = 1
+  return function()
+    if not at then return nil end
+    local nl = text:find("\n", at, true)
+    local line = text:sub(at, nl and nl - 1 or -1)
+    at = nl and nl + 1
+    return line
+  end
+end
+
+--- How many words (runs of anything but white space) `text` holds.
+function M.wordsIn(text)
+  local n, inWord = 0, false
+  for at = 1, #text, 400 do
+    local piece = text:sub(at, at + 399)
+    n = n + select(2, piece:gsub("%S+", ""))
+    -- A word across the cut was counted on both sides of it.
+    if inWord and piece:find("^%S") then n = n - 1 end
+    inWord = piece:find("%S$") ~= nil
+  end
+  return n
 end
 
 function M.expandBuf(S, rawBuf)
@@ -619,9 +746,9 @@ function M.expandBuf(S, rawBuf)
       if isT and e[1] == txt and e[2] ~= nil then out[#out + 1] = e
       else out[#out + 1] = { txt, col } end
     else
-      for _, l in ipairs(M.wrapLine(txt, wrapW)) do
-        out[#out + 1] = { l, col }
-      end
+      local lines = M.wrapLine(txt, wrapW)
+      if lines[2] == nil and isT and e[1] == txt and e[2] ~= nil then out[#out + 1] = e
+      else for _, l in ipairs(lines) do out[#out + 1] = { l, col } end end
     end
   end
   return out
@@ -638,6 +765,36 @@ end
 local VIEW_FLOOR = 32 * 1024
 M.VIEW_STOPPED = "-- stopped after %d lines: memory is low. Read the rest with head, tail or grep."
 
+--! Free memory counts garbage as taken, and Lua collects only when what is in
+--! use has doubled: on a 2 MB machine the floor was met by the garbage of the
+--! reading itself, and a 200 KB file stopped at a third. So ask for a
+--! collection before giving up, and give up when that brings back little.
+--- Is less than `need` bytes free, even after a collection? Unless there are 32
+--- KB more than that, or with `gain`, unless it brought back that much.
+function M.lowMemory(need, gain)
+  local before = computer.freeMemory and computer.freeMemory() or need
+  if before >= need then return false end
+  local hal = package.loaded["kernel.hal"]
+  if type(hal) ~= "table" or not hal.reclaim or not hal.reclaim() then return true end
+  local free = computer.freeMemory()
+  if gain then return free < need or free - before < gain end
+  return free < need + 32 * 1024
+end
+
+--- Free memory as the bars show it, "434K". Looked at once a second, however
+--- often they are drawn.
+--! Raw, it counted garbage as in use: a 1 MB machine with 434 KB free after
+--! its boot said 19K. (test_freemem_gates.lua)
+local shown, shownAt
+function M.freeShown()
+  local now = computer.uptime()
+  if not shown or now < shownAt or now - shownAt >= 1 then
+    local free = require("kernel.hal").freeMemory(computer.totalMemory() // 4)
+    shown, shownAt = math.floor(free / 1024) .. "K", now
+  end
+  return shown
+end
+
 --- Stream `path`'s lines into `add(line)` until the file ends or memory
 --- runs short. Returns (true, shown, stopped), or (false, err) when the
 --- file cannot be read.
@@ -646,9 +803,11 @@ function M.readLinesCapped(F, path, add)
   local okR, err = M.eachLine(F, path, function(line)
     -- Every 64 lines. Each line shown will also cost its caller one slot
     -- (16 bytes) when the output is wrapped, so that is kept back too.
-    if shown % 64 == 0 then
-      local free = computer.freeMemory and computer.freeMemory() or math.huge
-      if free < VIEW_FLOOR + shown * 16 then stopped = true; return false end
+    --! The 32 KB on top were asked for here as well, and a 1 MB machine with a
+    --! few commands loaded has not got them: `cat` of one line showed none.
+    if shown % 64 == 0 and M.lowMemory(VIEW_FLOOR + shown * 16, 4096) then
+      stopped = true
+      return false
     end
     add(line)
     shown = shown + 1
@@ -745,6 +904,16 @@ function M.tierRefusal(S, name)
     .. "  [E-403 ERR_TIER_REQUIRED]", need, have
 end
 
+--! The minimal system has no full interface. `edit` and `settings` said to
+--! type 'tui' for it, and 'tui' that it is not on this disk. True when it has
+--! said so. (test_cli_tab_apps.lua)
+function M.noPanels(o, what, colour)
+  local kfs = _G._TOS and _G._TOS.fs
+  if not kfs or kfs.exists("/tos/shell/panels.lua") then return end
+  o(what .. " needs the full interface, which the minimal system lacks.", colour)
+  return true
+end
+
 --! A command whose whole interface is a full-screen tab, typed at the
 --! command line, which has one pseudo-tab and draws none: it made a tab
 --! nobody would ever see, printed nothing and gave the prompt back, so it
@@ -755,6 +924,7 @@ end
 function M.needsTabs(S, o, name)
   if not (S and S.isCLI) then return false end
   local T = S.T or {}
+  if M.noPanels(o, "'" .. name .. "'", T.warning) then return true end
   o("'" .. name .. "' is a full-screen app, and the command line has no", T.warning)
   o("screen to give it. Type 'tui' for the full interface, then '" .. name .. "'.", T.dim)
   return true
@@ -818,6 +988,21 @@ function M.getopt(args, spec, o, T, usage)
     i = i + 1
   end
   return opts, rest
+end
+
+--- What `wc` is to count, then its file; nil when it refused.
+function M.wcArgs(args, o, T)
+  local opts, words = M.getopt(args, { ["-l"] = 1, ["-w"] = 2, ["-c"] = 3 }, o, T, "Usage: wc [-l] [-w] [-c] <file>")
+  return opts, opts and words[1]
+end
+
+--- The parts of a `wc` line that were asked for: all three with no option.
+function M.wcText(opts, ...)
+  local out = {}
+  for i, text in ipairs({ ... }) do
+    if opts[i] or not next(opts) then out[#out + 1] = text end
+  end
+  return " " .. table.concat(out, "  ")
 end
 
 function M.tierName(n)
@@ -1338,7 +1523,12 @@ function M.canRead(S, path, o)  return M.canAccess(S, path, "r", o) end
 -- Two copies of a security rule is one copy too many — the whole point of
 -- `which` is to report what the executor WILL run, and it can only do that
 -- honestly by asking the same code.
-M.SYSTEM_BIN_DIRS  = { "/bin", "/usr/bin", "/tos/shell" }
+--! /tos/shell was in this list, and what is in there is the shell's own parts,
+--! none of which is a program: `login` or `init` ran one and answered "attempt
+--! to call a nil value (global 'require')". Worse with memory short, when
+--! `tutorial` and `cli` could not load and said that in place of the reason.
+--! (test_no_shell_parts_as_programs.lua)
+M.SYSTEM_BIN_DIRS  = { "/bin", "/usr/bin" }
 M.UNSAFE_PREFIXES  = { "/mnt/", "/tmp/", "/public/", "/home/", "/root/" }
 
 --! #SEC — BUG FOUND WHEN THIS MOVED OUT OF executor.lua (2026-08-04).

@@ -55,6 +55,71 @@ end
 local CTRL_Q = { { 0, CTRL }, { 17, Q } }
 local function ctrlQ() return { 0, CTRL }, { 17, Q } end
 
+--- OpenOS's filesystem library over TOS's own fake disks, one per mount, so
+--- that what a disk does (ignore case, fill up, refuse to rename onto a name
+--- that is taken) is what it does in the tests of `cp` and `mv`.
+local bench
+for _, p in ipairs({ "../TOS-Dev/usr/lib/tests/", "../usr/lib/tests/", "../../TOS-Dev/usr/lib/tests/",
+                     "../../usr/lib/tests/", "usr/lib/tests/" }) do
+  local h = io.open(p .. "fixture_shell.lua", "rb")
+  if h then h:close(); bench = dofile(p .. "fixture_shell.lua"); break end
+end
+local function openosFs(mounts)
+  local fs = {}
+  function fs.canonical(p)
+    local parts = {}
+    for seg in p:gmatch("[^/]+") do
+      if seg == ".." then parts[#parts] = nil
+      elseif seg ~= "." then parts[#parts + 1] = seg end
+    end
+    return (p:sub(1, 1) == "/" and "/" or "") .. table.concat(parts, "/")
+  end
+  local function at(p)
+    p = "/" .. fs.canonical(p):gsub("^/+", "")
+    for mp, disk in pairs(mounts) do
+      if mp ~= "/" and (p == mp or p:sub(1, #mp + 1) == mp .. "/") then return disk, p:sub(#mp + 1) end
+    end
+    return mounts["/"], p
+  end
+  for _, name in ipairs({ "exists", "isDirectory", "size", "remove", "makeDirectory" }) do
+    fs[name] = function(p) local d, rel = at(p); return d[name](rel == "" and "/" or rel) end
+  end
+  function fs.concat(a, b) return (a:gsub("/$", "")) .. "/" .. b end
+  function fs.path(p) return p:match("^(.*/)") or "" end
+  function fs.list(p)
+    local d, rel = at(p)
+    local names, i = d.list(rel == "" and "/" or rel) or {}, 0
+    return function() i = i + 1; return names[i] end
+  end
+  function fs.open(p, mode)
+    local d, rel = at(p)
+    local h, why = d.open(rel, mode)
+    if not h then return nil, why end
+    return { read = function(_, n) return d.read(h, n) end, write = function(_, s) return d.write(h, s) end,
+             close = function() d.close(h) end }
+  end
+  -- As OpenOS has it: between two disks it copies, and then removes.
+  function fs.rename(a, b)
+    local da, ra = at(a)
+    local db, rb = at(b)
+    if da == db then return da.rename(ra, rb) end
+    local from = fs.open(a, "rb")
+    if not from then return nil, a end
+    local to = fs.open(b, "wb")
+    if not to then from:close(); return nil, b end
+    local ok = true
+    while ok do
+      local chunk = from:read(1024)
+      if not chunk then break end
+      ok = to:write(chunk)
+    end
+    from:close(); to:close()
+    if not ok then return nil, "failed to write" end
+    return fs.remove(a)
+  end
+  return fs
+end
+
 local function run(input, opts)
   opts = opts or {}
   local W, H = 80, 25
@@ -102,6 +167,7 @@ local function run(input, opts)
   function fs.size(p) return disk[p] and #disk[p] or 0 end
   function fs.concat(a, b) return (a:gsub("/$", "")) .. "/" .. b end
   function fs.path(p) return p:match("^(.*/)") or "" end
+  function fs.canonical(p) return p end
   function fs.remove(p) disk[p] = nil; return true end
   function fs.list(p)
     local names = {}
@@ -138,8 +204,10 @@ local function run(input, opts)
     }
   end
 
+  if opts.mounts then fs = openosFs(opts.mounts) end
   local event = {}
   function event.pull(a)
+    if opts.stop then error("interrupted", 0) end      -- OpenOS's Ctrl+Alt+C
     if type(a) == "string" then
       local k = table.remove(queue, 1)
       if not k then error("a prompt was left waiting for a key", 0) end
@@ -151,7 +219,9 @@ local function run(input, opts)
     return "interrupted"
   end
 
+  local cried = {}
   local env = setmetatable({
+    io = { stderr = { write = function(_, s) cried[#cried + 1] = s end }, open = io.open, write = function() end },
     require = function(name)
       if name == "component" then return { gpu = gpu } end
       if name == "computer" then
@@ -191,6 +261,7 @@ local function run(input, opts)
     left = #queue,
     screen = shots[1] or screen(),
     disk = disk,
+    cried = table.concat(cried),
   }
 end
 
@@ -199,6 +270,11 @@ do
   local r = run(keys(), { disk = { ["/home/a.txt"] = "line one" } })
   test("a session with no keys ends cleanly", r.rc == 0, r.rc)
   test("the browser lists the disk", r.screen:find("a.txt", 1, true) ~= nil)
+end
+
+do
+  local r = run(keys(), { stop = true })
+  test("stopped by force it does not say it crashed", r.cried == "", r.cried)
 end
 
 print("=== help is closed by ^Q, not the program ===")
@@ -277,6 +353,121 @@ do
   test("a copy onto a full disk reports it", r.screen:find("Copy failed", 1, true) ~= nil)
   test("and leaves no empty copy behind", r.disk["/home/a.txt.bak"] == nil)
   test("the original is untouched", r.disk["/home/a.txt"] == "line one")
+end
+
+--! PaneUI had a copy and a move of its own, without what `cp` and `mv` learned
+--! in TOS: a copy that failed had already emptied the file it was to replace.
+print("=== copy and move keep the file they replace ===")
+test("TOS's fake disks are here", bench ~= nil)
+if bench then
+  local F6, BACK = { 0, 64 }, { 8, 14 }
+  --- The prompt opens with a path in it; take that away and type another.
+  local function instead(n, text)
+    local out = {}
+    for i = 1, n do out[i] = BACK end
+    for _, k in ipairs(keys(text)) do out[#out + 1] = k end
+    return table.unpack(out)
+  end
+  local function session(disks, ...)
+    local input = {}
+    for _, k in ipairs({ ... }) do input[#input + 1] = k end
+    return run(input, { mounts = disks })
+  end
+  local down = { 0, 208 }
+  local BAK, SELF = #"/home/a.txt.bak", #"/home/a.txt"
+
+  -- Overwriting, on a disk that fills up.
+  local d = bench.newDisk({}); d.saysFull = true
+  d.put("/home/a.txt", ("new "):rep(1000)); d.put("/home/b.txt", "the old one")
+  d.opts.room = 100
+  local r = session({ ["/"] = d }, { 0, F.f5 }, instead(BAK, "/home/b.txt\ny"))
+  test("a copy that does not fit leaves the old file", d.data("/home/b.txt") == "the old one", d.data("/home/b.txt"))
+  test("...and says that it failed", r.screen:find("Copy failed", 1, true) ~= nil)
+  test("...and leaves nothing half written behind", #d.list("/home") == 2, table.concat(d.list("/home"), " "))
+  d.opts.room = nil
+  session({ ["/"] = d }, { 0, F.f5 }, instead(BAK, "/home/b.txt\ny"))
+  test("with room it replaces it", d.data("/home/b.txt") == ("new "):rep(1000) and #d.list("/home") == 2)
+  d.put("/home/b.txt", "again")
+  session({ ["/"] = d }, { 0, F.f5 }, instead(BAK, "/home/b.txt\nn"))
+  test("No leaves it", d.data("/home/b.txt") == "again")
+
+  -- Between two disks, the other one full.
+  local home, other = bench.newDisk({}), bench.newDisk({})
+  home.put("/home/a.txt", "precious words"); other.put("/b.txt", "old"); home.put("/mnt/usb")
+  other.saysFull = true; other.opts.room = 4
+  r = session({ ["/"] = home, ["/mnt/usb"] = other }, F6, instead(SELF, "/mnt/usb/b.txt\ny"))
+  test("a move to a full disk keeps both", home.data("/home/a.txt") == "precious words"
+    and other.data("/b.txt") == "old", tostring(home.data("/home/a.txt")) .. " " .. tostring(other.data("/b.txt")))
+  test("...and says that it failed", r.screen:find("Move failed", 1, true) ~= nil)
+  r = session({ ["/"] = home, ["/mnt/usb"] = other }, F6, instead(SELF, "/mnt/usb/c.txt\n"))
+  test("to a new name there, no piece of it is left", home.data("/home/a.txt") == "precious words"
+    and other.data("/c.txt") == nil, other.data("/c.txt"))
+  other.opts.room = nil
+  local remove = home.remove
+  home.remove = function() return nil, "locked" end
+  r = session({ ["/"] = home, ["/mnt/usb"] = other }, F6, instead(SELF, "/mnt/usb/c.txt\n"))
+  test("an original that will not go is not called moved", r.screen:find("Moved", 1, true) == nil
+    and r.screen:find("could not be removed", 1, true) ~= nil and other.data("/c.txt") == "precious words")
+  r = session({ ["/"] = home, ["/mnt/usb"] = other }, { 0, F.f8 }, { 121, 21 })
+  test("nor a delete that was refused deleted", r.screen:find("Deleted", 1, true) == nil
+    and r.screen:find("Delete failed", 1, true) ~= nil)
+  home.remove = remove
+
+  -- One file under two spellings: a server on Windows or macOS.
+  local w = bench.newDisk({ nocase = true })
+  w.put("/home/a.txt", "the only copy")
+  r = session({ ["/"] = w }, F6, instead(SELF, "/home/A.txt\ny"))
+  test("another case of its name is a rename", w.data("/home/a.txt") == "the only copy"
+    and w.nameOf("/home/a.txt") == "/home/A.txt", tostring(w.data("/home/a.txt")) .. " " .. tostring(w.nameOf("/home/a.txt")))
+  w.put("/home/a.txt", "the only copy")
+  session({ ["/"] = w }, { 0, F.f5 }, instead(BAK, "/home/A.TXT\ny"))
+  test("a file copied onto itself keeps what is in it", w.data("/home/a.txt") == "the only copy", w.data("/home/a.txt"))
+
+  -- Where it goes.
+  local p = bench.newDisk({})
+  p.put("/home/a.txt", "x"); p.put("/home/box"); p.put("/home/box/a.txt", "in the box")
+  session({ ["/"] = p }, down, { 0, F.f5 }, instead(BAK, "copy.txt\n"))
+  test("a name alone means this folder", p.data("/home/copy.txt") == "x" and p.data("/copy.txt") == nil)
+  r = session({ ["/"] = p }, down, F6, instead(SELF, "box\nn"))
+  test("a folder means into it, and asks before it replaces", p.data("/home/box/a.txt") == "in the box"
+    and p.data("/home/a.txt") == "x")
+  session({ ["/"] = p }, down, F6, instead(SELF, "box\ny"))
+  test("...and Yes does it", p.data("/home/box/a.txt") == "x" and p.data("/home/a.txt") == nil)
+  r = session({ ["/"] = p }, F6, instead(#"/home/box", "box/inner\n"))
+  test("a folder does not go into itself", p.data("/home/box") == "<dir>" and p.data("/home/box/a.txt") == "x"
+    and r.screen:find("into itself", 1, true) ~= nil)
+
+  -- The editor writes over a file too.
+  local e = bench.newDisk({}); e.saysFull = true
+  e.put("/home/a.txt", "what was there"); e.opts.room = 3
+  r = session({ ["/"] = e }, { 0, F.f4 }, { 33, 2 }, { 19, 31 })
+  test("a save that does not fit leaves the file as it was", e.data("/home/a.txt") == "what was there",
+    e.data("/home/a.txt"))
+  test("...says so, and keeps the tab unsaved", r.screen:find("Save failed", 1, true) ~= nil
+    and r.screen:find("[+]", 1, true) ~= nil)
+  -- Opening and saving undo each other: the last newline went at every save.
+  local n = bench.newDisk({})
+  for _, text in ipairs({ "one\ntwo\n", "one\ntwo", "one\n\n", "\n" }) do
+    n.put("/home/a.txt", text)
+    session({ ["/"] = n }, { 0, F.f4 }, { 33, 2 }, { 19, 31 })
+    test(("saving %q changes what was typed and nothing else"):format(text),
+      n.data("/home/a.txt") == "!" .. text, n.data("/home/a.txt"))
+  end
+  -- It reads 64 KB of a file, and saved those.
+  local big = ("line of a long log\n"):rep(5000)
+  local l = bench.newDisk({}); l.put("/home/a.txt", big)
+  r = session({ ["/"] = l }, { 0, F.f4 }, { 33, 2 }, { 19, 31 })
+  test("a file too long to be read whole is not cut by a save", l.data("/home/a.txt") == big, #l.data("/home/a.txt"))
+  r = session({ ["/"] = l }, { 0, F.f4 })
+  test("...it is not opened, and that is said", r.screen:find("EDIT: ", 1, true) == nil
+    and r.screen:find("too big", 1, true) ~= nil)
+  local open = l.open
+  l.put("/home/a.txt", "short"); l.open = function(p, mode)
+    if (mode or "r"):sub(1, 1) == "r" then return nil, "read error" end
+    return open(p, mode)
+  end
+  session({ ["/"] = l }, { 0, F.f4 }, { 33, 2 }, { 19, 31 })
+  test("nor one that cannot be read replaced by nothing", l.data("/home/a.txt") == "short", l.data("/home/a.txt"))
 end
 
 print(string.format("\nResults: %d passed, %d failed", passed, failed))

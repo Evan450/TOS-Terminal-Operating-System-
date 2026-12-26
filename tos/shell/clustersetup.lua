@@ -155,6 +155,47 @@ local function clampNumber(v, lo, hi, dflt)
   return math.max(lo, math.min(hi, math.floor(v)))
 end
 
+--! Running cluster-setup again is how the manual says to open another
+--! pairing window, and it wrote the config afresh from its own questions:
+--! a Master lost its storage_pool that way and a Manager its workers' secret,
+--! with nothing said. What is there stays now, unless the wizard asked about
+--! it, and is what its questions suggest. (test_cluster_setup.lua)
+--- `new` laid over `old`; and whether that changed anything. Pure.
+function M.mergeConfig(old, new)
+  local out, changed = {}, false
+  for k, v in pairs(old or {}) do out[k] = v end
+  for k, v in pairs(new) do
+    if out[k] ~= v then out[k], changed = v, true end
+  end
+  return out, changed
+end
+
+M.SECRET_CHARS = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"      -- none that looks like another
+
+--- A secret somebody can read off one screen and type into another: four
+--- groups of five. `random(n)` gives n characters. nil when it gives none.
+function M.newSecret(random)
+  local out = {}
+  for _ = 1, 40 do
+    local s = random(32)
+    if type(s) ~= "string" then return nil end
+    for c in s:gmatch(".") do
+      if #out < 20 and M.SECRET_CHARS:find(c, 1, true) then out[#out + 1] = c end
+    end
+    if #out == 20 then
+      return (table.concat(out):gsub("(.....)", "%1-", 3))
+    end
+  end
+end
+
+--- What the answer to "where should tasks run" sets. Pure.
+function M.workerSettings(where, domain, secret)
+  if where == 1 then return { worker_bridge_enabled = false, task_execution = "inline" } end
+  return { worker_bridge_enabled = true, worker_bridge_domain = domain,
+    worker_bridge_secret = secret, worker_bridge_mode = "prefer",
+    task_execution = (where == 3) and "bridge" or "inline" }
+end
+
 --- Build the Master's config from raw answers. Pure, so the defaults and
 --- the clamping are checkable without running an install.
 function M.masterConfig(a)
@@ -196,6 +237,7 @@ function M.encodeConfig(tbl)
     local vs
     if type(v) == "string" then vs = string.format("%q", v)
     elseif type(v) == "number" or type(v) == "boolean" then vs = tostring(v)
+    elseif type(v) == "table" then vs = require("kernel.serialize").compact(v)
     else vs = string.format("%q", tostring(v)) end
     out[#out + 1] = string.format("  %s = %s,\n", k, vs)
   end
@@ -208,11 +250,15 @@ end
 -- ============================================================
 -- ctx supplies every side effect, so this function is pure control flow:
 --   say(text, kind)            kind = nil|"ok"|"warn"|"err"|"title"
---   choose(title, lines, opts) -> index (1-based) into opts
+--   choose(title, lines, opts, fallback) -> index (1-based) into opts;
+--                                 `fallback` (or the last) when nothing was picked
 --   ask(prompt, default)       -> string or nil (nil = operator cancelled)
 --   installed(pkgName)         -> bool
 --   install(pkgName)           -> ok, err
+--   readConfig(path)           -> table, or nil (no such file), or nil, why
+--   keepOld(path)              -> where the old file was put, or nil
 --   writeFile(path, data)      -> ok, err        (caller makes it atomic)
+--   random(n)                  -> n random characters
 --   startService(svcName)      -> ok, err
 --   setBootStart(svcName, on)  -> ok, err
 --   modemCount()               -> total, wireless
@@ -277,7 +323,8 @@ function M.run(ctx)
   local pkg = (role == "master") and M.MASTER_PKG or M.MANAGER_PKG
   local svc = (role == "master") and M.MASTER_SVC or M.MANAGER_SVC
 
-  if not ctx.installed(pkg) then
+  local fresh = not ctx.installed(pkg)
+  if fresh then
     ctx.say("Installing " .. pkg .. " ...", nil)
     local okI, err = ctx.install(pkg)
     if not report(ctx, okI, "Installed " .. pkg, err) then
@@ -289,21 +336,39 @@ function M.run(ctx)
     ctx.say(pkg .. " is already installed.", "ok")
   end
 
-  local cfg, cfgPath
+  local cfgPath = (role == "master") and M.MASTER_CFG or M.MANAGER_CFG
+  local old, oldErr
+  if ctx.readConfig then old, oldErr = ctx.readConfig(cfgPath) end
+  -- One the package just brought is nobody's: only defaults.
+  local theirs = not fresh and (old or oldErr) and true or false
+  if old and theirs then ctx.say("Keeping what " .. cfgPath .. " already says. Enter leaves an answer as it is.", nil)
+  elseif oldErr then ctx.say(cfgPath .. " cannot be read (" .. tostring(oldErr) .. "); starting afresh.", "warn") end
+  local was = old or {}
+  -- Ask, suggesting what the file says. Enter leaves that exactly as it is,
+  -- even a value the wizard itself would not have written.
+  local kept = {}
+  local function ask(prompt, key, first)
+    local default = tostring(was[key] == nil and first or was[key])
+    local answer = ctx.ask(prompt, default)
+    if was[key] ~= nil and (answer == nil or answer == default) then kept[#kept + 1] = key end
+    return answer
+  end
+
+  local cfg
+  local workers                                  -- { domain, secret } when there are to be some
   if role == "master" then
     cfg = M.masterConfig({
-      threads   = ctx.ask("Jobs this Master may run at once", "4"),
-      heartbeat = ctx.ask("Heartbeat interval (seconds)", "5"),
-      degraded  = ctx.ask("Call a Manager degraded after (seconds)", "15"),
-      offline   = ctx.ask("Call a Manager offline after (seconds)", "30"),
+      threads   = ask("Jobs this Master may run at once", "host_thread_budget", 4),
+      heartbeat = ask("Heartbeat interval (seconds)", "heartbeat_interval", 5),
+      degraded  = ask("Call a Manager degraded after (seconds)", "heartbeat_degraded_after", 15),
+      offline   = ask("Call a Manager offline after (seconds)", "heartbeat_offline_after", 30),
     })
-    cfgPath = M.MASTER_CFG
   else
     -- Manager: the Master's address is the one answer with a real failure
     -- mode, so it is checked and re-asked rather than written wrong.
     local addr
     while true do
-      local raw = ctx.ask("The Master's FULL modem address", nil)
+      local raw = ctx.ask("The Master's FULL modem address", was.master_address)
       if raw == nil then ctx.say("Cancelled.", nil); return false end
       local okA, res = M.checkMasterAddress(raw)
       if okA then addr = res; break end
@@ -312,14 +377,64 @@ function M.run(ctx)
     cfg = M.managerConfig({
       master   = addr,
       hostname = ctx.hostname(),
-      profile  = ctx.ask("Compute profile (compute_bound/io_bound/mixed)", "mixed"),
-      workers  = ctx.ask("How many workers", "4"),
+      profile  = ask("Compute profile (compute_bound/io_bound/mixed)", "compute_profile", "mixed"),
+      workers  = ask("How many tasks at once", "worker_count", 4),
     })
-    cfgPath = M.MANAGER_CFG
+    -- Not asked about: only a first guess, for a file that does not say.
+    for _, k in ipairs({ "hostname", "min_heartbeat_seconds", "max_heartbeat_seconds",
+        "register_retry_seconds" }) do kept[#kept + 1] = k end
+
+    local today = 1
+    if was.worker_bridge_enabled then today = was.task_execution == "bridge" and 3 or 2 end
+    local places = { "Here", "On workers, or here when none is free", "Only on workers" }
+    places[today] = places[today] .. (theirs and " (as now)" or " (default)")
+    local where = ctx.choose("Where should this Manager's tasks run?", {
+      "Tasks can run here, or on OpenOS machines next to this one. While one",
+      "runs here, nothing else on this machine does.",
+    }, places, today)
+    if where ~= 1 then
+      local domain
+      while true do
+        local raw = ask("Domain id of its workers, 0-999 (a number no other Manager in reach has)",
+          "worker_bridge_domain", 0)
+        if raw == nil then ctx.say("Cancelled.", nil); return false end
+        local n = tonumber(raw)
+        if n and n == math.floor(n) and n >= 0 and n <= 999 then domain = math.floor(n); break end
+        ctx.say("A whole number from 0 to 999.", "err")
+      end
+      local secret = was.worker_bridge_secret
+      if type(secret) ~= "string" or #secret < 16 then
+        secret = ctx.random and M.newSecret(ctx.random)
+        if not secret then
+          ctx.say("No random numbers to make the workers' secret from. Nothing was written.", "err")
+          return false
+        end
+      end
+      workers = { domain = domain, secret = secret }
+    end
+    -- The choice that already holds changes nothing, a mode set by hand
+    -- included.
+    if where ~= today or where ~= 1 and (workers.secret ~= was.worker_bridge_secret
+         or workers.domain ~= (was.worker_bridge_domain or 0)) then
+      for k, v in pairs(M.workerSettings(where, workers and workers.domain, workers and workers.secret)) do
+        cfg[k] = v
+      end
+    end
+  end
+  for _, k in ipairs(kept) do
+    if was[k] ~= nil then cfg[k] = was[k] end
   end
 
-  local okW, werr = ctx.writeFile(cfgPath, M.encodeConfig(cfg))
-  if not report(ctx, okW, "Wrote " .. cfgPath, werr) then return false end
+  local changed
+  cfg, changed = M.mergeConfig(old, cfg)
+  if theirs and old and not changed then
+    ctx.say(cfgPath .. " stays as it is.", "ok")
+  else
+    local copy = theirs and ctx.keepOld and ctx.keepOld(cfgPath)
+    if copy then ctx.say("The file as it was: " .. copy, nil) end
+    local okW, werr = ctx.writeFile(cfgPath, M.encodeConfig(cfg))
+    if not report(ctx, okW, "Wrote " .. cfgPath, werr) then return false end
+  end
 
   -- Boot behaviour BEFORE starting: rc.start persists the enable by
   -- clearing the service's .disabled marker, so asking afterwards and then
@@ -333,6 +448,9 @@ function M.run(ctx)
   report(ctx, okS, "Started " .. svc, serr)
   local okB, berr = ctx.setBootStart(svc, atBoot)
   report(ctx, okB, atBoot and "Enabled at boot" or "Left disabled at boot", berr)
+  if theirs and changed then
+    ctx.say("If it was running already, 'service restart " .. svc .. "' makes it read the new settings.", nil)
+  end
 
   -- Pairing: the step that actually joins the machines together, and the
   -- one the old flow made hardest by printing a truncated address.
@@ -380,6 +498,16 @@ function M.run(ctx)
     end
   end
 
+  if workers then
+    ctx.say("OpenOS workers", "title")
+    ctx.say("Copy cluster-worker.lua and cluster-worker-setup.lua onto each OpenOS machine,", nil)
+    ctx.say("run cluster-worker-setup there and give it:", nil)
+    ctx.say("  Domain id:      " .. workers.domain, "title")
+    ctx.say("  Shared secret:  " .. workers.secret, "title")
+    ctx.say("New workers may join for " .. math.floor((tonumber(cfg.worker_bridge_bootstrap) or 180) / 60 + 0.5)
+      .. " minutes after this service starts; 'service restart " .. svc .. "' opens that again.", nil)
+  end
+
   ctx.say("Done", "title")
   if role == "master" then
     ctx.say("cluster status      overview", nil)
@@ -387,6 +515,7 @@ function M.run(ctx)
     ctx.say("cluster pair status pairing window", nil)
   else
     ctx.say("cluster-manager status    check this node", nil)
+    if workers then ctx.say("cluster-manager workers   who has joined", nil) end
     ctx.say("Ask the Master operator to run 'cluster managers' to confirm.", nil)
   end
   return true

@@ -14,7 +14,7 @@ The printer *hardware* is optional. Writing, pagination, the page view and savin
 write /home/report.txt
 ```
 
-opens the document, creating it if it doesn't exist. Give a full path.
+opens the document, creating it if it doesn't exist. A name without a folder is one in the folder you are in. An older TOS cannot tell the program which folder that is: there, give the full path.
 
 write tells TOS that `.wri` is its own format, and that a `.txt`, `.doc` or `.text` file is a write document when one of its lines starts with a dot command (`.title`, `.page`, `.center`, `.left`, `.color`, `.nf`). So `open report.txt` and Enter in the file browser bring such a file here, any other text file stays the editor's, and `edit` on a write document says so on its status line, with Ctrl+O to switch (`man open`).
 

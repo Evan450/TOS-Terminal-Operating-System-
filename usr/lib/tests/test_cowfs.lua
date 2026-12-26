@@ -174,6 +174,15 @@ do
   test("lower is not touched by it", lower.files["/lib/a.lua"] == "A" and lower.writes == 0)
   test("a write under a lower-only directory makes it on upper", upper.dirs["/lib"] == true)
   test("a listing merges both, once each", #ov.list("/lib") == 2, #ov.list("/lib"))
+  for _, half in ipairs({ { "lower", lower, 1 }, { "upper", upper, 2 } }) do
+    local real = half[2].list
+    half[2].list = function() return nil, "read error" end
+    local names, why = ov.list("/lib")
+    half[2].list = real
+    test("what " .. half[1] .. " cannot list is said, beside what the other has",
+      #names == half[3] and why == "read error", tostring(#names) .. " " .. tostring(why))
+  end
+  test("a whole listing has nothing beside it", select(2, ov.list("/lib")) == nil)
 end
 
 print()
@@ -245,6 +254,46 @@ do
   test("a directory that cannot be made does not bring back the file it would replace",
     ov.makeDirectory("/base.txt") ~= true and not ov.exists("/base.txt"))
   test("nor does a file under it", ov.open("/base.txt/x", "w") == nil and not ov.exists("/base.txt"))
+end
+
+do
+  --! fs asks whether the new contents fit before it empties the old file, and
+  --! counts the old one's bytes as room it gives back. A file of the real root
+  --! gives the layer nothing back.
+  package.loaded["component"] = { list = function() return function() end end, proxy = function() end }
+  package.loaded["kernel.process"] = { yieldCooperative = function() end }
+  local fs = require("kernel.fs")
+  local lower, upper, ov = fresh()
+  fs.init(ov)
+  lower.files["/plan"] = ("p"):rep(600)
+  write(ov, "/fill", ("f"):rep(500))
+  upper.cap = 1000
+  local ok, why = fs.writeFile("/plan", ("n"):rep(601))
+  test("a save the layer has no room for is refused", ok == false, why)
+  test("and the old file still shows", fs.readFile("/plan") == ("p"):rep(600), #(fs.readFile("/plan") or ""))
+  test("one it has room for is made", fs.writeFile("/plan", ("n"):rep(300)) == true
+    and fs.readFile("/plan") == ("n"):rep(300))
+  test("and the layer's own file does make room", fs.writeFile("/plan", ("m"):rep(450)) == true
+    and fs.readFile("/plan") == ("m"):rep(450))
+end
+
+print()
+print("=== a file is no directory, and a directory no file ===")
+print()
+do
+  --! Each half of the overlay sees only what it holds, so upper would make a
+  --! file where only lower has a directory, and a directory where only lower
+  --! has a file. The one that was there vanished behind it.
+  local lower, upper, ov = fresh()
+  test("a directory is not opened for writing", ov.open("/lib", "w") == nil)
+  test("nor for appending", ov.open("/lib", "a") == nil)
+  test("and is still there", ov.isDirectory("/lib") and read(ov, "/lib/a.lua") == "A")
+  test("a name under a file is not made", ov.open("/base.txt/x", "w") == nil)
+  test("nor a directory", ov.makeDirectory("/base.txt/d") ~= true)
+  write(ov, "/mine.txt", "m")
+  test("nor a move into one", ov.rename("/mine.txt", "/base.txt/mine.txt") ~= true
+    and read(ov, "/mine.txt") == "m")
+  test("and the file is still there", read(ov, "/base.txt") == "from lower")
 end
 
 print()
@@ -483,6 +532,38 @@ do
   test("and no temp file", lower.files["/base.txt.tmp"] == nil)
   test("and the change where it was", read(root, "/base.txt") == "changed")
   test("so it can be run again", cowfs.merge(st) == 1 and lower.files["/base.txt"] == "changed")
+end
+
+do
+  local lower, _, proxyOf = machine("disk=bbbbbbbb-2222\n")
+  local root, st = cowfs.boot(lower, nil, proxyOf)
+  root.remove("/base.txt")
+  root.makeDirectory("/base.txt")
+  write(root, "/base.txt/in.txt", "in")
+  local n, err = cowfs.merge(st)
+  test("a directory made where a file was is merged", n ~= nil and lower.isDirectory("/base.txt")
+    and lower.files["/base.txt/in.txt"] == "in", err)
+end
+
+do
+  --! A disk that cannot list a folder answers nil. The merge then took the
+  --! folder for one it had emptied, and removed it from the layer with the
+  --! open file still in it.
+  local lower, scratch, proxyOf = machine("disk=bbbbbbbb-2222\n")
+  local root, st = cowfs.boot(lower, nil, proxyOf)
+  root.makeDirectory("/d")
+  write(root, "/d/log", "one ")
+  local log = root.open("/d/log", "a")
+  local list, changes = scratch.list, root.changes
+  local found = root.changes()
+  root.changes = function() return found end
+  scratch.list = function(p) if p:match("/d/?$") then return nil end return list(p) end
+  cowfs.merge(st)
+  scratch.list, root.changes = list, changes
+  pcall(root.write, log, "two")
+  pcall(root.close, log)
+  test("a folder of the layer that cannot be listed stays",
+    read(root, "/d/log") == "one two", read(root, "/d/log"))
 end
 
 print()

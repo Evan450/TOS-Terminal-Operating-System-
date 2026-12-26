@@ -200,15 +200,15 @@ print()
 print("-- the command records what the capture holds --")
 do
   local src
-  for _, p in ipairs({ base .. "../../../tos/shell/panels/commands/core.lua",
-      "tos/shell/panels/commands/core.lua",
-      "TOS-Dev/tos/shell/panels/commands/core.lua" }) do
+  for _, p in ipairs({ base .. "../../../tos/shell/panels/screendumpcmd.lua",
+      "tos/shell/panels/screendumpcmd.lua",
+      "TOS-Dev/tos/shell/panels/screendumpcmd.lua" }) do
     local fh = io.open(p, "r")
     if fh then src = fh:read("*a"); fh:close(); break end
   end
-  test("core.lua is readable", src ~= nil)
+  test("its file is readable", src ~= nil)
   if src then
-    local body = src:match("C%.screendump = function.-\n  end")
+    local body = src:match("return function%(S.-\nend")
     test("found the screendump command", body ~= nil)
     if body then
       test("it writes the background runs",

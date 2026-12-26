@@ -142,7 +142,24 @@ local function ago(sec)
   return math.floor(sec / 86400 + 0.5) .. "d ago"
 end
 
---- Fetch `url` and return (body, note) or (nil, message). The message is
+--! The card follows a redirect by itself, and says nothing, while http stays
+--! http. From http to https it hands the answer back, and that is how most
+--! sites answer: `web example.com` ended at "HTTP 301 Moved Permanently".
+-- Where such an answer says the page is, or nil.
+local MOVED = { [301] = true, [302] = true, [303] = true, [307] = true, [308] = true }
+local MAX_MOVES = 5
+local function movedTo(meta)
+  if type(meta) ~= "table" or not MOVED[tonumber(meta.status)] or type(meta.headers) ~= "table" then return nil end
+  for k, v in pairs(meta.headers) do
+    if tostring(k):lower() == "location" then
+      if type(v) == "table" then v = v[1] end           -- the card gives each header as a list
+      return type(v) == "string" and v ~= "" and v or nil
+    end
+  end
+end
+
+--- Fetch `url` and return (body, note) or (nil, message, where it moved to,
+-- when that is the reason). The message is
 -- written to read well on the status line, not as a bare error code --
 -- §7's table is the model. `note` says where the page came from when it
 -- was not this machine's own card: "via 1a2b3c4d, cached 3d ago (stale)".
@@ -154,8 +171,8 @@ local function fetchPage(url)
   local okS, st = pcall(internet.status)
   local haveCard = okS and st and st.present and st.http and st.enabled
   if haveCard then
-    local body, err = internet.get(url, { maxBytes = MAX_PAGE })
-    if not body then return nil, tostring(err or "fetch failed") end
+    local body, err, meta = internet.get(url, { maxBytes = MAX_PAGE })
+    if not body then return nil, tostring(err or "fetch failed"), movedTo(meta) end
     return body
   end
   local proxy = proxyConfigured()
@@ -167,7 +184,7 @@ local function fetchPage(url)
       .. "; and no proxy set (web proxy list, then web proxy set)"
   end
   local body, err, meta = internet.viaProxy(proxy, url, { maxBytes = MAX_PAGE })
-  if not body then return nil, tostring(err or "fetch failed") end
+  if not body then return nil, tostring(err or "fetch failed"), movedTo(meta) end
   local note = "via " .. proxy:sub(1, 8)
   if meta and meta.cached then
     note = note .. ", cached " .. ago(meta.age) .. (meta.stale and " (stale)" or "")
@@ -213,17 +230,27 @@ local function run(initialUrl, o)
       state.status, state.statusColor = "That is not a web page: " .. url, T.warn
       return
     end
-    state.status = "Loading " .. url .. " ..."
-    state.statusColor = T.dim
-    -- Paint the status line immediately -- a fetch can take real
-    -- seconds (kernel.internet's own timeout is 15s), and a program
-    -- that looks frozen is worse than one that is merely slow.
-    D.fill(1, D.H, D.W, 1, " ", T.fg, T.bg)
-    D.set(2, D.H, pad(state.status, D.W - 2), state.statusColor, T.bg)
-    local body, err = fetchPage((url:gsub("#.*$", "")))   -- "#part" is never sent
+    local asked, moves, body, err, to = url, 0, nil, nil, nil
+    repeat
+      state.status = "Loading " .. url .. " ..."
+      state.statusColor = T.dim
+      -- Paint the status line immediately -- a fetch can take real
+      -- seconds (kernel.internet's own timeout is 15s), and a program
+      -- that looks frozen is worse than one that is merely slow.
+      D.fill(1, D.H, D.W, 1, " ", T.fg, T.bg)
+      D.set(2, D.H, pad(state.status, D.W - 2), state.statusColor, T.bg)
+      body, err, to = fetchPage((url:gsub("#.*$", "")))   -- "#part" is never sent
+      if not body and to then
+        to = render.resolve(url, to)
+        moves = moves + 1
+        if render.notWeb(to) then to, err = nil, "it moved to " .. to .. ", which is not a web page"
+        elseif moves > MAX_MOVES then to, err = nil, "it keeps sending us on, last to " .. to
+        else url = to end
+      end
+    until body or not to
     local note = body and err or nil
     if not body then
-      state.status = "Failed: " .. tostring(err)
+      state.status = "Failed: " .. (url ~= asked and url .. ": " or "") .. tostring(err)
       state.statusColor = T.warn
       return
     end

@@ -152,9 +152,8 @@ end
 --! and off-box.
 --!
 --! This matters more here than the freeze alone: OpenComputers kills a
---! machine that goes too long without yielding, and TOS's own preemption
---! cannot save it (see kernel/process.lua -- debug.sethook does not exist
---! on OC). A big enough manifest would take the whole computer down.
+--! machine that goes too long without yielding, and nothing in TOS can
+--! interrupt its own commands (see kernel/process.lua). A big enough manifest would take the whole computer down.
 --! (test_srm_yields.lua)
 local coopProc = nil
 local function coopYield()

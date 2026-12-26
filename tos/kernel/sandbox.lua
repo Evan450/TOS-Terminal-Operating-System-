@@ -154,6 +154,7 @@ local function makeSafeOs()
     sleep = function(seconds)
       local okP, procMod = pcall(require, "kernel.process")
       if okP and type(procMod) == "table" and type(procMod.sleep) == "function" then
+        if procMod.asProgram then return procMod.asProgram(procMod.sleep, tonumber(seconds) or 0) end
         return procMod.sleep(tonumber(seconds) or 0)
       end
       error("os.sleep: the process scheduler is unavailable", 2)
@@ -292,9 +293,13 @@ local function safePullSignal(timeout)
     deadline = computer.uptime() + timeout
   end
   if inProcess() then
+    local P = package.loaded["kernel.process"]
+    local wait = P and P.asProgram or function(fn) return fn() end
     while true do
-      local sig = table.pack(coroutine.yield())
+      local sig = table.pack(wait(coroutine.yield))
       local name = sig[1]
+      -- ^C, by the name an OpenOS program and every add-on of ours knows.
+      if name == "tos_interrupt" then return "interrupted", computer.uptime() end
       if name ~= nil and not pullDrops(sig) then
         return table.unpack(sig, 1, sig.n)
       end
@@ -896,6 +901,12 @@ local function netFacade(net)
   -- only the wrappers below replace them.
   f.on, f.onceFrom, f.off, f.offAll, f.send, f.broadcast = nil, nil, nil, nil, nil, nil
 
+  -- ^C^C ends the program here, as at any other wait of its own.
+  local procMod = package.loaded["kernel.process"]
+  if f.waitFor and procMod and procMod.asProgram then
+    f.waitFor = function(...) return procMod.asProgram(net.waitFor, ...) end
+  end
+
   -- Listener ids THIS program registered, per type: off() may remove only these.
   local mine = {}
   local function remember(msgType, id)
@@ -1275,11 +1286,12 @@ local function makeSafeRequire(opts, prebound, envRef)
           error("sandbox: circular require of '" .. name .. "'", 2)
         end
         local okF, kfs = pcall(require, "kernel.fs")
-        local src = okF and type(kfs) == "table" and kfs.readFile and kfs.readFile(resolved)
+        local src, rerr
+        if okF and type(kfs) == "table" and kfs.readFile then src, rerr = kfs.readFile(resolved) end
         if type(src) ~= "string" then
-          error("sandbox: cannot read user lib '" .. name .. "'", 2)
+          error("sandbox: cannot read user lib '" .. name .. "': " .. tostring(rerr), 2)
         end
-        local fn, lerr = load(src, "=" .. resolved, "t", env)
+        local fn, lerr = sandbox.load(src, "=" .. resolved, env)
         if not fn then
           error("sandbox: cannot load user lib '" .. name .. "': " .. tostring(lerr), 2)
         end
@@ -1298,6 +1310,50 @@ local function makeSafeRequire(opts, prebound, envRef)
     error("sandbox: module '" .. name .. "' is not on the allowed list", 2)
   end
   return safeRequire
+end
+
+-- ============================================================
+-- sandbox.load(src, name, env, turn) -> function | nil, message
+-- ============================================================
+--! Every program is loaded through this, wherever it is started from: it is
+--! what gives a program its time slices (kernel.instrument). A place that
+--! calls load() itself gets a program that holds the machine for as long as
+--! it computes. (test_time_slices.lua reads the sources for one.)
+--
+--! A program shares its data with its own service: the mail service puts a
+--! letter in the box while someone reads it. Set aside between reading a file
+--! and writing it back, the reader would write the letter away. So an env
+--! built with `cooperative` gets no slices, and neither do the libraries it
+--! asks for. kernel.pkg builds a service package's commands that way.
+local instrument = nil
+local cooperative = setmetatable({}, { __mode = "k" })
+function sandbox.load(src, name, env, turn)
+  if turn == nil and cooperative[env] then turn = false end
+  if instrument == nil then
+    local ok, mod = pcall(require, "kernel.instrument")
+    instrument = ok and type(mod) == "table" and mod or false
+  end
+  if instrument then return instrument.load(src, name, env, turn) end
+  return load(src, name, "t", env)
+end
+
+-- A program's own copy of coroutine. Its resume and wrap know when a time
+-- slice ended inside the coroutine and pass that on (proc.resume).
+local function wrapped(ok, first, ...)
+  if ok then return first, ... end
+  error(first, 2)
+end
+local function programWrap(fn)
+  local resume, co = package.loaded["kernel.process"].resume, coroutine.create(fn)
+  return function(...) return wrapped(resume(co, ...)) end
+end
+local function programCoroutine()
+  local copy = shallowCopy(coroutine)
+  local proc = package.loaded["kernel.process"]
+  if type(proc) == "table" and proc.resume then
+    copy.resume, copy.wrap = proc.resume, programWrap
+  end
+  return copy
 end
 
 -- ============================================================
@@ -1354,6 +1410,14 @@ function sandbox.build(opts)
     return view
   end
 
+  -- ^C^C while the runner prints a line for the program ends the program.
+  if type(opts.stdout) == "function" then
+    local P, plain = package.loaded["kernel.process"], opts.stdout
+    if P and P.asProgram then
+      opts.stdout = function(...) return P.asProgram(plain, ...) end
+    end
+  end
+
   -- Output stream: opts.stdout is a function(text) — if absent, fall
   -- through to the global print so CLI scripts still produce output.
   -- printSink is set below when io.write shares the runner's stdout, so
@@ -1365,10 +1429,15 @@ function sandbox.build(opts)
       parts[i] = tostring(select(i, ...))
     end
     local line = table.concat(parts, "\t")
+    -- A package command's env has no stdout of its own: it is kept between
+    -- runs, so its shell leaves one on the process for the call.
+    local caller = not opts.stdout and callerProcess()
     if printSink then
       printSink(line)
     elseif opts.stdout then
       opts.stdout(line)
+    elseif caller and caller.printTo then
+      caller.printTo(line)
     elseif type(print) == "function" then
       -- OC's sandbox ships `print = nil` (machine.lua: "in boot/*_base.lua");
       -- TOS only gains one when compat/init.lua loads, which a low-RAM boot
@@ -1473,7 +1542,7 @@ function sandbox.build(opts)
     string      = sandboxedStringCopy,
     table       = shallowCopy(table),
     utf8        = utf8 and shallowCopy(utf8) or nil,
-    coroutine   = shallowCopy(coroutine),
+    coroutine   = programCoroutine(),
     --! Two globals every OpenComputers program is born with (machine.lua
     --! defines them before any OS runs) and OpenOS code leans on: unicode
     --! for screen-width-aware strings, checkArg at the top of most library
@@ -1488,6 +1557,7 @@ function sandbox.build(opts)
   }
 
   envRef.env = env
+  if opts.cooperative then cooperative[env] = true end
   env._G = env
   env._ENV = env
   env._VERSION = _VERSION
@@ -1517,13 +1587,51 @@ function sandbox.build(opts)
     end
   end
 
+  -- Where the program is: for fs.resolve, for require("shell"), and for every
+  -- relative path it gives io (as on OpenOS; the rest of `fs`, and
+  -- `filesystem`, count from the root, there too).
+  local place = { caps = caps, session = session }
+  if opts.liveCwd then
+    --! A package's sandbox is built once and shared by everybody who runs one
+    --! of its commands, so the folder is asked of the process each time, where
+    --! pkg.getCommand puts it. Kept here it was "/" for all, and one program's
+    --! setWorkingDirectory was the next one's starting point.
+    --! (test_addon_folder.lua)
+    local function me()
+      local P = package.loaded["kernel.process"]
+      return P and P.current and P.current() or nil
+    end
+    setmetatable(place, {
+      __index = function(_, k)
+        if k ~= "cwd" then return nil end
+        local p = me()
+        return p and type(p.cwd) == "string" and p.cwd or "/"
+      end,
+      __newindex = function(t, k, v)
+        if k ~= "cwd" then rawset(t, k, v); return end
+        local p = me()
+        if p then p.cwd = v end
+      end,
+    })
+  else
+    place.cwd = type(opts.cwd) == "string" and opts.cwd or "/"
+  end
+  opts.place = place
+  --! `fs` counts from the root, so a program that takes a file name from its
+  --! arguments had no way to know what "notes.txt" meant. fs.resolve makes
+  --! any name a full path; on a TOS from before this it only knew "~", and
+  --! gives a relative one back as it was. (env.fs is this program's own copy.)
+  if type(env.fs) == "table" and env.fs.resolve then
+    local tilde = env.fs.resolve
+    env.fs.resolve = function(path)
+      path = tilde(path)
+      if path:sub(1, 1) ~= "/" then path = place.cwd .. "/" .. path end
+      return env.fs.normalize(path)
+    end
+  end
+
   -- compat.io cap: expose io + trimmed os + filesystem compat module.
   if caps["compat.io"] then
-    -- Where the program is, for require("shell") and for every relative path
-    -- it gives io (as on OpenOS; `filesystem` counts from the root there too).
-    local place = { cwd = type(opts.cwd) == "string" and opts.cwd or "/",
-                    caps = caps, session = session }
-    opts.place = place
     local ok, compatIo = pcall(require, "compat.io")
     if ok then
       env.io = isolatedModule(compatIo)
@@ -1601,15 +1709,17 @@ function sandbox.build(opts)
     if okB and type(bufferMod) == "table" and type(bufferMod.new) == "function" then
       local stdout, pending = opts.stdout, ""
       local function emit(text)
-        pending = pending .. text
+        -- Not pending any more while it is printed: ^C^C can end the program
+        -- there, and finish() would print the line a second time.
+        text, pending = pending .. text, ""
         local start = 1
         while true do
-          local nl = pending:find("\n", start, true)
+          local nl = text:find("\n", start, true)
           if not nl then break end
-          stdout(pending:sub(start, nl - 1))
+          stdout(text:sub(start, nl - 1))
           start = nl + 1
         end
-        pending = pending:sub(start)
+        pending = text:sub(start)
       end
       local function sinkStream()
         return bufferMod.new("w", { write = function(_, data) emit(data) end,
@@ -1703,7 +1813,7 @@ function sandbox.build(opts)
   -- so bytecode attacks aren't reintroduced via a creative mode flag.
   if caps["load"] then
     env.load = function(chunk, name, _mode, _e)
-      return load(chunk, name, "t", env)
+      return sandbox.load(chunk, name, env)
     end
     env.loadstring = env.load
   end
@@ -1793,6 +1903,10 @@ function sandbox.build(opts)
             local okP, procMod = pcall(require, "kernel.process")
             who = okP and procMod and procMod.currentSession and procMod.currentSession() or nil
           end
+          -- The answer may take its time (a model's, a cluster's), and ^C^C
+          -- is then for this program.
+          local P = package.loaded["kernel.process"]
+          if P and P.asProgram then return P.asProgram(kipc.call, name, who, ...) end
           return kipc.call(name, who, ...)
         end,
       }
@@ -1970,7 +2084,7 @@ end
 -- ============================================================
 function sandbox.run(src, chunkname, opts, ...)
   local env = sandbox.build(opts)
-  local fn, err = load(src, chunkname, "t", env)
+  local fn, err = sandbox.load(src, chunkname, env)
   if not fn then
     return false, "compile error: " .. tostring(err)
   end
@@ -2013,6 +2127,7 @@ function sandbox.describeEnd(ok, result)
     if t == "string" or t == "number" or t == "boolean" then return tostring(result), false end
     return nil
   end
+  if result == "interrupted" then return "^C", false end   -- proc.asProgram's
   local code = sandbox.exitStatus(result)
   if code == nil then return tostring(result), true end
   if code == true or code == 0 then return nil end

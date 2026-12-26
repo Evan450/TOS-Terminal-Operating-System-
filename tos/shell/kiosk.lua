@@ -228,15 +228,17 @@ function kiosk.run(kernel, token)
     -- st must be the TOKEN (helpers.sessionOf -> U.getSession(token)), not
     -- the session object — the rest of the command layer assumes a token.
     who = session.user, st = token,
+    -- Paths are relative to the account's folder: there is no `cd` here
+    -- unless the config allows it, and `ls` alone asks for this one.
+    cwd = session.home or "/",
+    browser = {},
     tier = session.tier, userTier = session.tier,
     cmdHistory = {}, lastOut = nil,
   }
   local deps = {
-    rp = function(p)
-      -- Resolve relative paths against the kiosk user's home.
-      if p:sub(1, 1) == "/" then return p end
-      return (session.home or "/") .. "/" .. p
-    end,
+    --! The shells' own resolver. This had one of its own, which died on no
+    --! path at all (`ls`) and knew neither `~` nor `..`. (test_kiosk_commands)
+    rp = function(p) return helpers.resolvePath(S, p) end,
     -- Real ACL checks against the kiosk session (was: stubbed always-true,
     -- which combined with the raw fs to expose the whole disk).
     canRead   = function(path, o) return helpers.canAccess(S, path, "r", o) end,
@@ -256,20 +258,40 @@ function kiosk.run(kernel, token)
     adminOnly = function() return false end,  -- no admin commands in kiosk
     rootOnly  = function() return false end,
     refreshBrowser = function() end,
+    loadFiles = function() end,
     makeProgramEnv = function() return {} end,
   }
   local CTable = commandsMod.build(S, deps)
+
+  local function refuse(name)
+    outLine("Command not available in kiosk mode: " .. name, T.error or T.fg)
+  end
+
+  --- What this kiosk allows, one line each. The shell's own `help` is the
+  --- whole reference, and nearly all of it is refused here.
+  local function listAllowed()
+    for _, name in ipairs(cfg.allowed) do
+      local entry = commandsMod.entry and commandsMod.entry(name:lower())
+      outLine(string.format("  %-12s %s", name, entry and entry.help or ""), T.fg)
+    end
+  end
 
   --- Run one command line. True when it was `logout`.
   local function runOne(line)
     kioskOutputs = {}
     local parts = {}
-    for w in line:gmatch("%S+") do parts[#parts + 1] = w end
+    if line:find("[\"'\\]") then
+      -- Only a quoted line needs the shell's parser, which is a big file.
+      parts = helpers.splitLine(line)
+    else
+      for w in line:gmatch("%S+") do parts[#parts + 1] = w end
+    end
     if #parts == 0 then return end
     local name = parts[1]:lower()
-    if not allowedSet[name] then
-      outLine("Command not available in kiosk mode: " .. name, T.error or T.fg)
-      return
+    if not allowedSet[name] then return refuse(name) end
+    if name == "help" then
+      if not parts[2] then return listAllowed() end
+      if not allowedSet[parts[2]:lower()] then return refuse(parts[2]) end
     end
     if name == "logout" then return true end   -- the built-in one leaves a shell that is not here
     local fn, addon = CTable[name], false
@@ -287,7 +309,7 @@ function kiosk.run(kernel, token)
     if not fn and helpers.mayHavePackages and helpers.mayHavePackages() then
       -- An add-on's command, sandboxed as it is everywhere, as this session.
       local okP, pkgMod = pcall(require, "kernel.pkg")
-      fn = okP and pkgMod and pkgMod.getCommand and pkgMod.getCommand(name) or nil
+      fn = okP and pkgMod and pkgMod.getCommand and pkgMod.getCommand(name, S.cwd) or nil
       addon = fn ~= nil
     end
     if not fn then
@@ -296,8 +318,13 @@ function kiosk.run(kernel, token)
     end
     local args = {}
     for i = 2, #parts do args[#args + 1] = parts[i] end
+    -- What it says with `print` is output too (executor.lua, printTo).
+    local me = addon and S.P and S.P.current and S.P.current() or nil
+    if me then me.printTo = outLine end
     local ok, err = pcall(fn, args, outLine)
-    if not ok then outLine("Error: " .. tostring(err), T.error or T.fg) end
+    if me then me.printTo = nil end
+    if not ok and err == "interrupted" then outLine("^C", T.dim or T.fg)
+    elseif not ok then outLine("Error: " .. tostring(err), T.error or T.fg) end
     -- An add-on draws straight on the GPU, so what this shell believes is on
     -- the screen no longer is (executor.lua does the same).
     if addon and display.invalidate then pcall(display.invalidate) end
@@ -305,10 +332,15 @@ function kiosk.run(kernel, token)
 
   -- ── Input loop ──────────────────────────────────────
   local computer = require("computer")
+  local function wait()
+    if S.P and S.P.nextInput then return S.P.nextInput(1) end   -- the rest of the machine goes on
+    return computer.pullSignal(1)
+  end
   local function logOut()
     if usersmod.logout then usersmod.logout(token) end
   end
   if cfg.start and runOne(cfg.start) then return logOut() end
+  local buf = ""
   while true do
     local nextRow = drawMenu(display, T, cfg.menu, cfg.banner)
 
@@ -334,13 +366,18 @@ function kiosk.run(kernel, token)
     display.fill(1, promptRow, W, 1, " ", T.fg, T.bg)
     display.set(1, promptRow, "kiosk> ", T.prompt or T.fg, T.bg)
 
-    local buf = ""
-    local lastInputAt = computer.uptime()
+    local lastInputAt, again, shown = computer.uptime(), false, nil
     while true do
-      display.fill(8, promptRow, W - 8, 1, " ", T.fg, T.bg)
-      display.set(8, promptRow, buf .. "_", T.fg, T.bg)
-      local sig, _, char, code = computer.pullSignal(1)
-      if sig == "key_down" then
+      if shown ~= buf then
+        display.fill(8, promptRow, W - 8, 1, " ", T.fg, T.bg)
+        display.set(8, promptRow, buf .. "_", T.fg, T.bg)
+        shown = buf
+      end
+      local sig, _, char, code = wait()
+      if sig == "tos_focus" then
+        again = true        -- the monitor was over it: draw, and keep the line
+        break
+      elseif sig == "key_down" then
         lastInputAt = computer.uptime()
         if code == 28 then
           break  -- Enter — execute below
@@ -360,6 +397,8 @@ function kiosk.run(kernel, token)
         elseif char and char >= 32 and char < 127 and #buf < 80 then
           buf = buf .. string.char(char)
         end
+      elseif kernel.isForeground and not kernel.isForeground() then
+        lastInputAt = computer.uptime()      -- the monitor is in front
       else
         -- Idle timeout: bounce back to menu when user wanders off.
         if computer.uptime() - lastInputAt > cfg.idleSeconds then
@@ -369,7 +408,11 @@ function kiosk.run(kernel, token)
         end
       end
     end
-    if #buf > 0 and runOne(buf) then return logOut() end
+    if not again then
+      local line = buf
+      buf = ""
+      if #line > 0 and runOne(line) then return logOut() end
+    end
   end
 end
 

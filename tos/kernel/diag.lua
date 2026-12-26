@@ -52,7 +52,7 @@ end
 
 local function checkMemory(R)
   local total = computer.totalMemory() or 0
-  local free  = computer.freeMemory() or 0
+  local free  = require("kernel.hal").freeMemory()     -- garbage is not in use
   local used  = total - free
   local p     = pctUsed(total, used)
   local sev = "ok"
@@ -233,7 +233,7 @@ end
 local function checkTrash(R)
   local trash = _G._TOS and _G._TOS.trash
   local U = _G._TOS and _G._TOS.users
-  if not trash or not U then return end
+  if not trash or not U or not trash.usage then return end      -- no memory to load it
   local sess = U.currentSession and U.currentSession() or nil
   if not sess then return end
   local u = trash.usage(sess)
@@ -253,16 +253,6 @@ local function checkPower(R)
     R("  last shutdown was UNSAFE (power loss / forced off)", "warn")
   else
     R("  last shutdown clean", "ok")
-  end
-  -- Preemption watchdog breadcrumb (#REV finding #2): the scheduler
-  -- removes this the moment it regains control, so its survival means
-  -- the machine died to OC's yield watchdog — and names the culprit.
-  local f = tos.fs
-  if f and f.exists and f.readFile and f.exists("/var/crash/preempt.txt") then
-    local crumb = f.readFile("/var/crash/preempt.txt")
-    local head = crumb and crumb:match("^[^\n]*") or "?"
-    R("  runaway process before last reboot: " .. head, "warn")
-    R("    (details: /var/crash/preempt.txt — delete after reviewing)", "info")
   end
   -- Battery state (tablets only; power.statusString returns nil on AC).
   local pw = tos.power
@@ -291,6 +281,13 @@ local SECTIONS = {
   { name = "security",    fn = checkSecurity    },
   { name = "trash",       fn = checkTrash       },
 }
+
+--- The names `doctor <section>` takes, in the order they run.
+function diag.sections()
+  local names = {}
+  for i, sect in ipairs(SECTIONS) do names[i] = sect.name end
+  return names
+end
 
 --- Run every check, calling `report(line, severity)` for each line.
 --- Returns an aggregate { ok = N, info = N, warn = N, err = N }.

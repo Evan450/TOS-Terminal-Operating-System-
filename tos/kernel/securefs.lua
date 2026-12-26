@@ -218,7 +218,7 @@ end
 --- writeFile with kernel.fs's temp-then-rename guarantee: a power cut or a
 --- refused write leaves the old file or the new one, never a truncated one.
 --- For per-user state that is costly to lose (the keychain vault). The
---- staged `<path>.tos-tmp` sits in the same directory and users.decide
+--- staged `<path>.tos-tmp` (or `.tos-part`) sits in the same directory and users.decide
 --- applies the same rule to it, so checking `path` covers both. Kernel-only:
 --- not on the forSession proxy handed to sandboxed code.
 function securefs.writeFileAtomic(path, content, session)
@@ -324,6 +324,8 @@ local WRITE_PROTECTED_EXEMPT = {
   -- this computer sees, so it is an operator decision rather than a
   -- personal one (~/.menu.cfg is the personal one and needs no gate).
   ["/etc/menu.cfg"]            = true,
+  -- The Desktop everybody starts with who arranged none (`desktop default`).
+  ["/etc/desktop.cfg"]         = true,
   -- Machine-wide keybinds. Admin: it changes how every user's
   -- keyboard behaves, which is an operator decision. ~/.keys.cfg is
   -- the personal one and needs no gate.
@@ -342,12 +344,14 @@ local WRITE_PROTECTED_EXEMPT = {
   ["/etc/stock-watch.cfg"]     = true,  -- stock's thresholds
   ["/etc/rbmk.cfg"]            = true,  -- rbmk-control's reactor settings
   ["/etc/rbmk-display.cfg"]    = true,  -- rbmk-control's panel settings
+  ["/etc/reactor-guard.cfg"]   = true,  -- what the operator agent may ask of a reactor
   ["/etc/cluster-storage.cfg"] = true,
   ["/etc/cluster.cfg"]         = true,  -- a Manager's shared_secret goes here
   ["/etc/webproxy.cfg"]        = true,  -- webproxy's allowlist and cache trust
   ["/etc/logwall.cfg"]         = true,  -- whose log lines a log wall shows
   ["/etc/ai-exec.cfg"]         = true,  -- the operator agent's uplink and limits (Master)
   ["/etc/ai-uplink.cfg"]       = true,  -- its Master and model proxy (uplink box)
+  ["/etc/foreman.cfg"]         = true,  -- how people sign on at the Foreman (root writes it)
   ["/etc/web.cfg"]             = true,  -- the web browser's chosen proxy
   ["/etc/jbod.cfg"]            = true,  -- JBOD pool table (opt-in feature)
   ["/etc/widgets"]             = true,  -- dir, see C15 widget cache

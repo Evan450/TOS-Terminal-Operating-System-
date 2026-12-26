@@ -20,6 +20,13 @@
 
 local computer = require("computer")
 
+--- The next key; other processes go on meanwhile (kernel.process nextInput).
+local function pull(timeout)
+  local P = package.loaded["kernel.process"]
+  if P and P.nextInput then return P.nextInput(timeout) end
+  return computer.pullSignal(timeout)
+end
+
 local tutorial = {}
 
 -- The pre-1.4 shared marker. Still consulted, never written: an existing
@@ -66,8 +73,7 @@ local pages = {
     "",
     "The screen layout (top to bottom):",
     "",
-    "  Tab bar       - open tabs across the top",
-    "  Menu bar      - actions and menus",
+    "  Top row       - menus, then the open tabs",
     "  Path bar      - current directory",
     "  File list     - files and folders",
     "  Output line   - command results",
@@ -84,11 +90,12 @@ local pages = {
     "File operations:",
     "  ls  cd  cat  mkdir  cp  mv  rm",
     "",
-    "Open the built-in editor:",
+    "Open the built-in editor (admins):",
     "  edit <file>",
     "",
     "Get help:",
-    "  help   or press F1",
+    "  help      or press F1",
+    "  actions   find what can be done, in words",
     "",
     "These work just like a standard terminal.",
   }},
@@ -112,9 +119,11 @@ local pages = {
   }},
   { title = "Tabs & Multitasking", minTier = 0, lines = {
     "",
+    "  F2       - Back to Home from another tab",
     "  Tab      - Next tab (on an empty prompt)",
     "  F4       - Close the current tab",
-    "  Ctrl+T   - Switch between shell and panels",
+    "  Ctrl+T   - System Monitor: switch, stop programs",
+    "  tui, cli - The full interface, the command line",
     "",
     "The editor opens in its own tab so you can",
     "switch back and forth between files and code.",
@@ -130,7 +139,8 @@ local pages = {
     "  Ctrl+F           Find",
     "  Ctrl+H           Find & replace",
     "  Ctrl+Z           Undo",
-    "  Ctrl+C / X / V   Copy / Cut / Paste lines",
+    "  Ctrl+Insert      Copy the line",
+    "  Ctrl+X, Ctrl+V   Cut, paste",
   }},
   { title = "Your Account", minTier = 1, lines = {
     "",
@@ -141,7 +151,7 @@ local pages = {
     "",
     "Permissions:",
     "  Read:   /public",
-    "  Write:  /home/<you>, /tmp",
+    "  Write:  /home/<you>, /public, /tmp",
   }},
   { title = "Administration", minTier = 2, lines = {
     "",
@@ -161,9 +171,9 @@ local pages = {
     "must be elevated to TRUSTED before data flows.",
     "",
     "  net    - Show network status",
-    "  ping   - Discover peers",
+    "  net scan - Look for other machines",
     "  chat   - Messaging",
-    "  rsh    - Remote shell commands",
+    "  rsh    - Run Lua on a TRUSTED peer",
     "  scp    - Secure file transfer",
     "",
     "All comms are encrypted between TRUSTED peers.",
@@ -322,9 +332,6 @@ function tutorial.run(ctx)
     return
   end
 
-  local total = #vis
-  local cur = 1
-
   -- Helper: mark tutorial done
   local function finish()
     pcall(markDone)
@@ -347,14 +354,36 @@ function tutorial.run(ctx)
     return lines
   end
 
+  -- Box dimensions: fit within the screen, even on T1 (50x16)
+  local boxW = math.min(W - 2, 60)
+  local boxH = math.min(H - 2, 20)
+  local maxLines = boxH - 4 -- leave room for border top/bottom + nav line
+
+  --! What does not fit in the box goes on a page of its own. A small screen
+  --! showed the first 10 rows of each page and no sign of the others.
+  --! (test_tutorial_per_user.lua)
+  local fitted = {}
+  for _, pg in ipairs(vis) do
+    local at
+    for _, line in ipairs(pg.lines) do
+      for _, wl in ipairs(wrapText(line, boxW - 4)) do
+        if not at or #at.lines == maxLines then
+          at = { title = pg.title, lines = {} }
+          fitted[#fitted + 1] = at
+        end
+        if wl ~= "" or #at.lines > 0 or H >= 25 then at.lines[#at.lines + 1] = wl end
+      end
+    end
+  end
+  vis = fitted
+  local total = #vis
+  local cur = 1
+
   -- Helper: draw one page
   local function drawPage()
     local T = D.getTheme()
     local pg = vis[cur]
 
-    -- Box dimensions — fit within the screen, even on T1 (50x16)
-    local boxW = math.min(W - 2, 60)
-    local boxH = math.min(H - 2, 20)
     local boxX = math.floor((W - boxW) / 2) + 1
     local boxY = math.floor((H - boxH) / 2) + 1
 
@@ -370,23 +399,8 @@ function tutorial.run(ctx)
     -- Content area: inside the box, below the title row
     local contentX = boxX + 2
     local contentY = boxY + 2
-    local contentW = boxW - 4
-    local maxLines = boxH - 4 -- leave room for border top/bottom + nav line
-
-    -- Wrap all page lines to fit within contentW, then render
-    local wrapped = {}
-    for _, line in ipairs(pg.lines) do
-      if #line == 0 then
-        wrapped[#wrapped + 1] = ""
-      else
-        for _, wl in ipairs(wrapText(line, contentW)) do
-          wrapped[#wrapped + 1] = wl
-        end
-      end
-    end
-
-    for i = 1, math.min(#wrapped, maxLines) do
-      D.set(contentX, contentY + (i - 1), wrapped[i], T.fg, T.panel_bg)
+    for i, line in ipairs(pg.lines) do
+      D.set(contentX, contentY + (i - 1), line, T.fg, T.panel_bg)
     end
 
     -- Navigation bar at bottom of box — adaptive to available width
@@ -409,7 +423,7 @@ function tutorial.run(ctx)
   drawPage()
 
   while true do
-    local sig, _, ch, code = computer.pullSignal(0.5)
+    local sig, _, ch, code = pull(0.5)
     if sig == "key_down" then
       -- Ctrl+Q: char value 17. #SEC H18 — require y/N confirm so a
       -- stray Ctrl+Q doesn't silently mark the tutorial complete.
@@ -420,7 +434,7 @@ function tutorial.run(ctx)
         D.set(px, H, prompt, T.warning or T.fg, T.bg)
         local confirmed = false
         repeat
-          local s2, _, c2 = computer.pullSignal(10)
+          local s2, _, c2 = pull(10)
           if s2 == "key_down" then
             if c2 == 121 or c2 == 89 then confirmed = true; break
             elseif c2 ~= 0 then break end
@@ -450,6 +464,8 @@ function tutorial.run(ctx)
           drawPage()
         end
       end
+    elseif sig == "tos_focus" then
+      drawPage()      -- the monitor was over it
     end
   end
 end

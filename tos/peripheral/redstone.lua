@@ -8,19 +8,6 @@ local hal   = require("kernel.hal")
 local sides = require("compat.sides")
 
 local rs = {}
-local proxy  -- lazy-loaded redstone proxy
-
--- #SEC L — reset cached proxy on hot-plug.
-do
-  local okE, eventMod = pcall(require, "kernel.event")
-  if okE and eventMod and eventMod.on then
-    local function reset(_, addr, ctype)
-      if ctype == "redstone" then proxy = nil end
-    end
-    eventMod.on("component_removed", reset, "peripheral.redstone")
-    eventMod.on("component_added",   reset, "peripheral.redstone")
-  end
-end
 
 -- #SEC H34 — per-call peripheral cap check.
 -- The C4 sandbox split blocks raw component.proxy("redstone") at the
@@ -45,6 +32,10 @@ end
 -- Internal helpers
 -- ============================================================
 
+--! Asked of kernel.hal each time: it follows the hardware and keeps the
+--! proxy. A copy kept here needed a listener to drop it, and that belonged to
+--! the first program to load this module and ended with it: after the next
+--! swap nobody could reach the new one. (test_peripheral_hotplug.lua)
 local function getProxy()
   -- #SEC H34 — fold the cap check into proxy resolution so every
   -- entry point that reaches the hardware is gated. Callers without
@@ -58,10 +49,7 @@ local function getProxy()
       return nil
     end
   end
-  if not proxy then
-    proxy = hal.proxy("redstone")
-  end
-  return proxy
+  return hal.proxy("redstone")
 end
 
 --- Resolve a side value: accepts number 0-5 or string name.
@@ -228,9 +216,8 @@ function rs.available()
   return getProxy() ~= nil
 end
 
---- Refresh the proxy (useful after hot-plug).
+--- Same as available(): the hardware is looked up at every call.
 function rs.refresh()
-  proxy = nil
   return getProxy() ~= nil
 end
 

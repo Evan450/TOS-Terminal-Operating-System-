@@ -76,6 +76,24 @@ do
 end
 
 print()
+print("-- a name without a folder --")
+do
+  m.fs.makeDirectory(HOME .. "/shop")
+  m.fs.writeFile(HOME .. "/shop/stock.csv", "Item,Qty\nBolts,12\n")
+  m.fs.writeFile(HOME .. "/shop/book.calc", "TOSCALC2\nA1\t'from the shop")
+  m.cwd = HOME .. "/shop"
+  local err, f = session("book.calc", "^q")
+  has("it is one in the folder the shell is in", f.all, "from the shop")
+  err, f = session("book", "^q")
+  has("...with .calc left off too", f.all, "from the shop")
+  err, f = session("stock.csv", "^s", "^q")
+  has("...a .csv as well", m.raw(HOME .. "/shop/stock.calc"), "Bolts")
+  err, f = session("new.calc", "1", "enter", "^s", "^q")
+  has("...and a new worksheet is made there", m.raw(HOME .. "/shop/new.calc"), "A1\t1")
+  m.cwd = nil
+end
+
+print()
 print("-- a name that is taken --")
 do
   local CSV = "Item,Qty\nBolts,12\n"

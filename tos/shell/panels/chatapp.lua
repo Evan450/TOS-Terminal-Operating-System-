@@ -23,6 +23,7 @@ local ui       = require("shell.panels.ui")
 local tabsMod  = require("shell.panels.tabs")
 local chatCore = require("shell.chat")   -- pure helpers only
 local helpers  = require("shell.panels.helpers")
+local tc       = require("shell.panels.textcol")
 
 local M = {}
 
@@ -142,6 +143,7 @@ function M.open(S)
       local sender = (peer and peer.hostname) or tostring(fromAddr):sub(1, 8)
       M.addMessage(tab, "[" .. sender .. "] " .. text, S.T.border)
       tab._dirty = true
+      if (tab.scroll or 0) > 0 then tab.below = (tab.below or 0) + 1 end
       if S.tabs[S.activeTab] ~= tab then
         tab.unread = (tab.unread or 0) + 1
         tab.label = M.label(tab.unread)
@@ -153,7 +155,7 @@ function M.open(S)
             { ref = packet.seq }, { to = fromAddr }))
         end)
       end
-    end)
+    end, true)   -- ours: it ends with this shell
   end
   return tab
 end
@@ -188,9 +190,7 @@ function M.drawInput(S, tab)
   local D, T, W, H = S.D, S.T, S.W, S.H
   D.fill(1, H - 1, W, 1, " ", T.fg, T.bg)
   D.set(1, H - 1, "> ", T.highlight, T.bg)
-  local maxW = W - 3
-  local shown = tab.input or ""
-  if #shown > maxW then shown = shown:sub(#shown - maxW + 1) end
+  local shown = require("shell.panels.dialogs").scrollTail(tab.input or "", W - 3)
   D.set(3, H - 1, shown .. "_", T.fg, T.bg)
 end
 
@@ -199,10 +199,10 @@ function M.draw(S, tab)
   D.fill(1, 2, W, H - 1, " ", T.fg, T.bg)
 
   local hostname = (S.NM and S.NM.getHostname and S.NM.getHostname()) or "local"
-  local peers = #trustedPeers(S.NM and S.NM.getTrust and S.NM.getTrust())
+  local peers = trustedPeers(S.NM and S.NM.getTrust and S.NM.getTrust())
   ui.drawRail(D, T, 2, W, {
     { label = "§ Chat — " .. hostname },
-    { text = "peers:" .. peers },
+    { text = "peers:" .. #peers },
   }, { labelFg = T.title or T.fg })
 
   -- Messages: the tail, backed off by tab.scroll lines (PgUp/PgDn). Each
@@ -241,14 +241,26 @@ function M.draw(S, tab)
 
   M.drawInput(S, tab)
 
-  ui.drawRampBar(D, T, H, W,
-    "Enter Send · peer:msg Direct · /help · PgUp/Dn Scroll · " .. require("shell.keys").quitHint(S.who) .. " Close",
-    nil, T.statusbar_fg or T.bar_fg, T.statusbar_bg or T.bar_bg)
+  -- Who hears it, and what was said below while reading further up.
+  if (tab.scroll or 0) == 0 then tab.below = 0 end
+  local new = tab.below or 0
+  ui.statusRow(S, { new > 0 and new .. " new below" or M.names(peers), new > 0 and M.names(peers) }, {
+    "Enter Send", "F9 Menus", "PgUp Back", "/help",
+    require("shell.keys").quitHint(S.who) .. " Close",
+  })
 
   -- Seen: clear the badge + dirty flag.
   tab.unread = 0
   tab.label = M.label(0)
   tab._dirty = false
+end
+
+--- The first of these peers by name, and how many more there are. Pure.
+function M.names(peers)
+  if #peers == 0 then return "nobody trusted yet" end
+  local out = {}
+  for i = 1, math.min(2, #peers) do out[i] = peers[i].hostname or tostring(peers[i].address):sub(1, 8) end
+  return "to " .. table.concat(out, ", ") .. (#peers > 2 and " and " .. #peers - 2 .. " more" or "")
 end
 
 -- ── Sending (Enter) ─────────────────────────────────────────
@@ -385,7 +397,8 @@ local function doSend(S, tab)
       elseif not (okLib and type(mailLib) == "table" and mailLib.send) then
         M.addMessage(tab, "Mail add-on not installed (pkg install mail).", T.error)
       else
-        local id, sealed = mailLib.send({ to = dest, fromUser = hostname,
+        -- Signed by the person: a reply goes to that name on this machine.
+        local id, sealed = mailLib.send({ to = dest, fromUser = S.who or hostname,
           subject = "(via chat)", body = mtext })
         if id then
           M.addMessage(tab, "Mail queued to " .. mp
@@ -448,7 +461,9 @@ local function doSend(S, tab)
       trustMgr.listPeers(), act.target, trustMgr.LEVEL.TRUSTED, NM and NM.aliases and NM.aliases.resolve)
     if destAddr then
       local ok, err = NM.sendMessage(destAddr, act.text)
-      if ok then M.addMessage(tab, "[" .. hostname .. "] " .. act.text, T.title)
+      -- Named like a group's: a line to one peer looked the same as one to
+      -- everybody, so nothing showed that the "bravo:" in front had worked.
+      if ok then M.addMessage(tab, "[" .. hostname .. " -> " .. act.target .. "] " .. act.text, T.title)
       else M.addMessage(tab, "Send failed: " .. tostring(err), T.error) end
     else
       M.addMessage(tab, "Unknown peer: " .. act.target, T.error)
@@ -493,6 +508,75 @@ local function doSend(S, tab)
   end
 end
 
+-- ── Menus (apps.lua) ────────────────────────────────────────
+
+M.bar = { "Chat", "To", "Groups" }
+
+function M.menus(S, tab)
+  local NM = S.NM
+  local none = not NM and "there is no network here" or nil
+  local trustMgr = NM and NM.getTrust and NM.getTrust()
+  --- An entry that sends `line` as if it had been typed, or that begins one:
+  --- what is typed already stays behind it.
+  local function sends(line)
+    return function() local typed = tab.input; tab.input = line; doSend(S, tab); tab.input = typed; tab.scroll = 0; return 3 end
+  end
+  local function begins(text)
+    return function()
+      local said = (tab.input or ""):gsub("^@?[%w_%-%.]+:%s*", ""):gsub("^/%a+%s*%a*%s*", "")
+      tab.input = text .. said
+      return 3
+    end
+  end
+
+  local to, trusted = { { label = "Everybody", run = begins("") }, { sep = true } }, trustedPeers(trustMgr)
+  local groups, names = loadGroups(), {}
+  for name in pairs(groups) do names[#names + 1] = name end
+  table.sort(names)
+  local room = math.max(4, S.H - 8)
+  for _, name in ipairs(names) do
+    if #to < room // 2 then to[#to + 1] = { label = "@" .. name, run = begins("@" .. name .. ": ") } end
+  end
+  -- By a name that only one of them has: a new TOS is called "tos" until
+  -- somebody names it.
+  local count, aliases = {}, NM and NM.aliases
+  for _, p in ipairs(trusted) do if p.hostname then count[p.hostname] = (count[p.hostname] or 0) + 1 end end
+  for _, p in ipairs(trusted) do
+    if #to < room then
+      local name = aliases and aliases.aliasOf and aliases.aliasOf(p.address)
+        or count[p.hostname or ""] == 1 and p.hostname or tostring(p.address):sub(1, 8)
+      to[#to + 1] = { label = name, run = begins(name .. ": ") }
+    end
+  end
+  if #trusted == 0 then to[#to + 1] = { label = "Nobody is trusted yet", off = "net scan, then net trust <peer> full" } end
+
+  local admin = helpers.liveTier(S) < 2 and "only an administrator can" or nil
+  local okM, mailLib = pcall(require, "mail")
+  return {
+    { label = "Chat", items = {
+      { label = "Send", key = "Enter", off = none or (tab.input or "") == "" and "nothing is typed" or nil },
+      { label = "Mail Somebody", run = begins("/mail "),
+        off = none or not (okM and type(mailLib) == "table") and "the 'mail' add-on is not installed" or nil },
+      { sep = true },
+      { label = "Older", key = "PgUp" },
+      { label = "Newer", key = "PgDn", off = (tab.scroll or 0) == 0 and "it is the newest" or nil },
+      { label = "Wipe the Tab", run = sends("/clear") },
+      { sep = true },
+      { label = "Help", run = sends("/help") },
+      { label = "Quit", key = require("shell.keys").quitHint(S.who), press = "quit" },
+    } },
+    { label = "To", items = to },
+    { label = "Groups", items = {
+      { label = "List",   run = sends("/group") },
+      { sep = true },
+      { label = "New",    run = begins("/group new "), off = admin },
+      { label = "Add Somebody", run = begins("/group add "), off = admin },
+      { label = "Remove Somebody", run = begins("/group rm "), off = admin },
+      { label = "Delete", run = begins("/group del "), off = admin },
+    } },
+  }
+end
+
 -- ── Input ───────────────────────────────────────────────────
 
 --- Keyboard. Returns (drawLevel[, result]).
@@ -505,7 +589,8 @@ function M.handleKey(S, tab, ch, co, deps)
     tab.scroll = 0
     return 3
   elseif co == 14 then                                -- Backspace
-    if #(tab.input or "") > 0 then tab.input = tab.input:sub(1, -2) end
+    local s = tab.input or ""
+    tab.input = s:sub(1, tc.prevCol(s, #s + 1) - 1)
     M.drawInput(S, tab)
     return 0
   elseif co == 201 then                               -- PgUp: scrollback
@@ -514,13 +599,20 @@ function M.handleKey(S, tab, ch, co, deps)
   elseif co == 209 then                               -- PgDn
     tab.scroll = math.max(0, (tab.scroll or 0) - math.max(1, S.H - 5))
     return 3
-  elseif ch and ch >= 32 and ch < 127 then
-    if #(tab.input or "") < 200 then
-      tab.input = (tab.input or "") .. string.char(ch)
+  elseif tc.typed(ch) then
+    if tc.cells(tab.input or "") < 200 then
+      tab.input = (tab.input or "") .. tc.typed(ch)
     end
     M.drawInput(S, tab)
     return 0
   end
+  return 0
+end
+
+--- One line from a clipboard: as much of it as a message holds.
+function M.paste(S, tab, text)
+  tab.input = tc.slice((tab.input or "") .. text, 1, 200)
+  M.drawInput(S, tab)
   return 0
 end
 
@@ -597,7 +689,7 @@ function M.watchAcks(S, tab, w)
         end
       end
     end
-  end)
+  end, true)
 end
 
 --- Report every group send whose members have all answered, or whose wait

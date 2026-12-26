@@ -101,7 +101,9 @@ import totoro.ocelot.brain.workspace.Workspace;
  *                   mounts a labelled disk at /mnt/NAME
  *   --floppy-in NAME   the floppy in the drive at power-on (default: none)
  *   --script FILE   drive the machine: see runScript for the steps
- *   --trace         write every distinct screen to frames.txt
+ *   --trace         write every distinct screen to frames.txt, looked at
+ *                   four times a second
+ *   --trace-ticks   the same, looked at every tick (what a player sees)
  *
  * Without --script the machine runs until it powers itself off. Exit: 0 it
  * did, 2 still running at the timeout, 3 it never started, 4 it stopped
@@ -889,12 +891,13 @@ public class HeadlessTOS {
   }
 
   static Path tracePath;
+  static int traceEvery = 5;     // ticks between looks at the screen
   static String lastTraced = "";
 
   static void trace(Path work, long start, String frame) throws Exception {
     if (tracePath == null || frame.equals(lastTraced)) return;
     lastTraced = frame;
-    String head = String.format("=== t=%.1fs%n", (System.nanoTime() - start) / 1e9);
+    String head = String.format("=== t=%.2fs%n", (System.nanoTime() - start) / 1e9);
     Files.write(tracePath, (head + frame).getBytes(StandardCharsets.UTF_8),
         StandardOpenOption.CREATE, StandardOpenOption.APPEND);
   }
@@ -975,7 +978,7 @@ public class HeadlessTOS {
       boolean running = machine.isRunning();
       if (running) { everRan = true; downSince = 0; }
       String frame = null;
-      if (tick % 5 == 0 && tracePath != null) trace(work, start, frame = screenText(screen));
+      if (tick % traceEvery == 0 && tracePath != null) trace(work, start, frame = screenText(screen));
 
       // Two input events per tick: fast enough to type a command in a
       // second, slow enough that nothing a human could not do is tested.
@@ -1081,6 +1084,18 @@ public class HeadlessTOS {
           int button = a.length > 3 && a[3].equals("right") ? 1 : 0;
           input.add(() -> screen.mouseDown(x, y, button, USER));
           input.add(() -> screen.mouseUp(x, y, button, USER));
+          done = true;
+          break;
+        }
+        // Press at the first point, pull to each of the next, let go at the last.
+        case "drag": {
+          String[] a = line.split("\\s+");
+          for (int i = 1; i + 1 < a.length; i += 2) {
+            double x = Double.parseDouble(a[i]) - 1, y = Double.parseDouble(a[i + 1]) - 1;
+            if (i == 1) input.add(() -> screen.mouseDown(x, y, 0, USER));
+            else input.add(() -> screen.mouseDrag(x, y, 0, USER));
+            if (i + 3 >= a.length) input.add(() -> screen.mouseUp(x, y, 0, USER));
+          }
           done = true;
           break;
         }
@@ -1312,7 +1327,8 @@ public class HeadlessTOS {
       System.exit(64);
     }
     String script = opt(args, "--script", null);
-    if (flag(args, "--trace")) tracePath = work.resolve("frames.txt");
+    if (flag(args, "--trace-ticks")) traceEvery = 1;
+    if (flag(args, "--trace") || flag(args, "--trace-ticks")) tracePath = work.resolve("frames.txt");
 
     Files.createDirectories(work.resolve("libs"));
     Files.createDirectories(work.resolve("ws"));

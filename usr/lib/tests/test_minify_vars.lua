@@ -320,20 +320,21 @@ end
 -- into `setForeground(...)\n(proc.signalKernel or ...)(...)`: one call
 -- chain, which calls setForeground's `true` and stops with "attempt to
 -- call a boolean value" before the process is told to repaint. Four in
--- kernel/init.lua, one each in the shell's apps.lua and executor.lua.
+-- kernel/init.lua (one is in taskview.lua since the Monitor moved), one each in the shell's apps.lua and executor.lua.
 print()
 print("-- the real focus switches keep their `;(` --")
 do
   local strip = dofile(prefix .. "build/strip.lua")
-  for _, f in ipairs({ { "tos/kernel/init.lua", 4 }, { "tos/shell/panels/apps.lua", 1 },
+  for _, f in ipairs({ { "tos/kernel/init.lua", 3 }, { "tos/kernel/taskview.lua", 1 }, { "tos/shell/panels/apps.lua", 1 },
                        { "tos/shell/panels/executor.lua", 1 } }) do
     local src = readAll(prefix .. f[1])
     if src then
       local out, err = mv.minify(strip.strip(src:gsub("\r\n", "\n"), { minify = true }), f[1])
       test(f[1] .. " minifies (" .. tostring(err) .. ")", out ~= nil)
       if out then
-        local _, joined = out:gsub("%)\n%(%w+%.signalKernel", "")
-        local _, kept = out:gsub("%);%(%w+%.signalKernel", "")
+        -- The minifier starts a new line every so often, also inside `;(`.
+        local _, joined = out:gsub("%)%s*%(%s*%w+%.signalKernel", "")
+        local _, kept = out:gsub("%);%s*%(%s*%w+%.signalKernel", "")
         eq(f[1] .. ": no signal call chained onto setForeground", 0, joined)
         eq("...and every one kept as its own statement", f[2], kept)
       end

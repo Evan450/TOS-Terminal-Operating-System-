@@ -124,7 +124,6 @@ function M.underPressure()
   local c = comp()
   if not c then return false end
   local total = c.totalMemory and c.totalMemory() or 0
-  local free  = c.freeMemory  and c.freeMemory()  or 0
   if total <= 0 then return false end
   local pct = DEFAULT_PRESSURE_PCT
   local K = _G._TOS and _G._TOS.kernel
@@ -135,7 +134,12 @@ function M.underPressure()
       if v and v >= 0 and v <= 100 then pct = v end
     end
   end
-  return free < (total * pct / 100)
+  --! Garbage is not pressure: read raw, a tab was written to the disk, and
+  --! read back when it was looked at, with half the memory really free.
+  local need = total * pct / 100
+  local hal = package.loaded["kernel.hal"]
+  local free = hal and hal.freeMemory and hal.freeMemory(need) or c.freeMemory and c.freeMemory() or 0
+  return free < need
 end
 
 --- Page out every cold (non-active, non-live) view buffer. Returns the
@@ -182,8 +186,7 @@ function M.close(S, idx)
   -- matter which path closed the tab (^Q, F4, /quit, menu).
   local ok, apps = pcall(require, "shell.panels.apps")
   if ok and apps then
-    if apps.ensureBuiltins then pcall(apps.ensureBuiltins) end
-    local app = apps.get(tab.type)
+    local app = apps.need(tab.type)
     if app and app.onClose then pcall(app.onClose, S, tab) end
   end
   -- Release the swap entry rather than paging the buffer back in just to
@@ -191,6 +194,7 @@ function M.close(S, idx)
   -- leaving the entry behind would hold cap until the next reboot wipes it.
   M.dropPaged(tab)
   table.remove(S.tabs, idx)
+  if ok and apps then apps.release(S, tab.type) end
   if S.activeTab > #S.tabs then S.activeTab = #S.tabs end
   if S.activeTab < 1 then S.activeTab = 1 end
   return true

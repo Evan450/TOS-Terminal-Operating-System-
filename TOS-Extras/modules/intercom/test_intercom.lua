@@ -569,6 +569,11 @@ package.loaded["shell.panels.tabs"] = {
   find = function() return nil end,
   close = function() end,
 }
+-- As a TOS without ui.statusRow has it; the row every tab shares is driven for
+-- real in TOS-Dev's test_app_menus.lua.
+package.loaded["shell.panels.ui"] = {
+  drawRampBar = function(D, _, y, _, left, _, fg, bg) D.set(1, y, left, fg, bg) end,
+}
 local app = loadMod("usr/lib/intercomapp.lua")
 test("intercomapp loads", app ~= nil)
 
@@ -644,7 +649,7 @@ if app then
   test("the cue list is drawn", painted:find("fuel%-low") ~= nil)
   test("the catalog error is drawn", painted:find("bad line", 1, true) ~= nil)
   test("the heard log is drawn", painted:find("Reactor offline.", 1, true) ~= nil)
-  test("the key hints are drawn", painted:find("test", 1, true) ~= nil)
+  test("the key hints are drawn", painted:find("T Test here", 1, true) ~= nil)
 
   -- A Heard entry too long for its half of the split used to be cut with
   -- no marker at all, so a full-looking line could actually be missing

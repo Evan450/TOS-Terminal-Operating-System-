@@ -1,153 +1,58 @@
 -- ╔══════════════════════════════════════════════════════════════╗
--- ║  Regression Test: the two budgets that do not exist on OC     ║
+-- ║  Regression Test: nothing leans on debug.sethook              ║
 -- ║                                                                ║
--- ║  TOS enforces two limits with debug.sethook:                   ║
--- ║    * kernel/process.lua  — the scheduler's wall-clock          ║
--- ║      preemption budget, which kills a process that will not    ║
--- ║      yield;                                                    ║
--- ║    * kernel/net/remote.lua — the remote-exec step budget and   ║
--- ║      its memory-pressure abort, wrapped around attacker-       ║
--- ║      supplied Lua from a trusted peer.                         ║
+-- ║  OpenComputers' machine.lua builds the sandbox's debug table   ║
+-- ║  out of exactly four entries (getinfo, traceback, getlocal,    ║
+-- ║  getupvalue) and keeps sethook: the machine enforces its "too  ║
+-- ║  long without yielding" deadline with it, and guest code that  ║
+-- ║  could call it could disarm that.                              ║
 -- ║                                                                ║
--- ║  OPENCOMPUTERS DOES NOT EXPORT debug.sethook. Its machine.lua  ║
--- ║  builds the sandbox's debug table out of exactly four entries  ║
--- ║  — getinfo, traceback, getlocal, getupvalue — and withholds    ║
--- ║  sethook on purpose: the machine uses its own hook to enforce  ║
--- ║  the "too long without yielding" deadline, and guest code that ║
--- ║  could call sethook could disarm it. OpenOS, which is real OC  ║
--- ║  code, only ever calls debug.traceback.                        ║
--- ║                                                                ║
--- ║  So on every real machine both guards are skipped, and both    ║
--- ║  are skipped SILENTLY — the source reads exactly as though the ║
--- ║  budget were armed. That is the bug this file exists for: not  ║
--- ║  the missing hook, which cannot be helped, but the claim.      ║
--- ║                                                                ║
--- ║  What is pinned here is therefore honesty, not enforcement:    ║
--- ║  both modules can be ASKED whether the budget is real, they    ║
--- ║  answer correctly in both worlds, and the code still installs  ║
--- ║  the hook wherever one does exist (which is every off-box run, ║
--- ║  so the suite still exercises the enforcement path).           ║
+-- ║  TOS built three limits on it all the same: the scheduler's    ║
+-- ║  budget for a process, rsh's for a command and the cluster     ║
+-- ║  Manager's cancel. Off-box they worked, and on every real      ║
+-- ║  machine `if debug and debug.sethook then` skipped them        ║
+-- ║  without a word. Since 2026-12-25 programs, rsh commands and   ║
+-- ║  cluster tasks have countdowns in their loops instead          ║
+-- ║  (kernel.instrument; test_time_slices.lua, test_remote_env.lua ║
+-- ║  and test_cluster_long_tasks.lua hold them to it with a debug  ║
+-- ║  table like OpenComputers'), and nothing may go back.          ║
 -- ╚══════════════════════════════════════════════════════════════╝
 -- Run: lua usr/lib/tests/test_sethook_absent.lua   (from the TOS-Dev root)
 
 local passed, failed = 0, 0
-local function test(name, cond)
+local function test(name, cond, why)
   if cond then passed = passed + 1; print("  PASS: " .. name)
-  else failed = failed + 1; print("  FAIL: " .. name) end
+  else failed = failed + 1; print("  FAIL: " .. name .. (why and "  (" .. tostring(why) .. ")" or "")) end
 end
 local function eq(name, expected, actual)
-  if expected == actual then passed = passed + 1; print("  PASS: " .. name)
-  else
-    failed = failed + 1
-    print("  FAIL: " .. name .. "  (expected " .. tostring(expected)
-      .. ", got " .. tostring(actual) .. ")")
-  end
+  test(name, expected == actual, "expected " .. tostring(expected) .. ", got " .. tostring(actual))
 end
 
 local here = (arg and arg[0]) or "usr/lib/tests/test_sethook_absent.lua"
 local base = here:gsub("[^/\\]*$", "")
 
-package.path = base .. "../../../tos/?.lua;tos/?.lua;TOS-Dev/tos/?.lua;"
-  .. base .. "../../../tos/?/init.lua;tos/?/init.lua;" .. package.path
-package.loaded["computer"] = { uptime = function() return 0 end,
-  freeMemory = function() return 4e6 end, totalMemory = function() return 8e6 end,
-  pullSignal = function() return nil end, beep = function() end }
-package.loaded["component"] = { list = function() return function() end end,
-  proxy = function() end, isAvailable = function() return false end }
-
-local proc   = require("kernel.process")
-local remote = require("kernel.net.remote")
-
-print("=== debug.sethook availability Tests ===")
+print("=== nothing leans on debug.sethook ===")
 print()
-
--- ── The probes exist at all ────────────────────────────────────────
--- Without these there is no way for anything — doctor, ps, a future
--- caller — to find out whether the guarantee is real.
-test("process exposes preemptionAvailable",
-  type(proc.preemptionAvailable) == "function")
-test("remote exposes stepBudgetAvailable",
-  type(remote.stepBudgetAvailable) == "function")
-if type(proc.preemptionAvailable) ~= "function"
-   or type(remote.stepBudgetAvailable) ~= "function" then
-  print("Results: " .. passed .. " passed, " .. (failed + 1) .. " failed")
-  print("*** TESTS FAILED ***"); os.exit(1)
-end
-
--- ── This host DOES have sethook, so both must say yes ──────────────
-local realDebug = debug
-test("the test host really has debug.sethook (else the rest is vacuous)",
-  type(debug) == "table" and type(debug.sethook) == "function")
-eq("preemption reports available here", true, proc.preemptionAvailable())
-eq("step budget reports available here", true, remote.stepBudgetAvailable())
-
--- ── Now be OpenComputers ───────────────────────────────────────────
--- machine.lua's sandbox debug table, verbatim in shape: the four entries
--- OC exports and nothing else.
-debug = {
-  getinfo    = realDebug.getinfo,
-  traceback  = realDebug.traceback,
-  getlocal   = realDebug.getlocal,
-  getupvalue = realDebug.getupvalue,
-}
-test("the OC-shaped debug table has no sethook", debug.sethook == nil)
-test("...and no gethook either", debug.gethook == nil)
-eq("preemption reports UNAVAILABLE on OC", false, proc.preemptionAvailable())
-eq("step budget reports UNAVAILABLE on OC", false, remote.stepBudgetAvailable())
-test("traceback is still there (OC does export that one)",
-  type(debug.traceback) == "function")
-debug = realDebug
-eq("restored: preemption available again", true, proc.preemptionAvailable())
-
--- ── The probe must read the LIVE global, not a boot-time snapshot ──
--- A value captured at require() time would answer for the host that
--- loaded the module, not the one running it.
 do
-  debug = { traceback = realDebug.traceback }
-  local duringA = proc.preemptionAvailable()
-  local duringB = remote.stepBudgetAvailable()
-  debug = realDebug
-  eq("process probe is evaluated per call", false, duringA)
-  eq("remote probe is evaluated per call", false, duringB)
-end
-
--- ── The code must still GUARD, and must still say something ────────
--- Behavioural coverage of handleExec would mean standing up net, trust,
--- protocol and a verified peer. What has to hold is narrow: the hook is
--- installed only behind a guard, and its absence is announced rather than
--- passed over in silence — silence is what let this read as a working
--- control.
-print()
-print("-- the guards and the notice --")
-local function readFile(rel)
-  for _, p in ipairs({ base .. "../../../" .. rel, rel, "TOS-Dev/" .. rel }) do
-    local fh = io.open(p, "r")
-    if fh then local s = fh:read("*a"); fh:close(); return s end
+  local list = assert(loadfile("tos/system_manifest.lua"))()
+  local paths, read, users = {}, 0, {}
+  for _, f in ipairs(list) do paths[#paths + 1] = f.path:sub(2) end
+  for _, dir in ipairs({ "../TOS-Extras/", "TOS-Extras/" }) do
+    paths[#paths + 1] = dir .. "cluster/manager-skeleton/usr/lib/cluster-manager.lua"
   end
-end
-do
-  local r = readFile("tos/kernel/net/remote.lua")
-  test("remote.lua is readable", r ~= nil)
-  if r then
-    test("the hook is installed only behind a guard",
-      r:find("if debug and debug.sethook then", 1, true) ~= nil)
-    test("the missing budget is warned about, once",
-      r:find("warnBudgetOnce", 1, true) ~= nil)
-    test("...and the warning fires on the exec path",
-      r:match("handleExec.-warnBudgetOnce") ~= nil)
-    test("the notice names OpenComputers as the reason",
-      r:find("OpenComputers", 1, true) ~= nil)
+  for _, path in ipairs(paths) do
+    local h = path:match("%.lua$") and io.open(path, "rb")
+    if h then
+      read = read + 1
+      for line in h:read("a"):gmatch("[^\r\n]+") do
+        local code = line:gsub("%-%-.*$", "")
+        if code:find("sethook", 1, true) then users[#users + 1] = path end
+      end
+      h:close()
+    end
   end
-  local p = readFile("tos/kernel/process.lua")
-  test("process.lua is readable", p ~= nil)
-  if p then
-    test("preemption is installed only behind a guard",
-      p:find("type(debug) == \"table\" and debug.sethook", 1, true) ~= nil)
-    -- The old comment asserted the fallback "DOES work on OC". Nothing may
-    -- say that again.
-    test("nothing claims the wall-clock fallback works on OC",
-      p:find("DOES work on OC", 1, true) == nil)
-  end
+  test("the system's files were read (" .. read .. ")", read > 100)
+  eq("none of them uses the hook", "", table.concat(users, " "))
 end
 
 -- ── Corroboration from the reference tree, if it is here ───────────

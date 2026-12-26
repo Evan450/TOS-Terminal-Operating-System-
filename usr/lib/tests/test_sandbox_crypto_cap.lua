@@ -140,6 +140,7 @@ package.loaded["kernel.serialize"] = {
 }
 local lastOpts
 package.loaded["kernel.sandbox"] = {
+  load = function(src, name, env) return load(src, name, "t", env) end,
   build = function(opts) lastOpts = opts or {}; return {} end,
 }
 package.loaded["kernel.users"] = { currentSession = function() return nil end }

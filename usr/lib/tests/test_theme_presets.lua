@@ -129,6 +129,10 @@ local savedFiles = {}
 local securefsStub = {
   exists = function(path) return savedFiles[path] == true end,
 }
+do    -- never set up: a one-colour screen, where Settings still has the row
+  local ok, why = theme.apply("amber")
+  test("where themes are off, picking one says why", true, ok == false and tostring(why):find("Tier 1 screen", 1, true) ~= nil)
+end
 theme.init({ display = displayStub, securefs = securefsStub, serialize = {} })
 
 test("apply('nord') succeeds", true, (theme.apply("nord")))

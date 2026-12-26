@@ -134,20 +134,24 @@ end
 -- Drawing: tiles
 -- ============================================================
 
+local SINGLE = { "┌", "─", "┐", "│", "└", "┘" }
+local DOUBLE = { "╔", "═", "╗", "║", "╚", "╝" }   -- the frame of what takes every key
+
 --- Draw one bordered tile. r = {x,y,w,h}; opts = { glyph, label,
---- selected, dim }. Frames are drawn as whole runs (never byte-sliced)
---- like the dialog boxes; the glyph gets its own single-cell set.
+--- selected, dim, carried }. Frames are drawn as whole runs (never
+--- byte-sliced) like the dialog boxes; the glyph gets its own single-cell set.
 function ui.drawTile(D, th, r, opts)
   opts = opts or {}
   local bg    = opts.selected and (th.sel_bg or th.highlight) or (th.panel_bg or th.bg)
   local fg    = opts.selected and (th.sel_fg or th.bg) or (opts.dim and (th.dim or th.fg) or th.fg)
   local frame = opts.selected and (th.highlight or th.title) or (th.border or th.dim or th.fg)
   local interior = r.w - 2
-  D.set(r.x, r.y, "┌" .. string.rep("─", interior) .. "┐", frame, bg)
+  local c = opts.carried and DOUBLE or SINGLE
+  D.set(r.x, r.y, c[1] .. string.rep(c[2], interior) .. c[3], frame, bg)
   for row = 1, r.h - 2 do
-    D.set(r.x, r.y + row, "│" .. string.rep(" ", interior) .. "│", frame, bg)
+    D.set(r.x, r.y + row, c[4] .. string.rep(" ", interior) .. c[4], frame, bg)
   end
-  D.set(r.x, r.y + r.h - 1, "└" .. string.rep("─", interior) .. "┘", frame, bg)
+  D.set(r.x, r.y + r.h - 1, c[5] .. string.rep(c[2], interior) .. c[6], frame, bg)
   -- Glyph one row above the label, both inside the frame.
   local gy = r.y + r.h - 3
   local ly = r.y + r.h - 2
@@ -226,7 +230,7 @@ end
 -- ============================================================
 
 --- Full-width bar with ▓▒░ caps and ░ filler; `left` is the bright
---- text, `right` (machine-generated ASCII) sits before the right cap.
+--- text, `right` sits before the right cap.
 function ui.drawRampBar(D, th, y, W, left, right, fg, bg)
   fg = fg or th.statusbar_fg or th.bar_fg or th.fg
   bg = bg or th.statusbar_bg or th.bar_bg or th.bg
@@ -259,11 +263,12 @@ function ui.drawRampBar(D, th, y, W, left, right, fg, bg)
   local rightStart = (W > 6) and (W - 2) or (W + 1)
   if right and #right > 0 then
     local rt = " " .. right .. " "
-    local rx = W - 3 - #rt
+    local rw = uwidth(rt)
+    local rx = W - 3 - rw
     if rx > 5 + lw + 2 then
       D.set(rx, y, rt, fg, bg)
       -- filler between the right text and the right cap
-      local fx = rx + #rt
+      local fx = rx + rw
       if fx <= W - 3 then D.fill(fx, y, W - 2 - fx, 1, "░", cap, bg) end
       rightStart = rx
     end
@@ -271,6 +276,67 @@ function ui.drawRampBar(D, th, y, W, left, right, fg, bg)
   -- filler between whatever was painted on the left and the right side
   local fx = labelEnd + 1
   if fx <= rightStart - 1 then D.fill(fx, y, rightStart - fx, 1, "░", cap, bg) end
+end
+
+-- ============================================================
+-- The bottom row of a tab
+-- ============================================================
+
+--- What goes on a row of `room` cells, as the texts and the number of the
+--- first key among them. `facts` and `keys` are each the most important
+--- first, and what does not fit is left out from the end; the last key, which
+--- is how to leave, goes in before the others. Pure.
+function ui.rowParts(facts, keys, room)
+  local out, n = {}, #keys
+  local leave = keys[n]
+  local leaveW = leave and uwidth(leave) + 3 or 0
+  if room - leaveW < 12 then leave, leaveW = nil, 0 end
+  out[1] = ufit(facts[1] or "", room - leaveW)
+  local used = uwidth(out[1]) + leaveW
+  local function take(text)
+    local w = uwidth(text) + 3
+    if used + w > room then return false end
+    out[#out + 1], used = text, used + w
+    return true
+  end
+  for i = 2, #facts do if facts[i] and not take(facts[i]) then break end end
+  local firstKey = #out + 1
+  for i = 1, n - 1 do if keys[i] and not take(keys[i]) then break end end
+  if leave then out[#out + 1] = leave end
+  return out, firstKey
+end
+
+--- The bottom row of a tab, the same in every one: `facts` (what matters
+--- here: { "notes.txt", "Ln 1, Col 2", "saved" }, a false is skipped), then the
+--- `keys` ({ "^S Save", "F9 Menus", "^Q Close" }), as many as fit. A key that
+--- is written as shell.keys writes one can be clicked. `note` is said instead,
+--- for one key. On a wide screen what the person picked for Home's status bar
+--- is at the right end (S.widgetLine, events.lua, which also keeps it going).
+function ui.statusRow(S, facts, keys, note)
+  local T, W = S.T, S.W
+  local right = not note and W >= 100 and S.widgetLine and S.widgetLine() or nil
+  if right and uwidth(right) > W - 60 then right = nil end        -- the tab's own come first
+  local left, firstKey = note, nil
+  if not note then
+    left, firstKey = ui.rowParts(facts, keys, W - 9 - (right and uwidth(right) + 4 or 0))
+    local sum = table.concat(left, " · ", 1, firstKey - 1)
+    if left[firstKey] then sum = sum .. " │ " .. table.concat(left, " · ", firstKey) end
+    left, facts.parts, facts.firstKey = sum, left, firstKey
+  end
+  S._row = { tab = S.tabs and S.tabs[S.activeTab], facts = facts, keys = keys, wide = right ~= nil }
+  ui.drawRampBar(S.D, T, S.H, W, left, right, T.statusbar_fg or T.bar_fg, T.statusbar_bg or T.bar_bg)
+end
+
+--- The key under cell `x` of the front tab's bottom row, or nil.
+function ui.rowKeyAt(S, x)
+  local row = S._row
+  if not (row and row.facts.parts and row.tab == S.tabs[S.activeTab]) then return nil end
+  local at = 6                                -- where drawRampBar puts the text
+  for i, text in ipairs(row.facts.parts) do
+    local w = uwidth(text)
+    if x >= at and x < at + w then return i >= row.facts.firstKey and text:match("^%S+") or nil end
+    at = at + w + 3
+  end
 end
 
 -- ============================================================

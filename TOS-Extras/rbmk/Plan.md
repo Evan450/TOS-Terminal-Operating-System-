@@ -1,4 +1,4 @@
-# RBMK Controller — plan (v1.0.0: bound to the real console; in-world verification still to do)
+# RBMK Controller — plan (v1.1.0: bound to the real console, and a guard for the operator agent; in-world verification still to do)
 
 A reactor control + display add-on for HBM's Nuclear Tech Mod RBMK
 multiblocks, structured like the cluster add-on: the **safety-critical
@@ -20,7 +20,8 @@ OpenOS** satellites.
 | Piece | Where | Kind |
 |-------|-------|------|
 | `rbmk-controld` | TOS, rc.d service | polls the RBMK console component, evaluates safety rules, broadcasts telemetry, owns SCRAM |
-| `rbmk` command | TOS shell | status, limits, manual SCRAM, the SKALA panel, the display wall |
+| `reactor-guard` | TOS, a second rc.d service, off by default | takes a rod level from the cluster Master, inside an envelope, and puts the rods back when it goes silent |
+| `rbmk` command | TOS shell | status, limits, manual SCRAM, the SKALA panel, the display wall, the guard's state and switch |
 | `rbmk-display.lua` | OpenOS | single-file telemetry renderer; drives every screen on the machine, time-slicing one GPU across several if need be |
 
 ## Hardware / capability notes
@@ -39,7 +40,10 @@ OpenOS** satellites.
 ## Safety design (drafting rules)
 
 1. The controller is authoritative; displays are strictly read-only
-   consumers. No network input ever moves a rod.
+   consumers. No network input moves a rod, with one exception that is
+   off until an operator starts it: `reactor-guard` (1.1.0) lets the one
+   machine named in its config ask for a level, and the controller still
+   decides whether the rods may move.
 2. SCRAM must work with the network down: local command + a redstone
    AZ-5 input line evaluated in the controld poll loop.
 3. Watchdog both ways: controld marks telemetry frames with a sequence
@@ -69,6 +73,7 @@ per tick or needs delta frames.
 
 ## Status
 
+**v1.1.0 (2026-12-23) — reactor-guard: a level asked for from the Master.**
 **v1.0.0 (2026-10-23) — bound to the real console.**
 **v0.2.0 (2026-09-05) — the SKALA panel and the display wall.**
 **v0.1.0 (2026-07-19) — controller half, survey-first.**
@@ -105,8 +110,9 @@ that looks like a control field are refused by the display-side
 validator — so the unauthenticated broadcast channel can't become rod
 control.
 
-Open question #4 answered for v1: **read-only + SCRAM**. The only write
-this package performs is the shutdown.
+Open question #4 answered for 1.0: **read-only + SCRAM**. That is still
+all `rbmk-controld` does by itself. 1.1.0 below is write control, earned
+as a separate service.
 
 ### 0.2.0 — the panel
 
@@ -146,8 +152,8 @@ for. Nothing caught it because the display half did not exist yet.
 It is now a **raw modem broadcast on port 2200** of fixed primitive
 arguments — no serialized table, so there is no parser for an
 unauthenticated channel to attack. Still strictly one-way: the
-controller never opens the port, so the machine that owns SCRAM still
-has no inbound network path.
+controller never opens the port, so telemetry gives the machine that
+owns SCRAM no inbound network path.
 
 ### 1.0.0 — the binding stops being a guess
 
@@ -179,6 +185,53 @@ What changed, and why each piece is the way it is:
 - The old name-matching profile stays as `hbm-generic` for a fork that
   really has getters, and is no longer the default.
 
+### 1.1.0 — reactor-guard
+
+The operator agent (`cluster/ai-operator-spec-draft.md`, section 6) wants to
+ask for reactor power. What was decided, and why:
+
+- **A second service, not a mode of the first.** "Nothing arriving over the
+  network can move a rod" is worth more as a sentence with no conditions in
+  it than as a default setting. Not started, `reactor-guard` leaves it true,
+  and a test counts the controller's network handlers: none.
+- **The controller stays the only code that touches the console.** It grew
+  one function, `moveRods(rods, level, why)`, which checks for a SCRAM and a
+  fresh `ok` reading itself, and `requestScram(why)`, the same latch the
+  poll uses. A guard with a bug in it still cannot withdraw a rod out of a
+  warning.
+- **The revert runs in the controller's poll**, through a hook. A timer in
+  the guard, or a packet, would be one more thing that can fail in exactly
+  the situation the revert is for.
+- **It only ever pushes in.** The target of a revert is
+  `min(what was applied, safe_level)`. The spec's first draft had
+  `safe_level = 0.70`, on the idea that 0 is out; on the real console 0 is
+  fully *in*, so that would have pulled the rods most of the way out when
+  the link died.
+- **setColorLevel rather than setLevel.** `setLevel` puts every manual rod at
+  one level. A colour group leaves the operator's own pattern alone, so that
+  is what the config recommends, and it defaults to no rods at all.
+- **`getColumnData` gives a rod's position, not its target**, and rods take
+  about 18 seconds from end to end. The guard therefore compares later
+  requests with the level it last *applied*, and only the first one with
+  where the rods are.
+- **Rods found below where they had already got to were put there by
+  somebody.** The guard hands them over and switches the agent off, rather
+  than fighting a hand on a lever.
+
+- **What the agent holds is on disk before a rod moves, and the controller
+  undoes it.** The file is read by `rbmk-controld` at its start, because the
+  guard itself refuses to start without a network or a config, and those are
+  the days a level is left standing. A raise that cannot be written down is
+  refused. A file that cannot be read counts as a level of 1.
+- **Unknown means in.** Rods the scan cannot see after a restart, or a guard
+  that raises five polls in a row, get a target of 0 rather than
+  `safe_level`: only 0 is never a withdrawal.
+
+What the console cannot tell us, and so is not claimed: whether the rods
+that were told to move are moving. A ReaSim rod without power accepts its
+target and stays where it is. So the guard looks again after a minute, tells
+them once more and says so on the screen; it cannot do more than that.
+
 ### Open questions, updated
 
 1. **HBM RBMK OC component names + methods — ANSWERED (1.0.0), from the
@@ -194,7 +247,8 @@ What changed, and why each piece is the way it is:
 3. Multi-reactor: still untouched. The panel takes a reactor `name` from
    the frame, so several controllers on one port would interleave —
    a display would need to filter on it.
-4. Answered in v1 (read-only + SCRAM).
+4. Answered in 1.0 (read-only + SCRAM), and again in 1.1.0 (a level,
+   through `reactor-guard`).
 
 ### Next
 1. **The in-game survey** — run `rbmk survey` against a console linked
@@ -206,4 +260,7 @@ What changed, and why each piece is the way it is:
 2. Then verify the panel in-world: cell alignment at 15x15 on a tier-3
    screen, the satellite's GPU time-slicing across more screens than
    GPUs, and whether `mapInterval` needs raising on a real console.
-3. Multi-reactor (#3) if more than one reactor ever shares a port.
+3. The same for `reactor-guard`: that a colour group painted at the console
+   follows `setColorLevel`, how fast it travels, and that the level read
+   back settles where it was sent (the tests assume a tolerance of 0.005).
+4. Multi-reactor (#3) if more than one reactor ever shares a port.
