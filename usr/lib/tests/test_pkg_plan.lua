@@ -269,6 +269,42 @@ do
   test("to 1.1.0", "1.1.0", version(pkg, "lib"))
 end
 
+--! ai-uplink says it cannot share a machine with cluster-master. `pkg install
+--! --all --dry-run` promised it all the same, and a real install put in what it
+--! needs first, only to take that out again. (headless, 2026-12-26)
+print("-- a package that cannot be here beside another --")
+do
+  local pkg, F = machine()
+  preinstall(pkg, F, "master", "1.0.0")
+  put(F, "/x/a", "dep", "1.0.0")
+  put(F, "/x/a", "uplink", "1.0.0", '{ "dep" }', 'conflicts = { "master" }')
+  local plan = pkg.planByName("uplink", opts())
+  test("the plan says so", "conflict", kinds(plan))
+  local wrote, real = 0, F.writeFile
+  F.writeFile = function(...) wrote = wrote + 1; return real(...) end
+  local okI, err = install(pkg, "uplink")
+  test("it is refused", false, okI)
+  test("...by its code", true, tostring(err):find("E-613", 1, true) ~= nil)
+  test("...with nothing written, its dependency neither", 0, wrote)
+  F.writeFile = real
+  test("--force goes past it", true, (install(pkg, "uplink", { force = true })))
+
+  pkg, F = machine()
+  preinstall(pkg, F, "uplink", "1.0.0", nil, 'conflicts = { "master" }')
+  put(F, "/x/a", "master", "1.0.0")
+  test("the other way round too", "conflict", kinds(pkg.planByName("master", opts())))
+end
+do
+  -- The copy that goes takes its conflict along. (The install itself, on a
+  -- real kernel.fs: test_pkg_shared_upgrade.lua)
+  local pkg, F = machine()
+  preinstall(pkg, F, "lib", "1.0.0", nil, 'conflicts = { "app" }')
+  put(F, "/x/a", "lib", "2.0.0")
+  put(F, "/x/a", "app", "1.0.0", '{ "lib >=2.0" }')
+  local plan = pkg.planByName("app", opts())
+  test("with an old copy that the plan replaces there is none", "", kinds(plan))
+end
+
 print()
 print(string.format("Results: %d passed, %d failed", passed, failed))
 if failed > 0 then print("*** TESTS FAILED ***"); os.exit(1)

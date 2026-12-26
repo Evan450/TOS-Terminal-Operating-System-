@@ -160,6 +160,19 @@ do
   test("...with nothing changed", before, whole(D))
 end
 
+print("-- a conflict goes with the old copy that has it --")
+do
+  local D = machine()
+  D.put(REPO, lib("lib", "1.0.0", nil, { conflicts = { "app" } }))
+  assert(D.install("lib"))
+  D.put(REPO, lib("lib", "2.0.0"))
+  D.put(REPO, lib("app", "1.0.0", { "lib >=2.0" }))
+  local okI, err = D.installByName("app", AGREE)
+  ok("app goes in", okI)
+  if not okI then print("      (" .. tostring(err) .. ")") end
+  test("...beside the new lib", "2.0.0", version(D, "lib"))
+end
+
 print("-- a library that would stop answering a name somebody uses --")
 do
   local D = machine()
@@ -549,6 +562,33 @@ do
   has("...and it counts them", out, "12 upgraded, 0 failed")
   D.answer = function() error("asked") end
   has("with nothing left it does not ask", D.shell("upgrade", "--all"), "Nothing to upgrade")
+end
+
+--! It closed every upgrade with a line about services, a calculator's too, and
+--! named none. (What a running one keeps: test_pkg_running_service.lua)
+print("-- it names the services that still run the old version --")
+do
+  local D = machine()
+  local function put(name, version, svc)
+    local files = { ["/usr/lib/" .. name .. ".lua"] = "return '" .. version .. "'" }
+    if svc then files["/etc/rc.d/" .. name .. ".lua"] = "return { start = function() end, stop = function() end }" end
+    D.put("/usr/repo", { name = name, version = version, kind = svc and "service" or "lib" }, files)
+  end
+  put("post", "1.0.0", true); put("sums", "1.0.0")
+  assert(D.install("post")); assert(D.install("sums"))
+  assert(D.rc.start("post"))
+  put("sums", "2.0.0")
+  local out = D.shell("upgrade", "--all", "--yes")
+  has("one without a service goes in", out, "1 upgraded, 0 failed")
+  ok("...and nothing is said of services", not out:lower():find("restart", 1, true))
+  put("post", "2.0.0", true)
+  out = D.shell("upgrade", "post")
+  has("one with a service that runs: how to restart it", out, "service restart post")
+  D.rc.stop("post")
+  put("post", "3.0.0", true)
+  out = D.shell("upgrade", "post")
+  has("one that is stopped goes in", out, "1 upgraded, 0 failed")
+  ok("...with nothing to restart", not out:lower():find("restart", 1, true))
 end
 
 print()

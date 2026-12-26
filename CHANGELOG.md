@@ -23,8 +23,10 @@ SemVer: MAJOR.MINOR.PATCH. Codenames are tracked in `Codenames.txt`.
 
 The details follow, newest first.
 
-Everything since v1.5.0, in 379 rounds of work:
+Everything since v1.5.0, in 381 rounds of work:
 
+- [A package that conflicts is refused before anything is done](#a-package-that-conflicts-is-refused-before-anything-is-done)
+- [An upgrade under a running service](#an-upgrade-under-a-running-service)
 - [A shell that does not fit no longer loops](#a-shell-that-does-not-fit-no-longer-loops)
 - [Fewer files written over unasked](#fewer-files-written-over-unasked)
 - [The Intercom: a worse alarm is not held back](#the-intercom-a-worse-alarm-is-not-held-back)
@@ -404,6 +406,16 @@ Everything since v1.5.0, in 379 rounds of work:
 - [A crash you can read from across the room](#a-crash-you-can-read-from-across-the-room)
 - [A failed write changes nothing](#a-failed-write-changes-nothing)
 - [Findable](#findable)
+
+### A package that conflicts is refused before anything is done
+
+`pkg install --all --dry-run` promised packages that a real install then refused, because they cannot share the machine with one that is there (`ai-uplink` beside `cluster-master`). The dry run says so now. And the install itself is refused at the start, instead of after what the package needs was fetched and put in, only to be taken out again.
+
+### An upgrade under a running service
+
+`pkg upgrade` leaves a package's service running on the old version, for you to restart when it suits. But the package's commands loaded a second copy of its library, which knew nothing of that service. `mail` said "the mail service is stopped" while it ran, and `rbmk scram` did not find the running reactor controller: the rods went in once, but nothing latched it, so the operator agent could have drawn them out again. The commands now stay with the service they belong to until it is restarted.
+
+The upgrade also names the services to restart (`service restart mail`) instead of ending every upgrade with a general remark, a calculator's too.
 
 ### A shell that does not fit no longer loops
 

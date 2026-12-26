@@ -787,7 +787,7 @@ return function(C, S, deps)
       --! until the command was typed again. A refusal waits for the next
       --! round now, and there is one as long as something went in.
       --! (test_pkg_shared_upgrade.lua)
-      local refused, before = {}, 0
+      local refused, before, running = {}, 0, {}
       local function upgradeOne(u)
         local how = u.remote and pkgMod.upgradeRemote or pkgMod.upgrade
         local ok2, res = how(u.name,
@@ -803,6 +803,7 @@ return function(C, S, deps)
           if res.enabled == false then
             o("      (was disabled; left disabled)", T.dim)
           end
+          for _, svc in ipairs(res.running or {}) do running[#running + 1] = svc end
           for _, s in ipairs(res.kept or {}) do
             o("      kept your " .. s.path .. (s.new and "; this version's default is " .. s.new or ""), T.fg)
           end
@@ -828,9 +829,9 @@ return function(C, S, deps)
       end
       o(string.format("%d upgraded, %d failed.", okN, failN),
         failN > 0 and T.warning or T.highlight)
-      if okN > 0 then
-        o("Services keep their enabled/disabled state; restart them to run the", T.dim)
-        o("new code ('service stop <svc>' then 'service start <svc>').", T.dim)
+      if #running > 0 then
+        o("Still running the old version, until you restart " .. (#running > 1 and "them:" or "it:"), T.warning)
+        for _, svc in ipairs(running) do o("  service restart " .. svc, T.fg) end
       end
 
     elseif sub == "audit" then

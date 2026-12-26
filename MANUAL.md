@@ -1830,8 +1830,10 @@ says "kept your /etc/<name>.cfg". When the new version ships different defaults,
 they go beside it as `/etc/<name>.cfg.new`, for you to compare; TOS never reads
 that file. A settings file you never touched is replaced by the new default.
 
-Services keep their enabled/disabled state across an upgrade but keep running
-the old code until restarted: `service restart <svc>`.
+**An upgrade leaves services running.** A service that runs goes on with the old
+version, and so do the package's own commands, until you restart it. The upgrade
+names each one and what to type: `service restart <svc>`. A service keeps its
+enabled/disabled state.
 
 ### 7.5 Finding packages
 

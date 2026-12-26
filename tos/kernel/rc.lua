@@ -593,10 +593,20 @@ local function fullName(name)
   return found or name
 end
 
+-- By a service's full name, what waits for it to end: an upgrade leaves one
+-- that runs its old library until then (pkgops, pkg.forgetModules).
+rc.ended = {}
+local function ended(name)
+  local fn = rc.ended[name]
+  rc.ended[name] = nil
+  if fn then fn() end
+end
+
 function rc.start(name)
   name = fullName(name)
   local svc = services[name]
   if svc and svc.running then return false, "Already running" end
+  ended(name)               -- one that died by itself was never stopped
   -- Start what is on DISK now. Services were loaded only at boot, so one a
   -- package installed since then was "Unknown service" until a reboot, and
   -- after `pkg upgrade` a stop and start re-ran the code loaded at boot:
@@ -650,6 +660,7 @@ function rc.stop(name)
   local ok, err = pcall(svc.stop)
   if ok then
     svc.running = false
+    ended(name)
     --! #SEC — an operator's stop is not a crash. Nothing told the two apart,
     --! so the supervisor's next tick (30 s) started every restart = true
     --! service again: `service stop 20-rshd` printed "Stopped" and a peer

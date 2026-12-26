@@ -1058,7 +1058,7 @@ local function putBack(rec, opts)
   end
   installed[m.name] = m
   pkg.flushCommandCache()
-  pkg.forgetModules(m.files)
+  pkg.forgetModules(m.files, pkg.serviceStems(m.name))
   pkg.syncCriticalBackup()
   dropTree(dir)
   local any = not half
@@ -1338,7 +1338,8 @@ function pkg.upgrade(name, opts)
   end
   return true, { name = name, from = cur.version, to = m.version,
                  dropped = orphaned, origin = source, enabled = wasEnabled,
-                 kept = kept, settings = movedAway }
+                 kept = kept, settings = movedAway,
+                 running = pkg.runningServices(pkg.serviceStems(name)) }
 end
 
 --- Drop from the module cache every module the kernel loader read from
@@ -1352,22 +1353,39 @@ end
 --- script against the OLD library ("2.0.0/1.0.0") until a reboot.
 --- Only modules recorded as coming from those exact files are dropped,
 --- never a name: a package shipping /usr/lib/computer.lua cannot make the
---- real `computer` be forgotten. Returns how many were dropped.
---- (test_pkg_lifecycle.lua)
-function pkg.forgetModules(paths)
+--- real `computer` be forgotten. (test_pkg_lifecycle.lua)
+--!
+--! `stems` are the services those files belong to. While one of them runs it
+--! waits: the package's commands got a second copy of the library, which
+--! knew of no service. `mail` said its service was stopped, and `rbmk scram`
+--! pressed AZ-5 behind the back of a controller that was running, so nothing
+--! latched it. (test_pkg_running_service.lua)
+function pkg.forgetModules(paths, stems)
   local from = package and package.loadedFrom
-  if type(from) ~= "table" or type(paths) ~= "table" then return 0 end
+  if type(from) ~= "table" or type(paths) ~= "table" then return end
   local gone = {}
   for _, p in ipairs(paths) do gone[p] = true end
-  local n = 0
-  for modName, path in pairs(from) do
-    if gone[path] then
-      package.loaded[modName] = nil
-      from[modName] = nil
-      n = n + 1
+  --! It holds nothing of this file: rc keeps it, and the operations are let
+  --! go after use (pkg.release).
+  local function forget()
+    for modName, path in pairs(from) do
+      if gone[path] then package.loaded[modName], from[modName] = nil, nil end
     end
+    gone = {}       -- once: the second service must not drop what the first loaded
   end
-  return n
+  local running = pkg.runningServices(stems)
+  if #running == 0 then return forget() end
+  local rc = package.loaded["kernel.rc"]
+  for _, stem in ipairs(running) do rc.ended[stem] = forget end
+end
+
+--- Those of `stems` (rc.d names) that run now.
+function pkg.runningServices(stems)
+  local rc, out, is = package.loaded["kernel.rc"], {}, {}
+  if not (stems and rc and rc.list and rc.ended) then return out end
+  for _, s in ipairs(rc.list()) do is[s.name] = s.running end
+  for _, stem in ipairs(stems) do if is[stem] then out[#out + 1] = stem end end
+  return out
 end
 
 --- One-line summary of a conflict list, for an error message.
@@ -2043,6 +2061,16 @@ local function examine(order, going, up)
       if cur or not installed[pname] then
         local rt = pkg.runtimeRefusal(pm)
         if rt then contradiction("runtime", pname, rt) end
+        --! Only install() asked, once what this one needs was in already, and
+        --! `--dry-run` never heard of it. One the plan replaces gives way.
+        --! (test_pkg_plan.lua)
+        local clash = {}
+        for _, c in ipairs(pkg.findConflicts(pm, cur and pname or nil)) do
+          if not up[c.other] then clash[#clash + 1] = c end
+        end
+        if #clash > 0 then
+          contradiction("conflict", pname, "conflicts: " .. pkg.describeConflicts(clash) .. "  [E-613 ERR_PKG_CONFLICT]")
+        end
       end
     end
   end
@@ -2718,7 +2746,7 @@ function pkg.uninstall(name, opts)
   -- And forget the modules the kernel loader read from them. An upgrade is
   -- this uninstall plus an install, so it is how a restarted service gets
   -- its new library instead of the cached old one.
-  pkg.forgetModules(m.files)
+  pkg.forgetModules(m.files, stems)
 
   -- Remove the metadata directory recursively. We could end up with
   -- subdirs (state file is at the top, but future versions might
