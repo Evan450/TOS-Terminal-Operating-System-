@@ -1274,6 +1274,9 @@ function M.run(S, deps)
       end
       draw = 3
     elseif sig == "component_added" or sig == "component_removed" then
+      if sig == "component_added" and (co == "modem" or co == "tunnel") and not (K.getNet and K.getNet()) then
+        S.lastOut = { "A network card is in. It is used from the next `reboot` on.", T.highlight }
+      end
       draw = 3
     elseif sig == "screen_resized" then
       -- Somebody added or broke a screen block. Every layout constant is

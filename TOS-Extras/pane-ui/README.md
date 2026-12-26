@@ -24,15 +24,15 @@ The file browser:
 | F7 | make a folder |
 | F8 | delete it, after asking |
 | F9 | drop to the OpenOS shell; `exit` comes back |
-| F1 | help |
+| F1 | help; the arrow and page keys scroll it, any other key closes it |
 | Tab or F2 | the next tab (same key TOS itself now uses; F2 still works too) |
 | F10 or Ctrl+Q | quit to OpenOS |
 
 At *Copy to* and *Move to* a name alone means the folder you are in, and a folder means into it. A name that is taken is asked about, and the file that is there stays until the new one is complete, so a full disk costs you nothing. The editor saves the same way. It does not open a file over 64 KB, because it could only save the part it had read; F3 shows the first 64 KB of one.
 
-The command line under the browser is always live: type a command and press Enter, and its output opens in a viewer tab. Up and Down recall earlier commands once you have started typing. `cd`, `clear` and `exit` are handled by PaneUI itself, and `themes` and `theme <name>` choose a theme.
+The command line under the browser is always live: type a command and press Enter, and its output opens in a viewer tab. It runs in the folder on the screen. Up and Down recall earlier commands once you have started typing. `cd`, `clear` and `exit` are handled by PaneUI itself, and `themes` and `theme <name>` choose a theme.
 
-The editor saves with Ctrl+S and undoes with Ctrl+Z; Ctrl+Q closes its tab, asking first if there are unsaved changes. At that question Ctrl+Q again backs out and keeps the tab. Quitting from anywhere asks about every tab with unsaved work. The browser tab is always there. A tab with unsaved work or live output is shown in brackets, and tabs that do not fit collapse into a `«N` chip.
+The editor saves with Ctrl+S and undoes with Ctrl+Z; Ctrl+Q closes its tab, asking first if there are unsaved changes. At that question Ctrl+Q again backs out and keeps the tab. Quitting from anywhere, Ctrl+C included, asks about every tab with unsaved work. The browser tab is always there. A tab with unsaved work or live output is shown in brackets, and tabs that do not fit collapse into a `«N` chip.
 
 ## The same look as TOS
 
@@ -46,7 +46,7 @@ It runs on OpenOS, so it cannot load TOS's code; it keeps copies instead. The te
 
 From `TOS-Extras/`:
 
-- `lua pane-ui/test_paneui_session.lua`: the real program on a fake OpenOS, keys in and screen out: help closes on ^Q, a save prompt can be cancelled, no way out skips an unsaved tab, a full disk is not called saved, and copy, move and save keep the file they replace until the new one is whole
+- `lua pane-ui/test_paneui_session.lua`: the real program on a fake OpenOS, keys in and screen out: help closes on ^Q, a save prompt can be cancelled, no way out skips an unsaved tab, a full disk is not called saved, copy, move and save keep the file they replace until the new one is whole, a command runs in the folder on the screen, and text in any alphabet stays whole in the editor
 - `lua pane-ui/test_paneui_grammar.lua`: PaneUI's glyphs and visual grammar match TOS's own `tos/shell/panels/ui.lua`
 - `lua pane-ui/test_paneui_themes.lua`: its nine themes are TOS's nine themes
 - `lua pane-ui/test_paneui_syntax_utf8.lua`: the highlighter never splits a multi-byte character

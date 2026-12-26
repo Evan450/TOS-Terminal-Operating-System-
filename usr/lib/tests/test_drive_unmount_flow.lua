@@ -65,7 +65,11 @@ local blockfs
 for _, p in ipairs({ base .. "../../../../TOS-Extras/modules/blockfs/usr/lib/blockfs.lua",
                      "../TOS-Extras/modules/blockfs/usr/lib/blockfs.lua",
                      "TOS-Extras/modules/blockfs/usr/lib/blockfs.lua" }) do
-  local chunk = loadfile(p); if chunk then blockfs = chunk(); break end
+  local chunk = loadfile(p)
+  if chunk then
+    package.path = p:gsub("blockfs%.lua$", "?.lua") .. ";" .. package.path   -- blockfs.repair
+    blockfs = chunk(); break
+  end
 end
 if not blockfs then
   print("FAIL: could not load blockfs.lua"); print("Results: 0 passed, 1 failed")
@@ -295,6 +299,78 @@ do
   mounts = {}
   reset(); drive({ "mount", DRIVE_ADDR:sub(1, 8), "/mnt/data" }, o)
   test("a machine that cannot tell leaves it out", 0, save("/none.txt"))
+end
+
+-- ── The drive TOS runs from ──────────────────────────────────────
+-- Root cannot be taken out, and that was only found out after "every file on
+-- it is destroyed" had been answered with yes, twice.
+print()
+print("-- the drive TOS is running from --")
+do
+  local realUnmount = F.unmount
+  F.unmount = function(mp) unmountCalls[#unmountCalls + 1] = mp; return false, "Cannot unmount root" end
+  mounts = { ["/"] = mounts["/mnt/data"] }
+  for _, line in ipairs({ { "format" }, { "check", "--repair" }, { "defrag" } }) do
+    unmountCalls = {}
+    reset(); drive({ line[1], DRIVE_ADDR:sub(1, 8), line[2] }, o)
+    test(line[1] .. ": refused, and why", true, said("the drive TOS is running from"))
+    test("...before anything is asked", nil, askedWith)
+    test("...or tried", 0, #unmountCalls)
+  end
+  reset(); drive({ "check", DRIVE_ADDR:sub(1, 8) }, o)
+  test("a check that changes nothing still runs", true, said("TBFS clean"))
+  reset(); drive({ "list" }, o)
+  test("the list says which one it is", true, said("TOS runs from it"))
+  F.unmount = realUnmount
+end
+
+-- ── Without the package, and without an address ──────────────────
+print()
+print("-- what the list says without blockfs --")
+do
+  local realRequire = require
+  require = function(name) if name == "blockfs" then error("not installed", 0) end return realRequire(name) end
+  reset(); drive({ "list" }, o)
+  require = realRequire
+  test("a TBFS volume is not called unformatted", false, said("unformatted"))
+  test("...but what it is", true, said("TBFS volume"))
+end
+print()
+print("-- the option in the place of the address --")
+mounts = {}
+reset(); drive({ "check", "--repair" }, o)
+test("`drive check --repair` with one drive repairs it", true, said("Repaired"))
+reset(); drive({ "defrag", "--if-over", "30" }, o)
+test("`drive defrag --if-over 30` too", true, said("skipped"))
+
+-- ── What a mount has to say ──────────────────────────────────────
+print()
+print("-- a volume the power was cut on --")
+do
+  blockfs.mount(rawDrive, {})            -- and nobody unmounts it
+  reset(); drive({ "mount", DRIVE_ADDR:sub(1, 8), "/mnt/data" }, o)
+  test("it says that it was not unmounted", true, said("not unmounted cleanly"))
+  drive({ "unmount", DRIVE_ADDR:sub(1, 8) }, o)
+  reset(); drive({ "mount", DRIVE_ADDR:sub(1, 8), "/mnt/data" }, o)
+  test("...and only then", false, said("not unmounted cleanly"))
+  drive({ "unmount", DRIVE_ADDR:sub(1, 8) }, o)
+end
+
+-- ── Two drives and no address ────────────────────────────────────
+print()
+print("-- two drives, and none named --")
+do
+  local comp = package.loaded["component"]
+  local realList = comp.list
+  comp.list = function()
+    local all, i = { DRIVE_ADDR, "drive-two" }, 0
+    return function() i = i + 1; return all[i], all[i] and "drive" end
+  end
+  for _, sub in ipairs({ "format", "mount", "defrag" }) do
+    reset(); drive({ sub }, o)
+    test(sub .. " picks neither", true, said("say which") and askedWith == nil and mountedAt() == nil)
+  end
+  comp.list = realList
 end
 
 print()

@@ -217,6 +217,15 @@ do
   local p = securefs.forSession(aliceS)
   test("forSession proxy: trailing argument ignored",
     p.readFile("/etc/users.dat", forged) == nil)
+  -- snake, tetris and warhead ask for it, and wrote in place without it.
+  test("forSession proxy: a file can be replaced whole",
+    type(p.writeFileAtomic) == "function" and p.writeFileAtomic("/home/alice/new.txt", "whole") == true
+    and raw("/home/alice/new.txt") == "whole" and raw("/home/alice/new.txt.tos-tmp") == nil)
+  test("...by the same rules as any write", type(p.writeFileAtomic) == "function"
+    and p.writeFileAtomic("/etc/users.dat", "root = pwned", forged) == false and raw("/etc/users.dat") == shadow
+    and p.writeFileAtomic("/home/bob/diary.txt", "alice", forged) == false
+    and raw("/home/bob/diary.txt"):find("bob private", 1, true) == 1)
+  test("...and not with fs.read alone", envR.fs.writeFileAtomic == nil)
   test("forSession proxy: home() is the bound session's",
     p.home(forged) == "/home/alice")
 end

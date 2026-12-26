@@ -78,9 +78,7 @@ end
 --! caller was told had been written. Write-back would be faster again
 --! and is the wrong trade on hardware that can vanish mid-write.
 --!
---! Four slots: 4 * 512 B = 2 KB, roughly 1% of a Tier 1 machine's RAM.
---! The hot set is genuinely tiny -- one inode block, one bitmap block,
---! one directory block -- so more slots would buy almost nothing.
+--! Four slots: the hot set is one inode, one bitmap and one directory block.
 --!
 --! Safe only because of two facts about this file: every write goes
 --! through writeBlock (the single writeSector call), and the only read
@@ -99,9 +97,8 @@ local CACHE_SLOTS = 4
 --!     they update the cache, pinned, and are written once when the
 --!     outermost batch closes -- before the caller hears "written". Data
 --!     blocks are never deferred. A crash mid-batch leaves data the
---!     bitmap still calls free and no inode referencing it: exactly the
---!     old crash window, and one fsck repairs it. Drive order is
---!     unchanged: data, bitmap+pointers, inode, superblock.
+--!     bitmap still calls free and no inode referencing it. Drive order:
+--!     data, bitmap+pointers, inode, superblock.
 --!  2. A block fully overwritten or just allocated is NOT read first.
 --!  3. File data stays OUT of the 4-slot cache (it streamed 128 blocks
 --!     through and evicted the inode/bitmap every time); directory data
@@ -151,6 +148,13 @@ local function readBlock(fs, b, cacheable)
   return s
 end
 
+--! A locked drive answers nil and "drive is read only", it does not raise. The
+--! answer was dropped, so a file saved to one was "saved" and never was.
+local function toDrive(fs, b, data)
+  local _, why = fs.drive.writeSector(b + 1, data)
+  if why then error(why, 0) end
+end
+
 -- Write every deferred (dirty) cache entry to the drive, lowest block
 -- first, and unpin it. Called when the outermost batch closes.
 local function flushDeferred(fs)
@@ -163,19 +167,23 @@ local function flushDeferred(fs)
   table.sort(blks)
   for _, blk in ipairs(blks) do
     local ent = c.map[blk]
-    fs.drive.writeSector(blk + 1, ent.data)
+    toDrive(fs, blk, ent.data)
     ent.dirty = nil
   end
   c.dirtyCount = 0
 end
 
 -- Batching (see the cache note). Nestable; only the outermost close
--- flushes. A batch left open on an error path is metadata the drive
--- never received -- every opener closes on every path.
-local function beginBatch(fs) fs.batchDepth = (fs.batchDepth or 0) + 1 end
-local function endBatch(fs)
+-- flushes. A batch left open is metadata the drive never receives.
+--! So `fn` runs in a pcall: an error in here (out of memory) left the batch
+--! open for good, and no bitmap write after it reached the drive.
+local function batched(fs, fn)
+  fs.batchDepth = (fs.batchDepth or 0) + 1
+  local ok, a, b = pcall(fn)
   fs.batchDepth = fs.batchDepth - 1
   if fs.batchDepth <= 0 then fs.batchDepth = 0; flushDeferred(fs) end
+  if not ok then error(a, 0) end
+  return a, b
 end
 
 -- Write an ss-byte block (data is padded/truncated to the sector).
@@ -194,7 +202,7 @@ local function writeBlock(fs, b, data, defer)
     if not wasDirty then c.dirtyCount = (c.dirtyCount or 0) + 1 end
     return
   end
-  fs.drive.writeSector(b + 1, data)
+  toDrive(fs, b, data)
   --! Through, not back: the drive already has it before the cache does.
   -- Metadata and already-cached blocks are kept; other data blocks stay
   -- out (see readBlock). A dirty entry superseded here is now on the
@@ -356,13 +364,18 @@ local function writeInode(fs, node)
   writeBlock(fs, blk, sector:sub(1, off) .. rec:sub(1, INODE_SIZE) .. sector:sub(off + INODE_SIZE + 1))
 end
 
+local function noBlocks(node)
+  node.blocks, node.size, node.indirect, node.double = 0, 0, 0, 0
+  node.direct = {}
+  for i = 1, N_DIRECT do node.direct[i] = 0 end
+end
+
 local function allocInode(fs, itype)
   for ino = ROOT_INODE, fs.inodeCount - 1 do
     local n = readInode(fs, ino)
     if n.type == T_FREE then
-      local fresh = { num = ino, type = itype, flags = 0, size = 0,
-        mtime = fs.now(), blocks = 0, direct = {}, indirect = 0, double = 0 }
-      for i = 1, N_DIRECT do fresh.direct[i] = 0 end
+      local fresh = { num = ino, type = itype, flags = 0, mtime = fs.now() }
+      noBlocks(fresh)
       writeInode(fs, fresh)
       return fresh
     end
@@ -507,13 +520,22 @@ local function walkBlocks(fs, node, fn)
   return nblk, li
 end
 
-local function freeInodeBlocks(fs, node)
-  beginBatch(fs)                 -- one bitmap write per sector touched, not per block
-  walkBlocks(fs, node, function(b) freeBlock(fs, b) end)
-  endBatch(fs)
-  node.blocks = 0; node.size = 0
-  for i = 1, N_DIRECT do node.direct[i] = 0 end
-  node.indirect = 0; node.double = 0
+local function freeAll(fs, node)
+  batched(fs, function()         -- one bitmap write per sector touched, not per block
+    walkBlocks(fs, node, function(b) freeBlock(fs, b) end)
+  end)
+end
+
+--! NOTHING IS FREE UNTIL NOTHING ON THE DRIVE LEADS TO IT. The blocks were
+--! marked free first: after a power cut in between, the next file written took
+--! blocks this one still had. Now the worst it leaves is a block nobody uses,
+--! and a check gives that back. (test_blockfs_power.lua)
+--- Take a node's blocks from it, on the drive as well.
+local function emptyNode(fs, node)
+  local old = { blocks = node.blocks, direct = node.direct, indirect = node.indirect, double = node.double }
+  noBlocks(node)
+  writeInode(fs, node)
+  freeAll(fs, old)
 end
 
 -- ============================================================
@@ -551,52 +573,51 @@ end
 local function writeData(fs, node, offset, data)
   local n = #data
   local ss = fs.ss
-  beginBatch(fs)                 -- bitmap + pointer writes coalesce until the end
-
-  -- Pass 1: map. (A zero-length write maps nothing.)
-  local firstLi = offset // ss
-  local phys, fresh = {}, {}
-  if n > 0 then
-    local lastLi = (offset + n - 1) // ss
-    local journal = {}
+  local pos = offset
+  local journal = {}
+  local ok, why = batched(fs, function()   -- bitmap + pointer writes coalesce until the end
     fs.journal = journal
-    for li = firstLi, lastLi do
-      local p, f = mapBlock(fs, node, li, true)
-      if not p then
-        fs.journal = nil
-        rollback(fs, node, journal)
-        endBatch(fs)
-        return false, "out of space"
+    local okW, done, err = pcall(function()
+      -- Pass 1: map. (A zero-length write maps nothing.)
+      local firstLi = offset // ss
+      local phys, fresh = {}, {}
+      if n > 0 then
+        for li = firstLi, (offset + n - 1) // ss do
+          local p, f = mapBlock(fs, node, li, true)
+          if not p then return false, "out of space" end
+          phys[li - firstLi + 1], fresh[li - firstLi + 1] = p, f
+        end
       end
-      phys[li - firstLi + 1], fresh[li - firstLi + 1] = p, f
-    end
+      -- Pass 2: data. Cannot fail for space now.
+      local i = 1
+      while i <= n do
+        local within = pos % ss
+        local k = pos // ss - firstLi + 1
+        local blk = phys[k]
+        local chunk = data:sub(i, i + ss - within - 1)
+        local sector
+        if #chunk == ss then
+          sector = chunk                                   -- whole block: nothing to keep
+        elseif fresh[k] then
+          -- Just allocated: nothing in it is ours to preserve, and the bytes
+          -- around the chunk are what a read would have returned anyway.
+          sector = string.rep("\0", within) .. chunk .. string.rep("\0", ss - within - #chunk)
+        else
+          local old = readBlock(fs, blk, node.type == T_DIR)
+          sector = old:sub(1, within) .. chunk .. old:sub(within + #chunk + 1)
+        end
+        writeBlock(fs, blk, sector)
+        pos = pos + #chunk; i = i + #chunk
+      end
+      return true
+    end)
     fs.journal = nil
-  end
-
-  -- Pass 2: data. Cannot fail for space now.
-  local pos, i = offset, 1
-  while i <= n do
-    local li = pos // ss
-    local within = pos % ss
-    local k = li - firstLi + 1
-    local blk = phys[k]
-    local room = ss - within
-    local chunk = data:sub(i, i + room - 1)
-    local sector
-    if #chunk == ss then
-      sector = chunk                                   -- whole block: nothing to keep
-    elseif fresh[k] then
-      -- Just allocated: nothing in it is ours to preserve, and the bytes
-      -- around the chunk are what a read would have returned anyway.
-      sector = string.rep("\0", within) .. chunk .. string.rep("\0", ss - within - #chunk)
-    else
-      local old = readBlock(fs, blk, node.type == T_DIR)
-      sector = old:sub(1, within) .. chunk .. old:sub(within + #chunk + 1)
-    end
-    writeBlock(fs, blk, sector)
-    pos = pos + #chunk; i = i + #chunk
-  end
-  endBatch(fs)
+    if okW and done then return true end
+    rollback(fs, node, journal)
+    if not okW then error(done, 0) end
+    return false, err
+  end)
+  if not ok then return false, why end
   if pos > node.size then node.size = pos end
   -- node.blocks is maintained by mapBlock as blocks are allocated.
   node.mtime = fs.now()
@@ -609,21 +630,29 @@ end
 -- Entry: nameLen(1) name(nameLen) inode(4). Packed back-to-back in the
 -- directory's data. A zero-length name marks a tombstone (deleted slot).
 
+--- The entries, and false when what is there stops being a listing before its
+--- end: reading on raised, and then not even the good names could be listed.
+--- The third value is where the next entry goes.
 local function dirEntries(fs, dnode)
   local raw = readData(fs, dnode, 0, dnode.size)
-  local list, p = {}, 1
+  local list, p, stop = {}, 1, 0
   while p + 5 <= #raw + 1 do
-    local nl = raw:byte(p); if not nl then break end
-    local name = raw:sub(p + 1, p + nl)
-    local ino = string.unpack("<I4", raw, p + 1 + nl)
-    if nl > 0 then list[#list + 1] = { name = name, inode = ino, off = p - 1 } end
+    local nl = raw:byte(p)
+    if nl > 0 then
+      local ino = p + nl + 4 <= #raw and string.unpack("<I4", raw, p + 1 + nl)
+      if not ino or ino < ROOT_INODE or ino >= fs.inodeCount then return list, false, stop end
+      list[#list + 1] = { name = raw:sub(p + 1, p + nl), inode = ino, off = p - 1 }
+      stop = p + nl + 4
+    end
     p = p + 1 + nl + 4
   end
-  return list
+  return list, true, stop
 end
 
+local function dirRecord(name, ino) return string.char(#name) .. name .. string.pack("<I4", ino) end
+
 local function dirLookup(fs, dnode, name)
-  for _, e in ipairs(dirEntries(fs, dnode)) do
+  for _, e in ipairs((dirEntries(fs, dnode))) do
     if e.name == name then return e.inode, e.off end
   end
   return nil
@@ -637,32 +666,56 @@ local function dirAdd(fs, dnode, name, ino)
   dnode = readInode(fs, dnode.num)
   if #name > NAME_MAX then return false, "name too long" end
   if dirLookup(fs, dnode, name) then return false, "exists" end
-  local rec = string.char(#name) .. name .. string.pack("<I4", ino)
-  local ok, err = writeData(fs, dnode, dnode.size, rec)
+  -- Not at dnode.size: a power cut in the middle of dirEdit leaves zeros
+  -- before that, and what is put after them would not be found.
+  local _, _, stop = dirEntries(fs, dnode)
+  local ok, err = writeData(fs, dnode, stop, dirRecord(name, ino))
   if not ok then return false, err end
+  dnode.size = stop + #name + 5
   writeInode(fs, dnode)
   return true
 end
 
--- Remove an entry by rewriting the directory without it (keeps the
--- format simple and the on-disk data compact — no tombstone accrual).
-local function dirRemove(fs, dnode, name)
-  dnode = readInode(fs, dnode.num)     -- fresh copy (see dirAdd)
+--! A listing changes in ONE sector write: a power cut leaves the old one or
+--! the new one. It was emptied and written again, and after a cut in between
+--! the next file made took the sector the names were in, and the folder was
+--! gone. (test_blockfs_power.lua)
+--- Rewrite a directory as `change(entry)` says: the name and the inode the
+--- entry has from now on, or nil for no entry. (Keeps the format simple and
+--- the data compact: no tombstone accrual.)
+local function dirEdit(fs, num, change)
+  local dnode = readInode(fs, num)     -- fresh copy (see dirAdd)
   local kept = {}
-  for _, e in ipairs(dirEntries(fs, dnode)) do
-    if e.name ~= name then
-      kept[#kept + 1] = string.char(#e.name) .. e.name .. string.pack("<I4", e.inode)
-    end
+  for _, e in ipairs((dirEntries(fs, dnode))) do
+    local name, ino = change(e)
+    if name then kept[#kept + 1] = dirRecord(name, ino) end
   end
-  freeInodeBlocks(fs, dnode)
-  dnode.size = 0
-  -- One write of the whole listing, not one writeData per surviving
-  -- entry: removing one file from a 20-entry directory cost 25 sector
-  -- writes that way, and each of those re-walked the block map.
-  if #kept > 0 then
-    local ok, err = writeData(fs, dnode, 0, table.concat(kept))
-    if not ok then return false, err end
+  local listing = table.concat(kept)
+  local was = dnode.size
+  if #listing > 0 and #listing <= was and was <= fs.ss and dnode.direct[1] ~= 0 then
+    -- It fits where it is, and the zeros after it read as nothing even with
+    -- the old length.
+    writeBlock(fs, dnode.direct[1], listing)
+    dnode.size, dnode.mtime = #listing, fs.now()
+    writeInode(fs, dnode)
+    return true
   end
+  -- Beside the old one, then the inode is turned to it, then the old one goes.
+  local old = { blocks = dnode.blocks, direct = dnode.direct, indirect = dnode.indirect, double = dnode.double }
+  noBlocks(dnode)
+  local ok, err = writeData(fs, dnode, 0, listing)
+  if ok then
+    writeInode(fs, dnode)
+    freeAll(fs, old)
+    return true
+  end
+  if #listing > was then return false, err end
+  -- A full drive has no room beside it, and must still let go of a file.
+  dnode.blocks, dnode.direct, dnode.indirect, dnode.double = old.blocks, old.direct, old.indirect, old.double
+  dnode.size = was
+  ok, err = writeData(fs, dnode, 0, listing .. string.rep("\0", was - #listing))
+  if not ok then return false, err end
+  dnode.size = #listing
   writeInode(fs, dnode)
   return true
 end
@@ -766,17 +819,18 @@ function blockfs.format(drive, opts)
   fs.cache = { map = {}, n = 0, tick = 0 }
 
   -- Zero metadata (superblock + bitmap + inode table).
-  for b = 0, dataStart - 1 do writeBlock(fs, b, string.rep("\0", ss)) end
+  local okW, why = pcall(writeBlock, fs, 0, "")
+  if not okW then return false, why end        -- a locked drive
+  for b = 1, dataStart - 1 do writeBlock(fs, b, "") end
   -- Mark metadata blocks used in the bitmap; data blocks free. One
   -- bitmap write per sector, not one per block marked.
   fs.freeBlocks = totalBlocks - dataStart
-  beginBatch(fs)
-  for b = 0, dataStart - 1 do bitSet(fs, b, 1) end
-  endBatch(fs)
+  batched(fs, function()
+    for b = 0, dataStart - 1 do bitSet(fs, b, 1) end
+  end)
   -- Root directory inode (empty).
-  local root = { num = ROOT_INODE, type = T_DIR, flags = 0, size = 0,
-    mtime = fs.now(), blocks = 0, direct = {}, indirect = 0, double = 0 }
-  for i = 1, N_DIRECT do root.direct[i] = 0 end
+  local root = { num = ROOT_INODE, type = T_DIR, flags = 0, mtime = fs.now() }
+  noBlocks(root)
   writeInode(fs, root)
   writeSuper(fs)
   return true
@@ -810,16 +864,36 @@ end
 -- The managed-filesystem proxy (what TOS mounts)
 -- ============================================================
 
--- An inode's flag for a file that was deleted while a program had it open.
+-- An inode's flags. GONE: a file that was deleted while a program had it open.
 -- It has no name any more; the last close frees it. (blockfs.check)
-local GONE = 1
+-- MOVING: on its way from one folder to another, it may have a name in both.
+local GONE, MOVING = 1, 2
+
+--- How many blocks the bitmap calls free. The superblock's own count is as old
+--- as the last write before a power cut.
+local function countFree(fs)
+  local used = 0
+  for b = fs.bitmapStart, fs.bitmapStart + fs.bitmapBlocks - 1 do
+    for c in readBlock(fs, b):gmatch("[^%z]") do
+      local v = c:byte()
+      while v > 0 do v, used = v & (v - 1), used + 1 end
+    end
+  end
+  return fs.totalBlocks - used
+end
 
 --- Build the OC-`filesystem`-shaped proxy over a formatted drive.
 --- Returns (proxy, fs) or (nil, err).
 function blockfs.mount(drive, opts)
   local fs, err = openVolume(drive, opts)
   if not fs then return nil, err end
-  fs.clean = false; writeSuper(fs)          -- mark dirty until a clean unmount
+  if not fs.clean then fs.freeBlocks = countFree(fs) end
+  fs.clean = false
+  local okW, why = pcall(writeSuper, fs)    -- dirty until a clean unmount
+  if not okW then
+    if not tostring(why):find("read only", 1, true) then return nil, why end
+    fs.locked = why                         -- it can be read
+  end
   local handles, nextH = {}, 1
   --! ONE RECORD PER OPEN FILE, shared by everything that has it open:
   --! inode -> { node, n = handles on it }. Each open() used to read its own
@@ -831,9 +905,32 @@ function blockfs.mount(drive, opts)
   local live = {}
 
   local function freeFile(node)
-    freeInodeBlocks(fs, node)
     node.type, node.flags = T_FREE, 0
-    writeInode(fs, node)
+    emptyNode(fs, node)
+  end
+
+  --- The last name of this one is gone.
+  local function nameless(node)
+    local open = live[node.num]
+    if open then                       -- close() frees it, for the last one out
+      open.node.flags = GONE; writeInode(fs, open.node)
+    else
+      freeFile(node)
+    end
+  end
+
+  --- How many names lead to this node. More than one only after a power cut in
+  --- the middle of a move, and then losing one must not cost the file.
+  local function names(node)
+    if node.flags ~= MOVING then return 1 end
+    local num, n, todo = node.num, 0, { ROOT_INODE }
+    while #todo > 0 do
+      for _, e in ipairs((dirEntries(fs, readInode(fs, table.remove(todo))))) do
+        if e.inode == num then n = n + 1
+        elseif readInode(fs, e.inode).type == T_DIR then todo[#todo + 1] = e.inode end
+      end
+    end
+    return n
   end
 
   local function nodeAt(path)
@@ -853,9 +950,10 @@ function blockfs.mount(drive, opts)
 
   function P.getLabel() return fs.label end
   function P.setLabel(name)
+    if fs.locked then return nil, fs.locked end
     fs.label = tostring(name or ""):sub(1, 32); writeSuper(fs); return fs.label
   end
-  function P.isReadOnly() return false end
+  function P.isReadOnly() return fs.locked ~= nil end
   function P.spaceTotal() return (fs.totalBlocks - fs.dataStart) * fs.ss end
   function P.spaceUsed()
     return ((fs.totalBlocks - fs.dataStart) - fs.freeBlocks) * fs.ss
@@ -883,30 +981,22 @@ function blockfs.mount(drive, opts)
     local n = nodeAt(path)
     if not n or n.type ~= T_DIR then return {} end
     local out = {}
-    for _, e in ipairs(dirEntries(fs, n)) do
+    for _, e in ipairs((dirEntries(fs, n))) do
       local child = readInode(fs, e.inode)
       out[#out + 1] = e.name .. (child.type == T_DIR and "/" or "")
     end
     return out
   end
 
-  --! Creates parents as needed. NOT because the managed filesystem does --
-  --! it does not: OC's disk-backed component calls Java's File.mkdir()
-  --! and its in-memory one fails when the parent is absent, so a managed
-  --! disk is single-level and so is OpenOS above it. The guarantee TOS
-  --! relies on lives in kernel.fs.makeDirectory, which walks the chain for
-  --! every backend.
-  --!
-  --! This stays recursive anyway, and it is not redundant: kernel.fs hands
-  --! down one level at a time, but anything holding this proxy DIRECTLY --
-  --! the TBFS boot blob mounting the root before the kernel exists, and
-  --! `deploy drive`, which creates the whole manifest's directory chain --
-  --! calls it with a full path. Being a superset of the managed contract
-  --! is safe; relying on that from portable code is not, which is why the
-  --! guarantee is stated one layer up rather than here.
+  --! Creates parents as needed, for what holds this proxy DIRECTLY and calls
+  --! it with a full path: the boot blob, before there is a kernel, and `deploy
+  --! drive`. A managed disk does not (Java's File.mkdir, one level), so
+  --! portable code must not count on it: kernel.fs.makeDirectory walks the
+  --! chain for every backend.
   function P.makeDirectory(path)
     local parts = splitPath(path)
     if #parts == 0 then return true end                 -- "/" already exists
+    if fs.locked then return false, fs.locked end
     local acc = ""
     for _, seg in ipairs(parts) do
       acc = acc .. "/" .. seg
@@ -916,9 +1006,9 @@ function blockfs.mount(drive, opts)
       else
         if not parent or not leaf then return false end
         local dir = allocInode(fs, T_DIR)
-        if not dir then return false end
-        local ok = dirAdd(fs, parent, leaf, dir.num)
-        if not ok then dir.type = T_FREE; writeInode(fs, dir); return false end
+        if not dir then return false, "no inodes" end
+        local ok, err = dirAdd(fs, parent, leaf, dir.num)
+        if not ok then dir.type = T_FREE; writeInode(fs, dir); return false, err end
       end
     end
     writeSuperIfDirty(fs)
@@ -926,26 +1016,30 @@ function blockfs.mount(drive, opts)
   end
 
   function P.remove(path)
+    if fs.locked then return false, fs.locked end
     local node, parent, leaf = resolve(fs, path)
     if not node or not parent or not leaf then return false end
-    if node.type == T_DIR then
+    local last = names(node) == 1
+    if node.type == T_DIR and last then
       -- recursive remove of children first
-      for _, e in ipairs(dirEntries(fs, node)) do
+      for _, e in ipairs((dirEntries(fs, node))) do
         P.remove((path:gsub("/+$", "")) .. "/" .. e.name)
       end
     end
-    local open = live[node.num]
-    if open then                       -- close() frees it, for the last one out
-      open.node.flags = GONE; writeInode(fs, open.node)
-    else
-      freeFile(node)
-    end
-    dirRemove(fs, parent, leaf)
+    --! The name first. The file went first, and a power cut before its name
+    --! did left a name for whatever was made next: deleting it again, as
+    --! anybody would, deleted that. (test_blockfs_power.lua)
+    local ok, err = dirEdit(fs, parent.num, function(e)
+      if e.name ~= leaf then return e.name, e.inode end
+    end)
+    if not ok then return false, err end
+    if last then nameless(node) end
     writeSuper(fs)
     return true
   end
 
   function P.rename(from, to)
+    if fs.locked then return false, fs.locked end
     local node, fparent, fleaf = resolve(fs, from)
     if not node or not fleaf then return false end      -- no source, or "/"
     -- A directory cannot move into itself or its own subtree: the link
@@ -964,16 +1058,46 @@ function blockfs.mount(drive, opts)
     --! A folder is never what a rename replaces. This removed it, with all
     --! that was in it, and gave its name to the file.
     if existing and existing.type == T_DIR then return false end
-    if existing then P.remove(to) end
-    local ok = dirAdd(fs, tparent, tleaf, node.num)
-    if not ok then return false end
-    dirRemove(fs, fparent, fleaf)
+    if #tleaf > NAME_MAX then return false, "name too long" end
+    local last = existing and names(existing) == 1
+
+    --! The one write that changes the listing takes the name from the old file
+    --! to the new. The old one was deleted first, so a save cut off there (a
+    --! save is a new file renamed over the old) left no file by that name, or
+    --! one with another file's contents. (test_blockfs_power.lua)
+    local ok, err
+    if tparent.num == fparent.num then
+      ok, err = dirEdit(fs, fparent.num, function(e)
+        if e.name == fleaf then return tleaf, e.inode end
+        if e.name ~= tleaf then return e.name, e.inode end
+      end)
+      if not ok then return false, err end
+    else
+      local rec = live[node.num] and live[node.num].node or node   -- what a writer puts back
+      rec.flags = MOVING; writeInode(fs, rec)
+      if existing then
+        ok, err = dirEdit(fs, tparent.num, function(e)
+          return e.name, e.name == tleaf and node.num or e.inode
+        end)
+      else
+        ok, err = dirAdd(fs, tparent, tleaf, node.num)
+      end
+      if ok then
+        ok, err = dirEdit(fs, fparent.num, function(e)
+          if e.name ~= fleaf then return e.name, e.inode end
+        end)
+      end
+      rec.flags = 0; writeInode(fs, rec)
+      if not ok then return false, err end
+    end
+    if last then nameless(existing) end
     writeSuper(fs)
     return true
   end
 
   function P.open(path, mode)
     mode = (mode or "r"):gsub("b", "")
+    if mode ~= "r" and fs.locked then return nil, fs.locked end
     local node, parent, leaf = resolve(fs, path)
     if mode == "r" then
       if not node or node.type ~= T_FILE then return nil, "no such file" end
@@ -981,8 +1105,9 @@ function blockfs.mount(drive, opts)
       if not node then
         if not parent or not leaf then return nil, "bad path" end
         node = allocInode(fs, T_FILE); if not node then return nil, "no inodes" end
-        if not dirAdd(fs, parent, leaf, node.num) then
-          node.type = T_FREE; writeInode(fs, node); return nil, "cannot link"
+        local ok, err = dirAdd(fs, parent, leaf, node.num)
+        if not ok then
+          node.type = T_FREE; writeInode(fs, node); return nil, err
         end
       elseif node.type ~= T_FILE then return nil, "is a directory" end
     end
@@ -990,7 +1115,7 @@ function blockfs.mount(drive, opts)
     if not open then open = { node = node, n = 0 }; live[node.num] = open end
     open.n = open.n + 1
     node = open.node
-    if mode == "w" then freeInodeBlocks(fs, node); writeInode(fs, node) end
+    if mode == "w" then emptyNode(fs, node) end
     local h = nextH; nextH = nextH + 1
     handles[h] = { node = node, mode = mode, pos = (mode == "a") and node.size or 0,
                    atEnd = mode == "a" }
@@ -1057,8 +1182,9 @@ function blockfs.mount(drive, opts)
 
   -- Flush the clean bit so a later mount knows the volume was shut down
   -- properly (fsck can then trust the free counts). Call on unmount.
-  function P.sync() fs.clean = true; writeSuper(fs); fs.clean = false; writeSuper(fs) end
+  function P.sync() if fs.locked then return end; fs.clean = true; writeSuper(fs); fs.clean = false; writeSuper(fs) end
   function P.unmount()
+    if fs.locked then return end
     -- Nothing else will close what a program left open.
     for _, open in pairs(live) do if open.node.flags == GONE then freeFile(open.node) end end
     live, handles = {}, {}
@@ -1107,142 +1233,34 @@ function blockfs.stats(drive, opts)
 end
 
 -- ============================================================
--- fsck — consistency check (+ optional repair of the free counts)
+-- check and defrag
 -- ============================================================
+-- In a file of their own, read when one of them is asked for. This one is in
+-- memory on every machine with such a drive, and whole in the boot region of
+-- one that TOS boots from. (test_blockfs_perf.lua has the ceiling.)
+local repair
+local function repairs()
+  if not repair then
+    local ok, make = pcall(require, "blockfs.repair")
+    if not ok then error("/usr/lib/blockfs/repair.lua does not load (install blockfs again): " .. tostring(make), 0) end
+    repair = make(blockfs, {
+      T_FREE = T_FREE, T_FILE = T_FILE, T_DIR = T_DIR, GONE = GONE, MOVING = MOVING,
+      N_DIRECT = N_DIRECT, ROOT_INODE = ROOT_INODE,
+      openVolume = openVolume, writeSuper = writeSuper, batched = batched,
+      readBlock = readBlock, writeBlock = writeBlock, readInode = readInode, writeInode = writeInode,
+      bitGet = bitGet, bitSet = bitSet, freeBlock = freeBlock, freeAll = freeAll, noBlocks = noBlocks,
+      walkBlocks = walkBlocks, dirEntries = dirEntries, dirEdit = dirEdit, dirAdd = dirAdd, ppb = ppb,
+    })
+  end
+  return repair
+end
 
---- Check the volume. opts.repair = true rebuilds the block bitmap and
---- free count from what the inodes actually reference (the safe repair:
---- reachable blocks become the truth), and clears the dirty flag.
+--- Check the volume; opts.repair = true puts right what can be.
 --- Returns { ok, problems = {...}, repaired = bool }.
-function blockfs.check(drive, opts)
-  opts = opts or {}
-  local fs, err = openVolume(drive, opts)
-  if not fs then return nil, err end
-  -- opts.yield (a function) is called between inodes during the scan so
-  -- a big fsck doesn't freeze other seats — but ONLY on a read-only
-  -- check: a --repair rewrites the bitmap from the scan results, and a
-  -- yield window there would let concurrent writes make the scan stale
-  -- before it's applied. Repairs stay atomic. (defrag has NO yield hook
-  -- for the same reason, deliberately — a torn snapshot is data loss.)
-  local yield = (not opts.repair) and type(opts.yield) == "function"
-    and opts.yield or nil
-  local problems = {}
-  local used = {}                       -- block → times referenced
-  local function mark(b)
-    if b < fs.dataStart or b >= fs.totalBlocks then
-      problems[#problems + 1] = "pointer out of range: " .. b; return
-    end
-    used[b] = (used[b] or 0) + 1
-    if used[b] > 1 then problems[#problems + 1] = "block " .. b .. " double-allocated" end
-  end
-  for ino = ROOT_INODE, fs.inodeCount - 1 do
-    if yield then yield() end
-    local n = readInode(fs, ino)
-    if n.type == T_FILE and n.flags == GONE then
-      --! No name leads to it, so nothing else can ever free it. A repair does,
-      --! and leaves its blocks out of `used`, so they are free as well.
-      problems[#problems + 1] = "a file deleted while it was open still has its blocks"
-      if opts.repair then n.type, n.flags = T_FREE, 0; writeInode(fs, n)
-      else walkBlocks(fs, n, function(b) mark(b) end) end
-    elseif n.type == T_FILE or n.type == T_DIR then
-      walkBlocks(fs, n, function(b) mark(b) end)
-    end
-  end
-  -- Compare against the bitmap.
-  local bitmapUsed, leaked = 0, 0
-  for b = fs.dataStart, fs.totalBlocks - 1 do
-    local bit = bitGet(fs, b)
-    if bit == 1 then bitmapUsed = bitmapUsed + 1 end
-    if bit == 1 and not used[b] then leaked = leaked + 1 end
-    if bit == 0 and used[b] then
-      problems[#problems + 1] = "block " .. b .. " referenced but marked free"
-    end
-  end
-  if leaked > 0 then problems[#problems + 1] = leaked .. " leaked block(s) (used-bit set, unreferenced)" end
-  if not fs.clean then problems[#problems + 1] = "volume was not cleanly unmounted" end
+function blockfs.check(drive, opts) return repairs().check(drive, opts) end
 
-  local repaired = false
-  if opts.repair then
-    -- Rebuild the bitmap from reachability: metadata + referenced blocks used.
-    -- Batched: the whole bitmap lands in one write per sector, and only
-    -- after every bit is decided -- a repair is not something to leave
-    -- half-applied on the drive.
-    beginBatch(fs)
-    for b = 0, fs.dataStart - 1 do bitSet(fs, b, 1) end
-    local free = 0
-    for b = fs.dataStart, fs.totalBlocks - 1 do
-      if used[b] then bitSet(fs, b, 1) else bitSet(fs, b, 0); free = free + 1 end
-    end
-    endBatch(fs)
-    fs.freeBlocks = free; fs.clean = true; writeSuper(fs)
-    repaired = true
-  end
-  return { ok = (#problems == 0), problems = problems, repaired = repaired,
-           leaked = leaked, referenced = fs.totalBlocks - fs.dataStart - fs.freeBlocks }
-end
-
--- ============================================================
--- Defragmentation
--- ============================================================
-
---- Rewrite every file's data blocks into contiguous runs, packed toward
---- the front of the data region, so the simulated head stops seeking.
---- opts.now for timestamps. Returns { moved = <blocks>, before, after }
---- (fragmentation ratios). Manual; the `drive` command also calls this
---- automatically when stats().fragmentation crosses a threshold.
----
---- Safety: relocating one file could overwrite sectors another file
---- still references, so we read EVERY file/dir's bytes into memory
---- FIRST (phase 1), then reset the allocation and lay them all back
---- down contiguously (phase 3). OC volumes are small, so holding the
---- content briefly is fine; a huge volume would want a scratch-region
---- pass instead.
-function blockfs.defrag(drive, opts)
-  opts = opts or {}
-  local before = blockfs.stats(drive, opts)
-  if not before then return nil, "not a TBFS volume" end
-  local fs = openVolume(drive, opts)
-
-  -- Phase 1 — snapshot all content via the CURRENT (fragmented) mapping.
-  local content = {}
-  for ino = ROOT_INODE, fs.inodeCount - 1 do
-    local n = readInode(fs, ino)
-    if n.type == T_FILE or n.type == T_DIR then
-      content[ino] = readData(fs, n, 0, n.size)
-    end
-  end
-
-  -- Phase 2 — free the whole data region; allocation now starts clean at
-  -- dataStart, so each rewrite packs contiguously from the front.
-  beginBatch(fs)
-  for b = fs.dataStart, fs.totalBlocks - 1 do bitSet(fs, b, 0) end
-  endBatch(fs)
-  fs.freeBlocks = fs.totalBlocks - fs.dataStart
-  fs.allocHint = fs.dataStart
-
-  -- Phase 3 — rewrite each inode's data in inode order. writeData pulls
-  -- from allocHint upward and keeps a file's blocks adjacent, so files
-  -- land in tight back-to-back runs.
-  local moved = 0
-  for ino = ROOT_INODE, fs.inodeCount - 1 do
-    if content[ino] ~= nil then
-      local n = readInode(fs, ino)
-      local changed = n.mtime          -- moving a file is not changing it
-      for i = 1, N_DIRECT do n.direct[i] = 0 end
-      n.indirect = 0; n.double = 0; n.blocks = 0; n.size = 0
-      local ok, err = writeData(fs, n, 0, content[ino])
-      if not ok then return nil, "defrag rewrite failed: " .. tostring(err) end
-      n.mtime = changed
-      writeInode(fs, n)
-      moved = moved + n.blocks
-    end
-  end
-
-  fs.clean = true; writeSuper(fs)
-  local after = blockfs.stats(drive, opts)
-  return { moved = moved, before = before.fragmentation,
-           after = after and after.fragmentation or 0 }
-end
+--- Make every file's blocks one run. Returns { moved, before, after, left }.
+function blockfs.defrag(drive, opts) return repairs().defrag(drive, opts) end
 
 -- ============================================================
 -- Boot support (make an unmanaged drive BOOTABLE)

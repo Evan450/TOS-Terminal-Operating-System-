@@ -23,8 +23,38 @@ SemVer: MAJOR.MINOR.PATCH. Codenames are tracked in `Codenames.txt`.
 
 The details follow, newest first.
 
-Everything since v1.5.0, in 349 rounds of work:
+Everything since v1.5.0, in 379 rounds of work:
 
+- [A shell that does not fit no longer loops](#a-shell-that-does-not-fit-no-longer-loops)
+- [Fewer files written over unasked](#fewer-files-written-over-unasked)
+- [The Intercom: a worse alarm is not held back](#the-intercom-a-worse-alarm-is-not-held-back)
+- [Between the shell and a full-screen program](#between-the-shell-and-a-full-screen-program)
+- [The raw drive a machine runs from cannot be erased](#the-raw-drive-a-machine-runs-from-cannot-be-erased)
+- [PaneUI 0.6: commands run in the folder you see](#paneui-06-commands-run-in-the-folder-you-see)
+- [blockfs: a power cut no longer costs other files](#blockfs-a-power-cut-no-longer-costs-other-files)
+- [The reactor: shutdown lines and the panel tell the truth](#the-reactor-shutdown-lines-and-the-panel-tell-the-truth)
+- [rc-pilot: the robot stops when you let go](#rc-pilot-the-robot-stops-when-you-let-go)
+- [Tapes: big files, and nothing written over unasked](#tapes-big-files-and-nothing-written-over-unasked)
+- [intercom: a second announcement is heard to its end](#intercom-a-second-announcement-is-heard-to-its-end)
+- [calc keeps up, and keeps your work](#calc-keeps-up-and-keeps-your-work)
+- [write keeps up, and keeps your work](#write-keeps-up-and-keeps-your-work)
+- [web reads more pages](#web-reads-more-pages)
+- [prefab and warhead: a design is not lost](#prefab-and-warhead-a-design-is-not-lost)
+- [Letters of any alphabet in the add-ons](#letters-of-any-alphabet-in-the-add-ons)
+- [Smaller things in the add-ons](#smaller-things-in-the-add-ons)
+- [`rm` on a full disk says how the room comes back](#rm-on-a-full-disk-says-how-the-room-comes-back)
+- [The screen is no longer drawn again over a rounded colour](#the-screen-is-no-longer-drawn-again-over-a-rounded-colour)
+- [A disk that was taken out is no longer saved to somewhere else](#a-disk-that-was-taken-out-is-no-longer-saved-to-somewhere-else)
+- [Installing one package by its path says how to get what it needs](#installing-one-package-by-its-path-says-how-to-get-what-it-needs)
+- [Actions takes a pool of disks apart again](#actions-takes-a-pool-of-disks-apart-again)
+- [A network or data card can be put in while TOS runs](#a-network-or-data-card-can-be-put-in-while-tos-runs)
+- [Taking a graphics card out no longer switches the machine off](#taking-a-graphics-card-out-no-longer-switches-the-machine-off)
+- [`keys list` tells which keys `keys set` can change](#keys-list-tells-which-keys-keys-set-can-change)
+- [calc: Copy and Move go to the cell you point at](#calc-copy-and-move-go-to-the-cell-you-point-at)
+- [warhead: a wall that cannot hold is called that](#warhead-a-wall-that-cannot-hold-is-called-that)
+- [A program you put behind the shell stays there](#a-program-you-put-behind-the-shell-stays-there)
+- [`pkg upgrade --all` asks](#pkg-upgrade---all-asks)
+- [A folder's menu, and how big a folder is](#a-folders-menu-and-how-big-a-folder-is)
 - [An error in one tab stays in that tab](#an-error-in-one-tab-stays-in-that-tab)
 - [`why` knows about a line that was refused](#why-knows-about-a-line-that-was-refused)
 - [Ctrl+C ends a watch](#ctrlc-ends-a-watch)
@@ -374,6 +404,183 @@ Everything since v1.5.0, in 349 rounds of work:
 - [A crash you can read from across the room](#a-crash-you-can-read-from-across-the-room)
 - [A failed write changes nothing](#a-failed-write-changes-nothing)
 - [Findable](#findable)
+
+### A shell that does not fit no longer loops
+
+On a machine with too little memory for the shell (768 KB), a login ended in "Shell crashed", then the login again, without end. The emergency terminal that should have taken over after a few tries never did, because every crash also reset the count of them. It comes up at the second try now.
+
+The free memory the README names for each size has been measured again: since November the Desktop, the menus and the Monitor take about 120 KB more. Every size still runs what the README says it runs.
+
+### Fewer files written over unasked
+
+- Saving a file whose name a folder has taken in the meantime deleted the folder and everything in it, and the save said it had worked. It is refused now.
+- `printer scan FILE` and `pic convert IN OUT` wrote over a file that was there. They say so and leave it, and `--force` replaces it.
+- snake, tetris and warhead save their scores and settings whole or not at all. A power cut in the middle of a save could leave half a score table.
+
+### The Intercom: a worse alarm is not held back
+
+After one message box the next waits for a minute, so that an alarm that repeats cannot lock you out of the computer. That pause also held back a worse one: "evacuate" half a minute after "coolant low" only reached the log. A more severe announcement is shown at once now.
+
+The command also took what it did not understand for something else. `set echotape maybe` was saved as off, `play CUE --severity critical` was sent with the cue's own severity, and `say "..." --sev alert` announced the word "alert" to everybody. All of these work or are refused by name.
+
+### Between the shell and a full-screen program
+
+- What you type while a command like `stock list` is still printing reaches the prompt. `stock sides`, typed two seconds after it, arrived as `tock sides`.
+- When the screen changes size, the command line no longer draws its prompt over the program in front of it, and the program draws itself again at the new size.
+- `fg PID` tells the program to draw, prints nothing over it, and refuses a process that has no screen.
+- `mousetest` can be put behind the shell with Ctrl+B, like the other full-screen programs.
+
+### The raw drive a machine runs from cannot be erased
+
+`deploy drive` never asked whether the drive was in use. On a machine that had started from a raw drive it could erase the one TOS was running from. It is refused now, and so are `drive format`, `check --repair` and `defrag`, which used to ask one or two questions first and then fail. Start the machine from another disk to work on that drive.
+
+With two raw drives and none named, both commands ask which one you mean instead of taking the first. `drive list` says what is on a drive and where it is mounted, also where blockfs is not installed. `drive mount` says when the volume was not unmounted cleanly, or is locked.
+
+### PaneUI 0.6: commands run in the folder you see
+
+Commands ran in the folder PaneUI was started from, whatever the prompt said, so `rm x.txt` could delete a different x.txt. They run in the folder on the screen now, and so do `cd` and the F9 shell.
+
+Ctrl+C asks about unsaved work. It used to quit on the spot.
+
+The editor keeps text in any alphabet whole, lets you type it, and follows the cursor along a long line. Help scrolls. The viewer says when it shows only the first part of a big file.
+
+### blockfs: a power cut no longer costs other files
+
+Deleting, renaming, saving or moving a file wrote to the drive in an order where a power cut in the middle could lose files that had nothing to do with it, and a cut during `drive defrag` could lose all of them. Only the file being changed can be lost now. Defrag no longer needs all the files in memory.
+
+A locked drive is said to be locked. It answered "saved" and "Formatted".
+
+### The reactor: shutdown lines and the panel tell the truth
+
+An AZ-5 redstone line that cannot work, because there is no such side or no redstone card, is said, and no longer counts as a way to shut the reactor down.
+
+The SKALA panel says so when nothing is supervising the reactor. It said OK. A network card that is swapped is used at once by the controller and by both displays, which went silent until they were started again.
+
+### rc-pilot: the robot stops when you let go
+
+Holding a key queued up steps, and the robot went on long after the key was let go. It stops now.
+
+### Tapes: big files, and nothing written over unasked
+
+`tape` moves files in pieces, so a big one no longer runs a 2 MB machine out of memory. A tape taken out half way is said, where it was "Done". A store that is cut off costs the file it was at, not the archive. Encrypting a tape in place cannot leave half of it.
+
+A name or a passphrase with a space in it needs quotes, and without them nothing is done: `tape encrypt correct horse` used to lock the tape with "correct". A tape locked that way opens with that first word.
+
+`tape info` leaves a playing tape alone. It started the song again. `tape-auth init` leaves a tape that holds something else alone, where it wrote its key over it.
+
+### intercom: a second announcement is heard to its end
+
+An announcement made while another was still playing was cut off at once. Each one plays to its own end now.
+
+In the Intercom tab the cursor stays on the screen and the list of what was heard keeps moving. A message with a severity this version does not know is shown.
+
+### calc keeps up, and keeps your work
+
+The screen keeps up with your typing: a letter draws its own line and not the whole sheet.
+
+A graph with an infinite value in it no longer hangs. Insert refuses to push a filled last row or column off the sheet, and the ranges for printing, sorting and graphs follow their rows when you insert, delete or move. Fill reaches its last value.
+
+What a menu has to say is shown, and on a 50-column screen the menus, questions and help fit. Opening a text file and pressing ^S asks before it replaces the file. A long title is printed whole, and a quote mark inside a CSV field is read as one. If the power goes in the middle of a save, the next start finishes it.
+
+### write keeps up, and keeps your work
+
+Typing `.color 1e90` no longer ends the program. A full page no longer lags behind the typing. The help stays until you press a key, paste and mouse clicks work, and at 50x16 the cost and a whole sheet can be seen. A document that is full says so instead of growing too big to open again. A save cut off by a power failure is finished at the next start.
+
+### web reads more pages
+
+Signs written by number, links around headings, numbered lists and unclosed links come out right. A text file keeps its lines, and a picture or a page made only of tables says what it is instead of showing nothing.
+
+An address can be longer than the screen, pasted, and in any alphabet. Back returns to where you were on the page, the mouse wheel scrolls, and a page too big for the machine no longer ends the browser. `webproxy` no longer keeps its disk busy when a big page arrives in a full cache.
+
+### prefab and warhead: a design is not lost
+
+In prefab, undo and copying a slice take far less memory, and running out no longer costs you the design. The layout of a base keeps up with the cursor. On 50x16, reports can be read to the end and the list shows the block in hand. A base with a part from a folder with a space in its name can be opened again.
+
+In warhead, leaving with an unsaved hand design asks first, and so does saving under a name that is taken. Settings that cannot be read are not written over, and an argument it does not understand is said.
+
+### Letters of any alphabet in the add-ons
+
+calc, write, web, prefab, warhead, stock and HELPER's search take any letter you type, not only the English ones. One Backspace takes one letter, and columns line up. In calc, write, pic, prefab, warhead, stock, the reactor panel and tic-tac-toe one such key used to end the program, with the work in it.
+
+### Smaller things in the add-ons
+
+- **pic:** a PNG needs far less memory to open. On a machine with 2 MB, one of 252 KB opens that did not before. One that is too big says so, and a folder view goes on to the next picture.
+- **printer:** a flag with a missing or wrong value says what it takes. Some of them ended in an error and others were printed wrong. Long titles are no longer cut in the middle of a letter.
+- **stock:** two open monitors no longer undo each other's thresholds, and a threshold file that cannot be read is not written over. Stacks are counted by what the item stacks to. The monitor says which chest it is counting, where it showed nothing for seconds.
+- **Tetris:** a damaged score file no longer ends every game in "Tetris crashed", and a score that could not be saved is said.
+- **Snake** keeps the result up until you have read it, and rests while paused.
+- **selftest:** the signing check trusted a key made for the test in the machine's own list while it ran, and stopping it half way could leave it there. It no longer touches that list. A healthy machine no longer gets a FAIL from the boot check.
+- **mouse:** in `mousetest` all three buttons can be read on a one-colour screen, and the demo comes back after the System Monitor.
+
+### `rm` on a full disk says how the room comes back
+
+Deleting a big file to make room gave back not one byte, because the trash is on the same disk, and the answer was only "Trashed". On a disk that is nearly full, `rm` and F8 add that `trash empty` makes the room.
+
+### The screen is no longer drawn again over a rounded colour
+
+TOS now and then compares one cell of the screen with what it believes is there, and draws everything again when the two differ. A graphics card rounds colours, which TOS learns as it draws. A colour that had only been drawn as part of a whole page had not been learned yet, so the check took the rounding for a mistake: the screen was drawn again for nothing, and the log said "Display cache was wrong".
+
+### A disk that was taken out is no longer saved to somewhere else
+
+With a file of a floppy open in the editor and the floppy taken out, Ctrl+S said "Saved". It had made the missing folder on the machine's own disk, under `/mnt`, and written the file there. When the floppy came back, that folder held its name, so the floppy appeared as `/mnt/NAME_5e55`, with the file as it was before. `cp`, `>`, F7 and any program that writes did the same, also for a disk that had not been in since the start, and for a pool or a share that was not there.
+
+Nothing is written below `/mnt/NAME` now while nothing is mounted there: the answer is "nothing is mounted at /mnt/NAME (is the disk in?)", the editor keeps the text, and saving works once the disk is back. A folder that you made under `/mnt` yourself still works.
+
+If this has happened to you, the files are still there, in `/mnt/NAME` beside the disk's own `/mnt/NAME_5e55`. Copy them over and delete the folder, and the disk has its name back the next time it is put in.
+
+### Installing one package by its path says how to get what it needs
+
+`pkg install /mnt/disk/foreman` installs that one package, and does not look for what it needs even when that lies beside it on the same disk. The answer read "Installed: foreman (15 files (unmet requires: cluster-master))". It is a line of its own now, with the command that gets the rest: `pkg install cluster-master`.
+
+`foreman enroll`, `foreman sign-on` and `foreman code` asked for a code, twice where it is a new one, and only then said that the Foreman was not running. They say it first.
+
+### Actions takes a pool of disks apart again
+
+Actions could make one folder of several disks and had no way back but the command. It has a row for that now, with the pools there are to pick from. `jbod destroy` also says when it could not save that the pool is gone, which would bring the pool back at the next boot.
+
+### A network or data card can be put in while TOS runs
+
+TOS looked for its cards once, at boot. A network card that was taken out and put back had no port open: the machine heard nobody, and nobody found it, until the next restart. Another card in its place was never found at all, and with none in, `net scan` said "0 peer(s) responded." as if everybody were away.
+
+Cards are looked for again whenever one comes or goes. The machine keeps the address it has while that card is in; a different card is a different address, and the log says that whoever trusted the old one has to trust the new one. With no card in, `net scan`, `ping`, `chat`, `rsh` and `rcp` say so. A machine that started without any network card has not loaded the network, so it says that the card is used from the next reboot on.
+
+The same went for the cluster: a Storage Node, a Manager with OpenOS workers and the workers themselves open ports of their own and never opened them again. They do now. Copy the new `cluster-worker.lua` to your workers for their half.
+
+A data card put in later encrypts and compresses at once, so the keychain no longer needs a restart to start taking secrets, and with the card out TOS stops saying that it has one.
+
+### Taking a graphics card out no longer switches the machine off
+
+On a machine with one graphics card, taking it out ended the only session, and TOS took that for "everybody has logged out" and powered itself off. It waits now, and shows the login when a card is back.
+
+With two seats, the keyboard at the dark screen typed into the other person's session. It types nowhere until its screen has a card again. The guard that was to keep a missing card from ending programs never worked on a real machine, only in its test: a component's methods are not plain functions there.
+
+### `keys list` tells which keys `keys set` can change
+
+It listed four actions (find, help, refresh and save) as if they could be given another key. `keys set` refused each of them, since no program looks those keys up yet. The list names them on a line of their own.
+
+### calc: Copy and Move go to the cell you point at
+
+Pointing at the target of `/Copy` with the arrows took in every cell on the way: copying A1 to C1 filled B1 too, and wrote over what was there. `/Move` done that way moved nothing. Both go to the one cell you point at now, and `.` still marks out a range. The same goes for `/Range Value`, the sort keys and the table of names. Typing the address was always right.
+
+### warhead: a wall that cannot hold is called that
+
+`warhead shelter` named a number of blocks that would stop the blast in places where no number of them does. It says so now.
+
+### A program you put behind the shell stays there
+
+Ctrl+B puts a full-screen program behind the shell, but the program went on drawing on the same screen. `stock` painted its list over whatever you were doing every ten seconds until it was paused. What a program draws while it is behind is dropped now, and it draws everything again when you go back to it.
+
+A program that finished while it was behind another one also pulled you out of the one you were using and changed the size of the screen under it. It ends quietly now. A program that asks for its own screen size gives the size back when you stop it with Ctrl+C or close its tab. And at the command line the screen no longer stands still after a program that drew on a hidden page of the graphics card was stopped.
+
+### `pkg upgrade --all` asks
+
+It listed what it would upgrade and told you to type the command again with `--yes`. Now it shows the list and asks. With `--yes` it does not ask, as before.
+
+### A folder's menu, and how big a folder is
+
+A right-click on a folder offered to view and edit it, which cannot work. The first choice opens it now.
+
+`du` counted every file twice and takes about half the time now. Properties of a big folder no longer holds up the other screens while it counts.
 
 ### An error in one tab stays in that tab
 

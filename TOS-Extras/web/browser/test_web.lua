@@ -214,6 +214,46 @@ do
   test("a width of 0 does not raise (clamped to a sane minimum)", ok3)
 end
 
+-- ── What a person reads in the first pages they open ─────────────────
+do
+  local function page(html, width) return table.concat(render.render(html, width or 60, "http://a.test/d/p.html").lines, "\n") end
+
+  eq("signs by number", 'it\'s "so" - 10 deg ...', render.decodeEntities("it&#8217;s &#8220;so&#8221; &#8212; 10&nbsp;&#176; &#x2026;"):gsub("10  ?deg", "10 deg"))
+  eq("...and by the numbers Windows gave them", "it's - so", render.decodeEntities("it&#146;s &#150; so"))
+  eq("a letter is itself, by name and by number", "Café Über Привет", render.decodeEntities("Caf&eacute; &Uuml;ber &#x41F;&#1088;&#1080;&#1074;&#1077;&#1090;"))
+  eq("a page in the letters of old Windows", "Café - naïve", page("<p>Caf\233 \150 na\239ve</p>"))
+
+  eq("a line holds as many Russian letters as English ones", "Съешь ещё этих мягких французских булок",
+    page("<p>Съешь ещё этих мягких французских булок</p>", 45))
+  local whole = true
+  for _, l in ipairs(render.render("<p>" .. ("длинноеслово"):rep(9) .. "</p>", 20).lines) do
+    whole = whole and utf8.len(l) and utf8.len(l) <= 19
+  end
+  test("a long word is never cut inside a letter", whole)
+
+  eq("a list of terms", "Apple\nA fruit\nBeet\nA root", page("<dl><dt>Apple</dt><dd>A fruit</dd><dt>Beet</dt><dd>A root</dd></dl>"))
+  eq("what stands beside the page's text", "One\nTwo\nCap", page("<main>One</main><aside>Two</aside><figure><figcaption>Cap</figcaption></figure>"))
+  eq("a line across the page parts two texts", "Before\nafter", page("Before<hr>after"))
+  eq("a list item with a paragraph in it has its mark", "- first\n  second\n- third",
+    page("<ul><li><p>first</p><p>second</p></li><li>third</li></ul>"))
+  eq("a list begins where it says", "5. five\n6. six", page("<ol start=5><li>five</li><li>six</li></ol>"))
+  eq("text after a list is not in it", "- a\nafter", page("<ul><li>a</ul>after"))
+  eq("a page for browsers without scripts", "Please log in here.", page("<noscript>Please log in here.</noscript>"))
+  eq("a tab in a <pre> is not one cell", "a    b", page("<pre>a\tb</pre>"))
+
+  eq("a link around a heading keeps its words and its number", "Big news [1]\n\nReferences:\n[1] Big news -- http://a.test/x",
+    (page('<a href="/x"><h3>Big news</h3></a>'):gsub("\n\n\n", "\n\n")))
+  eq("...around a block in a list too", "- one [1]\n- two [2]", page('<ul><li><a href="/x">one</a></li><li><a href="/y"><div>two</div></a></li></ul>'):match("^(.-)\n\n"))
+  eq("a folder's list, as servers write it", "a.txt[1]   12\nb.txt[2]   13",
+    page('<pre><a href="a.txt">a.txt</a>   12\n<a href="b.txt">b.txt</a>   13</pre>'):match("^(.-)\n\n"))
+  eq("a link without words is there once", "[1] http://a.test/a.txt", page('<a href="/a.txt"></a>'):match("References:\n(.*)$"))
+  eq("a link nobody closed ends at the next one", "one [1] two [2]", page('<p><a href="/1">one <a href="/2">two</a></p>'):match("^(.-)\n\n"))
+  test("...and is there at the end of the page", page('<p>x <a href="/z">one<p>two'):find("%[1%] one two %-%- http://a%.test/z"))
+
+  eq("a text file keeps its lines", "a\n  b    c\n\n- d", table.concat(render.plain("a\r\n  b\tc\r\n\r\n- d\r\n", 40).lines, "\n"))
+  eq("...and only what is too long for the screen is wrapped", "  short\nlong long\nlong", table.concat(render.plain("  short\nlong long long", 12).lines, "\n"))
+end
+
 print()
 print(string.format("Results: %d passed, %d failed", passed, failed))
 if failed > 0 then print("*** TESTS FAILED ***"); os.exit(1)

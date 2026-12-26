@@ -10,6 +10,7 @@ local fs = {}
 
 -- Mount table: mountPoint -> filesystem proxy
 local mounts = {}
+local vacant = {}   -- mount points that nothing is mounted at any more
 -- Boot filesystem (set during init)
 local bootFS = nil
 
@@ -102,7 +103,7 @@ function fs.mount(path, proxy, opts)
       return false, "Mount path is a file, not a directory: " .. path
     end
   end
-  mounts[path] = proxy
+  mounts[path], vacant[path] = proxy, nil
   return true
 end
 
@@ -116,7 +117,7 @@ function fs.unmount(path)
   if path == "/" then return false, "Cannot unmount root" end
   local proxy = mounts[path]
   if proxy == nil then return false, "Not mounted: " .. path end
-  mounts[path] = nil
+  mounts[path], vacant[path] = nil, true
   -- A proxy that keeps on-disk state of its own (TBFS marks its volume
   -- dirty at mount and clean at unmount) gets told. Managed OC filesystem
   -- components have no such method; nothing here depends on one existing.
@@ -157,7 +158,31 @@ local function resolve(path)
   local relPath = path:sub(bestLen + 1)
   if relPath == "" then relPath = "/" end
   if relPath:sub(1, 1) ~= "/" then relPath = "/" .. relPath end
-  return mounts[bestMount], relPath
+  return mounts[bestMount], relPath, bestMount
+end
+
+--! What was mounted under /mnt leaves its path behind when it goes: in an open
+--! editor, in the folder a prompt is in, in a job. Writing there made the
+--! folder on the BOOT disk and said "Saved"; and the disk came back under
+--! another name, because that folder now held its own. So nothing is written
+--! below /mnt/NAME while nothing is mounted there, unless it is a folder that
+--! somebody made on the boot disk. (test_disk_gone.lua)
+--- Why `path` must not be written, or nil when it may.
+local function nowhere(path)
+  path = fs.normalize(path)
+  local at = path and path:match("^/mnt/[^/]+")
+  if not at then return nil end
+  local _, _, mount = resolve(path)
+  if mount ~= "/" then return nil end
+  if vacant[at] or (path ~= at and not fs.exists(at)) then
+    return "nothing is mounted at " .. at .. " (is the disk in?)"
+  end
+end
+
+--- An error as a person should read it.
+local function plain(err)
+  err = tostring(err)
+  return err:find("no such component", 1, true) and "the disk was taken out" or err
 end
 
 -- ============================================================
@@ -265,6 +290,8 @@ function fs.makeDirectory(path)
   local norm = fs.normalize(path)
   if not norm then return false, "invalid path" end   -- #SEC M-1
   if norm == "/" then return false, "already exists" end
+  local no = nowhere(norm)
+  if no then return false, no end
 
   local acc, created = "", false
   for seg in norm:gmatch("[^/]+") do
@@ -348,6 +375,8 @@ function fs.rename(from, to)
   if mounts[from] then
     return false, "Cannot rename a mount point"
   end
+  local no = nowhere(to)
+  if no then return false, no end
   local proxyFrom, relFrom = resolve(from)
   local proxyTo, relTo = resolve(to)
   if not proxyFrom then return false, "Source not found" end
@@ -519,6 +548,8 @@ end
 function fs.writeFile(path, content)
   local proxy, rel = resolve(path)
   if not proxy then return false, "No filesystem" end
+  local no = nowhere(path)
+  if no then return false, no end
   -- Ensure parent directory exists
   local dir = rel:match("^(.+)/[^/]+$")
   if dir and dir ~= "" then
@@ -543,6 +574,8 @@ end
 function fs.appendFile(path, content)
   local proxy, rel = resolve(path)
   if not proxy then return false, "No filesystem" end
+  local no = nowhere(path)
+  if no then return false, no end
   local h, err = proxy.open(rel, "a")
   if not h then return false, err end
   local ok, werr = writeAll(proxy, h, content)
@@ -570,6 +603,9 @@ local ATOMIC_SUFFIX, FIRST_SUFFIX = ".tos-tmp", ".tos-part"
 function fs.writeFileAtomic(path, content)
   path = fs.normalize(path)
   if not path then return false, "invalid path" end
+  --! A disk removes a folder with all that is in it, and the replace below is a
+  --! remove. A plain write is refused by the disk itself.
+  if fs.isDirectory(path) then return false, "there is a folder with that name" end
   local old = fs.exists(path)
   local tmp = path .. (old and ATOMIC_SUFFIX or FIRST_SUFFIX)
   local ok, err = fs.writeFile(tmp, content)
@@ -690,6 +726,8 @@ function fs.copyFile(src, dst)
   dst = fs.normalize(dst)
   if not src or not dst then return false, "invalid path" end  -- #SEC M-1
   if src == dst then return true end
+  local no = nowhere(dst)
+  if no then return false, no end
   local sProxy, sRel = resolve(src)
   local dProxy, dRel = resolve(dst)
   if not sProxy or not dProxy then return false, "No filesystem" end
@@ -728,7 +766,7 @@ function fs.copyFile(src, dst)
   local cok, cerr = closeWritten(dProxy, hout)
   if not (ok and cok) then
     if not had then pcall(dProxy.remove, dRel) end
-    return false, ok and "Write failed: " .. cerr or tostring(err)
+    return false, plain(ok and "Write failed: " .. cerr or err)
   end
   return true
 end
@@ -780,6 +818,8 @@ function fs.copyRecursive(src, dst)
     return false, "Cannot copy a directory into itself"
   end
 
+  local no = nowhere(dst)
+  if no then return false, no end
   -- Create destination directory
   if not fs.exists(dst) then
     local ok, err = fs.makeDirectory(dst)
@@ -818,6 +858,8 @@ end
 function fs.open(path, mode)
   local proxy, rel = resolve(path)
   if not proxy then return nil, "No filesystem" end
+  local no = mode and not mode:find("r", 1, true) and nowhere(path)
+  if no then return nil, no end
   local h, err = proxy.open(rel, mode or "r")
   if not h then return nil, err end
   -- Return a wrapper with read/write/close

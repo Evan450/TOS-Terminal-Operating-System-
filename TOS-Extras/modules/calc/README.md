@@ -67,9 +67,9 @@ Esc belongs to Minecraft (it closes the screen), so where 1-2-3 used Esc, calc u
 
 Operators: `+ - * / % ^`, the comparisons `= <> < > <= >=`, `#AND# #OR# #NOT#`, and `&` to join text. A range is `A1..B9`, `A1.B9` or `A1:B9`. `$A$1` is absolute: Copy leaves it alone where `A1` moves with the copy.
 
-The @functions are `@SUM @AVG @AVERAGE @MIN @MAX @COUNT @STD @VAR`, `@ABS @SQRT @INT @ROUND @MOD @POWER @FLOOR @CEIL @EXP @LN @LOG @PI @SIN @COS @TAN @ASIN @ACOS @ATAN @ATAN2`, `@PMT @PV @FV @NPV`, `@IF @AND @OR @NOT @TRUE @FALSE @CHOOSE @VLOOKUP @HLOOKUP @ISERR @ISNA @ISNUMBER @ISSTRING @NA @ERR`, and the text functions `@LEFT @RIGHT @MID @FIND @LENGTH @LEN @REPEAT @TRIM @PROPER @UPPER @LOWER @EXACT @STRING @VALUE @CONCAT`. Their argument orders are 1-2-3's, and like 1-2-3, `@CHOOSE`, `@MID`, `@FIND` and the lookups' offset count from **zero**. `@STD` and `@VAR` are the population figures.
+The @functions are `@SUM @AVG @AVERAGE @MIN @MAX @COUNT @STD @VAR`, `@ABS @SQRT @INT @ROUND @MOD @POWER @FLOOR @CEIL @EXP @LN @LOG @PI @SIN @COS @TAN @ASIN @ACOS @ATAN @ATAN2`, `@PMT @PV @FV @NPV`, `@IF @AND @OR @NOT @TRUE @FALSE @CHOOSE @VLOOKUP @HLOOKUP @ISERR @ISNA @ISNUMBER @ISSTRING @NA @ERR`, and the text functions `@LEFT @RIGHT @MID @FIND @LENGTH @LEN @REPEAT @TRIM @PROPER @UPPER @LOWER @EXACT @STRING @VALUE @CONCAT`. Their argument orders are 1-2-3's, and like 1-2-3, `@CHOOSE`, `@MID`, `@FIND` and the lookups' offset count from **zero**. `@STD` and `@VAR` are the population figures. Text is counted in letters, whatever alphabet they are from: `@LENGTH("мир")` is 3. Range names and @functions are written in English letters.
 
-An error spreads to every cell that depends on it: `#DIV/0!`, `#REF!`, `#NAME?`, `#VALUE!`, `#SYNTAX!`, `#N/A`, and `#CYCLE!` on each cell of a reference loop, which is reported (CIRC) rather than hanging the program.
+An error spreads to every cell that depends on it: `#DIV/0!`, `#REF!`, `#NAME?`, `#VALUE!`, `#SYNTAX!`, `#N/A`, and `#CYCLE!` on each cell of a reference loop, which is reported (CIRC) rather than hanging the program. `#DEPTH!` is a formula that nests too deep (60 brackets or functions inside each other), and `#MEM!` a cell the machine had no memory left to work out.
 
 ## The menu
 
@@ -77,7 +77,7 @@ An error spreads to every cell that depends on it: `#DIV/0!`, `#REF!`, `#NAME?`,
 
 | | |
 |---|---|
-| **Worksheet** | Global (format, label prefix, column width, recalculation), Insert and Delete columns or rows, Column width, Erase, Titles (freeze rows and columns), Status |
+| **Worksheet** | Global (format, label prefix, column width, recalculation), Insert and Delete columns or rows (the print, sort and graph ranges follow; an insert that would push a used cell off the sheet is refused), Column width, Erase, Titles (freeze rows and columns), Status |
 | **Range** | Format, Label, Erase, Name (create, delete, reset, table), Value (freeze formulas into numbers) |
 | **Copy**, **Move** | ranges, with every reference adjusted the 1-2-3 way |
 | **File** | Retrieve, Save, Import (CSV), Export (CSV: values, to 15 figures), List, Directory |
@@ -94,7 +94,7 @@ Formats: Fixed, Scientific, Currency (`$1,234.50`, a negative one bracketed), `,
 
 ## Printing
 
-A range lays out the same way for every destination, so the preview is what you get. On paper (OpenPrinter: 164 pixels by 20 lines, in a proportional font) columns are placed by the pixel, and a range wider than a page continues on further pages, down first and then across. Every print asks first and shows its cost in paper and ink. A header or footer splits into left, centre and right with `|`, and `#` is the page number. **Cell-Formulas** prints what is in each cell instead of what it shows.
+A range lays out the same way for every destination, so the preview is what you get. A long label goes on over the empty cells beside it, as on the screen, as far as the range goes. On paper (OpenPrinter: 164 pixels by 20 lines, in a proportional font) columns are placed by the pixel, and a range wider than a page continues on further pages, down first and then across. Every print asks first and shows its cost in paper and ink. A header or footer splits into left, centre and right with `|`, and `#` is the page number. **Cell-Formulas** prints what is in each cell instead of what it shows.
 
 **Document** hands the pages to write inside calc's own process, as no-fill text (write 1.1's `.nf`) so the columns survive. Nothing reaches the disk unless you save it in write; quitting write brings you back.
 

@@ -72,7 +72,7 @@ local _scramAt           -- when a path last accepted it
 local SCRAM_NAG = 30     -- seconds between repeats of "SCRAM FAILED"
 -- What the log was last told, so that a poll or a supervisor that comes
 -- back every few seconds does not say it again.
-local _cfgBad, _readErr, _startErr
+local _cfgBad, _readErr, _startErr, _lineErr
 -- What the last poll saw and decided, and when it ran.
 local _snap, _cols, _verdict, _polledAt, _interval
 -- Where a rod group was last sent: { rods, level, at, travelling }.
@@ -102,27 +102,31 @@ local _recover
 -- opens the port, so telemetry adds no inbound network path
 -- (§Safety rule 1). The mesh is still not used: telemetry is
 -- high-rate and local, and a relayed stale frame is worse than none.
-local _modems, _port
+--! The cards are looked for every time: one can be swapped while the machine
+--! runs, and the service went on with the one it had found first, so no
+--! display heard the reactor again. (test_rbmk_panel.lua)
+local _nModems
 local function broadcast(frame)
-  if not _modems then
-    _modems, _port = {}, tonumber(_cfg and _cfg.telemetryPort) or core.TELEMETRY_PORT
-    if component and component.list then
-      for addr in component.list("modem") do
-        local ok, m = pcall(component.proxy, addr)
-        if ok and m and m.broadcast then _modems[#_modems + 1] = m end
-      end
+  local modems, port = {}, tonumber(_cfg and _cfg.telemetryPort) or core.TELEMETRY_PORT
+  if component and component.list then
+    for addr in component.list("modem") do
+      local ok, m = pcall(component.proxy, addr)
+      if ok and m and m.broadcast then modems[#modems + 1] = m end
     end
-    if #_modems == 0 then
+  end
+  if #modems ~= _nModems then
+    _nModems = #modems
+    if #modems == 0 then
       log.warn(LOG, "no modem: supervising locally, but no display can see this")
     else
       log.info(LOG, string.format("telemetry on port %d (%d modem%s)",
-        _port, #_modems, #_modems == 1 and "" or "s"))
+        port, #modems, #modems == 1 and "" or "s"))
     end
   end
-  if #_modems == 0 then return end
+  if #modems == 0 then return end
   local a = core.encodeWire(frame)
-  for _, m in ipairs(_modems) do
-    pcall(m.broadcast, _port, a[1], a[2], a[3], a[4], a[5], a[6], a[7], a[8], a[9])
+  for _, m in ipairs(modems) do
+    pcall(m.broadcast, port, a[1], a[2], a[3], a[4], a[5], a[6], a[7], a[8], a[9])
   end
 end
 
@@ -338,7 +342,13 @@ local function tick()
     _packedCols = (#cols > 0) and core.packColumns(cols, _grid, skala.PARAMS) or nil
   end
 
-  broadcast(core.frame(snap, level, _seq, now, _cfg.name, _packedCols, reasons))
+  -- A display hears only this frame: "ok" there read as a reactor at work.
+  local shown = level
+  if _scrammed then
+    if shown == "ok" then shown = "warn" end
+    table.insert(reasons, 1, cmd.scrammed({ scramWhy = _scramWhy }))
+  end
+  broadcast(core.frame(snap, shown, _seq, now, _cfg.name, _packedCols, reasons))
 
   if level == "warn" then
     -- Warn once per transition, not once per poll — a 1 Hz log flood
@@ -384,7 +394,7 @@ function D.start()
   --! Dropped so the next broadcast re-reads the modem list and the
   --! configured port. A service restarted after the operator edited
   --! /etc/rbmk.cfg (or plugged a card in) must pick both up.
-  _modems, _nextMap, _packedCols = nil, 0, nil
+  _nModems, _nextMap, _packedCols = nil, 0, nil
   local profile = cmd.activeProfile(_cfg)
 
   local target, missing, consoles = cmd.console(_cfg, profile)
@@ -402,7 +412,12 @@ function D.start()
   local names = cmd.methodsOf(target.address)
   _binding = core.bind(profile, names)
 
-  local usable, why = core.bindingUsable(_binding, _cfg.az5RedstoneSide ~= nil)
+  local line, lineBad = cmd.az5(_cfg)
+  if lineBad and lineBad ~= _lineErr then
+    log.error(LOG, "the AZ-5 redstone line does not work: " .. lineBad)
+  end
+  _lineErr = lineBad
+  local usable, why = core.bindingUsable(_binding, line ~= nil)
   if not usable then
     -- Refusing to start is the safe failure: a service that "runs" but
     -- can't read a temperature or fire a SCRAM is worse than an absent

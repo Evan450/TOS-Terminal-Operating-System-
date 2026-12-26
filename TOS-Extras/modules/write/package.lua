@@ -32,8 +32,12 @@ return {
   -- 1.1.3 — a save that fails keeps the document, on the screen and on the disk,
   -- and F2 saves it under another name. The first line of every sheet after the
   -- first is on the screen, and a long line slides to where you are typing. A
-  -- name without a folder is one in the folder you are in.
-  -- (test_write_ui.lua)
+  -- name without a folder is one in the folder you are in. Any letter can be
+  -- typed, not only the English ones, and one Backspace takes one. Typing
+  -- `.color 1e90...` no longer ends the program. The help stays until a key is
+  -- pressed, a paste and a click do something, and on 50 columns the cost, the
+  -- questions and the whole of a sheet can be seen. (test_write_ui.lua) A full
+  -- page no longer lags behind the typing. (build/test_redraw.lua)
   --
   name        = "write",
   version     = "1.1.3",

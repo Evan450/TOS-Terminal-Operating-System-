@@ -111,9 +111,12 @@ function L.csv(bp, rows)
   return table.concat(lines, "\n") .. "\n"
 end
 
---- Letters that print the same width. A printer's font is proportional, so
---- a blueprint's own keys would not line up: `i` and `l` are narrow.
-local GLYPHS = "ABCDEFGHJKLMNOPQRSTUVWXYZ"
+--- Signs that print the same width, one for each block there can be. A
+--- printer's font is proportional, so a blueprint's own keys would not line
+--- up: `i` and `l` are narrow.
+--! The capitals alone were 25, and the 26th kind of block was an A again, on a
+--! plan where nothing told the two apart. (The widths are printerfmt's.)
+local GLYPHS = "ABCDEFGHJKLMNOPQRSTUVWXYZ0123456789abcdeghjmnopqrsuvwxyz#$%&+="
 local CELL_WIDTH = 6                   -- pixels, those letters and the dash
 
 --- The plans as a printer job: a sheet of materials, then one grid a layer,

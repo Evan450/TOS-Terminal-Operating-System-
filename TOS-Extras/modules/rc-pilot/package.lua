@@ -3,7 +3,9 @@
 -- Space/Shift and forwards them to the targeted robot.
 -- 1.2.0 — ships the robot's burnable EEPROM image. build-disk.lua minifies
 -- robot/eeprom-rc-pilot.lua into it and refuses a build over 4096 bytes.
--- 1.3.1 — Ctrl+C leaves pilot mode, as the manual says.
+-- 1.3.1 — Ctrl+C leaves pilot mode, as the manual says. A robot stops when a
+-- held key is let go, instead of working through every repeat of it. rc says
+-- when nothing answers, and finds the wireless card beside a wired one.
 return {
   name        = "rc-pilot",
   version     = "1.3.1",

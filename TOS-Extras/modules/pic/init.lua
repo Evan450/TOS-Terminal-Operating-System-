@@ -42,6 +42,13 @@ local function quitLabel()
   end
   return "^Q"
 end
+-- In characters: a name can be in any alphabet.
+local function ulen(s) return utf8.len(s) or #s end
+local function cut(s, w)
+  if ulen(s) <= w then return s end
+  return (utf8.len(s) and s:sub(1, utf8.offset(s, w) - 1) or s:sub(1, w - 1)) .. "~"
+end
+
 local K = { UP = 200, DOWN = 208, LEFT = 203, RIGHT = 205, PGUP = 201, PGDN = 209, HOME = 199 }
 
 -- ── Painting ───────────────────────────────────────────────────────────
@@ -158,8 +165,11 @@ local function fetch(src)
   src = inFull(src)
   if notFull(src) then return nil, notFull(src) end
   if not (fs and fs.exists and fs.exists(src)) then return nil, "no such file: " .. src end
-  local ok, data = pcall(fs.readFile, src)
-  if not ok or type(data) ~= "string" then return nil, "cannot read " .. src .. ": " .. tostring(data) end
+  if fs.isDirectory and fs.isDirectory(src) then return nil, src .. " is a folder" end
+  local ok, data, why = pcall(fs.readFile, src)
+  if not ok or type(data) ~= "string" then
+    return nil, "cannot read " .. src .. ": " .. tostring(not ok and data or why or "the read was refused")
+  end
   return data
 end
 
@@ -246,7 +256,26 @@ local function ui(o, list, first)
     gpu.setBackground(0xFFFFFF)
     gpu.setForeground(0x000000)
     gpu.fill(1, Ht, Wd, 1, " ")
-    gpu.set(2, Ht, text:sub(1, Wd - 2))
+    gpu.set(2, Ht, cut(text, Wd - 2))
+  end
+  --- What the keys do, beside what is on the screen. The way out is there
+  --- whatever the width; the rest as far as it fits, `mine` keeping 15 cells.
+  local function keyRow(mine, short)
+    local words = { (native and "F Fit" or "F Full"), "B Bar", #list > 1 and "N Next" or nil }
+    if #list > 1 then words[4] = "P Prev" end
+    local quit = quitLabel() .. " Quit"
+    local room = Wd - 2 - ulen(quit) - 2 - 15
+    local keep = {}
+    for _, i in ipairs({ 3, 1, 4, 2 }) do                -- the ones missed most first
+      local w = words[i]
+      if w and ulen(w) + 3 <= room then keep[i], room = true, room - ulen(w) - 3 end
+    end
+    local keys = ""
+    for i = 1, 4 do if keep[i] then keys = keys .. words[i] .. " · " end end
+    keys = keys .. quit
+    room = Wd - 2 - ulen(keys) - 2
+    if ulen(mine) > room then mine = short(room) end
+    barRow(mine .. "  " .. keys)
   end
   local function area() return Wd, bar and Ht - 1 or Ht end
 
@@ -254,12 +283,15 @@ local function ui(o, list, first)
     local aw, ah = area()
     local name = baseName(list[index])
     barRow("Reading " .. name)
+    full, shown, err = nil, nil, nil     -- room for the next one
     local data, e = fetch(list[index])
-    full, shown, err = nil, nil, e
+    err = e
     if data then
       local tall = native and 2 or 1
       local last = -1
-      full, e = V.decode(data, { maxW = aw * tall, maxH = ah * tall, depth = S.depth,
+      --! A picture the memory cannot hold is this picture's trouble. It ended
+      --! the program, and with it the look through a whole folder.
+      local ok, img, why = pcall(V.decode, data, { maxW = aw * tall, maxH = ah * tall, depth = S.depth,
         palette = S.palette, progress = function(y, total)
           local pct = floor(y * 100 / total)
           if pct ~= last and pct % 5 == 0 then
@@ -268,13 +300,20 @@ local function ui(o, list, first)
           end
           pump()
         end })
-      err = e
+      if ok then full, err = img, why else err = img end
+      data = nil
     end
+    shown = full
     if full and not native then
       local fw, fh = O.fit(full.w, full.h, aw, ah)
-      shown = (fw == full.w and fh == full.h) and full or O.scale(full, fw, fh)
-    else
-      shown = full
+      if fw ~= full.w or fh ~= full.h then
+        local ok, img = pcall(O.scale, full, fw, fh)
+        if ok then shown = img else shown, err = nil, img end
+      end
+    end
+    if tostring(err):find("not enough memory", 1, true) then
+      err = "This picture needs more memory than this machine has free. A smaller one, or a .pic of it"
+        .. " made on a bigger machine with `pic convert`, may do."
     end
     px, py = 1, 1
   end
@@ -286,8 +325,16 @@ local function ui(o, list, first)
     gpu.fill(1, 1, Wd, Ht, " ")
     local name = baseName(list[index])
     if not shown then
-      gpu.set(2, 2, ("Cannot show " .. name):sub(1, Wd - 2))
-      gpu.set(2, 3, tostring(err):sub(1, Wd - 2))
+      gpu.set(2, 2, cut("Cannot show " .. name, Wd - 2))
+      local y, line = 3, ""
+      for word in tostring(err):gmatch("%S+") do
+        if line ~= "" and ulen(line) + 1 + ulen(word) > Wd - 2 then
+          gpu.set(2, y, cut(line, Wd - 2))
+          y, line = y + 1, ""
+        end
+        line = line .. (line ~= "" and " " or "") .. word
+      end
+      if y < Ht then gpu.set(2, y, cut(line, Wd - 2)) end
     else
       local w, h = math.min(shown.w, aw), math.min(shown.h, ah)
       local dx = math.max(0, floor((aw - shown.w) / 2))
@@ -295,12 +342,10 @@ local function ui(o, list, first)
       V.paint(gpu, shown, px, py, dx + 1, dy + 1, w, h, S.mono, pump)
     end
     if bar then
-      local parts = { name }
-      if shown then parts[#parts + 1] = shown.w .. "x" .. shown.h end
-      if #list > 1 then parts[#parts + 1] = index .. "/" .. #list end
-      parts[#parts + 1] = (native and "F Fit" or "F Full") .. " · B Bar"
-        .. (#list > 1 and " · N Next · P Prev" or "") .. " · " .. quitLabel() .. " Quit"
-      barRow(table.concat(parts, "  "))
+      local count = #list > 1 and "  " .. index .. "/" .. #list or ""
+      keyRow(name .. (shown and "  " .. shown.w .. "x" .. shown.h or "") .. count, function(room)
+        return cut(name, room - #count) .. count
+      end)
     end
   end
 
@@ -318,7 +363,7 @@ local function ui(o, list, first)
     local ch, code, ev = pullKey()
     if ev == "tos_focus" then draw()
     elseif ch or code then
-      local c = ch and ch > 0 and string.char(ch):lower() or ""
+      local c = ch and ch > 0 and ch < 128 and string.char(ch):lower() or ""
       local aw, ah = area()
       if isQuit(ch, code) or c == "q" then break
       elseif code == K.LEFT then pan(-math.max(1, floor(aw / 4)), 0)
@@ -347,7 +392,7 @@ local function help(o)
   o("  pic <directory>             show the pictures in it, N and P to move", 0xFFFFFF)
   o("  pic <http://...>            fetch one and show it", 0xFFFFFF)
   o("  pic info <file>             its format and size", 0xFFFFFF)
-  o("  pic convert <in.png> <out.pic> [--width N] [--height N] [--tier 1|2|3] [--no-dither]", 0xFFFFFF)
+  o("  pic convert <in.png> <out.pic> [--width N] [--height N] [--tier 1|2|3] [--no-dither] [--force]", 0xFFFFFF)
   o("  Keys: F full size or fit, arrows pan, B bar, " .. quitLabel() .. " quit", 0xAAAAAA)
 end
 
@@ -358,10 +403,12 @@ local function cliInfo(args, o)
   if not data then o(err, 0xFF5555); return end
   if O.method(data) then
     local w, h, method = O.size(data)
+    if not w then o(baseName(src) .. ": a .pic that stops early, or of a kind this cannot read.", 0xFF5555); return end
     o(string.format("%s: MineOS .pic (OCIF %d), %sx%s cells, %d bytes", baseName(src), method,
       tostring(w), tostring(h), #data), 0xFFFFFF)
   elseif P.is(data) then
     local w, h = P.size(data)
+    if not w then o(baseName(src) .. ": a PNG that stops early.", 0xFF5555); return end
     o(string.format("%s: PNG, %sx%s pixels, %d bytes", baseName(src), tostring(w), tostring(h), #data), 0xFFFFFF)
   else
     o("Not a picture this can read (.pic or .png).", 0xFF5555)
@@ -387,6 +434,9 @@ function V.parseConvert(args)
     elseif a == "--no-dither" then
       opts.dither = false
       i = i + 1
+    elseif a == "--force" then
+      opts.force = true
+      i = i + 1
     elseif a:sub(1, 2) == "--" then
       return nil, "unknown option " .. a
     else
@@ -403,6 +453,10 @@ local function cliConvert(args, o)
   if not opts then o(src, 0xFF5555); return end
   dest = inFull(dest)
   if notFull(dest) then o(notFull(dest), 0xFF5555); return end
+  if not opts.force and fs and fs.exists and fs.exists(dest) then
+    o("Already exists: " .. dest .. ". Nothing was written (--force replaces it).", 0xFF5555)
+    return
+  end
   local data, err = fetch(src)
   if not data then o(err, 0xFF5555); return end
   if not P.is(data) then o(baseName(src) .. " is not a PNG.", 0xFF5555); return end

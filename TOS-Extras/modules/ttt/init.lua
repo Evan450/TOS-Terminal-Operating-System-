@@ -104,7 +104,9 @@ local function keyName(ch, code)
   -- Mapping them here fixes every call site at once.
   elseif code == 28 then return "enter"
   elseif stdQuit(ch, code) then return "esc" end
-  if type(ch) == "number" and ch > 0 then
+  --! Not every character is a byte: string.char raised on a Cyrillic key,
+  --! and the game with it. (test_ttt.lua)
+  if type(ch) == "number" and ch > 0 and ch < 256 then
     return string.char(ch):lower()
   end
   return nil

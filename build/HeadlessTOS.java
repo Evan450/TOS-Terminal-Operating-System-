@@ -534,6 +534,9 @@ public class HeadlessTOS {
   static Machine machine;
   static Workspace ws;
   static Case pcCase;      // for `pullcard`
+  // Taken out by `pullcard KIND`, for `putcard`: the slot, and what was in it.
+  static int pulledSlot;
+  static Object pulledCard;
   static Path bootPath;   // the boot disk's host directory, for `hostmv`
   // The disk drive and the floppies a script can swap through it, by name.
   static FloppyDiskDrive floppyDrive;
@@ -927,6 +930,7 @@ public class HeadlessTOS {
    *                       delete, f1-f12, or ctrl+LETTER / shift+NAME
    *   paste TEXT          a clipboard paste, as middle-click or Shift+Insert
    *   click X Y [BUTTON]  a click on the cell at column X, row Y (1-based)
+   *   touch X Y           the same with no release, as a hand on the block sends it
    *   sleep SECS
    *   mark NAME           start a stopwatch; later waits report time since it
    *   snap NAME           write the screen to snap-NAME.txt, and each
@@ -936,6 +940,11 @@ public class HeadlessTOS {
    *   eject               take the floppy out of the disk drive
    *   pullcard            take the internet card out of its slot (mid-download,
    *                       say: what is left behind when the card goes)
+   *   pullcard KIND       take out another part of machine 1: `gpu` (the only
+   *                       one with --profile t1, a second one with --seats 2;
+   *                       the one in the t3 processor stays), `net`, `data`,
+   *                       or `disk` (the one from --disk)
+   *   putcard             put the last one back where it was
    *   resolution W H      resize the screen from OUTSIDE TOS: the call a GPU
    *                       makes, so the machine gets the same screen_resized
    *                       a real resize sends (another program's
@@ -1078,12 +1087,13 @@ public class HeadlessTOS {
           done = true;
           break;
         }
+        case "touch":
         case "click": {
           String[] a = line.split("\\s+");
           double x = Double.parseDouble(a[1]) - 1, y = Double.parseDouble(a[2]) - 1;
           int button = a.length > 3 && a[3].equals("right") ? 1 : 0;
           input.add(() -> screen.mouseDown(x, y, button, USER));
-          input.add(() -> screen.mouseUp(x, y, button, USER));
+          if (w[0].equals("click")) input.add(() -> screen.mouseUp(x, y, button, USER));
           done = true;
           break;
         }
@@ -1163,10 +1173,34 @@ public class HeadlessTOS {
           break;
         }
         case "pullcard":
+          if (w.length > 1 && !w[1].equals("internet")) {
+            int from = w[1].equals("disk") ? 6 : 0, to = w[1].equals("disk") ? 6 : 2;
+            for (int s = from; s <= to && !done && pcCase != null; s++) {
+              if (pcCase.inventory().apply(s).isEmpty()) continue;
+              Object part = pcCase.inventory().apply(s).get().get();
+              if (w[1].equals("gpu") ? part instanceof GraphicsCard
+                  : w[1].equals("net") ? part instanceof NetworkCard
+                  : w[1].equals("data") ? part instanceof DataCard
+                  : w[1].equals("disk")) {
+                pulledSlot = s;
+                pulledCard = part;
+                pcCase.inventory().apply(s).remove();
+                done = true;
+              }
+            }
+            if (!done) failure = "pullcard " + w[1] + ": none in a slot (gpu, net, data, disk)";
+            break;
+          }
           if (pcCase == null || pcCase.inventory().apply(2).isEmpty()) {
             failure = "pullcard: no internet card (run with --internet)"; break;
           }
           pcCase.inventory().apply(2).remove();
+          done = true;
+          break;
+        case "putcard":
+          if (pulledCard == null) { failure = "putcard: nothing was taken out (pullcard KIND)"; break; }
+          pcCase.inventory().apply(pulledSlot).put((totoro.ocelot.brain.entity.traits.Entity) pulledCard);
+          pulledCard = null;
           done = true;
           break;
         case "resolution": {

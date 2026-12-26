@@ -14,7 +14,9 @@ return {
   -- through 97-inprocess, and the `selftest` command.
   -- 1.0.2 -- 10-boot checks that free memory is read without the garbage;
   -- 92-term takes the newline term.read answers with now, and
-  -- `selftest template FILE` leaves a file that is there alone.
+  -- `selftest template FILE` leaves a file that is there alone. 80-pkg-signing
+  -- keeps the trust store it changes to itself: a machine that stopped in the
+  -- middle of it trusted a test key from then on.
   version     = "1.0.2",
   kind        = "command",
   category    = "dev",

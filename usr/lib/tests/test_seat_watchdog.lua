@@ -63,14 +63,48 @@ do
   test("nothingLeft can be lifted out of the kernel", idle ~= nil)
   local nothingLeft = idle and assert(load(idle .. "\nreturn nothingLeft", "=left", "t"))()
     or function() return nil end
-  test("something runs: nothing to do", nothingLeft(1, nil, 100) == false)
-  test("the shell has just ended by itself: its signal is on the way", nothingLeft(0, 99.9, 100) == false)
-  test("nothing ended by itself: recover", nothingLeft(0, nil, 100) == true)
-  test("a signal that never came: recover too", nothingLeft(0, 90, 100) == true)
-  test("the loop asks it", src:find("if nothingLeft(proc.count(), shellEndedAt, computer.uptime()) then", 1, true) ~= nil)
+  test("something runs: nothing to do", nothingLeft(1, nil, 100, 1) == false)
+  test("the shell has just ended by itself: its signal is on the way", nothingLeft(0, 99.9, 100, 1) == false)
+  test("nothing ended by itself: recover", nothingLeft(0, nil, 100, 1) == true)
+  test("a signal that never came: recover too", nothingLeft(0, 90, 100, 2) == true)
+  -- The only card or screen was taken out: its shell went with it. The
+  -- machine powered itself off, in the hands of whoever was changing it.
+  test("no seat is left: wait for a screen, do not power off", nothingLeft(0, nil, 100, 0) == false)
+  test("the loop asks it", src:find("if nothingLeft(proc.count(), shellEndedAt, computer.uptime(), screenMod.count()) then", 1, true) ~= nil)
   local body2 = src:match("local pid = proc%.spawn%(\"shell:\"(.-)push%(\"tos_shell_exited\", dIdx%)") or ""
   test("a shell that crashed does not count as one that ended",
     body2:find("if ok2 then shellEndedAt = computer.uptime()", 1, true) ~= nil)
+end
+
+print("=== a crash is not a logout ===")
+do
+  -- Both send the signal, and it took the count of crashes back to 0 each time:
+  -- on 768 KB it was login, "Shell crashed", login, with no end to it. Run here
+  -- as they stand in the kernel, the shell's own process and the handler.
+  local body = src:match('local pid = proc%.spawn%("shell:" .- function%(%)\n(.-)\n    end, {\n')
+  local handler = src:match('\n(      if signal%[1%] == "tos_shell_exited" then.-\n      end)\n')
+  local up, sent = 0, nil
+  local env = setmetatable({ dIdx = 1, crashRespawns = 0, dProxy = nil, usersmod = nil, sessionTokens = {},
+    kernelCopy = {}, shellPIDs = { 9 }, computer = { uptime = function() return up end },
+    log = setmetatable({}, { __index = function() return function() end end }),
+    forceGC = function() end, spawnLoginProcess = function() end,
+    event = { push = function(...) sent = table.pack(...) end } }, { __index = _G })
+  local shell = body and load(body, "=shell", "t", env)
+  local hears = handler and load(handler, "=handler", "t", env)
+  test("both can be lifted out of the kernel", shell ~= nil and hears ~= nil)
+  local function ends(after, how, crashes)
+    env.crashRespawns, env.shellPIDs = crashes, { 9 }
+    env.shellRunner = function() up = up + after; if how then error(how, 0) end end
+    shell()
+    env.signal = sent
+    hears()
+    return env.crashRespawns
+  end
+  if shell and hears then
+    test("a shell that crashed at once: the count stands", ends(1, "not enough memory", 1) == 1, env.crashRespawns)
+    test("one that was left: it starts again", ends(1, nil, 1) == 0, env.crashRespawns)
+    test("one that worked for a while and then crashed: so too", ends(600, "not enough memory", 2) == 0, env.crashRespawns)
+  end
 end
 
 print("=== how the kernel loop uses it ===")

@@ -68,7 +68,8 @@ do
   local waited, passes = loop(function() return done end)
   test("a pause lasts as long as it was asked to", done and clock - before >= 2, clock - before)
   test("...and the loop sleeps through it", passes <= 25, passes .. " passes")
-  test("...which it never counted as work", waited >= 2, waited)
+  -- Twenty waits of 0.1 s come to a hair under 2.
+  test("...which it never counted as work", waited > 2 - 1e-9, string.format("%.17g", waited))
 end
 do
   proc.spawn("shell", function() while true do coroutine.yield() end end)

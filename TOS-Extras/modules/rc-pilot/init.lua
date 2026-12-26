@@ -23,7 +23,7 @@
 --   B           place (place block from selected slot)
 --   1..9        select inventory slot 1..9
 --   P           ping (round-trip test)
---   Esc / Ctrl+C  exit pilot mode
+--   ^Q / F10 / Ctrl+C  exit pilot mode
 
 local component = require("component")
 local computer  = require("computer")
@@ -123,11 +123,15 @@ mod.commands = {
       return
     end
 
-    -- Find a local modem.
-    local modemAddr = component.list("modem")()
-    if not modemAddr then o("No modem"); return end
-    local modem = component.proxy(modemAddr)
-    if not modem.isWireless or not modem.isWireless() then
+    -- A wireless card, whichever of the cards in here that is.
+    local modem, any
+    for addr in component.list("modem") do
+      local okP, card = pcall(component.proxy, addr)
+      any = true
+      if okP and card and card.isWireless and card.isWireless() then modem = card; break end
+    end
+    if not any then o("No modem"); return end
+    if not modem then
       o("Modem is not wireless. RC pilot needs a wireless modem.")
       return
     end
@@ -257,7 +261,36 @@ mod.commands = {
       return nil
     end
 
+    --! A held key repeats about 30 times a second, and a robot takes 0.4 s a
+    --! step. Every repeat was sent, so the robot went on for as many steps
+    --! after the key was let go, over the edge or through the wall it had
+    --! been steered away from. A press is always sent; a repeat only once the
+    --! robot has done what it was sent. It answers a ping after that, because
+    --! it takes one frame at a time. (test_rc_pilot.lua)
+    local down, driven = {}, nil    -- when each held key was last seen; the one being repeated
+    local asked = {}                -- pings out: { at =, show = }
+    local silent = false            -- "No answer" said, and none since
+    local ANSWER = 5                -- longer than a step; a hard block takes longer still
+    local function send(op, arg)
+      local okS, why = pcall(modem.send, full, PORT, packFrame(op, arg, secret))
+      if not okS then o("The wireless card is gone: " .. tostring(why)) end
+      return okS
+    end
+    local function ask(show)
+      asked[#asked + 1] = { at = computer.uptime(), show = show }
+      return send("ping")
+    end
+
     while true do
+      if asked[1] and computer.uptime() - asked[1].at > ANSWER then
+        local show = asked[1].show
+        asked = {}
+        if show or not silent then
+          o("  No answer in " .. ANSWER .. " s. Is it on, in range, at that address, and is the")
+          o("  secret the one on its chip? (`rc scan` lists who can hear you.)")
+        end
+        silent = true
+      end
       --! One pull, all of it. This used to take four values, and on a
       --! modem_message call pullSignal() AGAIN -- with no timeout -- to
       --! read the payload from whatever signal came next: the pong was
@@ -277,8 +310,25 @@ mod.commands = {
         end
         local op, arg = dispatchKey(char, code)
         if op then
-          modem.send(full, PORT, packFrame(op, arg, secret))
+          local alive, now = true, computer.uptime()
+          -- By the clock too: a key let go with the screen closed never says so.
+          local held = down[code] and now - down[code] < 1.5
+          down[code] = now
+          if not held then
+            driven = nil
+            if op == "ping" then alive = ask(true) else alive = send(op, arg) end
+          elseif op ~= "ping" and #asked == 0 then
+            -- Is the last step done? Then the next one, and ask again.
+            if driven == code then alive = send(op, arg) end
+            driven = code
+            alive = alive and ask(false)
+          end
+          if not alive then return end
         end
+      elseif sig == "key_up" then
+        down[a4] = nil
+      elseif sig == "tos_focus" then       -- back from ^B: the keys let go meanwhile
+        down = {}
       elseif sig == "interrupted" then     -- ^C: the kernel keeps the key
         modem.close(PORT)
         o("RC pilot exited.")
@@ -288,7 +338,12 @@ mod.commands = {
         local data = a6
         if type(data) == "string" then
           local pongAt = data:match('op="pong",arg=(%d+)')
-          if pongAt then o("  pong @ uptime=" .. pongAt) end
+          if pongAt then
+            local ping = table.remove(asked, 1)
+            if ping and ping.show then o("  pong @ uptime=" .. pongAt)
+            elseif silent then o("  It answers again.") end
+            silent = false
+          end
         end
       end
     end

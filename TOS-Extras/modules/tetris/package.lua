@@ -3,7 +3,10 @@
 -- this file when both are present.
 return {
   name        = "tetris",
-  -- 1.1.3 — stopped with two Ctrl+C it said "Tetris crashed: interrupted".
+  -- 1.1.3 — stopped with two Ctrl+C it said "Tetris crashed: interrupted". A
+  -- score file with something else in it no longer ends every game in "Tetris
+  -- crashed"; a score that could not be saved says so; a key pressed as a row
+  -- clears counts; the panel names S for the soft drop (it said D).
   -- 1.1.2 — the quit footer fits the side panel. With the default
   -- bindings it read "P:pause ^Q / F10:quit", 21 columns in a 16-column
   -- panel, over its border. It names the first key when they don't all

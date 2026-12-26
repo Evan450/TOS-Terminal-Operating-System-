@@ -63,6 +63,7 @@ return {
   { path = "/tos/kernel/securefs.lua",        critical = false, floor = true },
   { path = "/tos/kernel/sandbox.lua",         critical = false },
   { path = "/tos/kernel/instrument.lua",      critical = false },
+  { path = "/tos/kernel/glass.lua",           critical = false },
   { path = "/tos/kernel/power.lua",           critical = false },
   { path = "/tos/kernel/rc.lua",              critical = false },
   { path = "/tos/kernel/crypto.lua",          critical = false, floor = true },

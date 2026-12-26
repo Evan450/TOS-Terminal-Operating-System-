@@ -37,9 +37,9 @@ local function printerBlock()
   local function def(name, f) p[name] = rig.method(f) end
   def("clear", function() log.lines, log.title = {}, nil; return true end)
   def("setTitle", function(t) log.title = t; return true end)
-  def("writeln", function(t)
+  def("writeln", function(t, color)
     if #log.lines >= 20 then error("To many lines.") end
-    log.lines[#log.lines + 1] = t; return true
+    log.lines[#log.lines + 1], log.color = t, color; return true
   end)
   def("print", function(n)
     if log.paper < (n or 1) then error("Please load Paper.") end
@@ -127,6 +127,38 @@ do
 end
 
 print()
+print("-- a flag's value, and a name in another alphabet --")
+do
+  local block, log = printerBlock()
+  local m = rig.machine({ components = { openprinter = block } })
+  assert(m.install("modules/printer"))
+  local page = m.proc.session.home .. "/a.txt"
+  assert(m.fs.writeFile(page, "one"))
+  local function file(flag, what)
+    local out, err = m.run("printer", what or "file", page, flag)
+    return err and "it ended: " .. err or out
+  end
+  for _, flag in ipairs({ "--color", "--color=", "--color=-1", "--color=1e90", "--color=red" }) do
+    has(flag .. " is told what a colour is", file(flag), "--color needs a colour")
+  end
+  for _, flag in ipairs({ "--copies", "--copies=0", "--copies=1e999", "--copies=two" }) do
+    has(flag .. " is told what it needs", file(flag), "--copies needs a number")
+    has("...in a preview too", file(flag, "preview"), "--copies needs a number")
+  end
+  test("none of them printed", 0, #log.sheets)
+  file("--color=000080")
+  test("six hex digits are a colour", 0x000080, log.color)
+  file("--color=FF8800")
+  test("...with a letter in them or not", 0xFF8800, log.color)
+  file("--color=0x10")
+  test("...and a number is one", 0x10, log.color)
+  file("--title=" .. ("я"):rep(70))
+  test("a long title keeps whole letters", ("я"):rep(64), log.sheets[#log.sheets].title)
+  m.run("printer", "tag", "x" .. ("я"):rep(70))
+  test("...and so does a name tag", "x" .. ("я"):rep(63), log.tag)
+end
+
+print()
 print("-- a scan that does not fit --")
 do
   local block = printerBlock()
@@ -134,14 +166,17 @@ do
   assert(m.install("modules/printer"))
   local page = m.proc.session.home .. "/page.txt"
   assert(m.fs.writeFile(page, "an earlier scan"))
+  has("a file that is there is not written over", m.run("printer", "scan", page), "Already exists: " .. page)
+  test("...it is as it was", "an earlier scan", m.raw(page))
   m.disk.cap = m.disk.used() + 5
-  has("it is refused", m.run("printer", "scan", page), "Cannot write")
+  has("it is refused", m.run("printer", "scan", page, "--force"), "Cannot write")
   test("...and the earlier one is still there", "an earlier scan", m.raw(page))
   -- A share whose answer was lost says 0 for its size, and is not full.
   m.disk.cap = 1024 * 1024
   m.disk.spaceTotal = rig.method(function() return 0 end)
   m.disk.spaceUsed = m.disk.spaceTotal
-  has("a disk that cannot say how big it is still takes one", m.run("printer", "scan", page), "Scanned 2 line(s)")
+  has("a disk that cannot say how big it is still takes one", m.run("printer", "scan", page, "--force"), "Scanned 2 line(s)")
+  test("...over the earlier one, as asked", "first line\nsecond line", m.raw(page))
 end
 
 print()

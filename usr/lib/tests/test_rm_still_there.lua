@@ -53,6 +53,29 @@ do
   test("--hard: a disk that says yes and keeps it", has(out, "still there") and not has(out, "Removed:"), out)
 end
 
+--! On a full disk `rm` of the big file said "Trashed", and not one byte came
+--! back: the trash is on the same disk, and nothing said so.
+print()
+print("=== to make room ===")
+for _, how in ipairs({ "rm", "F8" }) do
+  local b = seat(how == "rm" and "cli" or "panels", false)
+  local function drop()
+    if how == "rm" then return b.cmd("rm plain.txt") end
+    b.S.homeView = "files"; b.S.browser.focused = true
+    b.key("f2")
+    test("(the file is selected)", b.select("plain.txt"), b.screen())
+    b.key("f8"); b.type("y"); b.key("left"); b.key("enter")
+    return b.S.lastOut and b.S.lastOut[1] or ""
+  end
+  b.disk.spaceUsed = function() return 1e7 - 2000 end
+  local out = drop()
+  test(how .. ": on a full disk it says how the room comes back", has(out, "Trashed: plain.txt") and has(out, "trash empty"), out)
+end
+do
+  local out = seat("cli", false).cmd("rm plain.txt")
+  test("with room there is no word of it", has(out, "Trashed: plain.txt") and not has(out, "trash empty"), out)
+end
+
 print()
 print("=== F8 in the file browser ===")
 do

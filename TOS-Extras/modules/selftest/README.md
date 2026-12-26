@@ -97,8 +97,8 @@ it does. The ones with side effects:
 
 - `40-fs-roundtrip` and `94-rename-truth` write and remove temporary files;
 - `50-srm` takes and inspects a baseline in a scratch location;
-- `80-pkg-signing` swaps the trust policy for the run and restores yours,
-  including when it fails;
+- `80-pkg-signing` tries the trust policy out on a store of its own, and
+  never writes yours;
 - `93-audio` beeps;
 - `20-display` and `70-screen-truth` draw on the console only with `screen`.
 

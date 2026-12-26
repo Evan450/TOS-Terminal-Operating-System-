@@ -50,7 +50,7 @@ local net, protocol, cproto
 local _cfg, _timers, _handlers = nil, {}, {}
 local _running = false
 -- What start() was handed (tests inject all three) or found on its own.
-local _event, _modems, _rawSend, _pubListener = nil, {}, nil, nil
+local _event, _modems, _rawSend, _pubListener, _cardListener = nil, {}, nil, nil, nil
 
 local DEFAULTS = {
   root            = "/var/cluster-store",
@@ -344,6 +344,30 @@ local function collectModems(opts)
   return out
 end
 
+--! The ports have to be OPENED. kernel.net opens exactly one (its
+--! listenPort) and a modem silently discards anything on a port it does not
+--! hold, so without this the Master's writes (sent to write_port) and every
+--! Worker's read (sent to read_port) go nowhere and nothing says so. A
+--! Tier-1 wireless card holds only one open port, so opening ours would
+--! evict TOS's own: that is a warning to put the node on a wired or Tier-2
+--! modem, not something to hide. Again whenever a card is put in: that one
+--! has none open.
+local function openPorts(opts)
+  _modems = collectModems(opts)
+  local opened = 0
+  for _, m in ipairs(_modems) do
+    local a = m.proxy and pcall(m.proxy.open, _cfg.write_port)
+    local b = m.proxy and pcall(m.proxy.open, _cfg.read_port)
+    if a and b then opened = opened + 1
+    else log.warn(LOG_TAG, "modem " .. tostring(m.address):sub(1, 8)
+      .. " could not open ports " .. tostring(_cfg.write_port) .. "/"
+      .. tostring(_cfg.read_port) .. " (a Tier-1 wireless card holds only one)") end
+  end
+  if opened == 0 then
+    log.error(LOG_TAG, "no modem has the storage ports open: nothing can reach this node")
+  end
+end
+
 function storaged.start(opts)
   opts = opts or {}
   if _running then return true end
@@ -363,7 +387,6 @@ function storaged.start(opts)
   if not sok then return false, serr end
 
   _event = opts.event or event
-  _modems = collectModems(opts)
   _rawSend = opts.rawSend or function(via, to, port, blob)
     for _, m in ipairs(_modems) do
       if m.address == via and m.proxy and m.proxy.send then
@@ -372,27 +395,12 @@ function storaged.start(opts)
     end
   end
 
-  --! The ports have to be OPENED. kernel.net opens exactly one (its
-  --! listenPort) and a modem silently discards anything on a port it
-  --! does not hold, so without this the Master's writes (sent to
-  --! write_port) and every Worker's read (sent to read_port) go nowhere
-  --! and nothing says so. A Tier-1 wireless card holds only one open
-  --! port, so opening ours would evict TOS's own: that is a warning to
-  --! put the node on a wired or Tier-2 modem, not something to hide.
-  local opened = 0
-  for _, m in ipairs(_modems) do
-    local a = m.proxy and pcall(m.proxy.open, _cfg.write_port)
-    local b = m.proxy and pcall(m.proxy.open, _cfg.read_port)
-    if a and b then opened = opened + 1
-    else log.warn(LOG_TAG, "modem " .. tostring(m.address):sub(1, 8)
-      .. " could not open ports " .. tostring(_cfg.write_port) .. "/"
-      .. tostring(_cfg.read_port) .. " (a Tier-1 wireless card holds only one)") end
-  end
-  if opened == 0 then
-    log.error(LOG_TAG, "no modem has the storage ports open: nothing can reach this node")
-  end
+  openPorts(opts)
 
   if _event and _event.on then
+    _cardListener = _event.on("component_added", function(_, _, kind)
+      if kind == "modem" then openPorts(opts) end
+    end, "cluster-storaged")
     _pubListener = _event.on("modem_message", function(_, localAddr, remoteAddr, port, _, data)
       if port == _cfg.read_port then storaged._onPubMessage(remoteAddr, data, localAddr) end
     end, "cluster-storaged")
@@ -434,8 +442,9 @@ function storaged.stop()
   _timers = {}
   if _pubListener and _event and _event.off then
     pcall(_event.off, "modem_message", _pubListener)
+    pcall(_event.off, "component_added", _cardListener)
   end
-  _pubListener = nil
+  _pubListener, _cardListener = nil, nil
   if _cfg then
     for _, m in ipairs(_modems) do
       if m.proxy then

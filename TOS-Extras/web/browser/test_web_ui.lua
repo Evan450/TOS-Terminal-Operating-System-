@@ -12,9 +12,9 @@
 -- Run: lua web/browser/test_web_ui.lua   (from the TOS-Extras root)
 
 local passed, failed = 0, 0
-local function test(name, cond)
+local function test(name, cond, got)
   if cond then passed = passed + 1; print("  PASS: " .. name)
-  else failed = failed + 1; print("  FAIL: " .. name) end
+  else failed = failed + 1; print("  FAIL: " .. name .. (got ~= nil and "  (" .. tostring(got) .. ")" or "")) end
 end
 
 local ROOT = "web/browser/"
@@ -49,7 +49,8 @@ local function run(opts)
     setForeground = function() end, setBackground = function() end,
     set = function(x, y, s)
       if y < 1 or y > H then return end
-      for i = 1, #s do local xx = x + i - 1; if xx >= 1 and xx <= W then rows[y][xx] = s:sub(i, i) end end
+      if not utf8.len(s) then rows[y][x] = "BYTES"; return end          -- half a letter
+      for _, c in utf8.codes(s) do if x >= 1 and x <= W then rows[y][x] = utf8.char(c) end x = x + 1 end
     end,
     fill = function(x, y, w, h, ch)
       for yy = y, y + h - 1 do for xx = x, x + w - 1 do
@@ -69,6 +70,9 @@ local function run(opts)
     pullSignal = function()
       fx.screens[#fx.screens + 1] = text()
       local s = table.remove(queue, 1)
+      if s and s[1] == "WIPE" then
+        for y = 1, H do for x = 1, W do rows[y][x] = " " end end
+      end
       if s then return table.unpack(s) end
       spare = spare + 1
       if spare > 8 then error("the key script ran out", 0) end
@@ -88,7 +92,7 @@ local function run(opts)
         local page = fx.pages[url]
         if page == nil then return nil, "404 not found" end
         if type(page) == "function" then return page() end
-        return page
+        return page, nil, { status = 200, headers = { ["Content-Type"] = { opts.mime } } }
       end,
     }
   end
@@ -107,7 +111,15 @@ local function run(opts)
     end
     if name == "shell.keys" then error("sandbox: module 'shell.keys' is not on the allowed list", 2) end
     if name == "web.render" then
-      loaded[name] = loaded[name] or assert(loadfile(ROOT .. "render.lua", "t", env))()
+      if not loaded[name] then
+        local r = assert(loadfile(ROOT .. "render.lua", "t", env))()
+        local render, tight = r.render, opts.tight or 0
+        r.render = function(...)                          -- a page this machine has no memory for
+          if (...):find("HUGE", 1, true) and tight > 0 then tight = tight - 1; error("not enough memory", 0) end
+          return render(...)
+        end
+        loaded[name] = r
+      end
       return loaded[name]
     end
     error("sandbox: module '" .. name .. "' is not on the allowed list", 2)
@@ -307,6 +319,76 @@ do
   local fx = run({ args = { "http://a.test/" }, pages = {}, keys = script(F10) })
   test("a fetch failure (404 here) shows 'Failed:' with the reason, not a blank page",
     fx.any("Failed:") and fx.any("404"))
+end
+
+-- ── What a person does in the first ten minutes ──────────────────────
+local function last(fx, y) local n = 0; for l in (fx.last() .. "\n"):gmatch("(.-)\n") do n = n + 1; if n == y then return (l:gsub("%s+$", "")) end end end
+local function code(c, ch) return { "key_down", "kbd", ch or 0, c } end
+local function letters(s) local t = {} for _, c in utf8.codes(s) do t[#t + 1] = code(0, c) end return t end
+local function sig(...) return { { ... } } end
+
+do   -- an address
+  local long = "http://a.test/a-folder-with-a-name/and-another-one/and-the-page.html"
+  local fx = run({ W = 50, H = 16, pages = { [long] = "<p>here</p>" }, args = { "http://a.test/" }, keys = script(char("o"), typed(long), F10) })
+  test("an address longer than the screen can be typed", fx.any("and-the-page.html_"))
+  fx = run({ W = 50, H = 16, pages = { [long] = "<p>here</p>" }, args = { "http://a.test/" }, keys = script(char("o"), typed(long), ENTER, F10) })
+  test("...and it opens", fx.any("here"))
+  fx = run({ pages = { [long] = "<p>here</p>" }, args = { "http://a.test/" }, keys = script(char("o"), sig("clipboard", "kbd", long .. "\n", "root"), ENTER, F10) })
+  test("an address can be pasted", fx.any("here"))
+  fx = run({ pages = { ["http://a.test/%D0%BC%D0%B8%D1%80"] = "<p>here</p>" }, args = { "a.test/" },
+    keys = script(char("o"), letters("a.test/мирж"), BKSP, ENTER, F10) })
+  test("an address takes any letter, and Backspace takes one away", fx.any("here"), fx.asked[2])
+  test("...and shows them", fx.any("Open: a.test/мирж_"))
+  test("...and one on the command line goes the same way", run({ pages = { ["http://a.test/%D0%BC%D0%B8%D1%80"] = "<p>here</p>" },
+    args = { "a.test/мир" }, keys = script(F10) }).any("here"))
+end
+
+do   -- a page
+  local lots = {}
+  for i = 1, 60 do lots[#lots + 1] = "<p>Line " .. i .. ".</p>" end
+  local pages = { ["http://a.test/"] = table.concat(lots) .. '<p>to <a href="/b">b</a></p>', ["http://a.test/b"] = "<p>Second</p>" }
+  local fx = run({ pages = pages, args = { "http://a.test/" }, keys = script(code(207), typed("1"), ENTER, char("b"), F10) })
+  test("back is to the place on the page, not to its top", fx.any("Second") and fx.last():find("to b [1]", 1, true))
+  fx = run({ pages = pages, args = { "http://a.test/" }, keys = script(sig("scroll", "s", 1, 1, -1, "root"), F10) })
+  test("the wheel scrolls", not fx.last():find("Line 1.", 1, true) and fx.last():find("Line 4.", 1, true))
+  fx = run({ W = 50, H = 16, pages = { ["http://a.test/"] = "<pre>" .. ("0123456789"):rep(7) .. "end</pre>" }, args = { "http://a.test/" },
+    keys = script(RIGHT, RIGHT, RIGHT, RIGHT, RIGHT, RIGHT, RIGHT, F10) })
+  test("sideways ends where the widest line does", last(fx, 2):find("789end$"), last(fx, 2))
+  test("...and one press goes back", run({ W = 50, H = 16, pages = fx.pages, args = { "http://a.test/" },
+    keys = script(RIGHT, RIGHT, RIGHT, RIGHT, RIGHT, RIGHT, RIGHT, LEFT, LEFT, LEFT, F10) }).last():find("\n0123456789"))
+  fx = run({ pages = { ["http://a.test/"] = "<pre>" .. ("привет "):rep(20) .. "</pre>" }, args = { "http://a.test/" }, keys = script(RIGHT, F10) })
+  test("...by whole letters", not fx.any("BYTES") and last(fx, 2):find("^ривет привет"), last(fx, 2))
+end
+
+do   -- what is no page
+  local function open(body, mime, extra)
+    local o = { W = 50, H = 16, mime = mime, pages = { ["http://a.test/x"] = body }, args = { "http://a.test/x" }, keys = script(F10) }
+    for k, v in pairs(extra or {}) do o[k] = v end
+    return run(o)
+  end
+  local fx = open("first\n  second <b>\nthird", "text/plain; charset=utf-8")
+  test("a text file has its lines", last(fx, 2) == "first" and last(fx, 3) == "  second <b>" and last(fx, 4) == "third")
+  test("...when nobody says it is one", last(open("first\nsecond"), 3) == "second")
+  test("a page nobody says is one is a page", last(open("<!DOCTYPE html>\n<p>one</p>"), 2) == "one")
+  test("a picture is not shown as text", open("\137PNG\0\1\2", "image/png").any("Failed: it is no text but image/png"))
+  test("a page of tables says that there is nothing to show", open("<table><tr><td>all</td></tr></table>").any("nothing on this page that can be shown"))
+  fx = run({ W = 50, H = 16, args = { "http://a.test/" }, noCard = true, keys = script(F10),
+    cardStatus = { present = false, reason = "no internet card installed" } })
+  test("a reason is read to its end on a small screen", fx.any("web proxy set)"), fx.last())
+end
+
+do   -- memory
+  local pages = { ["http://a.test/"] = '<p>Small</p><a href="/huge">huge</a>', ["http://a.test/huge"] = "<p>HUGE page</p>" }
+  local fx = run({ pages = pages, tight = 1, args = { "http://a.test/" }, keys = script(typed("1"), ENTER, F10) })
+  test("a big page opens once the old one is out of the way", fx.ok and fx.any("HUGE page"), fx.err)
+  fx = run({ pages = pages, tight = 9, args = { "http://a.test/" }, keys = script(typed("1"), ENTER, F10) })
+  test("one that is too big does not end the browser", fx.ok and fx.any("not enough memory for that page"), fx.err)
+end
+
+do   -- another program had the screen
+  local fx = run({ pages = { ["http://a.test/"] = "<p>The page</p>" }, args = { "http://a.test/" },
+    keys = script(sig("WIPE"), sig("tos_focus"), F10) })
+  test("the page is drawn again when the screen is ours again", fx.last():find("The page", 1, true))
 end
 
 print()

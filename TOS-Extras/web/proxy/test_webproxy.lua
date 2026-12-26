@@ -146,6 +146,42 @@ do
 end
 
 print()
+print("=== a big page in a full cache ===")
+do
+  local fs, indexes = memfs(), 0
+  local write = fs.writeFile
+  fs.writeFile = function(p, d)
+    if p:find("%.index") then indexes = indexes + 1 end
+    return write(p, d)
+  end
+  local opts = { fs = fs, serialize = serialize, computer = clock, root = "/c",
+                 max_bytes = 100000, bootNumber = function() return 1 end }
+  local cache = freshCache()
+  cache.init(opts)
+  for i = 1, 50 do
+    fs.writeFile("/tmp", string.rep("s", 2000)); cache.adopt("http://a/" .. i, "/tmp", {})
+  end
+  indexes = 0
+  fs.writeFile("/tmp", string.rep("b", 60000))
+  --! The whole index was written again for every page that made room, which in
+  --! a cache of 262 small ones came to 6 MB for one page of 200 KB.
+  test("a page that takes the place of thirty is kept", cache.adopt("http://a/big", "/tmp", {}) ~= nil)
+  eq("...with the index written once", 1, indexes)
+  local again = freshCache()
+  again.init(opts)
+  eq("...and right after a restart", 21, again.stats().entries)
+  eq("...with what it uses", 100000, again.stats().used)
+
+  -- A page there already, whose new copy is too big for the cache: both go.
+  fs.writeFile("/tmp", string.rep("b", 200000))
+  test("a page grown too big is refused", cache.adopt("http://a/big", "/tmp", {}) == nil)
+  again = freshCache()
+  again.init(opts)
+  test("...and its old copy is not there after a restart either", again.lookup("http://a/big") == nil)
+  test("...nor in the index on the disk", not fs.files["/c/.index"]:find("a/big", 1, true))
+end
+
+print()
 print("=== a cache of many small pages ===")
 do
   local fs = memfs()

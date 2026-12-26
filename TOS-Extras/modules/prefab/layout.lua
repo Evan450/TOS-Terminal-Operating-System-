@@ -33,14 +33,15 @@ function L.run(o, env, base, path)
   local GH = math.floor((Ht - 4) / CH)           -- tiles down
 
   local choices = {}                     -- what can be placed: names
-  for _, p in ipairs(Parts.LIBRARY) do choices[#choices + 1] = p.name end
-  for _, e in ipairs(base.parts) do
-    if e.name:sub(1, 1) == "/" then
-      local known = false
-      for _, c in ipairs(choices) do known = known or c == e.name end
-      if not known then choices[#choices + 1] = e.name end
-    end
+  --- Where `name` is in the list, put there if it was not.
+  local function choice(name)
+    for i, c in ipairs(choices) do if c == name then return i end end
+    choices[#choices + 1] = name
+    return #choices
   end
+  for _, p in ipairs(Parts.LIBRARY) do choices[#choices + 1] = p.name end
+  local function ownParts() for _, e in ipairs(base.parts) do choice(e.name) end end
+  ownParts()
 
   local cx, cz, sx, sz = 1, 1, 0, 0      -- cursor and scroll, in tiles
   local current, turns = 1, 0            -- the part in hand, and how turned
@@ -107,16 +108,22 @@ function L.run(o, env, base, path)
 
   local function handEntry() return { name = choices[current], x = cx, z = cz, turns = turns } end
 
-  local HELP = { "R Turn  C Check", "B Blocks M Report", "S Save  O Open", "X Blueprint", "A Add a part" }
+  local HELP = { "R Turn  C Check", "A Add  M Report", "S Save  O Open", "X Blueprint", "B Its blocks" }
+  --! Down to the grid's own last row: one short of it, what the shell had
+  --! written there stayed in the panel.
+  local BOTTOM = Ht - 2
+  local ROOM = (BOTTOM - GY + 1) - #HELP - 2     -- parts the list shows at a time
+  local function firstPart()
+    return math.max(1, math.min(current - math.floor(ROOM / 2), #choices - ROOM + 1))
+  end
 
   local function drawPanel()
-    local top, bottom = GY, Ht - 3
+    local top, bottom = GY, BOTTOM
     S.fill(PX - 1, top, PANEL + 1, bottom - top + 1, " ", T.fg, T.bg)
     for y = top, bottom do S.set(PX - 1, y, S.mono and "|" or "│", T.dim, T.bg) end
     local y = top
-    local room = (bottom - top + 1) - #HELP - 2
-    local first = math.max(1, math.min(current - math.floor(room / 2), #choices - room + 1))
-    for i = first, math.min(#choices, first + room - 1) do
+    local first = firstPart()
+    for i = first, math.min(#choices, first + ROOM - 1) do
       local isSel = i == current
       S.set(PX, y, pad(" " .. shortName(choices[i]), PANEL - 1), isSel and T.selfg or T.fg, isSel and T.selbg or T.bg)
       y = y + 1
@@ -135,7 +142,7 @@ function L.run(o, env, base, path)
       U.quitLabel() .. " Quit", Wd - 2), Wd - 2), T.bg, T.border)
   end
 
-  local function draw() refresh(); header(); drawGrid(); drawPanel(); footer() end
+  local function draw() S.show(function() refresh(); header(); drawGrid(); drawPanel(); footer() end) end
   local kit = U.kit(S, draw)
 
   local function follow()
@@ -146,7 +153,6 @@ function L.run(o, env, base, path)
   local function moveTo(x, z)
     cx, cz = math.max(1, math.min(base.w, x)), math.max(1, math.min(base.d, z))
     follow()
-    drawGrid()
   end
 
   --- Try a change: put it back and say why if the layout will not have it.
@@ -194,15 +200,13 @@ function L.run(o, env, base, path)
         lines[1] = { Base.summary(r), "hi" }
       end
     end
-    kit.popup("Check", lines, "Any key to go back", 0)
-    kit.nextKey()
+    kit.read("Check", lines)
   end
 
   local function report()
     local bp, err = Base.compile(base, env.read)
     if not bp then say(tostring(err), "warn"); return end
-    kit.popup("What this takes", env.reportLines(bp), "Any key to go back", 0)
-    kit.nextKey()
+    kit.read("What this takes", env.reportLines(bp))
   end
 
   local function blocks()
@@ -221,7 +225,7 @@ function L.run(o, env, base, path)
   end
 
   local function save()
-    local name = env.askSave(kit, "Save base", path, base.name:gsub("%W+", "-"):lower() .. ".base")
+    local name = env.askSave(kit, "Save base", path, B.fileName(base.name, ".base"))
     if not name then return end
     local ok, err = env.write(name, Base.serialize(base))
     if ok then path, dirty = name, false; say("Saved " .. name .. ".")
@@ -231,7 +235,7 @@ function L.run(o, env, base, path)
   local function exportBp()
     local bp, err = Base.compile(base, env.read)
     if not bp then say(tostring(err), "warn"); return end
-    local name = env.askSave(kit, "Blueprint", nil, base.name:gsub("%W+", "-"):lower() .. ".bp")
+    local name = env.askSave(kit, "Blueprint", nil, B.fileName(base.name, ".bp"))
     if not name then return end
     local ok, wErr = env.write(name, B.serialize(bp))
     if ok then say("Wrote " .. name .. ".") else say("NOT saved: " .. tostring(wErr), "warn") end
@@ -247,25 +251,25 @@ function L.run(o, env, base, path)
     local loaded, err = Base.parse(text)
     if not loaded then say("Cannot open: " .. tostring(err), "warn"); return end
     base, path, dirty = loaded, name, false
+    ownParts()
     cx, cz, sx, sz = 1, 1, 0, 0
     say("Opened " .. name .. ".")
   end
 
   local function addPart()
-    local name = kit.prompt("Add a part", "A blueprint of whole tiles, by full path:", "")
+    local name = kit.prompt("Add a part", "A blueprint of whole tiles:", "")
     if not name or name == "" then return end
+    name = env.inHome(name)
     local bp, err = Base.resolve({ name = name, turns = 0 }, env.read)
     if not bp then say(tostring(err), "warn"); return end
-    choices[#choices + 1] = name
-    current, turns = #choices, 0
+    current, turns = choice(name), 0
     say("Added " .. shortName(name) .. ": doors " .. Parts.doorText((Parts.doors(bp))))
   end
 
-  draw()
-  while true do
-    local kind, ch, code, button, how = U.pullEvent()
+  --- One event. Says "quit" to end the layout.
+  local function handle(kind, ch, code, button, how)
     local redraw = true
-    if kind == "tos_focus" then draw(); redraw = false
+    if kind == "tos_focus" then S.forget(); draw(); redraw = false
     elseif kind == "mouse" then
       local mx, my = ch, code
       if mx < PX - 1 and my >= GY and my < Ht - 1 then
@@ -279,16 +283,14 @@ function L.run(o, env, base, path)
           end
         end
       elseif how == "touch" and mx >= PX and my >= GY then
-        local room = (Ht - 3 - GY + 1) - #HELP - 2
-        local first = math.max(1, math.min(current - math.floor(room / 2), #choices - room + 1))
-        local i = first + (my - GY)
-        if i <= #choices and my - GY < room then current, turns = i, 0 end
+        local i = firstPart() + (my - GY)
+        if i <= #choices and my - GY < ROOM then current, turns = i, 0 end
       end
     elseif kind == "key" then
       status = nil
-      local c = ch and ch > 0 and string.char(ch):lower() or ""
+      local c = ch and ch > 0 and ch < 128 and string.char(ch):lower() or ""
       if U.isQuit(ch, code) then
-        if not dirty or kit.yesNo("Leave without saving?") then break end
+        if not dirty or kit.yesNo("Leave without saving?") then return "quit" end
       elseif code == K.LEFT then moveTo(cx - 1, cz)
       elseif code == K.RIGHT then moveTo(cx + 1, cz)
       elseif code == K.UP then moveTo(cx, cz - 1)
@@ -310,6 +312,12 @@ function L.run(o, env, base, path)
     end
     if redraw then draw() end
   end
+
+  draw()
+  repeat
+    local done, short = U.guard(handle, U.pullEvent())
+    if short then say("Not enough memory for that here.", "warn"); draw() end
+  until done == "quit"
   S.fill(1, 1, Wd, Ht, " ", T.fg, T.bg)
 end
 

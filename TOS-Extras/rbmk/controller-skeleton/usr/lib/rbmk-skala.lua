@@ -116,6 +116,13 @@ function M.localSource(cfg)
       level = "scram"
       table.insert(why, 1, "SCRAM FAILED, trying again: " .. tostring(svc.scramError))
     end
+    --! `rbmk status` said these and the panel did not: OK, in green, on a
+    --! reactor that was scrammed, or that nothing was watching.
+    if not svc.running or svc.scrammed then
+      if level == "ok" then level = "warn" end
+      table.insert(why, 1, svc.running and cmd.scrammed(svc)
+        or "the service is not running: nothing shuts this reactor down by itself")
+    end
     if svc.running and svc.cfgBad then
       if level == "ok" then level = "warn" end
       why[#why + 1] = "/etc/rbmk.cfg is damaged: the built-in limits are in force"
@@ -140,13 +147,17 @@ function M.netSource(cfg)
   local src = { kind = "net", limits = limits, port = port }
 
   local last, lastAt, handler
-  local modems = {}
-  for addr in (component and component.list and component.list("modem")
-               or function() return nil end) do
-    local ok, m = pcall(component.proxy, addr)
-    if ok and m and m.open then pcall(m.open, port); modems[#modems + 1] = m end
+  --- Open (or close) the port on every network card there is now.
+  local function onCards(what)
+    local n = 0
+    for addr in (component and component.list and component.list("modem")
+                 or function() return nil end) do
+      local ok, m = pcall(component.proxy, addr)
+      if ok and m and m[what] then pcall(m[what], port); n = n + 1 end
+    end
+    src.modems = n
   end
-  src.modems = #modems
+  onCards("open")
 
   if event and event.on then
     handler = event.on("modem_message", function(_, _, _, p, _, ...)
@@ -160,14 +171,15 @@ function M.netSource(cfg)
 
   function src.close()
     if handler and event and event.off then pcall(event.off, "modem_message", handler) end
-    for _, m in ipairs(modems) do pcall(m.close, port) end
+    onCards("close")
   end
 
   function src.poll(now)
+    onCards("open")                      -- one can be swapped while this runs
     local stale = core.frameStale(last and last.seq, lastAt, now, limits.staleAfter)
     if not last then
       return { name = "(no signal)", level = "unknown",
-               why = { #modems == 0 and "no modem on this machine"
+               why = { src.modems == 0 and "no modem on this machine"
                        or ("listening on port " .. port .. " -- no frames yet") },
                snap = {}, cols = {}, grid = core.mergeGrid(cfg.grid),
                limits = limits, seq = 0, at = now, stale = true }
@@ -280,8 +292,11 @@ local function drawMap(D, T, L, st, view)
       if L.numeric and #text < L.cellW then text = text .. " " end
       put(D, px, py, text, fg, bg)
       -- The inspection cursor.
+      --! Black on the cell's colour. A solid block has no room for black
+      --! to show in, and cutting one by bytes left half a character.
       if view.cur and view.cur.x == x and view.cur.y == y and isCh then
-        put(D, px, py, text:sub(1, L.cellW), 0x000000, fg)
+        local w = math.min(L.cellW, 4)
+        put(D, px, py, L.numeric and text:sub(1, L.cellW) or "[" .. (" "):rep(w - 2) .. "]", 0x000000, fg)
       end
     end
   end
@@ -333,7 +348,7 @@ local function drawPanel(D, T, L, st, view)
   for k in pairs(st.limits or {}) do keys[#keys + 1] = k end
   table.sort(keys)
   for _, k in ipairs(keys) do
-    if y >= L.statusY - 1 then break end
+    if y >= L.statusY then break end
     put(D, x, y, string.format("  %-12s %s", k, tostring(st.limits[k])), T.dim, T.bg)
     y = y + 1
   end
@@ -445,6 +460,11 @@ function M.drawPane(D, st, view, opts)
     for _, r in ipairs(skala.readout(st.snap, nil, view.param, st.limits)) do
       if y > H - 2 then break end
       put(D, 2, y, r.text, r.color, T.bg); y = y + 1
+    end
+    for _, r in ipairs(st.why or {}) do
+      if y >= H - 1 then break end
+      y = y + 1
+      put(D, 2, y, ("* " .. r):sub(1, W - 2), LEVEL_COLOR[st.level] or T.fg, T.bg)
     end
     put(D, 1, H, (L.why or "screen too small"):sub(1, W), T.dim, T.bg)
     return L
@@ -575,7 +595,9 @@ function M.run(opts)
       local remaining = math.max(0.05, nextPoll - computer.uptime())
       local ev, _, ch, code = pull(remaining)
       if ev == "key_down" then
-        local c = (type(ch) == "number" and ch > 0) and string.char(ch):upper() or ""
+        --! Not every character is a byte: string.char raised on a Cyrillic
+        --! key, and the panel was gone with the reactor running.
+        local c = (type(ch) == "number" and ch > 0 and ch < 256) and string.char(ch):upper() or ""
         if c == "Q" or code == KEY.ESC or isQuit(ch, code, true) then running = false
         elseif skala.param(c) then view.param = skala.param(c)
         elseif code == KEY.TAB then

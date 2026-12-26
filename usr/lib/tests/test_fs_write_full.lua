@@ -228,6 +228,24 @@ small.spaceTotal = function() error("no idea") end
 test("nor one that cannot say", fs.writeFile("/small/plan", string.rep("v", 6000)) == true
   and #files["/plan"] == 6000)
 
+-- ── 9. A folder by that name ──
+-- OpenComputers removes a folder with everything in it, and the replace is a
+-- remove and a rename.
+local plainRemove = disk.remove
+disk.remove = function(p)
+  for k in pairs(store) do if k == p or k:sub(1, #p + 1) == p .. "/" then store[k] = nil end end
+  for k in pairs(dirs) do if k == p or k:sub(1, #p + 1) == p .. "/" then dirs[k] = nil end end
+  return true
+end
+dirs["/docs"] = true
+store["/docs/letter.txt"] = "Dear Ann"
+local fok, ferr = fs.writeFileAtomic("/docs", "a new file")
+test("a file cannot replace a folder (" .. tostring(ferr) .. ")",
+  fok == false and tostring(ferr):find("folder", 1, true) ~= nil)
+test("...which is still there, with what was in it", dirs["/docs"] == true and store["/docs/letter.txt"] == "Dear Ann")
+test("...and no temp is left behind", store["/docs.tos-tmp"] == nil)
+disk.remove = plainRemove
+
 print()
 print(string.format("Results: %d passed, %d failed", passed, failed))
 if failed > 0 then print("*** TESTS FAILED ***"); os.exit(1)

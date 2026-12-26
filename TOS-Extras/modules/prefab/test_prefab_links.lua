@@ -263,6 +263,16 @@ do
   test("...and the materials, by letter", has(table.concat(text, "\n"), "A  24  Cobblestone"), table.concat(text, "\n"))
   local layer2 = currentPrinter.printed[3].lines
   test("a layer prints as a grid", layer2[1].text == "Layer 2 of 2" and layer2[2].text == "ABCBA", layer2[2].text)
+  local many = B.new(62, 1, 1, "Many")
+  while B.freeKey(many) do B.addBlock(many, B.freeKey(many), "m:b", 0, "B") end
+  for i, ch in ipairs(many.order) do B.set(many, i, 1, 1, ch) end
+  local got, seen = {}, {}
+  local paper = { line = function(_, t) got[#got + 1] = t end, blank = function() end, pageBreak = function() end }
+  L.printJob(paper, many, P.report(many, 16), 62 * 6)
+  for c in got[#got]:gmatch(".") do seen[c] = (seen[c] or 0) + 1 end
+  local kinds, even = 0, true
+  for c, n in pairs(seen) do kinds = kinds + 1; even = even and n == 1 and fmt.width(c) == fmt.width("A") end
+  test("62 kinds of block have 62 signs, all of a width", kinds == 62 and even, got[#got])
   test("air prints as a dash, which is as wide as a letter", layer2[3].text == "A---A", layer2[3].text)
   test("every printed row of a plan is one width",
     fmt.width(layer2[2].text) == fmt.width(layer2[3].text),

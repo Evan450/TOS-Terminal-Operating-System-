@@ -158,7 +158,9 @@ do
   local err, f = session("/pool/letter.txt", ("new "):rep(420), "^s")
   test("on a pool with no disk that holds it the old one stays", OLD, m.fs.readFile("/pool/letter.txt"))
   has("...and it says the new one is not saved", f.last, "NOT SAVED")
-  test("...with nothing left beside it", nil, a.files["/letter.txt.new"] or b.files["/letter.txt.new"])
+  test("...with nothing left beside it", nil, (function()
+    for _, d in ipairs({ a, b }) do for k in pairs(d.files) do if k:find("^/letter%.txt.") then return k end end end
+  end)())
   err, f = session("/pool/new.txt", ("new "):rep(420), "^s")
   has("a new document there is not called saved either", f.last, "NOT SAVED")
 
@@ -240,6 +242,113 @@ do
   local _, f = session("/home/para.txt", "end", "Q", "^q", "n")
   has("typing at the end of a long line can be seen", f[3], "word40 Q")
   has("the start of it shows again when the cursor goes back", f[1], "word1 word2")
+end
+
+local function touch(x, y) return { "touch", "5c", x, y, 0, "root" } end
+local function clip(t) return { "clipboard", "kb000000", t, "root" } end
+local function row(screen, n)
+  local i = 0
+  for l in (screen .. "\n"):gmatch("(.-)\n") do i = i + 1; if i == n then return l end end
+end
+
+print()
+print("-- a colour half typed --")
+do
+  --! ".color 1e90", on the way to 1E90FF, is a number of ninety digits.
+  local err, f = session("/home/c.txt", ".color 1e90ff", "enter", "blue", "^s", "^q")
+  test("typing a colour does not end the program", nil, err)
+  test("...and it is in the document", ".color 1e90ff\nblue", m.raw("/home/c.txt"))
+  has("...which says while it is not one yet", f[12] or "", "is not a colour")
+end
+
+print()
+print("-- letters that are not English --")
+do
+  local err, f = session("/home/ru.txt", "мир", "left", "left", "back", "Л", "end", "é!", "^s", "^q")
+  test("they are typed, and one Backspace takes one", "Лирé!", m.raw("/home/ru.txt"))
+  test("...", nil, err)
+  has("the cursor stands on a letter, not inside one", f[5], "   1 мир")
+  err = session("/home/ru.txt", "right", "del", "enter", "^s", "^q")
+  test("so do Del and Enter", "Л\nрé!", m.raw("/home/ru.txt"))
+  session("/home/ru2.txt", "жук", "home", "right", "я", "down", "up", "end", "back", "^s", "^q")
+  test("the arrows go by letters", "жяу", m.raw("/home/ru2.txt"))
+  _, f = session("/home/ru2.txt", "f4", "Отчёт", "enter", "^s", "^q")
+  test("a title too", ".title Отчёт\nжяу", m.raw("/home/ru2.txt"))
+  has("...which the first line shows whole", row(f.last, 1), "Title: Отчёт")
+  err = session("/home/ru2.txt", "x", "^s", { "key_down", "kb000000", 0xF700, 200, "root" }, "^q")
+  test("a key that types nothing puts nothing in", 1, select(2, (m.raw("/home/ru2.txt")):gsub("x", "")))
+  -- A file from elsewhere: a byte that is no letter can be passed and taken out.
+  m.fs.writeFile("/home/bad.txt", "a\233b\nж\233")
+  session("/home/bad.txt", "right", "del", "down", "end", "back", "^s", "^q")
+  test("a byte that is no letter counts as one", "ab\nж", m.raw("/home/bad.txt"))
+end
+
+print()
+print("-- pasting and clicking --")
+do
+  m.fs.writeFile("/home/p.txt", "one two\nthree")
+  local err = session("/home/p.txt", "end", clip(" a\r\nb\tc\n"), clip("\7!"), "^s", "^q")
+  test("what is pasted goes in at the cursor, all its lines", "one two a\nb    c\n!\nthree", m.raw("/home/p.txt"))
+  test("...", nil, err)
+  m.fs.writeFile("/home/p.txt", "one two\nthree")
+  session("/home/p.txt", touch(9, 4), "X", touch(40, 3), "Y", "^s", "^q")
+  test("a click puts the cursor there", "one twoY\nthrXee", m.raw("/home/p.txt"))
+  err = session("/home/nn.txt", "hi", "^s", "f4", clip("My\nTitle"), "enter", "^s", "^q")
+  test("a prompt can be pasted into", ".title MyTitle\nhi", m.raw("/home/nn.txt"))
+end
+
+print()
+print("-- a document that is full --")
+do
+  m.fs.writeFile("/home/big.txt", ("x"):rep(63) .. "\n" .. (("y"):rep(63) .. "\n"):rep(1021))
+  local err, f = session("/home/big.txt", clip(("z"):rep(4000)), "z", "^s")
+  has("more than write opens is not taken", f[2], "Full: a document holds 64 KB")
+  has("...what fits still is", f[3], "zx")
+  has("...so what is saved can be opened again", f.last, "Saved")
+  test("...", true, #m.raw("/home/big.txt") <= 64 * 1024)
+end
+
+print()
+print("-- help, and a save cut short --")
+do
+  local _, f = session("/home/q.txt", "f1", "x", "^q")
+  has("the help stays until a key is pressed", f[2], "a word processor for TOS")
+  test("...which is not typed into the document", "one\n", m.raw("/home/q.txt"))
+  _, f = session("/home/q.txt", "f1", { "tos_focus" }, "x")
+  has("...also when the screen comes back to it", f[3] or "", "a word processor for TOS")
+  m.fs.writeFile("/home/cut.txt", "old")
+  local rename = m.disk.rename
+  m.disk.rename = rig.method(function() error("the power is gone", 0) end)
+  session("/home/cut.txt", "new and ", "^s")
+  m.disk.rename = rename
+  m.fs.sweepAtomic({ "/home" }, true)          -- as the next boot does
+  test("the power going in the middle of a save costs nothing", "new and old", m.raw("/home/cut.txt"))
+  m.fs.writeFile("/home/lost.txt.tos-tmp", "all of it")
+  _, f = session("/home/lost.txt", "^q")
+  has("a copy left by a save that was cut short is pointed at", f[1], "open lost.txt.tos-tmp")
+end
+
+print()
+print("-- 50 columns by 16 rows --")
+do
+  m = rig.machine({ W = 50, H = 16 })
+  m.install("modules/printer"); m.install("modules/write")
+  local L = {}
+  for i = 1, 30 do L[i] = "line number " .. i end
+  m.fs.writeFile("/home/long.txt", table.concat(L, "\n") .. "\n")
+  local _, f = session("/home/long.txt", "f5", "pgdn", "pgdn", "pgup", "pgup")
+  local all = table.concat(f, "\n") .. "\n"
+  local lost
+  for i = 1, 30 do if not all:find("  line number " .. i .. "\n", 1, true) then lost = lost or i end end
+  test("the page view shows every line of a sheet", nil, lost)
+  has("...and which", f[3], "sheet 1 of 2 ── lines 10 to 20 of 20")
+  has("the cost is on the screen", row(f[1], 2), "2sh 30bk 0col")
+  _, f = session("/home/long.txt", "f1", "pgdn", "pgdn")
+  has("the help can be read to its end", f.last, "in the line at the top.")
+  local far = "/home/a/long/way/down/in/the/tree/of/folders/report.txt"
+  m.fs.makeDirectory("/home/a/long/way/down/in/the/tree/of/folders")
+  _, f = session(far, "x", "^q")
+  has("the question before leaving shows what to press", f.last, "/report.txt first?  (Y/N, ^Q to go back)")
 end
 
 print()

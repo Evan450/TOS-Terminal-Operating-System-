@@ -39,7 +39,11 @@ local blockfsSrc
 for _, p in ipairs({ "../TOS-Extras/modules/blockfs/usr/lib/blockfs.lua",
                      "TOS-Extras/modules/blockfs/usr/lib/blockfs.lua",
                      "../../../../TOS-Extras/modules/blockfs/usr/lib/blockfs.lua" }) do
-  blockfsSrc = readAll(p); if blockfsSrc then break end
+  blockfsSrc = readAll(p)
+  if blockfsSrc then
+    package.path = p:gsub("blockfs%.lua$", "?.lua") .. ";" .. package.path   -- blockfs.repair
+    break
+  end
 end
 if not blockfsSrc then
   print("FAIL: blockfs.lua not found (TOS-Extras ships inside the dev branch)")
@@ -273,6 +277,31 @@ do
   F.open = realOpen
   test("E: a file cut short by a read error is a failure, not an install",
     text:find("FAIL " .. m[3].path, 1, true) ~= nil and text:find("TBFS install written", 1, true) == nil, text)
+end
+
+-- ── F. The drive TOS runs from, and one in use ─────────────────────
+-- It was erased under the system that was running from it, and then there was
+-- nothing left to copy from.
+print("\n-- F: a drive that is mounted --")
+do
+  manifestOf(6, 10000, { "/tos/kernel" })
+  local d, writes = fakeDrive(2 * 1024 * 1024)
+  DRIVES = { ["abcd7777"] = d }
+  for _, at in ipairs({ "/", "/mnt/data" }) do
+    F.mounts = function() return { { mountPoint = at, address = "abcd7777" } } end
+    asked = 0
+    local _, _, text = deploy("abcd")
+    test("F: mounted at " .. at .. ": refused, and why",
+      text:find(at == "/" and "the drive TOS is running from" or "drive unmount abcd7777", 1, true) ~= nil, text)
+    test("F: ...without asking", asked == 0)
+    test("F: ...and not a sector is written", writes() == 0, writes() .. " writes")
+  end
+  F.mounts = nil
+  DRIVES = { ["abcd7777"] = d, ["abcd8888"] = fakeDrive(2 * 1024 * 1024) }
+  asked = 0
+  local _, _, text = deploy(nil)
+  test("F: two drives and none named: neither is offered for erasing",
+    asked == 0 and text:find("say which", 1, true) ~= nil, text)
 end
 
 print(string.format("\n%d passed, %d failed", passed, failed))

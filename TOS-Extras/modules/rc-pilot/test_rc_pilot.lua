@@ -424,6 +424,123 @@ do
 end
 
 -- ============================================================
+-- A key held down
+-- ============================================================
+--! Minecraft repeats a held key about 30 times a second, and a robot takes
+--! 0.4 s a step. Every repeat was sent, and the robot worked through them all
+--! after the key was let go: off the edge, or through the wall, it had been
+--! steered away from. Time is told here, and a robot that takes it.
+print()
+print("-- a key held down --")
+do
+  local comp, hw = package.loaded["component"], package.loaded["computer"]
+  local realPull = hw.pullSignal
+  local STEP = 0.4
+  --- Play `keys` ({ at, down or up, char, code }) to the pilot against a robot
+  --- that starts after `deafUntil` and is `slow` seconds in a step. Returns
+  --- when each step ended, and what rc said.
+  local function fly(keys, deaf)
+    local queue, busy, steps, air = {}, 0, {}, {}
+    hostClock, sent, hostOut = 0, {}, {}
+    local seen = 0
+    hw.pullSignal = function(timeout)
+      while true do
+        -- What was sent since goes to the robot, one thing at a time.
+        while seen < #sent do
+          seen = seen + 1
+          local f = sent[seen].data
+          if not deaf then
+            local start = math.max(busy, hostClock)
+            if f:find('op="ping"', 1, true) then
+              air[#air + 1] = { at = start, sig = { n = 6, "modem_message", "modem-host", ROBOT, 7777, 3.0,
+                '{magic="RCPILOT1",op="pong",arg=' .. math.floor(start) .. '}' } }
+            else busy = start + STEP; steps[#steps + 1] = busy end
+          end
+        end
+        local best
+        for _, list in ipairs({ keys, air }) do
+          if list[1] and (not best or list[1].at < best[1].at) then best = list end
+        end
+        local wake = hostClock + (timeout or 1e9)
+        if best and best[1].at <= wake then
+          local e = table.remove(best, 1)
+          hostClock = math.max(hostClock, e.at)
+          return table.unpack(e.sig, 1, e.sig.n)
+        end
+        if not timeout then error("the pilot waits for ever", 0) end
+        hostClock = wake
+        return nil
+      end
+    end
+    local ok, err = pcall(rc, { ROBOT, "--secret", SECRET }, o)
+    hw.pullSignal = realPull
+    if not ok then test("the pilot ran", false); print("    " .. tostring(err)) end
+    return steps, table.concat(hostOut, "\n")
+  end
+  local function down(at, c, code) return { at = at, sig = { n = 5, "key_down", "kb", c, code, "op" } } end
+  local function up(at, c, code) return { at = at, sig = { n = 5, "key_up", "kb", c, code, "op" } } end
+  local function held(c, code, from, to, list)
+    list[#list + 1] = down(from, c, code)
+    for i = 0, math.floor((to - from - 0.5) * 30) do list[#list + 1] = down(from + 0.5 + i / 30, c, code) end
+    list[#list + 1] = up(to, c, code)
+    return list
+  end
+
+  local keys = held(119, 17, 0, 5, {})
+  keys[#keys + 1] = down(60, 17, 16)
+  local steps = fly(keys)
+  local late = steps[#steps] or 0
+  test(("it stops when the key is let go (at 5 s, and it stood still at %.1f s after %d steps)"):format(late, #steps),
+    late <= 6)
+  test(("...and kept moving while it was held (%d steps in 5 s)"):format(#steps), #steps >= 9)
+
+  -- Three presses are three steps, however fast.
+  keys = {}
+  for i = 0, 2 do keys[#keys + 1] = down(i * 0.1, 119, 17); keys[#keys + 1] = up(i * 0.1 + 0.05, 119, 17) end
+  keys[#keys + 1] = down(20, 17, 16)
+  steps = fly(keys)
+  eq("three quick taps are three steps", 3, #steps)
+
+  -- Turning while still holding the other key.
+  keys = held(119, 17, 0, 3, {})
+  table.insert(keys, #keys, down(2.95, 113, 16)); keys[#keys + 1] = up(3.1, 113, 16)
+  keys[#keys + 1] = down(60, 17, 16)
+  fly(keys)
+  local turns = 0
+  for _, f in ipairs(sent) do if f.data:find('op="turn:l"', 1, true) then turns = turns + 1 end end
+  eq("another key while one is held is sent at once", 1, turns)
+
+  -- The screen was closed on a held key, so its key_up went to nobody.
+  keys = { down(0, 119, 17), down(5, 119, 17), up(5.1, 119, 17), down(20, 17, 16) }
+  steps = fly(keys)
+  eq("a press after one that never ended is a press", 2, #steps)
+
+  -- Nothing out there: a pilot looking at "RC pilot active" could not know.
+  keys = { down(0, 112, 25), up(0.1, 112, 25), down(20, 17, 16) }
+  local _, text = fly(keys, true)
+  test("a ping nobody answers is said", text:find("No answer", 1, true) ~= nil)
+  keys = held(119, 17, 0, 8, {}); keys[#keys + 1] = down(20, 17, 16)
+  _, text = fly(keys, true)
+  test("so is a robot that does not hear the keys", text:find("No answer", 1, true) ~= nil)
+  test("...once, not at every key", select(2, text:gsub("No answer", "")) == 1)
+
+  -- Two cards in the machine, and the wired one comes first.
+  local realList, realProxy = comp.list, comp.proxy
+  comp.list = function(t)
+    local i = 0
+    return function() i = i + 1; if t == "modem" and i <= 2 then return ({ "wired", "modem-host" })[i], "modem" end end
+  end
+  comp.proxy = function(a)
+    if a == "wired" then return { isWireless = function() return false end } end
+    return modemStub
+  end
+  sent, hostOut, hostQueue = {}, {}, { key(119, 17), key(17, 16) }
+  rc({ ROBOT, "--secret", SECRET }, o)
+  test("with a wired card beside the wireless one, the wireless one is used", #sent == 1)
+  comp.list, comp.proxy = realList, realProxy
+end
+
+-- ============================================================
 -- Size: it has to fit the chip
 -- ============================================================
 print()

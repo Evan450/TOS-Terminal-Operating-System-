@@ -131,6 +131,26 @@ do
   eq("kernel.screen now reports the new height", 16, h)
 end
 
+-- A full-screen program draws only what it has changed, so it has to hear
+-- that the screen under it is not as it left it. It knows no other word for
+-- that than tos_focus.
+do
+  local told = {}
+  local had = package.loaded["kernel.process"]
+  package.loaded["kernel.process"] = {
+    getForeground = function(i) return i == 1 and 7 or nil end,
+    signalKernel = function(pid, sig) told[#told + 1] = pid .. " " .. sig end,
+  }
+  gpu.setResolution(60, 20)
+  screen.onResized("screen-resize", 60, 20)
+  eq("what is in front on that screen is told to draw", "7 tos_focus", table.concat(told, ", "))
+  screen.onResized("screen-somewhere-else", 10, 10)
+  eq("...and only then", 1, #told)
+  gpu.setResolution(50, 16)
+  screen.onResized("screen-resize", 50, 16)
+  package.loaded["kernel.process"] = had
+end
+
 -- Idempotent: a repeat signal for a size we already hold is not a change,
 -- so it must not churn the caches of every seat on the machine.
 eq("a repeat signal reports no change", false, screen.onResized("screen-resize", 50, 16))

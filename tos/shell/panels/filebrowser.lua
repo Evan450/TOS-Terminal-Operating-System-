@@ -180,7 +180,8 @@ function M.doDelete(S, path, f)
       return
     elseif ok2 then
       helpers.refreshBrowser(S)
-      S.lastOut = { "Trashed: " .. f.name .. " (use 'trash restore' to undo)", T.highlight }
+      local full = helpers.trashFull(S.F)
+      S.lastOut = { "Trashed: " .. f.name .. " (use 'trash restore' to undo)" .. (full and ". " .. full or ""), T.highlight }
       return
     end
     local why = tostring(err2 or "unknown reason")

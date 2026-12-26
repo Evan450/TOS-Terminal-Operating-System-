@@ -9,7 +9,8 @@
 --   worker with the new openos/cluster-worker.lua. On a TOS that gives
 --   programs time slices a task needs no pause() here, and a cancel ends one
 --   that would never stop. The Master shows a Manager by its machine's name;
---   they were all called "manager".
+--   they were all called "manager". It hears its workers again when its
+--   network card has been out.
 -- 1.4.2 — a daemon that refuses to start is not listed as running. A result
 --   is kept until the Master has it, goes in parts when it is large, and one
 --   that cannot be sent is a failure that says why; the heartbeat names what

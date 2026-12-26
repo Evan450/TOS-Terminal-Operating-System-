@@ -40,4 +40,4 @@ It runs entirely inside the package sandbox, with `fs.read`, `fs.write` and `com
 
 ## Tests
 
-From `TOS-Extras/`: `lua modules/tetris/test_tetris_sandbox.lua` loads the game inside a faithful fake of the sandbox, where any `kernel.*` require fails as it does for real, plays and quits, and checks the score file round trip and multi-line clears.
+From `TOS-Extras/`: `lua modules/tetris/test_tetris_sandbox.lua` loads the game inside a faithful fake of the sandbox, where any `kernel.*` require fails as it does for real, plays and quits, and checks the score file round trip, a damaged one, one that cannot be written, multi-line clears, and the result screen after Ctrl+B.

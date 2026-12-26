@@ -118,6 +118,90 @@ do
 end
 
 print()
+print("=== the hard-wired AZ-5 line ===")
+do
+  -- It is what is left when the console cannot be used, and it only shows
+  -- that it was set up wrong on the day it is needed.
+  local CARD = "e5e5e5e5-0000-4000-8000-0000000000e5"
+  local out = {}
+  local card = { "redstone", { setOutput = R.method("setOutput", function(s, v) out[s] = v end) } }
+  local function run(...)
+    local lines = {}
+    R.cmd.run({ ... }, function(s) lines[#lines + 1] = tostring(s) end)
+    return table.concat(lines, "|")
+  end
+  local function line(v) R.files["/etc/rbmk.cfg"] = "return { az5RedstoneSide = " .. v .. " }" end
+  local c
+
+  reactor.reset(); R.COMPONENTS[CARD] = card
+  line('"back"')
+  local said = run("scram")
+  test("a side given by its name is that side", out[2] == 15 and has(said, "redstone side 2"), said)
+
+  -- With the console's own AZ-5 there, a line that cannot work is said.
+  line('"behind"'); R.logged = {}
+  c = R.bootReactor()
+  test("a side there is none of: the reactor is still watched", c.start() == true)
+  test("...the log says the line does not work", R.said("az5RedstoneSide") ~= nil, table.concat(R.logged, "|"))
+  test("...so does `rbmk status`", has(run("status"), "az5RedstoneSide"), run("status"))
+  test("...and `rbmk limits`", has(run("limits"), "az5RedstoneSide"), run("limits"))
+  c.stop()
+  said = run("scram")
+  test("...and `rbmk scram` tells the console's from the line's", has(said, "console.pressAZ5") and has(said, "az5RedstoneSide"), said)
+  line("7"); test("nor is there a side 7", has(run("limits"), "az5RedstoneSide"), run("limits"))
+  line("3"); test("one that works is shown", has(run("limits"), "side 3"), run("limits"))
+
+  -- Without it the line is the only way to shut the core down.
+  local press = R.console.pressAZ5
+  R.console.pressAZ5 = nil
+  for _, case in ipairs({ { '"behind"', true }, { "7", true }, { "3", false } }) do
+    line(case[1]); R.COMPONENTS[CARD] = case[2] and card or nil
+    local what = case[1] .. (case[2] and "" or " with no redstone card")
+    c = R.bootReactor()
+    local ok, why = c.start()
+    test("no console AZ-5 and " .. what .. ": it does not start, as with no line at all", ok == false and has(why, "SCRAM"),
+      tostring(ok) .. " " .. tostring(why))
+    test("...and the survey does not say it is usable", not has(run("survey"), "usable:  YES"), run("survey"))
+    c.stop()
+  end
+  line("3"); R.COMPONENTS[CARD] = card
+  c = R.bootReactor()
+  test("...and with a line that works it starts", c.start() == true)
+  c.stop()
+  R.console.pressAZ5 = press
+  R.COMPONENTS[CARD] = nil
+  R.files["/etc/rbmk.cfg"] = CFG
+end
+
+print()
+print("=== what the panel says of the service ===")
+do
+  --! `rbmk status` said these from the start. The panel is what people look
+  --! at, and it said OK in green.
+  reactor.reset()
+  local skala = require("rbmk-skala")
+  local function panel()
+    local st = skala.localSource({}).poll(R.now)
+    return st.level, table.concat(st.why, "|")
+  end
+  local c = R.bootReactor()
+  local level, why = panel()
+  test("with nothing supervising, the panel does not say OK", level == "warn" and has(why, "not running"), level .. " " .. why)
+  c.start(); R.pass(2)
+  level, why = panel()
+  test("supervised and well it says OK", level == "ok" and why == "", level .. " " .. why)
+  c.requestScram("a test"); R.pass(2)
+  level, why = panel()
+  test("scrammed and cool again, the panel says it is scrammed", level == "warn" and has(why, "SCRAM fired") and has(why, "a test"),
+    level .. " " .. why)
+  local f = R.frame and R.frame()
+  test("...and so does what the other screens are sent", f and f.level == "warn" and has(table.concat(f.why or {}, "|"), "SCRAM fired"),
+    f and (f.level .. " " .. table.concat(f.why or {}, "|")) or "no frame")
+  test("...the guard is still told the reading itself", c.reading("all").level == "ok" and c.reading("all").scrammed == true)
+  c.stop()
+end
+
+print()
 print("=== the controller's own config is damaged ===")
 do
   reactor.reset(); R.logged = {}

@@ -168,7 +168,9 @@ do
     nNames   = n
   ]])
   test("the probe ran (" .. tostring(err) .. ")", ok)
-  test("component.gpu is the primary GPU", env.gpu == PROXIES.gpu1)
+  -- The card as programs are given it (test_program_glass.lua), of the primary GPU.
+  test("component.gpu is the primary GPU",
+    env.gpu ~= nil and env.gpu == require("kernel.glass").over(PROXIES.gpu1))
   test("component.filesystem stays nil (the caps refuse it)", env.fsP == nil)
   test("component.data stays nil (no cap or config grants it)", env.dataP == nil)
   test("require('component') is the same view", env.sameReq == true)

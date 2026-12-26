@@ -17,7 +17,8 @@
 --   kept pages are still there after a restart. A page that moved from http
 --   to https is still not fetched there, but the reader is told where it is,
 --   and web 1.2.1 asks for it. A long page comes several pieces for one
---   asking. (test_webproxy.lua, test_internet_proxy.lua)
+--   asking. A big page in a full cache no longer keeps the disk busy with
+--   the index. (test_webproxy.lua, test_internet_proxy.lua)
 return {
   name        = "webproxy",
   version     = "1.0.2",

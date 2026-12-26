@@ -15,15 +15,14 @@
 -- kernel.pkgsign is fully covered off-box against a FAKE filesystem
 -- (usr/lib/tests/test_pkg_signing.lua). What that cannot exercise is the
 -- REAL kernel.ed25519 field arithmetic on this machine's actual Lua VM,
--- and the REAL /etc/pkg_trust.cfg write path through securefs's
--- protected-path table -- the fake fs in the off-box test has no ACL to
--- get wrong.
+-- and a trust store written to and read back from a real filesystem.
 --
--- SAFETY. addKey/setRequireSignature write the OPERATOR'S real trust
--- store. This snapshots it, uses a throwaway label and a throwaway
--- keypair, and puts every setting back -- including on the throw path --
--- so a round of this battery never leaves an admin trusting a key they
--- never asked to trust.
+--! SAFETY. addKey and setRequireSignature write the trust store, and this
+--! used to let them write the OPERATOR'S, and put it back at the end. The key
+--! it trusts is made from a secret anyone can read below, and verifying takes
+--! seconds: a machine that stopped in between came up again trusting it. So
+--! pkgsign gets a filesystem that keeps the store in the scratch folder, for
+--! as long as the check takes. (test_selftest_trust.lua)
 return function(t)
   local okS, pkgsign = pcall(require, "kernel.pkgsign")
   if not okS or type(pkgsign) ~= "table" then
@@ -49,18 +48,26 @@ return function(t)
   -- time this check ran on real hardware: "attempt to index a function
   -- value (upvalue 'log')".
   local okLog, kernelLog = pcall(require, "kernel.log")
-  pkgsign.init({ fs = fs, serialize = serialize, log = okLog and kernelLog or nil })
+  local realLog = okLog and kernelLog or nil
 
-  -- Snapshot the REAL policy so it can be restored byte-for-byte. There
-  -- is no injectable path table here the way srm.DIR/INDEX/STORE gives
-  -- 50-srm.lua one -- the trust file path is a local constant in
-  -- kernel.pkgsign -- so save-then-restore is the only safe shape.
-  local wasRequire = pkgsign.requiresSignature()
   local LABEL = "tos-selftest-probe"
-
+  local STORE = "/etc/pkg_trust.cfg"        -- a local of kernel.pkgsign
   local scratch  = "/tmp/pkgsign-selftest-" .. tostring(math.floor(computer.uptime() * 100))
   local manifest = scratch .. "/package.lua"
 
+  local aside = setmetatable({}, { __index = fs })
+  for _, name in ipairs({ "exists", "readFile", "writeFile", "writeFileAtomic" }) do
+    local f = fs[name]
+    if f then aside[name] = function(p, ...) return f(p == STORE and scratch .. "/trust.cfg" or p, ...) end end
+  end
+  -- kernel.pkg gives pkgsign its own filesystem each time it asks about a
+  -- signature, so it is init that is stood in for.
+  local init = pkgsign.init
+  pkgsign.init = function(d) return init({ fs = aside, serialize = d.serialize, log = d.log }) end
+  pkgsign.init({ serialize = serialize, log = realLog })
+  pkgsign.reloadTrust()
+
+  local probe
   local ok, err = pcall(function()
     fs.makeDirectory(scratch)
     fs.writeFile(manifest, "return { name = 'selftest-probe', version = '1.0.0' }\n")
@@ -72,6 +79,7 @@ return function(t)
     t.ok("ed25519 derives a public key on this machine", type(pub) == "string" and #pub == 32)
 
     local key, sigPath = pkgsign.signManifest(manifest, seed, { signer = "selftest" })
+    probe = key
     t.ok("signManifest succeeds (" .. tostring(sigPath) .. ")", type(key) == "string")
     t.ok("a .sig file lands beside the manifest",
       fs.exists(pkgsign.sigPathFor(manifest)))
@@ -132,20 +140,17 @@ return function(t)
     end
   end)
 
-  -- Restore the real policy exactly, and remove the probe key, even if
-  -- an assertion above threw partway through.
+  -- Back to the machine's own store, even if an assertion above threw
+  -- partway through.
+  pkgsign.init = init
+  init({ fs = fs, serialize = serialize, log = realLog })
+  pkgsign.reloadTrust()
   pcall(function()
-    pkgsign.removeKey(LABEL)
-    pkgsign.setRequireSignature(wasRequire)
-    pkgsign.reloadTrust()
-  end)
-  pcall(function()
-    for _, p in ipairs({ manifest, pkgsign.sigPathFor(manifest), scratch .. "/unsigned.lua" }) do
+    for _, p in ipairs({ manifest, pkgsign.sigPathFor(manifest), scratch .. "/unsigned.lua", scratch .. "/trust.cfg" }) do
       if p and fs.exists(p) then fs.remove(p) end
     end
     if fs.exists(scratch) then fs.remove(scratch) end
   end)
-  t.eq("require-signature setting restored to what we found",
-    wasRequire, pkgsign.requiresSignature())
+  t.eq("the probe key is not one this machine trusts", nil, probe and pkgsign.labelForKey(probe))
   if not ok then t.ok("pkg signing check body: " .. tostring(err), false) end
 end

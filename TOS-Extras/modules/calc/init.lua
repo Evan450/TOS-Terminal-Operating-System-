@@ -58,29 +58,8 @@ local DEFAULT_EXT = ".calc"
 -- #FIX (emulator round 7) — pad/padLeft measured BYTES. Chrome text
 -- here is not ASCII: the key bar separates its hints with "·" (2 bytes
 -- in UTF-8), so a 68-COLUMN key bar measured 73 and got sliced on an
--- 80-column screen — the operator saw "^Q Qui". Count characters
--- instead: in UTF-8 a character is any byte that is not a 10xxxxxx
--- continuation byte, and every glyph this program draws is one column
--- wide, so characters and columns agree.
-function M.ulen(s)
-  local n = 0
-  for i = 1, #s do
-    local b = s:byte(i)
-    if b < 0x80 or b >= 0xC0 then n = n + 1 end
-  end
-  return n
-end
-function M.usub(s, a, b)
-  local starts, n = {}, 0
-  for i = 1, #s do
-    local by = s:byte(i)
-    if by < 0x80 or by >= 0xC0 then n = n + 1; starts[n] = i end
-  end
-  starts[n + 1] = #s + 1
-  a, b = math.max(1, a), math.min(n, b)
-  if a > b then return "" end
-  return s:sub(starts[a], starts[b + 1] - 1)
-end
+-- 80-column screen — the operator saw "^Q Qui". They count characters.
+M.ulen, M.usub = S.ulen, S.usub
 function M.pad(s, n)
   s = tostring(s or "")
   local w = M.ulen(s)
@@ -195,15 +174,53 @@ local function run(args, o)
     s3 = tier == 2 and 0x55FF55 or 0x80E040,
   }
 
+  --! The sheet is drawn anew at every key, and on a real card that took so
+  --! long that three letters a second came through. So the sheet goes into
+  --! `frame` first, a list for each row, and a row that is as it `was` is left
+  --! alone. What is drawn past it (help, a graph) makes its rows unknown.
+  local frame, was = nil, {}
   local function set(x, y, s, fg, bg)
+    if frame then
+      local row = frame[y]
+      if not row then row = {}; frame[y] = row end
+      local n = #row
+      row[n + 1], row[n + 2], row[n + 3], row[n + 4] = x, s, fg or T.fg, bg or T.bg
+      return
+    end
+    was[y] = nil
     if fg then pcall(gpu.setForeground, fg) end
     if bg then pcall(gpu.setBackground, bg) end
     pcall(gpu.set, x, y, s)
   end
   local function fill(x, y, w, h, ch, fg, bg)
+    if frame then
+      for i = y, y + h - 1 do set(x, i, (ch or " "):rep(w), fg, bg) end
+      return
+    end
+    for i = y, y + h - 1 do was[i] = nil end
     if fg then pcall(gpu.setForeground, fg) end
     if bg then pcall(gpu.setBackground, bg) end
     pcall(gpu.fill, x, y, w, h, ch or " ")
+  end
+  --- Have `draw` draw, and put on the screen what is not there yet.
+  local function show(draw)
+    frame = {}
+    local ok, why = pcall(draw)
+    local rows, fgNow, bgNow = frame, nil, nil
+    frame = nil
+    if not ok then error(why, 0) end
+    for y = 1, H do
+      local row = rows[y]
+      local new = row and table.concat(row, "\1")
+      if new and was[y] ~= new then
+        was[y] = new
+        for i = 1, #row, 4 do
+          if row[i + 2] ~= fgNow then fgNow = row[i + 2]; pcall(gpu.setForeground, fgNow) end
+          if row[i + 3] ~= bgNow then bgNow = row[i + 3]; pcall(gpu.setBackground, bgNow) end
+          pcall(gpu.set, row[i], y, row[i + 1])
+        end
+      end
+    end
   end
   local pad, ulen = M.pad, M.ulen
   local function beep() pcall(computer.beep, 880, 0.05) end
@@ -233,6 +250,9 @@ local function run(args, o)
 
   local function changed() dirty = true end
   local function recalc(force)
+    --! Not worked out is not the same as not shown: a cell keeps the value it
+    --! had only while its own text is the same (S.evaluator), or a 7 typed over
+    --! a 5 went on reading 5, and a sorted column of numbers did not move.
     if sh.recalc == "manual" and not force then calcDue = true; return end
     ctx = S.evaluator(sh)
     calcDue = false
@@ -278,6 +298,15 @@ local function run(args, o)
       rows[#rows + 1] = { r = r, y = y }; y = y + 1; r = r + 1
     end
     return rows
+  end
+
+  --- The cell drawn at a place on the screen, or nil.
+  local function cellAt(x, y)
+    for _, col in ipairs(layoutCols()) do
+      if x >= col.x and x < col.x + col.w then
+        for _, row in ipairs(layoutRows()) do if row.y == y then return col.c, row.r end end
+      end
+    end
   end
 
   local function ensureVisible(p)
@@ -381,14 +410,9 @@ local function run(args, o)
   end
 
   local function spillWidth(c, r, cols, idx)
-    local raw = sh.cells[S._key(c, r)]
-    if not raw then return nil end
-    local kind, body, align = S.classify(raw)
-    if kind ~= "label" or align == "R" or align == "C" or align == "REP" then return nil end
-    if (align or S.PREFIX_ALIGN[sh.gprefix or "'"]) ~= "L" then return nil end
-    local need = ulen(body)
+    local need = S.spills(sh, c, r)
+    if not need then return nil end
     local w = cols[idx].w
-    if need <= w then return nil end
     local j = idx + 1
     while j <= #cols and w < need do
       local nc = cols[j]
@@ -455,8 +479,10 @@ local function run(args, o)
   end
 
   local function redraw()
-    local cols, rows = layoutCols(), layoutRows()
-    drawControl(); drawHeader(cols); drawGrid(cols, rows); drawStatus()
+    show(function()
+      local cols, rows = layoutCols(), layoutRows()
+      drawControl(); drawHeader(cols); drawGrid(cols, rows); drawStatus()
+    end)
   end
 
   -- ── Files ──────────────────────────────────────────────────────
@@ -494,7 +520,8 @@ local function run(args, o)
   --! and takes its name once it is whole; with room only once the old bytes
   --! are free, or in a folder that takes no new file, it is written in
   --! place; with no room nothing is touched. (The kernel's writeFileAtomic
-  --! is not given to sandboxed programs; write has these same steps.)
+  --! has no in-place half, and an older TOS does not give it to programs;
+  --! write has these same steps.)
   local function writeOut(target, data)
     if not fs.exists(target) then
       local ok, why = writeAll(target, data)
@@ -505,11 +532,10 @@ local function run(args, o)
     --! No size at all is a share whose answer was lost, not a full disk.
     if fs.spaceTotal and (tonumber((fs.spaceTotal(target))) or 0) <= 0 then free = nil end
     if free == nil or free >= #data + 1024 then
-      local tmp = target .. ".new"
-      for i = 2, 99 do
-        if not fs.exists(tmp) then break end
-        tmp = target .. ".new" .. i                  -- somebody's own file
-      end
+      --! The name the kernel's own saves use: the machine stopping between the
+      --! two steps below leaves the new copy only under this name, and the next
+      --! boot gives it its own back (fs.sweepAtomic, in the home folders).
+      local tmp = target .. ".tos-tmp"
       local ok, why = writeAll(tmp, data)
       local there = fs.exists(tmp)
       if ok and there then
@@ -611,6 +637,10 @@ local function run(args, o)
     ctx = S.evaluator(sh)
     calcDue = false
     path, dirty, ours = target, false, target
+    --! Lines that could not be read are only in the file on the disk. A save
+    --! over it asks first: `calc notes.txt` by mistake, one key and ^S, was the
+    --! end of the notes.
+    if (sh.skipped or 0) > 0 then ours = nil end
     cur.c, cur.r, off.c, off.r = 1, 1, 1, 1
     titles.rows, titles.cols = 0, 0
     local note = "Retrieved " .. target
@@ -619,12 +649,13 @@ local function run(args, o)
   end
 
   -- ── Waiting for a key ──────────────────────────────────────────
+  local repaint = nil                      -- draws a view that is not the grid
   local function pull()
     while true do
       local ev, _, a, b, c = computer.pullSignal()
       if ev == "key_down" then return "key", a, b end
       if ev == "interrupted" then return "key", 17, 16 end
-      if ev == "tos_focus" then redraw()
+      if ev == "tos_focus" then was = {}; (repaint or redraw)()
       elseif ev == "clipboard" and type(a) == "string" then return "paste", a
       elseif ev == "touch" or ev == "drag" then return "touch", a, b, c
       elseif ev == "scroll" then return "scroll", a, b, c end
@@ -644,7 +675,10 @@ local function run(args, o)
     local saveMode = mode
     mode = "EDIT"
     while true do
-      line2 = label .. " " .. buf .. "_"
+      -- What does not fit is cut at the front: the typing is at the end.
+      local room = math.max(8, W - ulen(label) - 2)
+      local over = ulen(buf) - room
+      line2 = label .. " " .. (over > 0 and "…" .. M.usub(buf, over + 2, ulen(buf)) or buf) .. "_"
       if choices and #choices > 0 then
         line3 = table.concat(choices, "  ")
         line3Tone = nil
@@ -657,12 +691,12 @@ local function run(args, o)
       elseif kind == "key" then
         if code == 28 then mode = saveMode; line2 = nil; line3 = nil; return buf end
         if stdQuit(ch, code) then mode = saveMode; line2 = nil; line3 = nil; return nil end
-        if code == 14 then buf = buf:sub(1, -2)
+        if code == 14 then buf = M.usub(buf, 1, ulen(buf) - 1)
         elseif (code == 200 or code == 208) and choices and #choices > 0 then
           ci = (code == 208) and (ci % #choices + 1) or ((ci - 2) % #choices + 1)
           buf = choices[ci]
-        elseif ch and ch >= 32 and ch < 127 then
-          buf = (fresh and "" or buf) .. string.char(ch)
+        elseif S.typed(ch) then
+          buf = (fresh and "" or buf) .. S.typed(ch)
         end
         --! Shift, Ctrl and Alt are keys too: they come with no character. The
         --! Shift of a capital letter counted as typing, so "Budget" was added
@@ -699,16 +733,20 @@ local function run(args, o)
   --- A range, 1-2-3's way: it starts ANCHORED at the cell pointer, so
   --- the arrows stretch it; Backspace lets go of the anchor (the arrows
   --- then move the pointer) and . drops it again; typing an address or a
-  --- range name replaces it. Returns c1, r1, c2, r2, or nil.
+  --- range name replaces it. `opts.free` starts without the anchor: where
+  --- something goes TO is one place. Returns c1, r1, c2, r2, or nil.
   local function promptRange(label, opts)
     opts = opts or {}
-    local anchor = opts.free and nil or { c = cur.c, r = cur.r }
+    --! `free and nil or {...}` is always the table: every "TO" was anchored,
+    --! so Copy filled all cells on the way, and Move, which goes to the top
+    --! left of the answer, moved nothing.
+    local anchor = not opts.free and { c = cur.c, r = cur.r } or nil
     local p = { c = cur.c, r = cur.r }
     if opts.start then
       local c1, r1, c2, r2 = S.parseRange(opts.start)
       if c1 then anchor = { c = c1, r = r1 }; p = { c = c2, r = r2 } end
     end
-    local typed = nil
+    local typed, wrong = nil, nil
     local saveMode, saveCur = mode, { c = cur.c, r = cur.r }
     mode = "POINT"
     local function current()
@@ -735,18 +773,17 @@ local function run(args, o)
         ensureVisible(p)
       else highlight = nil end
       line2 = label .. " " .. current() .. (typed and "_" or "")
-      line3 = typed and "Enter accepts" or "Arrows point · . anchors · Backspace lets go · type an address or a name"
-      line3Tone = nil
+      --! The reason stands in the same line as the hint, which was written over
+      --! it before it was ever drawn.
+      line3 = wrong or typed and "Enter accepts" or "Arrows point · . anchors · Backspace lets go · type an address or a name"
+      line3Tone = wrong and "err" or nil
+      wrong = nil
       redraw()
       local kind, ch, code = pull()
       if kind == "touch" then
         -- A click points at the cell under it.
-        local cols, rows = layoutCols(), layoutRows()
-        for _, col in ipairs(cols) do
-          if ch >= col.x and ch < col.x + col.w then
-            for _, row in ipairs(rows) do if row.y == code then p.c, p.r = col.c, row.r end end
-          end
-        end
+        local c, r = cellAt(ch, code)
+        if c then p.c, p.r = c, r end
       elseif kind == "key" then
         if code == 28 then
           local spec = current()
@@ -755,21 +792,20 @@ local function run(args, o)
           local c1, r1, c2, r2 = S.parseRange(spec)
           if c1 then return finish({ c1, r1, c2, r2 }) end
           beep()
-          say("Invalid cell or range address: " .. spec, "err")
-          typed = nil
+          wrong = "Invalid cell or range address: " .. spec
         elseif stdQuit(ch, code) then return finish(nil)
         elseif typed then
           if code == 14 then
-            typed = typed:sub(1, -2)
+            typed = M.usub(typed, 1, ulen(typed) - 1)
             if typed == "" then typed = nil end
-          elseif ch and ch >= 32 and ch < 127 then typed = typed .. string.char(ch) end
+          elseif S.typed(ch) then typed = typed .. S.typed(ch) end
         elseif code == 14 then
           if anchor then anchor = nil; p.c, p.r = saveCur.c, saveCur.r
           else return finish(nil) end
         elseif ch == 46 then                           -- "." anchors
           if not anchor then anchor = { c = p.c, r = p.r } end
         elseif moveBy(p, code, screenRows()) then
-        elseif ch and ch >= 32 and ch < 127 then typed = string.char(ch) end
+        elseif S.typed(ch) then typed = S.typed(ch) end
       end
     end
   end
@@ -777,14 +813,37 @@ local function run(args, o)
   local function unpackRange(t) if not t then return nil end return t[1], t[2], t[3], t[4] end
 
   -- ── Menus ──────────────────────────────────────────────────────
+  --! 50 columns do not hold the first menu, let alone the formats: its last
+  --! items (Data and Quit) were past the edge, and so were the answers to
+  --! "Leave anyway?". The line slides so that the item picked is on it, with
+  --! an arrow at an end that has more; a question too long to share the line
+  --! with its answers gives up its beginning.
   local function menuSegments(items, sel, question)
     local segs, x = {}, 1
+    local width = -2
+    for _, it in ipairs(items) do width = width + ulen(it.label) + 2 end
     if question then
+      local room = math.max(10, W - width - 2)
+      local n = ulen(question)
+      if n > room then question = "…" .. M.usub(question, n - room + 2, n) end
       segs[1] = { x = 1, text = question, fg = T.title, bg = T.bg }
       x = ulen(question) + 3
     end
-    for i, it in ipairs(items) do
-      local label = it.label
+    local first, last = 1, #items
+    if x + width - 1 > W then
+      local function ends(from)                  -- the last item that fits
+        local xx, i = 3, from
+        while items[i] and xx + ulen(items[i].label) - 1 <= W - 2 do xx = xx + ulen(items[i].label) + 2; i = i + 1 end
+        return math.max(from, i - 1)
+      end
+      while ends(first) < sel do first = first + 1 end
+      last = ends(first)
+      if first > 1 then segs[#segs + 1] = { x = 1, text = "<", fg = T.dim, bg = T.bg } end
+      if last < #items then segs[#segs + 1] = { x = W, text = ">", fg = T.dim, bg = T.bg } end
+      x = 3
+    end
+    for i = first, last do
+      local label = items[i].label
       segs[#segs + 1] = { x = x, text = label, fg = (i == sel) and T.selfg or T.fg,
                           bg = (i == sel) and T.selbg or T.bg, index = i }
       x = x + ulen(label) + 2
@@ -817,7 +876,7 @@ local function run(args, o)
         if code == 28 then mode = saveMode; line2, line3 = nil, nil; return sel end
         if code == 203 then sel = (sel - 2) % #items + 1
         elseif code == 205 or code == 57 then sel = sel % #items + 1
-        elseif ch and ch > 32 then
+        elseif ch and ch > 32 and ch < 127 then
           MENU = MENU or require("calc.menu")
           local i = MENU.byKey(items, string.char(ch))
           if i then mode = saveMode; line2, line3 = nil, nil; return i end
@@ -834,24 +893,41 @@ local function run(args, o)
   end
 
   -- ── Full-screen views ──────────────────────────────────────────
-  local function showLines(title, lines, keepMode)
+  local function showLines(title, given, keepMode)
     local top = 1
     local saveMode = mode
     mode = keepMode or "HELP"
-    while true do
+    -- A line too long for the screen goes on in the next, from the same column.
+    local lines = {}
+    for _, l in ipairs(given) do
+      local text, tone = l, nil
+      if type(l) == "table" then text, tone = l[1], l[2] end
+      local lead = text:match("^ *")
+      while ulen(text) > W - 2 do
+        local cut = W - 2
+        for i = W - 2, #lead + 8, -1 do if M.usub(text, i, i) == " " then cut = i; break end end
+        lines[#lines + 1] = { M.usub(text, 1, cut), tone }
+        text = lead .. M.usub(text, cut + 1, ulen(text)):gsub("^ +", "")
+      end
+      lines[#lines + 1] = { text, tone }
+    end
+    local function paint()
       fill(1, 1, W, H, " ", T.fg, T.bg)
       set(1, 1, pad(" " .. title, W - 9), T.title, T.bg)
       set(W - 7, 1, " " .. mode .. " ", T.modefg, T.modebg)
       for i = 0, H - 3 do
         local l = lines[top + i]
         if l then
-          local text, tone = l, T.fg
-          if type(l) == "table" then text, tone = l[1], (l[2] == "title" and T.title or (l[2] == "dim" and T.dim or T.fg)) end
-          set(2, 2 + i, pad(text, W - 2), tone, T.bg)
+          set(2, 2 + i, pad(l[1], W - 2), l[2] == "title" and T.title or (l[2] == "dim" and T.dim or T.fg), T.bg)
         end
       end
       set(1, H, pad(" PgUp/PgDn scroll · any other key returns", W), T.dim, T.bg)
+    end
+    while true do
+      paint()
+      repaint = paint
       local kind, _, code = pull()
+      repaint = nil
       if kind == "key" then
         if code == 201 then top = math.max(1, top - (H - 3))
         elseif code == 209 then top = math.min(math.max(1, #lines - (H - 3)), top + (H - 3))
@@ -955,24 +1031,29 @@ local function run(args, o)
     local d = G.collect(sh, ctx)
     local rows, marks = G.render(d, W, H - 1, mono)
     if not rows then say("Cannot draw: " .. marks, "err"); return end
-    fill(1, 1, W, H, " ", T.fg, T.bg)
-    local COL = { a = T.s1, b = T.s2, c = T.s3, axis = T.dim, title = T.title }
-    for y, line in ipairs(rows) do
-      -- Runs of one colour per gpu.set.
-      local x, runStart, runTone, buf = 1, 1, nil, {}
-      for ch in line:gmatch("[%z\1-\127\194-\244][\128-\191]*") do
-        local tone = COL[marks[y][x]] or T.fg
-        if tone ~= runTone and #buf > 0 then
-          set(runStart, y, table.concat(buf), runTone, T.bg); buf = {}; runStart = x
+    local function paint()
+      fill(1, 1, W, H, " ", T.fg, T.bg)
+      local COL = { a = T.s1, b = T.s2, c = T.s3, axis = T.dim, title = T.title }
+      for y, line in ipairs(rows) do
+        -- Runs of one colour per gpu.set.
+        local x, runStart, runTone, buf = 1, 1, nil, {}
+        for ch in line:gmatch("[%z\1-\127\194-\244][\128-\191]*") do
+          local tone = COL[marks[y][x]] or T.fg
+          if tone ~= runTone and #buf > 0 then
+            set(runStart, y, table.concat(buf), runTone, T.bg); buf = {}; runStart = x
+          end
+          runTone = tone
+          buf[#buf + 1] = ch
+          x = x + 1
         end
-        runTone = tone
-        buf[#buf + 1] = ch
-        x = x + 1
+        if #buf > 0 then set(runStart, y, table.concat(buf), runTone, T.bg) end
       end
-      if #buf > 0 then set(runStart, y, table.concat(buf), runTone, T.bg) end
+      set(1, H, pad(" Any key returns", W), T.dim, T.bg)
     end
-    set(1, H, pad(" Any key returns", W), T.dim, T.bg)
+    paint()
+    repaint = paint
     pull()
+    repaint = nil
   end
 
   -- Printing ---------------------------------------------------------
@@ -1110,7 +1191,7 @@ local function run(args, o)
     local n = promptNumber("Enter global column width (1..60):", sh.gwidth, 1, 60)
     if n then sh.gwidth = math.floor(n); changed() end
   end
-  CMD["global.recalc"] = function(m) sh.recalc = m; changed(); recalc(m == "auto") end
+  CMD["global.recalc"] = function(m) sh.recalc = m; changed(); recalc(true) end
   CMD["range.format"] = function(k)
     local code = false                    -- Reset: back to the global format
     if k ~= "reset" then
@@ -1129,12 +1210,16 @@ local function run(args, o)
     local c1, r1, c2, r2 = unpackRange(promptRange("Enter range to erase:"))
     if c1 then ops().erase(sh, c1, r1, c2, r2); changed(); recalc() end
   end
+  local function noPlace(n)
+    if n > 0 then say(n .. " cell(s) had no place: the sheet ends at " .. S.refName(S.MAX_COLS, S.MAX_ROWS) .. ".", "err") end
+  end
   CMD["range.value"] = function()
     local c1, r1, c2, r2 = unpackRange(promptRange("Enter range to copy FROM:"))
     if not c1 then return end
     local tc, tr = unpackRange(promptRange("Enter range to copy TO:", { free = true }))
     if not tc then return end
-    ops().values(sh, c1, r1, c2, r2, tc, tr); changed(); recalc()
+    local _, lost = ops().values(sh, c1, r1, c2, r2, tc, tr); changed(); recalc()
+    noPlace(lost)
   end
   CMD["name.create"] = function()
     local n = promptText("Enter name:", "")
@@ -1177,7 +1262,8 @@ local function run(args, o)
     if not c1 then return end
     local t = promptRange("Enter range to copy TO:", { free = true })
     if not t then return end
-    ops().copy(sh, c1, r1, c2, r2, t[1], t[2], t[3], t[4]); changed(); recalc()
+    local _, lost = ops().copy(sh, c1, r1, c2, r2, t[1], t[2], t[3], t[4]); changed(); recalc()
+    noPlace(lost)
   end
   CMD["move"] = function()
     local c1, r1, c2, r2 = unpackRange(promptRange("Enter range to move FROM:"))
@@ -1190,8 +1276,9 @@ local function run(args, o)
   CMD["ws.insert"] = function(what)
     local c1, r1, c2, r2 = unpackRange(promptRange(what == "col" and "Enter column insert range:" or "Enter row insert range:"))
     if not c1 then return end
-    if what == "col" then ops().insertCols(sh, c1, c2 - c1 + 1) else ops().insertRows(sh, r1, r2 - r1 + 1) end
-    changed(); recalc()
+    local ok, why
+    if what == "col" then ok, why = ops().insertCols(sh, c1, c2 - c1 + 1) else ok, why = ops().insertRows(sh, r1, r2 - r1 + 1) end
+    if ok then changed(); recalc() else beep(); say(why, "err") end
   end
   CMD["ws.delete"] = function(what)
     local c1, r1, c2, r2 = unpackRange(promptRange(what == "col" and "Enter range of columns to delete:" or "Enter range of rows to delete:"))
@@ -1201,9 +1288,11 @@ local function run(args, o)
   end
   CMD["col.width"] = function()
     -- The arrows widen and narrow the column as you watch, as in 1-2-3.
-    local w = colW(cur.c)
+    local w, own = colW(cur.c), sh.colw[cur.c]
     local saveMode = mode
     mode = "EDIT"
+    -- Cancelled, the column is as wide as it was, not as wide as the others.
+    local function cancel() sh.colw[cur.c] = own; mode = saveMode; line2, line3 = nil, nil end
     while true do
       sh.colw[cur.c] = w
       line2 = "Enter column width (1..60): " .. w
@@ -1212,12 +1301,13 @@ local function run(args, o)
       local kind, ch, code = pull()
       if kind == "key" then
         if code == 28 then break end
-        if stdQuit(ch, code) then sh.colw[cur.c] = nil; mode = saveMode; line2, line3 = nil, nil; return end
+        if stdQuit(ch, code) then return cancel() end
         if code == 203 then w = math.max(1, w - 1)
         elseif code == 205 then w = math.min(60, w + 1)
         elseif ch and ch >= 48 and ch <= 57 then
           local n = promptNumber("Enter column width (1..60):", string.char(ch), 1, 60, true)
-          if n then w = math.floor(n) end
+          if not n then return cancel() end
+          w = math.floor(n)
           break
         end
       end
@@ -1234,8 +1324,17 @@ local function run(args, o)
   end
   CMD["titles"] = function(how)
     if how == "clear" then titles.rows, titles.cols = 0, 0; return end
-    if how == "both" or how == "h" then titles.rows = math.max(0, cur.r - 1) end
-    if how == "both" or how == "v" then titles.cols = math.max(0, cur.c - 1) end
+    local rows, cols = titles.rows, titles.cols
+    if how == "both" or how == "h" then rows = math.max(0, cur.r - 1) end
+    if how == "both" or how == "v" then cols = math.max(0, cur.c - 1) end
+    --! Frozen from the top of the sheet, so below row 20 they filled the screen,
+    --! and the pointer, with everything typed at it, was nowhere to be seen.
+    local wide = ROWHDR
+    for c = 1, cols do wide = wide + colW(c) end
+    if rows > GRID_BOT - GRID_TOP - 2 or wide + colW(cols + 1) > W then
+      beep(); say("Too much to freeze: it would leave no room for the rest of the sheet.", "err"); return
+    end
+    titles.rows, titles.cols = rows, cols
     ensureVisible()
   end
   CMD["ws.status"] = function() statusScreen() end
@@ -1282,6 +1381,9 @@ local function run(args, o)
   CMD["file.dir"] = function()
     local t = promptText("Enter current directory:", dir)
     if t and t ~= "" then
+      -- One without a / in front is in the one we are in, as in the shell.
+      if t:sub(1, 1) ~= "~" then t = absPath(t) end
+      if fs.resolve then t = fs.resolve(t) end
       if fs.isDirectory and not fs.isDirectory(t) then say("Not a directory: " .. t, "err"); return end
       dir = t
     end
@@ -1319,8 +1421,10 @@ local function run(args, o)
     if not c1 then return end
     local start = promptNumber("Start:", 0); if not start then return end
     local step = promptNumber("Step:", 1); if not step then return end
-    local stop = promptNumber("Stop:", 8191); if not stop then return end
-    ops().fill(sh, c1, r1, c2, r2, start, step, stop); changed(); recalc()
+    local stop = promptNumber("Stop:", step < 0 and -8191 or 8191); if not stop then return end
+    local n = ops().fill(sh, c1, r1, c2, r2, start, step, stop)
+    if n == 0 then beep(); say("Nothing filled: " .. S.toStr(start) .. " is already past the stop, " .. S.toStr(stop) .. ".", "err"); return end
+    changed(); recalc()
   end
   CMD["sort.range"] = function()
     local t = promptRange("Enter data range:", { start = sh.sort.range })
@@ -1370,14 +1474,20 @@ local function run(args, o)
     local stack = { { items = MENU.root(env()), sel = 1 } }
     local saveMode = mode
     mode = "MENU"
+    --! What a command said. Print, Graph and Sort come back to their menu, and
+    --! its own third line was drawn over "No printer", "Print failed" and "Set a
+    --! print range first" before anybody could see them.
+    local note
     while #stack > 0 and not quitting do
       local top = stack[#stack]
       local items = top.items
       line2 = menuSegments(items, top.sel)
-      line3, line3Tone = menuLine3(items[top.sel]), nil
+      if note then line3, line3Tone = note[1], note[2]
+      else line3, line3Tone = menuLine3(items[top.sel]), nil end
       redraw()
       local kind, ch, code = pull()
       local pick
+      note = nil
       if kind == "key" then
         if stdQuit(ch, code) then break end
         if code == 14 then table.remove(stack)
@@ -1387,7 +1497,9 @@ local function run(args, o)
         elseif code == 199 then top.sel = 1
         elseif code == 207 then top.sel = #items
         elseif ch and ch > 32 then
-          pick = MENU.byKey(items, string.char(ch))
+          --! A letter is its number in Unicode, and string.char stops at 255:
+          --! one Russian letter here ended calc with the sheet unsaved.
+          pick = ch < 127 and MENU.byKey(items, string.char(ch)) or nil
           if not pick then beep() end
         end
       elseif kind == "touch" and code == 2 then
@@ -1409,6 +1521,7 @@ local function run(args, o)
           mode = "WAIT"
           handle(it.cmd)
           mode = "MENU"
+          note = line3 and { line3, line3Tone } or nil
           -- A sticky menu (Print, Graph, Sort) stays at the level that
           -- holds the command, the way 1-2-3's did; anything else is done.
           if not it.stay then break end
@@ -1417,7 +1530,7 @@ local function run(args, o)
     end
     mode = saveMode
     line2 = nil
-    if not line3Tone then line3 = nil end
+    if not note then say(nil) end
   end
 
   -- ── Entering and editing a cell ────────────────────────────────
@@ -1433,8 +1546,7 @@ local function run(args, o)
       local ast, perr = S.parse(body)
       if not ast then
         beep()
-        say("Not a valid formula (" .. tostring(perr) .. "): fix it, start it with ' to make it a label, or "
-          .. quitLabel() .. " to cancel.", "err")
+        say("Not a valid formula (" .. tostring(perr) .. "): fix it, or put ' in front for a label.", "err")
         return false
       end
     end
@@ -1444,11 +1556,14 @@ local function run(args, o)
   end
 
   --- LABEL / VALUE / EDIT / POINT. `buf` starts the entry, `pos` the
-  --- cursor in it (EDIT moves it; the others type at the end). Returns
+  --- cursor in it, as the bytes before it, which are whole characters
+  --- (EDIT moves it; the others type at the end). Returns
   --- when the entry is committed or cancelled, with the key that ended
   --- it so an arrow can move on.
   local function entryLoop(buf, kindOf, startPos)
     local pos = startPos or #buf
+    local function left() return #M.usub(buf:sub(1, pos), 1, ulen(buf:sub(1, pos)) - 1) end
+    local function right() return pos + #M.usub(buf:sub(pos + 1), 1, 1) end
     local kind = kindOf
     local point = nil                         -- { at = index, c, r, anchor }
     local function pointText()
@@ -1475,12 +1590,12 @@ local function run(args, o)
       local head = shown:sub(1, cpos)
       local tail = shown:sub(cpos + 1)
       local avail = W - 2
-      local start = math.max(1, #head - avail + 10)
-      line2 = { { x = 1, text = pad(head:sub(start), W), fg = T.fg, bg = T.bg } }
-      local cx = #head:sub(start) + 1
+      head = M.usub(head, ulen(head) - avail + 10)
+      line2 = { { x = 1, text = pad(head, W), fg = T.fg, bg = T.bg } }
+      local cx = ulen(head) + 1
       if cx <= W then
-        line2[2] = { x = cx, text = (tail:sub(1, 1) ~= "" and tail:sub(1, 1) or " "), fg = T.selfg, bg = T.selbg }
-        if #tail > 1 and cx + 1 <= W then line2[3] = { x = cx + 1, text = tail:sub(2, W - cx), fg = T.fg, bg = T.bg } end
+        line2[2] = { x = cx, text = tail == "" and " " or M.usub(tail, 1, 1), fg = T.selfg, bg = T.selbg }
+        if cx + 1 <= W then line2[3] = { x = cx + 1, text = M.usub(tail, 2, W - cx), fg = T.fg, bg = T.bg } end
       end
       if point then
         highlight = point.anchor and { math.min(point.anchor.c, point.c), math.min(point.anchor.r, point.r),
@@ -1496,6 +1611,12 @@ local function run(args, o)
         settlePoint()
         local t = ch:gsub("[\r\n\t]", " ")
         buf = buf:sub(1, pos) .. t .. buf:sub(pos + 1); pos = pos + #t
+      elseif ek == "touch" and (point or kind == "VALUE" and M.wantsRef(buf:sub(1, pos))) then
+        local c, r = cellAt(ch, code)
+        if c then
+          point = point or { at = pos }
+          point.c, point.r = c, r
+        end
       elseif ek == "key" then
         local isArrow = code == 200 or code == 208 or code == 203 or code == 205 or code == 201 or code == 209
         if stdQuit(ch, code) then
@@ -1530,11 +1651,11 @@ local function run(args, o)
             if not point.anchor then point.anchor = { c = point.c, r = point.r } end
           elseif isArrow or code == 199 then
             moveBy(point, code, screenRows())
-          elseif ch and ch >= 32 and ch < 127 then
+          elseif S.typed(ch) then
             -- An operator (or anything typed) fixes the reference and
             -- carries on typing after it.
             settlePoint()
-            buf = buf:sub(1, pos) .. string.char(ch) .. buf:sub(pos + 1); pos = pos + 1
+            buf = buf:sub(1, pos) .. S.typed(ch) .. buf:sub(pos + 1); pos = right()
           end
         elseif isArrow and kind == "VALUE" and M.wantsRef(buf:sub(1, pos)) then
           point = { at = pos, c = home.c, r = home.r }
@@ -1546,17 +1667,17 @@ local function run(args, o)
         elseif kind == "EDIT" and (code == 200 or code == 208) then
           cur.c, cur.r = home.c, home.r
           if commit(buf, "VALUE") then line2 = nil; say(nil); return "move", code end
-        elseif kind == "EDIT" and code == 203 then pos = math.max(0, pos - 1)
-        elseif kind == "EDIT" and code == 205 then pos = math.min(#buf, pos + 1)
+        elseif kind == "EDIT" and code == 203 then pos = left()
+        elseif kind == "EDIT" and code == 205 then pos = right()
         elseif kind == "EDIT" and code == 199 then pos = 0
         elseif kind == "EDIT" and code == 207 then pos = #buf
         elseif code == 14 then
-          if pos > 0 then buf = buf:sub(1, pos - 1) .. buf:sub(pos + 1); pos = pos - 1 end
+          if pos > 0 then local p = left(); buf = buf:sub(1, p) .. buf:sub(pos + 1); pos = p end
           if buf == "" and kind ~= "EDIT" then line2 = nil; return "cancel" end
         elseif code == 211 then
-          if pos < #buf then buf = buf:sub(1, pos) .. buf:sub(pos + 2) end
-        elseif ch and ch >= 32 and ch < 127 then
-          buf = buf:sub(1, pos) .. string.char(ch) .. buf:sub(pos + 1); pos = pos + 1
+          buf = buf:sub(1, pos) .. buf:sub(right() + 1)
+        elseif S.typed(ch) then
+          buf = buf:sub(1, pos) .. S.typed(ch) .. buf:sub(pos + 1); pos = right()
         end
       end
     end
@@ -1618,6 +1739,13 @@ local function run(args, o)
     else
       path = absPath(path)
       say("New worksheet: " .. path, nil)
+      --! A save cut short on a disk the boot does not look through: the book
+      --! looked like one that had never been written (see writeOut).
+      for _, p in ipairs({ path .. ".tos-tmp", path .. DEFAULT_EXT .. ".tos-tmp" }) do
+        if fs and fs.exists and fs.exists(p) then
+          say("Not here, but a save of it was cut short: retrieve " .. p:match("[^/]+$"), "err")
+        end
+      end
     end
   end
 
@@ -1628,19 +1756,18 @@ local function run(args, o)
     redraw()
     local kind, ch, code, arg5 = pull()
     if kind == "touch" then
-      local cols, rows = layoutCols(), layoutRows()
-      for _, col in ipairs(cols) do
-        if ch >= col.x and ch < col.x + col.w then
-          for _, row in ipairs(rows) do if row.y == code then cur.c, cur.r = col.c, row.r end end
-        end
-      end
+      local c, r = cellAt(ch, code)
+      if c then cur.c, cur.r = c, r end
       say(nil)
     elseif kind == "scroll" then
       local step = (arg5 or 0) > 0 and -3 or 3
       cur.r = math.max(1, math.min(S.MAX_ROWS, cur.r + step))
       ensureVisible()
     elseif kind == "paste" then
-      local _ = entryLoop(ch:gsub("[\r\n\t]", " "), M.entryMode(ch:sub(1, 1)) or "LABEL")
+      local text = ch:gsub("[\r\n\t]", " ")
+      local res, mv = entryLoop(text, M.entryMode(text:sub(1, 1)) or "LABEL")
+      if res == "move" then moveBy(cur, mv, screenRows()) end
+      ensureVisible()
     elseif kind == "key" then
       if code ~= 207 and not (code == 200 or code == 208 or code == 203 or code == 205) then endKey = false end
       if line3Tone ~= "err" or (ch and ch >= 32) then say(nil) end
@@ -1678,8 +1805,8 @@ local function run(args, o)
         local cols = layoutCols()
         cur.c = math.min(S.MAX_COLS, cur.c + math.max(1, #cols - titles.cols))
       elseif moveBy(cur, code, screenRows()) then
-      elseif ch and ch >= 32 and ch < 127 then
-        local first = string.char(ch)
+      elseif S.typed(ch) then
+        local first = S.typed(ch)
         local res, mv = entryLoop(first, M.entryMode(first))
         if res == "move" then moveBy(cur, mv, screenRows()) end
       end

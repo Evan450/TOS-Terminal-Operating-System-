@@ -162,6 +162,32 @@ do
   eq("...and the bar is still the bar", T.statusbar_bg, G.bgAt(40, STAT))
 end
 
+--! A tier 3 card keeps 0x336699 as 0x336D80. What the glass makes of a colour
+--! is learned when it is drawn there, so one that had only been drawn in a
+--! frame counted as a lie: the log of a machine with two seats said "Display
+--! cache was wrong at col 1 row 25 (screen=336D80, cache=336699)", and the
+--! whole screen was drawn again.
+do
+  package.loaded["kernel.screen"], package.loaded["kernel.display"] = nil, nil
+  local G2 = fixture.newGlass(80, 25).install()
+  local get = G2.gpu.get
+  G2.gpu.get = function(x, y)
+    local ch, fg, bg = get(x, y)
+    return ch, fg, bg == 0x336699 and 0x336D80 or bg == 0x225588 and 0xFFFFFF or bg
+  end
+  local screen2 = require("kernel.screen")
+  screen2.init()
+  local D2 = screen2.displayProxy(1)
+  D2.beginFrame(); D2.fill(1, 1, 80, 25, " ", 0xFFFFFF, 0x336699); D2.endFrame()
+  G2.clock = G2.clock + 2
+  D2.set(1, 5, "   x", 0xFFFFFF, 0x336699)
+  eq("a colour the card rounds, seen in a frame only, is no lie", 0, D2.auditHits())
+  D2.beginFrame(); D2.fill(1, 1, 80, 25, " ", 0xFFFFFF, 0x225588); D2.endFrame()
+  G2.clock = G2.clock + 2
+  D2.set(1, 7, "   x", 0xFFFFFF, 0x225588)
+  eq("...and one that no card would make of it is", 1, D2.auditHits())
+end
+
 -- ── The other way the caches go wrong, same repair ─────────────────
 -- A frame draws into the off-screen PAGE and blits it to the screen. If
 -- that blit reports success and copies nothing, the shadow has recorded a

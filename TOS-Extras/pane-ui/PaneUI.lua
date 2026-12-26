@@ -1,13 +1,18 @@
 -- SPDX-License-Identifier: GPL-3.0-or-later
 -- Copyright (C) 2026 Discover! Interactive
 -- ╔════════════════════════════════════════════════════════════════════╗
--- ║  PaneUI — a TOS-style environment for OpenOS  v0.5                 ║
+-- ║  PaneUI — a TOS-style environment for OpenOS  v0.6                 ║
 -- ║                                                                    ║
 -- ║  What Windows 3.x was to DOS, PaneUI is to OpenOS: a graphical     ║
 -- ║  shell you live in. Browse files, edit with syntax highlighting,   ║
 -- ║  and run OpenOS programs from the in-window command line — all in  ║
 -- ║  the TOS look-and-feel, returning to the environment afterward.    ║
 -- ║  Single-file install: copy to /home/paneui.lua, then `paneui`.     ║
+-- ║                                                                    ║
+-- ║  v0.6 — a command runs in the folder on the screen; it ran where   ║
+-- ║    PaneUI was started, so `rm x` deleted another x. Ctrl+C asks    ║
+-- ║    about unsaved work. The editor keeps text in any alphabet whole ║
+-- ║    and follows the cursor along a long line, and help scrolls.     ║
 -- ║                                                                    ║
 -- ║  v0.5 — copy, move and save keep the file they replace until the   ║
 -- ║    new one is whole. A copy onto a full disk had emptied it, a     ║
@@ -360,6 +365,35 @@ local function fit(s, n)
   end
   return s .. PAD_W:sub(1, n - len)
 end
+
+-- ── Letters and bytes ──
+-- A column on the screen is a letter; a position in a line is a byte. By
+-- pattern, not by the utf8 library: OpenOS also runs on Lua 5.2. Bytes that
+-- are no UTF-8 at all count one by one and are never changed.
+local function letters(s) return select(2, s:gsub("[^\128-\191]", "")) end
+--- The byte after the letter that starts at `i`.
+local function after(s, i)
+  i = i + 1
+  while i <= #s and s:byte(i) >= 128 and s:byte(i) < 192 do i = i + 1 end
+  return i
+end
+--- The byte the letter before `i` starts at.
+local function before(s, i)
+  i = i - 1
+  while i > 1 and s:byte(i) >= 128 and s:byte(i) < 192 do i = i - 1 end
+  return i
+end
+--- Where letter number `n` of `s` starts.
+local function byteOf(s, n)
+  local i = 1
+  while n > 1 and i <= #s do i = after(s, i); n = n - 1 end
+  return i
+end
+local function lastCut(s) return s == "" and s or s:sub(1, before(s, #s + 1) - 1) end
+--- The letter a key gives, or nil.
+local function typed(ch) return ch and ch >= 32 and ch ~= 127 and unicode.char(ch) or nil end
+--- The end of `s` that fits in `w` columns: what somebody typing looks at.
+local function tail(s, w) return unicode.len(s) > w and unicode.sub(s, -w) or s end
 
 -- Word-aware wrap to `w` columns: break at spaces where possible, hard-
 -- break a single token too long to fit on its own. Mirrors the house
@@ -1143,6 +1177,13 @@ local function drawEditor(tab)
   local editW   = W - gutterW
   local isLua   = tab.path and tab.path:match("%.lua$")
 
+  -- Along the line with the cursor. `left` is how many letters are off the
+  -- screen on that side.
+  local col  = letters((lines[tab.curRow] or ""):sub(1, tab.curCol - 1))
+  local left = math.min(tab.viewLeft or 0, col)
+  if col >= left + editW then left = col - editW + 1 end
+  tab.viewLeft = left
+
   for i = 1, edRows do
     local li = (tab.viewTop or 1) + i - 1
     if li > #lines then break end
@@ -1155,34 +1196,31 @@ local function drawEditor(tab)
     local lineText = lines[li] or ""
 
     if isLua then
-      local tokens = synTokenize(lineText)
-      local x = gutterW + 1
-      for _, tok in ipairs(tokens) do
-        local txt = tok.text
-        if x - gutterW - 1 + #txt > editW then
-          txt = txt:sub(1, editW - (x - gutterW - 1))
+      local at = 0                       -- letters of the line before the token
+      for _, tok in ipairs(synTokenize(lineText)) do
+        local n = unicode.len(tok.text)
+        local from, to = math.max(at, left), math.min(at + n, left + editW)
+        if to > from then
+          setText(gutterW + 1 + from - left, y,
+            n == to - from and tok.text or unicode.sub(tok.text, from - at + 1, to - at),
+            synColor(tok.type), c("bg"))
         end
-        if #txt > 0 then
-          setText(x, y, txt, synColor(tok.type), c("bg"))
-          x = x + #txt
-        end
-        if x > W then break end
+        at = at + n
+        if at >= left + editW then break end
       end
     else
-      setText(gutterW + 1, y, fit(lineText, editW), c("fg"), c("bg"))
+      setText(gutterW + 1, y, fit(left > 0 and unicode.sub(lineText, left + 1) or lineText, editW),
+        c("fg"), c("bg"))
     end
   end
 
   -- Cursor: inverted cell, drawn only when row is in viewport.
   local cy = (tab.curRow or 1) - (tab.viewTop or 1) + CONTENT_TOP
   if cy >= CONTENT_TOP and cy <= CONTENT_BOT then
-    local curX = gutterW + (tab.curCol or 1)
-    if curX <= W then
-      local rowText = lines[tab.curRow] or ""
-      local ch = rowText:sub(tab.curCol, tab.curCol)
-      if ch == "" then ch = " " end
-      setText(curX, cy, ch, c("editor_cursor_fg"), c("editor_cursor_bg"))
-    end
+    local rowText = lines[tab.curRow] or ""
+    local ch = rowText:sub(tab.curCol, after(rowText, tab.curCol) - 1)
+    if ch == "" then ch = " " end
+    setText(gutterW + 1 + col - left, cy, ch, c("editor_cursor_fg"), c("editor_cursor_bg"))
   end
 end
 
@@ -1222,7 +1260,7 @@ local function drawStatus()
     elseif t == "output" then
       txt = "↑↓ Scroll  ^Q Close tab"
     elseif t == "help" then
-      txt = "Press any key or ^Q to close help"
+      txt = "↑↓ PgUp/PgDn Scroll  any other key closes help"
     end
     if mono then
       txt = txt:gsub("↑", "U"):gsub("↓", "D"):gsub("←", "L"):gsub("→", "R")
@@ -1236,15 +1274,14 @@ local function drawCmdRow()
   local who    = (os.getenv and os.getenv("USER")) or "user"
   local cwd    = State.cwd or "/"
   local prompt = who .. "@openos:" .. cwd .. "$ "
-  if #prompt > math.floor(W / 2) then
+  if unicode.len(prompt) > math.floor(W / 2) then
     prompt = who .. "$ "
   end
   setText(1, CMD_ROW, prompt, c("cmdbar_prompt"), c("cmdbar_bg"))
 
-  local px    = #prompt + 1
-  local avail = W - #prompt
-  local cmd   = State.cmdline
-  local shown = #cmd > avail - 1 and cmd:sub(#cmd - (avail - 2)) or cmd
+  local px    = unicode.len(prompt) + 1
+  local avail = W - px + 1
+  local shown = tail(State.cmdline, avail - 1)
   setText(px, CMD_ROW, fit(shown, avail - 1), c("cmdbar_fg"), c("cmdbar_bg"))
 
   -- Cursor only when the browser tab is active — that's the only mode
@@ -1254,7 +1291,7 @@ local function drawCmdRow()
   local tab = activeTab()
   local active = tab and tab.type == "browser"
   if active then
-    local cx = px + #shown
+    local cx = px + unicode.len(shown)
     if cx <= W then
       setText(cx, CMD_ROW, "_", c("cmdbar_prompt"), c("cmdbar_bg"))
     end
@@ -1281,15 +1318,22 @@ local function drawFkeys()
   elseif t == "help"   then items = FKEYS_HELP
   else                      items = FKEYS_BROWSER end
 
+  -- On 50 columns they do not all fit, and it was Quit that went missing.
+  local list, width = {}, -1
+  for i, item in ipairs(items) do list[i] = item; width = width + #tostring(item[1]) + #item[2] + 1 end
+  while width > W and #list > 1 do
+    local item = table.remove(list, #list - 1)
+    width = width - #tostring(item[1]) - #item[2] - 1
+  end
+
   local x = 1
-  for _, item in ipairs(items) do
+  for _, item in ipairs(list) do
     local num = tostring(item[1])
     local lbl = item[2]
     setText(x, FKEY_ROW, num, c("fkey_num_fg"), c("fkey_num_bg"))
     x = x + #num
     setText(x, FKEY_ROW, lbl .. " ", c("fkey_lbl_fg"), c("fkey_lbl_bg"))
     x = x + #lbl + 1
-    if x >= W - 4 then break end
   end
 end
 
@@ -1298,7 +1342,7 @@ end
 -- ============================================================
 
 local HELP_LINES = {
-  "PaneUI v0.5 — TOS panels look-and-feel for OpenOS",
+  "PaneUI v0.6 — TOS panels look-and-feel for OpenOS",
   "",
   "BROWSER",
   "  Up/Down      Move selection",
@@ -1339,7 +1383,9 @@ local HELP_LINES = {
   "",
 }
 
-local function drawHelpScreen()
+local function helpRows() return CONTENT_BOT - CONTENT_TOP - 1 end
+
+local function drawHelpScreen(tab)
   setBg(c("bg")); setFg(c("fg"))
   for r = CONTENT_TOP, CONTENT_BOT do
     gpu.fill(1, r, W, 1, " ")
@@ -1352,12 +1398,13 @@ local function drawHelpScreen()
   end
   gpu.set(2, CONTENT_BOT, BOX.bl .. string.rep(BOX.hl, W - 4) .. BOX.br)
 
-  for i, line in ipairs(HELP_LINES) do
-    local y = CONTENT_TOP + i
-    if y >= CONTENT_BOT then break end
+  for i = 1, helpRows() do
+    local n = (tab.scroll or 0) + i
+    local line = HELP_LINES[n]
+    if not line then break end
     local fg = c("fg")
-    if line:match("^[A-Z][A-Z]+$") or i == 1 then fg = c("accent") end
-    setText(4, y, fit(line, W - 8), fg, c("bg"))
+    if line:match("^[A-Z][A-Z]+$") or n == 1 then fg = c("accent") end
+    setText(4, CONTENT_TOP + i, fit(line, W - 8), fg, c("bg"))
   end
 end
 
@@ -1377,7 +1424,7 @@ local function repaint()
   if t == "browser" then drawFileList()
   elseif t == "view" or t == "output" then drawViewer(tab)
   elseif t == "edit" then drawEditor(tab)
-  elseif t == "help" then drawHelpScreen() end
+  elseif t == "help" then drawHelpScreen(tab) end
 
   drawStatus()
   drawCmdRow()
@@ -1464,8 +1511,8 @@ local function promptInput(prompt, prefill)
   local startX = 2 + #prompt + 1
   local function redraw()
     setBg(c("statusbar_bg"))
-    gpu.fill(startX, STATUS_ROW, W - startX, 1, " ")
-    setText(startX, STATUS_ROW, fit(buf, W - startX - 1),
+    gpu.fill(startX, STATUS_ROW, W - startX + 1, 1, " ")
+    setText(startX, STATUS_ROW, tail(buf, W - startX) .. "_",
       c("statusbar_fg"), c("statusbar_bg"))
   end
   redraw()
@@ -1478,12 +1525,9 @@ local function promptInput(prompt, prefill)
     -- same as confirmDialog above -- see B5.
     elseif code == 1 or ch == 17 then return nil
     elseif code == 14 then
-      if #buf > 0 then buf = buf:sub(1, -2); redraw() end
-    elseif ch and ch >= 32 and ch < 127 then
-      if startX + #buf < W then
-        buf = buf .. string.char(ch)
-        redraw()
-      end
+      buf = lastCut(buf); redraw()
+    elseif typed(ch) then
+      buf = buf .. typed(ch); redraw()
     end
   end
 end
@@ -1534,7 +1578,8 @@ end
 local function deleteSelected()
   local f = selectedEntry()
   if not f then return end
-  if not confirmDialog("Delete '" .. f.name .. "'? Cannot be undone.") then
+  if not confirmDialog((f.isDir and "Delete the folder '" .. f.name .. "' and everything in it?"
+      or "Delete '" .. f.name .. "'?") .. " Cannot be undone.") then
     State.out = "Cancelled"
     return
   end
@@ -1630,12 +1675,23 @@ local function moveSelected()
   refresh()
 end
 
+--- Take OpenOS's working directory along to the folder on the screen. False
+--- when that folder is gone (its disk was pulled out).
+--! The prompt named that folder and the shell never heard of it: every command
+--! ran where PaneUI was started. In /home/box, `rm x.txt` deleted /home/x.txt.
+--! (test_paneui_session.lua)
+local function goThere()
+  return fs.isDirectory(State.cwd) and (pcall(shell.setWorkingDirectory, State.cwd))
+end
+
 local function dropToShell()
   -- Hand the screen back to OpenOS, run a sub-shell, come back when
   -- the user types `exit`.
+  goThere()
   restoreTerm()
   io.write("\n[PaneUI] Type 'exit' to return.\n")
   pcall(shell.execute, "/bin/sh.lua")
+  refresh()
   saveTerm()
   recomputeLayout()
   pcall(term.setCursorBlink, false)
@@ -1664,7 +1720,9 @@ end
 local function clampEditor(tab)
   local edRows = CONTENT_BOT - CONTENT_TOP + 1
   tab.curRow = math.max(1, math.min(#tab.lines, tab.curRow))
-  tab.curCol = math.max(1, math.min(#(tab.lines[tab.curRow] or "") + 1, tab.curCol))
+  local l = tab.lines[tab.curRow] or ""
+  tab.curCol = math.max(1, math.min(#l + 1, tab.curCol))
+  if tab.curCol <= #l then tab.curCol = before(l, after(l, tab.curCol)) end    -- not inside a letter
   if tab.curRow < tab.viewTop then tab.viewTop = tab.curRow end
   if tab.curRow > tab.viewTop + edRows - 1 then
     tab.viewTop = tab.curRow - edRows + 1
@@ -1735,7 +1793,27 @@ end
 -- View tab open
 -- ============================================================
 
-local function openViewTab(content, label, path)
+-- Open the lit file in a viewer, or say why not.
+local openViewTab
+local function viewFile(f)
+  if not isProbablyText(f.path) then
+    State.out, State.outCol = "Cannot view: looks like a binary file", c("err")
+    return
+  end
+  local content, err = readTextFile(f.path)
+  if not content then
+    State.out, State.outCol = "Cannot read: " .. tostring(err), c("err")
+    return
+  end
+  openViewTab(content, f.name, f.path)
+  local size = fs.size(f.path)
+  if #content < size then
+    State.out = "Only the first " .. fmtSize(#content) .. " of " .. fmtSize(size) .. " is shown"
+    State.outCol = c("warn")
+  end
+end
+
+function openViewTab(content, label, path)
   local lines = splitLines(content)
   return tabCreate("view", label or "view", {
     lines  = lines,
@@ -1781,6 +1859,7 @@ local function runCommand(cmdLine)
   -- and we don't shell out for trivia.
   local stripped = cmdLine:match("^%s*(.-)%s*$") or cmdLine
   local builtin, builtinArg = stripped:match("^(%S+)%s*(.*)$")
+  local there = goThere()
   if builtin == "cd" then
     local target = builtinArg ~= "" and builtinArg or "/home"
     target = shell.resolve(target)
@@ -1824,6 +1903,12 @@ local function runCommand(cmdLine)
       State.out = "Unknown theme '" .. name .. "'  (try: themes)"
       State.outCol = c("err")
     end
+    return
+  end
+
+  if not there then
+    State.out = "This folder is not there any more. Go somewhere first: cd /home"
+    State.outCol = c("err")
     return
   end
 
@@ -1962,7 +2047,7 @@ local function handleBrowserKey(ch, code)
   elseif code == SCANCODE.backspace then
     -- Edit cmdline if non-empty, else navigate up
     if cl ~= "" then
-      State.cmdline = cl:sub(1, -2)
+      State.cmdline = lastCut(cl)
     else
       goUp()
     end
@@ -1981,27 +2066,13 @@ local function handleBrowserKey(ch, code)
         if f.isDir then
           navigateInto(f)
         else
-          if isProbablyText(f.path) then
-            local content, err = readTextFile(f.path)
-            if content then
-              openViewTab(content, f.name, f.path)
-            else
-              State.out = "Cannot read: " .. tostring(err)
-              State.outCol = c("err")
-            end
-          else
-            State.out = "Cannot view: looks like a binary file"
-            State.outCol = c("err")
-          end
+          viewFile(f)
         end
       end
     end
   elseif code == SCANCODE.f3 then
     local f = selectedEntry()
-    if f and not f.isDir and isProbablyText(f.path) then
-      local content = readTextFile(f.path)
-      if content then openViewTab(content, f.name, f.path) end
-    end
+    if f and not f.isDir then viewFile(f) end
   elseif code == SCANCODE.f4 then
     local f = selectedEntry()
     if f and not f.isDir then
@@ -2016,8 +2087,8 @@ local function handleBrowserKey(ch, code)
   elseif code == SCANCODE.f6 then moveSelected()
   elseif code == SCANCODE.f7 then mkdirHere()
   elseif code == SCANCODE.f8 then deleteSelected()
-  elseif ch and ch >= 32 and ch < 127 then
-    State.cmdline = cl .. string.char(ch)
+  elseif typed(ch) then
+    State.cmdline = cl .. typed(ch)
     State.cmdHistIdx = 0
   elseif code == SCANCODE.esc then
     State.cmdline = ""
@@ -2082,19 +2153,27 @@ local function handleEditorKey(ch, code, tab)
 
   local lines = tab.lines
 
+  -- To another row, in the same column of the screen.
+  local function toRow(row)
+    local col = letters(lines[tab.curRow]:sub(1, tab.curCol - 1)) + 1
+    tab.curRow = math.max(1, math.min(#lines, row))
+    tab.curCol = byteOf(lines[tab.curRow], col)
+    clampEditor(tab)
+  end
+
   if code == SCANCODE.up then
-    tab.curRow = tab.curRow - 1; clampEditor(tab)
+    toRow(tab.curRow - 1)
   elseif code == SCANCODE.down then
-    tab.curRow = tab.curRow + 1; clampEditor(tab)
+    toRow(tab.curRow + 1)
   elseif code == SCANCODE.left then
-    if tab.curCol > 1 then tab.curCol = tab.curCol - 1
+    if tab.curCol > 1 then tab.curCol = before(lines[tab.curRow], tab.curCol)
     elseif tab.curRow > 1 then
       tab.curRow = tab.curRow - 1
       tab.curCol = #lines[tab.curRow] + 1
     end
     clampEditor(tab)
   elseif code == SCANCODE.right then
-    if tab.curCol <= #lines[tab.curRow] then tab.curCol = tab.curCol + 1
+    if tab.curCol <= #lines[tab.curRow] then tab.curCol = after(lines[tab.curRow], tab.curCol)
     elseif tab.curRow < #lines then
       tab.curRow = tab.curRow + 1
       tab.curCol = 1
@@ -2105,16 +2184,15 @@ local function handleEditorKey(ch, code, tab)
   elseif code == SCANCODE["end"] then
     tab.curCol = #lines[tab.curRow] + 1
   elseif code == SCANCODE.pgup then
-    tab.curRow = math.max(1, tab.curRow - visibleRows())
-    clampEditor(tab)
+    toRow(tab.curRow - visibleRows())
   elseif code == SCANCODE.pgdn then
-    tab.curRow = math.min(#lines, tab.curRow + visibleRows())
-    clampEditor(tab)
+    toRow(tab.curRow + visibleRows())
   elseif code == SCANCODE.backspace then
     if tab.curCol > 1 then
       local l = lines[tab.curRow]
-      lines[tab.curRow] = l:sub(1, tab.curCol - 2) .. l:sub(tab.curCol)
-      tab.curCol = tab.curCol - 1
+      local at = before(l, tab.curCol)
+      lines[tab.curRow] = l:sub(1, at - 1) .. l:sub(tab.curCol)
+      tab.curCol = at
       tab.modified = true
     elseif tab.curRow > 1 then
       pushUndo(tab)
@@ -2128,7 +2206,7 @@ local function handleEditorKey(ch, code, tab)
   elseif code == SCANCODE.delete then
     local l = lines[tab.curRow]
     if tab.curCol <= #l then
-      lines[tab.curRow] = l:sub(1, tab.curCol - 1) .. l:sub(tab.curCol + 1)
+      lines[tab.curRow] = l:sub(1, tab.curCol - 1) .. l:sub(after(l, tab.curCol))
       tab.modified = true
     elseif tab.curRow < #lines then
       pushUndo(tab)
@@ -2192,10 +2270,10 @@ local function handleEditorKey(ch, code, tab)
     else
       tabClose()
     end
-  elseif ch and ch >= 32 and ch < 127 then
+  elseif typed(ch) then
     local l = lines[tab.curRow]
-    lines[tab.curRow] = l:sub(1, tab.curCol - 1) .. string.char(ch) .. l:sub(tab.curCol)
-    tab.curCol = tab.curCol + 1
+    lines[tab.curRow] = l:sub(1, tab.curCol - 1) .. typed(ch) .. l:sub(tab.curCol)
+    tab.curCol = tab.curCol + #typed(ch)
     tab.modified = true
   end
 end
@@ -2213,6 +2291,14 @@ local function handleHelpKey(ch, code)
   if code == SCANCODE.f10 then requestQuit(); return end
   if code == SCANCODE.f2 or code == SCANCODE.tab then tabCycle(1); return end
   if code == SCANCODE.f1 then return end  -- F1 on help is a no-op (already open)
+  -- Two thirds of it were below the edge of an 80x25 screen, and any key closed it.
+  local tab, page = activeTab(), helpRows()
+  local step = ({ [SCANCODE.up] = -1, [SCANCODE.down] = 1, [SCANCODE.pgup] = -page, [SCANCODE.pgdn] = page,
+    [SCANCODE.home] = -#HELP_LINES, [SCANCODE["end"]] = #HELP_LINES })[code]
+  if step then
+    tab.scroll = math.max(0, math.min(#HELP_LINES - page, (tab.scroll or 0) + step))
+    return
+  end
   tabClose()
 end
 
@@ -2240,8 +2326,11 @@ local function eventLoop()
       elseif t == "help" then handleHelpKey(ch, code) end
       repaint()
 
+    --! Ctrl+C. It quit on the spot, past every unsaved tab, and it is what a
+    --! hand that wants to copy a line presses.
     elseif ev == "interrupted" then
-      State.quitting = true
+      requestQuit()
+      repaint()
 
     elseif ev == "screen_resized" then
       recomputeLayout()
@@ -2280,11 +2369,13 @@ local function main(args)
   pcall(term.setCursorBlink, false)
 
   State.cwd = startDir
+  local came = shell.getWorkingDirectory()
   -- Tab #1 is the always-on browser; subsequent tabs are user-opened.
   tabCreate("browser", "Files")
   refresh()
 
   local ok, err = pcall(eventLoop)
+  pcall(shell.setWorkingDirectory, came)
 
   pcall(term.setCursorBlink, true)
   restoreTerm()

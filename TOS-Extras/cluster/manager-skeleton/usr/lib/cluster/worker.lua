@@ -595,8 +595,15 @@ function cworker.setDomainId(id)
 
   -- Register modem_message listener (once).
   if event and #listenerIds == 0 then
-    local lid = event.on("modem_message", onModemMessage, "cworker")
-    listenerIds[#listenerIds + 1] = lid
+    listenerIds[1] = { "modem_message", event.on("modem_message", onModemMessage, "cworker") }
+    --! A card put back in has no port open, and one put in its place was never
+    --! looked for: no worker heard this Manager again until it was restarted.
+    listenerIds[2] = { "component_added", event.on("component_added", function(_, _, kind)
+      if kind == "modem" and workerPort then
+        collectModems()
+        openPortOnAllModems(workerPort)
+      end
+    end, "cworker") }
   end
 
   -- Register periodic ticks (once).
@@ -731,7 +738,7 @@ function cworker.stop()
   if workerPort then closePortOnAllModems(workerPort) end
   if event then
     if event.off then
-      for _, id in ipairs(listenerIds) do pcall(event.off, "modem_message", id) end
+      for _, l in ipairs(listenerIds) do pcall(event.off, l[1], l[2]) end
     end
     listenerIds = {}
     -- Interval timers are cancelled via cancelTimer (not event.off).

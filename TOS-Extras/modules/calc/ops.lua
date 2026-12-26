@@ -144,10 +144,32 @@ local function rewriteSheet(sh, onRef, onRange)
       if changed then sh.cells[k] = new; n = n + 1 end
     end
   end
+  local function block(c1, r1, c2, r2)
+    c1, r1, c2, r2 = onRange(c1, r1, c2, r2)
+    if c1 then return math.min(c1, c2), math.min(r1, r2), math.max(c1, c2), math.max(r1, r2) end
+  end
   for name, rg in pairs(sh.names) do
-    local c1, r1, c2, r2 = onRange(rg[1], rg[2], rg[3], rg[4])
-    if c1 then sh.names[name] = { math.min(c1, c2), math.min(r1, r2), math.max(c1, c2), math.max(r1, r2) }
-    else sh.names[name] = nil end
+    local c1, r1, c2, r2 = block(rg[1], rg[2], rg[3], rg[4])
+    sh.names[name] = c1 and { c1, r1, c2, r2 } or nil
+  end
+  --! What to print, sort and draw are ranges too. They stayed where they were,
+  --! so a row put in above a table made its next Sort move the heading in among
+  --! the rows and leave the last one out.
+  for of, keys in pairs({ print = { "range" }, sort = { "range" }, graph = { "x", "a", "b", "c" } }) do
+    for _, k in ipairs(keys) do
+      local c1, r1, c2, r2 = S.parseRange(sh[of][k] or "")
+      if c1 then
+        c1, r1, c2, r2 = block(c1, r1, c2, r2)
+        sh[of][k] = c1 and S.rangeName(c1, r1, c2, r2) or nil
+      end
+    end
+  end
+  for k, order in pairs({ k1 = "o1", k2 = "o2" }) do
+    local c, r = S.parseRef(sh.sort[k] or "")
+    if c then
+      c, r = onRef(c, r)
+      if c then sh.sort[k] = S.refName(c, r) else sh.sort[k], sh.sort[order] = nil, nil end
+    end
   end
   return n
 end
@@ -168,7 +190,7 @@ end
 --- destination; a one-row source is repeated down every destination row,
 --- a one-column source across every column; anything else is placed once
 --- at the destination's top-left. Formats travel with the cells.
---- Returns the number of cells written.
+--- Returns the number of cells written, and how many had no place on the sheet.
 function O.copy(sh, c1, r1, c2, r2, tc1, tr1, tc2, tr2)
   tc2, tr2 = tc2 or tc1, tr2 or tr1
   local w, h = c2 - c1 + 1, r2 - r1 + 1
@@ -183,7 +205,7 @@ function O.copy(sh, c1, r1, c2, r2, tc1, tr1, tc2, tr2)
   else
     anchors[1] = { tc1, tr1 }
   end
-  local n = 0
+  local n, lost = 0, 0
   for _, a in ipairs(anchors) do
     local dc, dr = a[1] - c1, a[2] - r1
     for _, cell in ipairs(src) do
@@ -193,10 +215,10 @@ function O.copy(sh, c1, r1, c2, r2, tc1, tr1, tc2, tr2)
         S.set(sh, nc, nr, raw)
         sh.fmt[key(nc, nr)] = cell.fmt
         n = n + 1
-      end
+      elseif cell.raw then lost = lost + 1 end
     end
   end
-  return n
+  return n, lost
 end
 
 -- ── Move ──────────────────────────────────────────────────────────────
@@ -237,14 +259,13 @@ end
 -- ── Insert and delete ─────────────────────────────────────────────────
 -- One routine for rows and columns: `axis` says which coordinate moves.
 local function relocate(sh, axis, map)
-  local cells, fmts = {}, {}
-  for k, raw in pairs(sh.cells) do cells[k] = raw end
-  for k, f in pairs(sh.fmt) do fmts[k] = f end
+  local cells, fmts = sh.cells, sh.fmt
   sh.cells, sh.fmt = {}, {}
   for k, raw in pairs(cells) do
-    local c, r = unkey(k)
-    local nc, nr = map(c, r)
-    if nc then sh.cells[key(nc, nr)] = raw end
+    local nc, nr = map(unkey(k))
+    --! S.set, which knows how far the sheet reaches: an export goes that far,
+    --! and after an insert it stopped short of the last rows.
+    if nc then S.set(sh, nc, nr, raw) end
   end
   for k, f in pairs(fmts) do
     local c, r = unkey(k)
@@ -265,8 +286,20 @@ local function lineOps(axis)
   local function pick(c, r) if axis == "row" then return r end return c end
   local function put(c, r, v) if axis == "row" then return c, v end return v, r end
 
+  --- true, or nil and why not.
   local function insert(sh, at, n)
     n = n or 1
+    --! What stands at the far edge has nowhere to go. It was dropped without a
+    --! word, and a CSV of 512 rows or more fills the sheet to that edge.
+    local max, first = axis == "row" and S.MAX_ROWS or S.MAX_COLS, nil
+    for k in pairs(sh.cells) do
+      local v = pick(unkey(k))
+      if v >= at and v + n > max and v < (first or max + 1) then first = v end
+    end
+    if first then
+      local function name(v) return axis == "row" and "row " .. v or "column " .. S.colName(v) end
+      return nil, string.format("No room: %s is in use, and the sheet ends at %s.", name(first), name(max))
+    end
     local function one(c, r)
       local v = pick(c, r)
       if v >= at then v = v + n end
@@ -282,6 +315,7 @@ local function lineOps(axis)
       return n1, m1, n2, m2
     end)
     relocate(sh, axis, one)
+    return true
   end
 
   local function delete(sh, at, n)
@@ -320,7 +354,7 @@ local function compareKeys(a, b, asc)
   local tb = (b == nil or b == "") and 3 or (type(b) == "number" and 1 or 2)
   if ta ~= tb then return (ta < tb) and -1 or 1 end
   if ta == 3 then return 0 end
-  if ta == 2 then a, b = tostring(a):lower(), tostring(b):lower() end
+  if ta == 2 then a, b = S.lower(tostring(a)), S.lower(tostring(b)) end
   if a == b then return 0 end
   local lt = a < b
   if not asc then lt = not lt end
@@ -376,36 +410,45 @@ end
 --- at `stop` (or the end of the range). Returns the number written.
 function O.fill(sh, c1, r1, c2, r2, start, step, stop)
   step = step or 1
-  local v, n = start, 0
+  -- 0.1 three times is a little more than 0.3 in binary, which stopped a fill
+  -- one cell before its end.
+  local n, slack = 0, math.abs(step) * 1e-6
   for c = c1, c2 do
     for r = r1, r2 do
-      if stop and ((step >= 0 and v > stop) or (step < 0 and v < stop)) then return n end
+      local v = start + n * step
+      if stop and ((step >= 0 and v > stop + slack) or (step < 0 and v < stop - slack)) then return n end
       S.set(sh, c, r, S.toStr(v))
       n = n + 1
-      v = v + step
     end
   end
   return n
 end
 
 --- /Range Value: the CURRENT values of c1..r2 written as constants at
---- (tc, tr) — a formula becomes the number or text it shows.
+--- (tc, tr) — a formula becomes the number or text it shows, and a label is
+--- copied as it is: \- is a rule, not a hyphen. Returns the number written, and
+--- how many had no place on the sheet.
 function O.values(sh, c1, r1, c2, r2, tc, tr)
   local ctx = S.evaluator(sh)
   local out = {}
   for c = c1, c2 do
     for r = r1, r2 do
-      local v = ctx.get(c, r)
-      local raw
-      if v == nil then raw = nil
-      elseif S.isErr(v) then raw = "'" .. v.e
-      elseif type(v) == "number" then raw = S.toStr(v)
-      else raw = "'" .. tostring(v) end
+      local raw = sh.cells[key(c, r)]
+      if S.classify(raw) == "formula" then
+        local v = ctx.get(c, r)
+        if type(v) == "number" and v == v and math.abs(v) ~= math.huge then raw = S.numText(v)
+        elseif type(v) == "string" then raw = "'" .. v
+        else raw = v ~= nil and "'" .. S.display(sh, ctx, c, r) or nil end
+      end
       out[#out + 1] = { c = tc + (c - c1), r = tr + (r - r1), raw = raw }
     end
   end
-  for _, cell in ipairs(out) do S.set(sh, cell.c, cell.r, cell.raw) end
-  return #out
+  local lost = 0
+  for _, cell in ipairs(out) do
+    if onSheet(cell.c, cell.r) then S.set(sh, cell.c, cell.r, cell.raw)
+    elseif cell.raw then lost = lost + 1 end
+  end
+  return #out - lost, lost
 end
 
 --- /Range Erase: contents go, formats stay (as in 1-2-3).

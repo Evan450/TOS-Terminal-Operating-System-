@@ -269,6 +269,18 @@ function screen.init()
   -- counterpart to the GPU bind issue).
   local live = liveIndices()
   if #live > 0 then
+    --! Not the keyboard of a screen no card drives, unless a seat has none
+    --! at all: what was typed at the dark screen went into the shell of
+    --! whoever sat at the other one. 0 is no seat; the kernel drops its keys.
+    local bare
+    for _, i in ipairs(live) do if #displays[i].keyboards == 0 then bare = i break end end
+    for _, s in ipairs(screenAddrs) do
+      if not screenToDisplay[s] then
+        for _, kb in ipairs(findKeyboards(s)) do
+          if not (bare or kbToDisplay[kb]) then kbToDisplay[kb] = 0 end
+        end
+      end
+    end
     local rr = 0
     local kbAddrs = listLocalThenRemote("keyboard")
     for _, addr in ipairs(kbAddrs) do
@@ -458,7 +470,8 @@ end
 function screen.onResized(addr, w, h)
   ensureInit()
   local changed = false
-  for _, d in ipairs(displays) do
+  local P = package.loaded["kernel.process"]
+  for i, d in ipairs(displays) do
     if addr == nil or d.screen == addr then
       -- Prefer the GPU's own answer over the signal's numbers: the signal
       -- reports the SCREEN's new size, and the resolution is a separate
@@ -472,6 +485,10 @@ function screen.onResized(addr, w, h)
          and nw > 0 and nh > 0 and (nw ~= d.w or nh ~= d.h) then
         d.w, d.h = nw, nh
         changed = true
+        --! A program that has the whole screen draws only what it changed, and
+        --! part of what it had drawn is gone now.
+        local front = P and P.getForeground and P.getForeground(i)
+        if front then P.signalKernel(front, "tos_focus") end
       end
     end
   end
@@ -748,7 +765,8 @@ function screen.setLabel(idx, label)
 end
 
 --- Look up which display index owns a keyboard address.
--- Returns the display index (1-based) or nil if unknown.
+-- Returns the display index (1-based), nil if unknown, or 0 for the keyboard
+-- of a screen that no card drives.
 function screen.displayForKeyboard(kbAddr)
   ensureInit()
   return kbToDisplay[kbAddr]
@@ -1220,6 +1238,12 @@ function screen.displayProxy(idx)
   local auditHits  = 0
   local AUDIT_GAP  = 1        -- seconds between checks
   local quant      = {}       -- colour we asked for -> colour the glass reports
+  --! One that was only ever drawn in a frame has not been learned. Then what
+  --! the 6x8x5 cube can make of it counts as it: half a step each way.
+  local function rounded(a, b)
+    return type(b) == "number" and math.abs((a >> 16) - (b >> 16)) <= 26
+      and math.abs((a >> 8 & 255) - (b >> 8 & 255)) <= 19 and math.abs((a & 255) - (b & 255)) <= 32
+  end
   local function learnColours(x, y, efg, ebg)
     if frameDepth > 0 then return end                  -- the page is not the glass
     local needF = efg ~= nil and quant[efg] == nil
@@ -1247,7 +1271,7 @@ function screen.displayProxy(idx)
     lastAudit = now
     local okG, gch, _, gbg = pcall(d.gpu.get, x, y)
     if not okG then return false end
-    if gch == ch and gbg == (quant[bg] or bg) then return false end
+    if gch == ch and (gbg == (quant[bg] or bg) or not quant[bg] and rounded(bg, gbg)) then return false end
     -- The screen does not hold what we were about to skip drawing.
     invalidateShadow()
     auditHits = auditHits + 1
@@ -1502,7 +1526,13 @@ function screen.displayProxy(idx)
   function proxy.getGpu() disownGlass(); releaseBackbuffer(); return d.gpu end
   -- Exposed so the kernel/shell can force a full repaint after drawing to the
   -- GPU by another route (panic screen, raw component draw, …).
-  function proxy.invalidate() invalidateShadow() end
+  --! A program stopped in the middle of a picture can leave the card on a page
+  --! of its own, and what is drawn next is seen by nobody.
+  --! (test_page_left_active.lua)
+  function proxy.invalidate()
+    if frameDepth == 0 and d.gpu and d.gpu.setActiveBuffer then pcall(d.gpu.setActiveBuffer, 0) end
+    invalidateShadow()
+  end
   function proxy.getGpuTier()
     local dp = d.depth or 1
     if dp >= 8 then return 3

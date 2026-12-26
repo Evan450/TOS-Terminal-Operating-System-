@@ -13,7 +13,8 @@
 --   signed with the job's pass, needing neither trust nor an entry in the
 --   config; the Master extends and releases all of a job's keys at once.
 --   Needs cluster-manager 1.5.0: an older cluster.protocol drops those
---   writes without a word.
+--   writes without a word. The node opens its ports again on a network card
+--   that is put in while it runs.
 -- 1.1.1 — the index is read back at any size (past 64 KB the node came up
 --   empty over it) and a damaged one stops the node, naming the file; a key
 --   expires when it should across a restart; a write a full disk refuses is

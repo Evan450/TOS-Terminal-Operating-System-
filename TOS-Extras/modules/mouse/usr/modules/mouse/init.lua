@@ -31,8 +31,8 @@ mod.commands = {
     local myScreen = gpu.getScreen and gpu.getScreen() or nil
 
     local W, H = gpu.getResolution()
-    if not W or W < 28 or H < 10 then
-      o("Screen too small for mousetest (need ~28x10)."); return
+    if not W or W < 34 or H < 10 then
+      o("Screen too small for mousetest (it needs 34x10)."); return
     end
 
     -- Colour only if the GPU has the depth for it; fall back to mono.
@@ -57,6 +57,8 @@ mod.commands = {
     }
     local regions = {}
     for _, b in ipairs(buttons) do
+      -- In one colour a button is black on white: GREEN was black on black.
+      if not color then b.fg, b.bg = 0x000000, 0xFFFFFF end
       regions[#regions + 1] = mouse.region(b.x, b.y, b.w, b.h, b.id)
     end
 
@@ -106,6 +108,9 @@ mod.commands = {
         if code == 1 or ch == 113 or ch == 81 or ch == 17 or code == 68 then
           running = false
         end
+      elseif name == "tos_focus" then        -- back in front, or the screen has a new size
+        W, H = gpu.getResolution()
+        drawFrame()
       else
         local ev = mouse.parse(table.unpack(sig, 1, sig.n))
         -- Ignore events from other seats' screens on a multi-seat rig.

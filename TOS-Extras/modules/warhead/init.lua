@@ -189,11 +189,14 @@ local function settingsPath()
   return home .. "/" .. SETTINGS_FILE
 end
 
+local unread                -- why the file that is there could not be read
 local function loadSettings()
   local p = settingsPath()
+  unread = nil
   if p and fs.exists and fs.exists(p) then
-    local okR, data = pcall(fs.readFile, p)
+    local okR, data, why = pcall(fs.readFile, p)
     if okR and type(data) == "string" then return W.parseSettings(data) end
+    unread = tostring(okR and why or data)
   end
   return W.newSettings()
 end
@@ -201,11 +204,28 @@ end
 local function saveSettings(st)
   local p = settingsPath()
   if not p or not fs.writeFile then return false, "no home directory to save in" end
+  if unread then return false, "the settings already there cannot be read (" .. unread .. ")" end
   -- A refusal is a return of false and a reason, not an error.
-  local okW, done, why = pcall(fs.writeFile, p, W.serializeSettings(st))
+  local okW, done, why = pcall(fs.writeFileAtomic or fs.writeFile, p, W.serializeSettings(st))
   if not okW then return false, tostring(done) end
   if done == false or done == nil then return false, tostring(why or "the write was refused") end
   return true
+end
+
+--- A whole number of blocks from `least` up, or nil. Bounded: a radius of
+--- 1e30 is drawn and dug out for ever.
+W.MOST = 100000
+function W.whole(v, least)
+  local n = tonumber(v or "")
+  n = n and math.tointeger(n)
+  return n and n >= least and n <= W.MOST and n or nil
+end
+
+--- The letter a key gives, lowercase, or "". Not every character is a byte:
+--! string.char(ch) raised on a Cyrillic key and took the program, and the
+--! design in it, along.
+local function letter(ch)
+  return ch and ch > 0 and ch < 256 and string.char(ch):lower() or ""
 end
 
 --- A name a design or place can safely have: no tab or newline (they are
@@ -391,13 +411,16 @@ local function cliConfig(args, o, st)
   local sub = args[2]
   if sub == "set" then
     local k, v = args[3], args[4]
-    if not k or D.CONFIG[k] == nil then o("Unknown key: " .. tostring(k), TONE.warn); return end
+    if not k or D.CONFIG[k] == nil then
+      o("Unknown key: " .. tostring(k or "(none given)") .. " (warhead config lists them)", TONE.warn)
+      return
+    end
     if D.CONFIG_BOOL[k] then
       if v ~= "true" and v ~= "false" then o(k .. " is true or false.", TONE.warn); return end
       st.cfg[k] = (v == "true")
     else
-      local n = tonumber(v)
-      if not n or n < 0 then o(k .. " needs a number.", TONE.warn); return end
+      local n = W.whole(v, 0)
+      if not n then o(k .. " needs a number, whole and at most " .. W.MOST .. ".", TONE.warn); return end
       st.cfg[k] = n
     end
     local okS, err = saveSettings(st)
@@ -405,6 +428,10 @@ local function cliConfig(args, o, st)
       okS and TONE.hi or TONE.warn)
     return
   elseif sub == "reset" then
+    if args[3] and D.CONFIG[args[3]] == nil then
+      o("Unknown key: " .. args[3] .. " (warhead config lists them)", TONE.warn)
+      return
+    end
     if args[3] then st.cfg[args[3]] = nil else st.cfg = {} end
     local okS, err = saveSettings(st)
     o(okS and "Reset." or ("Not saved: " .. tostring(err)), okS and TONE.hi or TONE.warn)
@@ -468,7 +495,13 @@ local function cliBest(args, o, cfg)
   local i = 3
   while args[i] do
     local a = args[i]
-    if a == "radius" then opts.radius = tonumber(args[i + 1]); i = i + 1
+    if a == "radius" then
+      opts.radius = W.whole(args[i + 1], 1)
+      if not opts.radius then
+        o("radius needs a whole number: warhead best " .. goal .. " radius 80", TONE.warn)
+        return
+      end
+      i = i + 1
     elseif a == "salt" then opts.salt = true
     elseif a == "stock" then
       local inv, err = inventory()
@@ -480,6 +513,9 @@ local function cliBest(args, o, cfg)
       opts.stock, n = W.stockFromContents(contents or {})
       o(string.format("Designing from the %s chest (%d ingredient stacks).", side.name, n), TONE.dim)
       i = i + 1
+    else
+      o("What is \"" .. a .. "\"? It takes: radius N, salt, stock <side>.", TONE.warn)
+      return
     end
     i = i + 1
   end
@@ -496,9 +532,9 @@ end
 
 local function cliShelter(args, o, cfg, st)
   local entry = W.find(args[2] or "")
-  local dist, matKey, thick = tonumber(args[3] or ""), args[4], tonumber(args[5] or "3")
-  if not entry or not dist or not matKey then
-    o("Usage: warhead shelter <name> <distance> <material> [thickness]", TONE.warn)
+  local dist, matKey, thick = W.whole(args[3], 0), args[4], W.whole(args[5] or "3", 0)
+  if not entry or not dist or not matKey or not thick then
+    o("Usage: warhead shelter <name> <distance> <material> [thickness], in whole blocks", TONE.warn)
     o("  e.g. warhead shelter tsar 120 concrete 4      (materials: warhead materials)", TONE.dim)
     return
   end
@@ -510,6 +546,9 @@ local function cliShelter(args, o, cfg, st)
   printLines(o, R.shelterLines(M.shelter(oc, e, m, dist, thick), m, e))
 end
 
+--! True for every subcommand it knows, whatever came of it: a bare `return`
+--! here read as "no such subcommand", and `warhead sim design big` put the
+--! whole help under its report, and the report off an 80x25 screen.
 local function cliMain(args, o)
   local st = loadSettings()
   local cfg = M.config(st.cfg)
@@ -532,16 +571,16 @@ local function cliMain(args, o)
     if what:match("^design ") or st.designs[what] then
       local name = st.designs[what] and what or what:gsub("^design ", "")
       local slots = st.designs[name]
-      if not slots then o("No saved design called " .. name .. ".", TONE.warn); return end
+      if not slots then o("No saved design called " .. name .. ".", TONE.warn); return true end
       local oc = W.outcome(W.find("custom"), cfg, slots)
       oc.name = "Custom Nuke \"" .. name .. "\""
       printLines(o, R.lines(oc, cfg))
-      return
+      return true
     end
     local e = W.find(what)
     if not e or e.kind == "custom" then
       o("Which warhead? `warhead list` shows them; a saved design is `warhead sim design <name>`.", TONE.warn)
-      return
+      return true
     end
     printLines(o, R.lines(W.outcome(e, cfg), cfg))
   elseif sub == "best" then cliBest(args, o, cfg)
@@ -587,24 +626,83 @@ local function screen(o)
     r3 = tier == 2 and 0xFFFF55 or 0xFFE040, r4 = tier == 2 and 0x55FF55 or 0x80C040,
   }
   local S = { W = Wd, H = Ht, tier = tier, T = T, gpu = gpu, mono = tier == 1 }
+  --! The whole screen was drawn at every key, and a card answers only so many
+  --! calls in a tick. So what S.show draws goes into `frame` first, a list for
+  --! each row, and a row that is as it `was` is left alone. Drawing past it, as
+  --! the boxes and a screen given back do, makes its rows unknown.
+  local frame, was, lastFg, lastBg = nil, {}, 0xFFFFFF, 0x000000
   function S.set(x, y, s, fg, bg)
-    if fg then pcall(gpu.setForeground, fg) end
-    if bg then pcall(gpu.setBackground, bg) end
+    lastFg, lastBg = fg or lastFg, bg or lastBg
+    if frame then
+      local row = frame[y]
+      if not row then row = {}; frame[y] = row end
+      local n = #row
+      row[n + 1], row[n + 2], row[n + 3], row[n + 4] = x, s, lastFg, lastBg
+      return
+    end
+    was[y] = nil
+    pcall(gpu.setForeground, lastFg)
+    pcall(gpu.setBackground, lastBg)
     pcall(gpu.set, x, y, s)
   end
   function S.fill(x, y, w, h, ch, fg, bg)
-    if fg then pcall(gpu.setForeground, fg) end
-    if bg then pcall(gpu.setBackground, bg) end
+    if frame then
+      local s = (ch or " "):rep(w)
+      for i = y, y + h - 1 do S.set(x, i, s, fg, bg) end
+      return
+    end
+    lastFg, lastBg = fg or lastFg, bg or lastBg
+    for i = y, y + h - 1 do was[i] = nil end
+    pcall(gpu.setForeground, lastFg)
+    pcall(gpu.setBackground, lastBg)
     pcall(gpu.fill, x, y, w, h, ch or " ")
+  end
+  --- Have `draw` draw, and put on the screen what is not there yet.
+  function S.show(draw)
+    frame = {}
+    local ok, why = pcall(draw)
+    local rows, fgNow, bgNow = frame, nil, nil
+    frame = nil
+    if not ok then error(why, 0) end
+    for y = 1, Ht do
+      local row = rows[y]
+      local new = row and table.concat(row, "\1")
+      if new and was[y] ~= new then
+        was[y] = new
+        for i = 1, #row, 4 do
+          if row[i + 2] ~= fgNow then fgNow = row[i + 2]; pcall(gpu.setForeground, fgNow) end
+          if row[i + 3] ~= bgNow then bgNow = row[i + 3]; pcall(gpu.setBackground, bgNow) end
+          pcall(gpu.set, row[i], y, row[i + 1])
+        end
+      end
+    end
   end
   return S
 end
 
-local function pullKey()
+--- The next signal: char, code, its name, and a paste's text. `redraw` is for
+--- a box, whose own loop is the one running when the seat comes back from ^B.
+local function pullKey(redraw)
   local e = { computer.pullSignal() }
+  if e[1] == "tos_focus" and redraw then redraw() end
   if e[1] == "key_down" then return e[3], e[4], e[1] end
   if e[1] == "interrupted" then return 17, nil, e[1] end
-  return nil, nil, e[1]
+  return nil, nil, e[1], e[1] == "clipboard" and type(e[3]) == "string" and utf8.len(e[3])
+    and e[3]:gsub("%c", "") or nil
+end
+
+--- What a key types, or nil. `ch` is the number of a character in Unicode;
+--- halves of a pair, and where some systems number their arrow keys, are none.
+local function typed(ch)
+  if type(ch) ~= "number" or ch < 32 or ch >= 127 and ch < 160 or ch >= 0xD800 and ch < 0xF900 then return nil end
+  return utf8.char(ch)
+end
+
+--- `s` in small letters, for comparing. Lua's own lower knows only English.
+local function lower(s)
+  if not s:find("[\128-\255]") then return s:lower() end
+  local ok, u = pcall(require, "unicode")
+  return ok and type(u) == "table" and u.lower and u.lower(s) or s:lower()
 end
 
 local function ui(o)
@@ -624,11 +722,32 @@ local function ui(o)
   local status, statusTone = nil, "hi"
   local design = {}          -- 27 slots of ingredient keys
   local designName = nil
+  local dirty = false         -- slots changed by hand and not saved
   local cur = 1               -- designer cursor, 1..27
   local shelterDist, shelterMat, shelterThick = 50, 11, 3   -- 11 = Concrete
   for i, m in ipairs(D.MATERIALS) do if m.key == "concrete" then shelterMat = i end end
 
   local function say(msg, tone) status, statusTone = msg, tone or "hi" end
+
+  --- Change the settings and save them.
+  --! Read again first: two of these open, or `warhead config set` beside one,
+  --! each held the whole file as it was when they started, and the last to
+  --! save dropped what the other had. What could not be saved is only here.
+  local onDisk = true
+  local function reread()
+    if onDisk then
+      local now = loadSettings()
+      if not unread then st = now end
+    end
+  end
+  local function change(apply)
+    reread()
+    apply(st)
+    cfg = M.config(st.cfg)
+    local okS, err = saveSettings(st)
+    onDisk = okS
+    return okS, err
+  end
   local function tone(t) return T[t] or T.fg end
 
   local BODY_TOP, BODY_BOT = 3, Ht - 2
@@ -723,43 +842,47 @@ local function ui(o)
   local function prompt(title, label, initial)
     local buf = tostring(initial or "")
     local fresh = buf ~= ""              -- the first letter typed replaces it
-    local x, y, w = popup(title, label, "fg",
-      "Enter OK · " .. quitLabel() .. " cancel", 1)
+    local x, y, w
+    local function paint()
+      x, y, w = popup(title, label, "fg", "Enter OK · " .. quitLabel() .. " cancel", 1)
+    end
+    paint()
     while true do
       -- Past the box's width it shows the end, where the typing is.
       local line = buf .. "_"
       local over = ulen(line) - (w - 4)
       if over > 0 then line = usub(line, over + 1, ulen(line)) end
       S.set(x + 2, y, pad(line, w - 4), T.title, T.bg)
-      local ch, code = pullKey()
+      local ch, code, _, paste = pullKey(paint)
       if code == K.ENTER then return buf end
       if isQuit(ch, code) then return nil end
-      if code == K.BACK then buf = buf:sub(1, -2)
-      elseif ch and ch >= 32 and ch < 127 then
-        if fresh then buf = "" end
-        buf = buf .. string.char(ch)
+      if code == K.BACK then buf, fresh = usub(buf, 1, ulen(buf) - 1), false
+      else
+        --! Only a letter ends `fresh`: Shift is a key too, and a name typed
+        --! with a capital was put behind the one it should replace.
+        local more = paste or typed(ch)
+        if more then buf, fresh = (fresh and "" or buf) .. more, false end
       end
-      fresh = false
     end
   end
   local function yesNo(question)
-    popup("Confirm", question, "warn", "Y Yes · N No", 0)
+    local function paint() popup("Confirm", question, "warn", "Y Yes · N No", 0) end
+    paint()
     while true do
-      local ch, code = pullKey()
+      local ch, code = pullKey(paint)
       if isQuit(ch, code) then return false end
-      if ch then
-        local c = string.char(ch):lower()
-        if c == "y" then return true end
-        if c == "n" then return false end
-      end
+      local c = letter(ch)
+      if c == "y" then return true end
+      if c == "n" then return false end
     end
   end
   --- A status too long for its row, which would have been cut.
   local function alert(msg, msgTone)
     status = nil
-    popup("Warhead", msg, msgTone, "Any key to go on", 0)
+    local function paint() popup("Warhead", msg, msgTone, "Any key to go on", 0) end
+    paint()
     local ch, code
-    repeat ch, code = pullKey() until ch or code
+    repeat ch, code = pullKey(paint) until ch or code
   end
 
   -- ── A pick list in a box ───────────────────────────────────────────
@@ -768,13 +891,16 @@ local function ui(o)
     local filter = initialFilter or ""
     local i, top = 1, 1
     local bx, by, bw, bh = 6, 4, Wd - 12, Ht - 7
-    draw()
-    box(title, bx, by, bw, bh)
-    S.set(bx + 2, by + bh - 2, pad("Type to filter · Enter pick · " .. quitLabel() .. " cancel", bw - 4), T.dim, T.bg)
+    local function paint()
+      draw()
+      box(title, bx, by, bw, bh)
+      S.set(bx + 2, by + bh - 2, pad("Type to filter · Enter pick · " .. quitLabel() .. " cancel", bw - 4), T.dim, T.bg)
+    end
+    paint()
     while true do
       local shown = {}
       for _, it in ipairs(items) do
-        if filter == "" or it[1]:lower():find(filter:lower(), 1, true) then shown[#shown + 1] = it end
+        if filter == "" or lower(it[1]):find(lower(filter), 1, true) then shown[#shown + 1] = it end
       end
       if i > #shown then i = math.max(1, #shown) end
       local rows = bh - 4
@@ -792,15 +918,15 @@ local function ui(o)
             isSel and T.selbg or T.bg)
         end
       end
-      local ch, code = pullKey()
+      local ch, code, _, paste = pullKey(paint)
       if isQuit(ch, code) then return nil end
       if code == K.ENTER then return shown[i] and shown[i][3] end
       if code == K.UP then i = math.max(1, i - 1)
       elseif code == K.DOWN then i = math.min(#shown, i + 1)
       elseif code == K.PGUP then i = math.max(1, i - rows)
       elseif code == K.PGDN then i = math.min(#shown, i + rows)
-      elseif code == K.BACK then filter = filter:sub(1, -2); i = 1
-      elseif ch and ch >= 32 and ch < 127 then filter = filter .. string.char(ch); i = 1 end
+      elseif code == K.BACK then filter = usub(filter, 1, ulen(filter) - 1); i = 1
+      elseif paste or typed(ch) then filter = filter .. (paste or typed(ch)); i = 1 end
     end
   end
 
@@ -908,7 +1034,15 @@ local function ui(o)
     return pickList("ingredient for slot " .. cur, items, initial)
   end
 
+  local function unsaved() return dirty and next(design) ~= nil end
+
+  --- Whether the slots on the screen may be replaced.
+  local function mayReplace()
+    return not unsaved() or yesNo("The design on the screen is not saved. Replace it?")
+  end
+
   local function runBest()
+    if not mayReplace() then return end
     B = B or require("warhead.best")
     local goals = {}
     for _, g in ipairs(B.ORDER) do goals[#goals + 1] = { B.GOALS[g].name, "fg", g } end
@@ -936,7 +1070,7 @@ local function ui(o)
     if not d then say("No design: " .. tostring(err), "warn"); return end
     design = {}
     for i, it in ipairs(d.slots) do design[i] = it.key end
-    designName = nil
+    designName, dirty = nil, false
     cur = 1
     say(string.format("Best %s: %d slots.", d.goal.name:lower(), #d.slots), "hi")
   end
@@ -945,29 +1079,36 @@ local function ui(o)
     local name = prompt("Save design", "Save design as:", designName or "")
     name = name and W.cleanName(name)
     if not name or name == "" then return end
+    reread()                             -- it may have been saved at another seat
+    if st.designs[name] and name ~= designName
+       and not yesNo("There is a design called " .. name .. " already. Write over it?") then return end
     local copy = {}
     for i = 1, D.CUSTOM_SLOTS do copy[i] = design[i] end
-    if not st.designs[name] then st.order[#st.order + 1] = name end
-    st.designs[name] = copy
-    local okS, err = saveSettings(st)
+    local okS, err = change(function(now)
+      if not now.designs[name] then now.order[#now.order + 1] = name end
+      now.designs[name] = copy
+    end)
     designName = name
+    if okS then dirty = false end
     say(okS and ("Saved \"" .. name .. "\".") or ("NOT saved: " .. tostring(err)), okS and "hi" or "warn")
   end
 
   local function loadDesign()
+    reread()
     if #st.order == 0 then say("No saved designs yet (G saves one).", "warn"); return end
+    if not mayReplace() then return end
     local items = {}
     for _, name in ipairs(st.order) do
       local oc = W.outcome(cat[1], cfg, st.designs[name])
       local e = M.effects(oc, cfg)
-      items[#items + 1] = { string.format("%-24s %s %s", name, R.ENGINE[e.kind] or e.kind,
+      items[#items + 1] = { string.format("%s %s %s", pad(name, 24), R.ENGINE[e.kind] or e.kind,
         e.radius and ("r" .. e.radius) or ""), "fg", name }
     end
     local name = pickList("load design", items)
     if not name then return end
     design = {}
     for i = 1, D.CUSTOM_SLOTS do design[i] = st.designs[name][i] end
-    designName = name
+    designName, dirty = name, false
     say("Loaded \"" .. name .. "\".")
   end
 
@@ -990,6 +1131,8 @@ local function ui(o)
       pick = found[i]
     end
     if pick.entry.kind == "custom" then
+      if not mayReplace() then return end
+      dirty = false
       local unknown
       design, unknown = W.slotsFromContents(pick.contents)
       designName = "scanned " .. pick.side.name
@@ -1000,12 +1143,18 @@ local function ui(o)
       -- A fixed bomb: show it with what is really in it.
       local oc = M.bombOutcome(pick.entry.ref, cfg, pick.contents)
       local lines = R.lines(oc, cfg)
-      header("scan - " .. pick.side.name .. " side")
-      S.fill(1, BODY_TOP, Wd, BODY_BOT - BODY_TOP + 1, " ", T.fg, T.bg)
-      drawLines(lines, 3, BODY_TOP, Wd - 4, BODY_BOT)
-      say("As loaded. Any key to go back.")
-      footer({})
-      pullKey()
+      local function paint()
+        header("scan - " .. pick.side.name .. " side")
+        S.fill(1, BODY_TOP, Wd, BODY_BOT - BODY_TOP + 1, " ", T.fg, T.bg)
+        drawLines(lines, 3, BODY_TOP, Wd - 4, BODY_BOT)
+        say("As loaded. Any key to go back.")
+        footer({})
+      end
+      paint()
+      --! A key, not any signal: the K that asked for this is let go a moment
+      --! later, and the report went with it before it could be read.
+      local ch, code
+      repeat ch, code = pullKey(paint) until ch or code
       status = nil
     end
   end
@@ -1123,12 +1272,18 @@ local function ui(o)
     local name = prompt("New place", "Place name:", "")
     name = name and W.cleanName(name)
     if not name or name == "" then return end
-    local dx = tonumber(prompt("New place", "Blocks east of ground zero (west is negative):", "0") or "")
-    if not dx then return end
-    local dz = tonumber(prompt("New place", "Blocks south of ground zero (north is negative):", "0") or "")
-    if not dz then return end
-    st.places[#st.places + 1] = { name = name, dx = math.floor(dx), dz = math.floor(dz) }
-    local okS, err = saveSettings(st)
+    local at = {}
+    for i, label in ipairs({ "Blocks east of ground zero (west is negative):",
+        "Blocks south of ground zero (north is negative):" }) do
+      local typed = prompt("New place", label, "0")
+      if not typed then return end
+      local n = tonumber(typed)
+      if not n or math.abs(n) > W.MOST then say("Not added: \"" .. typed .. "\" is no distance.", "warn"); return end
+      at[i] = math.floor(n)
+    end
+    local okS, err = change(function(now)
+      now.places[#now.places + 1] = { name = name, dx = at[1], dz = at[2] }
+    end)
     say(okS and ("Added " .. name .. ".") or ("Added, but NOT saved: " .. tostring(err)), okS and "hi" or "warn")
   end
 
@@ -1138,9 +1293,13 @@ local function ui(o)
     for i, p in ipairs(st.places) do items[#items + 1] = { p.name, "fg", i } end
     local i = pickList("remove which place?", items)
     if not i then return end
-    table.remove(st.places, i)
-    saveSettings(st)
-    say("Removed.")
+    local gone = st.places[i]
+    local okS, err = change(function(now)
+      for n, p in ipairs(now.places) do
+        if p.name == gone.name and p.dx == gone.dx and p.dz == gone.dz then table.remove(now.places, n); return end
+      end
+    end)
+    say(okS and "Removed." or ("Removed, but NOT saved: " .. tostring(err)), okS and "hi" or "warn")
   end
 
   -- ── The shelter planner ────────────────────────────────────────────
@@ -1201,17 +1360,23 @@ local function ui(o)
 
   local function editConfig()
     local k = cfgKeys[cfgSel]
+    local v
     if D.CONFIG_BOOL[k] then
-      st.cfg[k] = not cfg[k]
+      v = not cfg[k]
     else
-      local v = tonumber(prompt("Config", k .. ":", tostring(cfg[k])) or "")
-      if not v or v < 0 then return end
-      st.cfg[k] = v
+      local typed = prompt("Config", k .. ":", tostring(cfg[k]))
+      if not typed then return end
+      v = W.whole(typed, 0)
+      if not v then say(k .. " needs a number, whole and at most " .. W.MOST .. ".", "warn"); return end
     end
-    if st.cfg[k] == D.CONFIG[k] then st.cfg[k] = nil end
-    cfg = M.config(st.cfg)
-    local okS, err = saveSettings(st)
+    if v == D.CONFIG[k] then v = nil end
+    local okS, err = change(function(now) now.cfg[k] = v end)
     say(okS and "Saved." or ("NOT saved: " .. tostring(err)), okS and "hi" or "warn")
+  end
+
+  local function resetConfig()
+    local okS, err = change(function(now) now.cfg[cfgKeys[cfgSel]] = nil end)
+    say(okS and "Reset." or ("Reset, but NOT saved: " .. tostring(err)), okS and "hi" or "warn")
   end
 
   -- ── Loop ───────────────────────────────────────────────────────────
@@ -1223,16 +1388,31 @@ local function ui(o)
     elseif view == "config" then drawConfig() end
   end
 
+  local function put(key)
+    if key == nil then return end          -- nothing picked
+    design[cur] = key or nil
+    dirty = true
+    cur = math.min(D.CUSTOM_SLOTS, cur + 1)
+  end
+
   draw()
+  local warned = false
   while true do
     local ch, code, ev = pullKey()
     if ev == "tos_focus" then draw()
     elseif ch or code then
       status = nil
-      local c = ch and ch > 0 and string.char(ch):lower() or ""
+      local c = letter(ch)
+      local wasWarned = warned
+      warned = false
       if isQuit(ch, code) then
-        if view == "list" then break end
-        view = (view == "map" or view == "shelter") and back or "list"
+        if view ~= "list" then
+          view = (view == "map" or view == "shelter") and back or "list"
+        elseif unsaved() and not wasWarned then
+          warned = true
+          say("Your design is not saved: Enter opens it, G saves. " .. quitLabel() .. " again leaves.", "warn")
+          sel = 1
+        else break end
       elseif view == "list" then
         if code == K.UP then sel = math.max(1, sel - 1)
         elseif code == K.DOWN then sel = math.min(#cat, sel + 1)
@@ -1248,20 +1428,18 @@ local function ui(o)
         elseif code == K.RIGHT then cur = math.min(D.CUSTOM_SLOTS, cur + 1)
         elseif code == K.UP then if cur > 3 then cur = cur - 3 end
         elseif code == K.DOWN then if cur <= D.CUSTOM_SLOTS - 3 then cur = cur + 3 end
-        elseif code == K.DEL or code == K.BACK then design[cur] = nil
-        elseif code == K.ENTER then
-          local key = pickIngredient()
-          if key ~= nil then design[cur] = key or nil; cur = math.min(D.CUSTOM_SLOTS, cur + 1) end
+        elseif code == K.DEL or code == K.BACK then dirty = dirty or design[cur] ~= nil; design[cur] = nil
+        elseif code == K.ENTER then put(pickIngredient())
         elseif c == "b" then runBest()
         elseif c == "g" then saveDesign()
         elseif c == "l" then loadDesign()
         elseif c == "k" then scan()
         elseif c == "m" then back = "design"; view = "map"
         elseif c == "s" then back = "design"; view = "shelter"
-        elseif ch and ch >= 32 and ch < 127 then
-          -- Typing starts the picker, filtered by what was typed.
-          local key = pickIngredient(string.char(ch))
-          if key ~= nil then design[cur] = key or nil; cur = math.min(D.CUSTOM_SLOTS, cur + 1) end
+        elseif typed(ch) and ch < 128 then
+          -- Typing starts the picker, filtered by what was typed. What goes in
+          -- a warhead has an English name.
+          put(pickIngredient(typed(ch)))
         end
       elseif view == "map" then
         if c == "a" then addPlace() elseif c == "x" then removePlace() end
@@ -1278,9 +1456,9 @@ local function ui(o)
         if code == K.UP then cfgSel = math.max(1, cfgSel - 1)
         elseif code == K.DOWN then cfgSel = math.min(#cfgKeys, cfgSel + 1)
         elseif code == K.ENTER then editConfig()
-        elseif c == "r" then st.cfg[cfgKeys[cfgSel]] = nil; cfg = M.config(st.cfg); saveSettings(st); say("Reset.") end
+        elseif c == "r" then resetConfig() end
       end
-      draw()
+      S.show(draw)
       if status and ulen(status) > Wd - 2 then alert(status, statusTone); draw() end
     end
   end

@@ -109,6 +109,36 @@ do
   test("pull returns the touch coords", 4, ev and ev.x)
 end
 
+-- ── mousetest, installed and run ─────────────────────────────────────
+do
+  local rig = dofile(base .. "../../build/rig.lua")(base .. "../../")
+  local m = rig.machine({ W = 80, H = 25 })
+  assert(m.install("modules/mouse"))
+  local gpu = m.screen.gpu
+  gpu.getDepth = rig.method(function() return 1 end)
+  local green
+  local set = gpu.set
+  gpu.set = rig.method(function(x, y, s)
+    if s:find("GREEN", 1, true) then green = gpu.getForeground() ~= gpu.getBackground() end
+    return set(x, y, s)
+  end)
+  m.keys("q")
+  local _, err = m.run("mousetest")
+  test("mousetest runs", nil, err)
+  test("in one colour all three buttons can be read", true, green)
+
+  -- ^T: the System Monitor on the screen, and back.
+  gpu.set = set
+  local back
+  m.reset(); m.keys("a", { "tos_focus" }, "q")
+  m.onKey = function(at)
+    if at == 2 then gpu.fill(1, 1, 80, 25, "#") end
+    if at == 3 then back = m.screen.text() end
+  end
+  m.run("mousetest")
+  test("coming back to it draws it again", true, back ~= nil and back:find("GREEN", 1, true) ~= nil)
+end
+
 print()
 print(string.format("Results: %d passed, %d failed", passed, failed))
 if failed > 0 then print("*** TESTS FAILED ***"); os.exit(1)

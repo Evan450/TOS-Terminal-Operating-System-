@@ -141,6 +141,80 @@ local event  = nil
 local dispatchToListeners
 local cleanClaim
 
+local NO_CARD = "No network card is in this machine"
+
+-- ============================================================
+-- The network cards
+-- ============================================================
+
+--- Look for them, and open the ports on each. ALL modems count (multi-NIC
+--- for server racks). The primary one is the one this machine already goes
+--- by, while it is in; else the first found. True when there is any card.
+---
+--- Tier-1 wireless modems can hold ONE open port at a time; opening a
+--- second port silently closes the first. We default to one port
+--- (listenPort) and only open broadcastPort if the operator explicitly
+--- configured it (legacy tos.cfg). For T1 wireless the single-port path is
+--- the only one that works.
+local function findCards()
+  modems, modem, tunnel = {}, nil, nil
+  for addr in component.list("modem") do
+    local ok, proxy = pcall(component.proxy, addr)
+    if ok and proxy then
+      pcall(proxy.open, listenPort)
+      if broadcastPort then pcall(proxy.open, broadcastPort) end
+      local wireless = false
+      pcall(function() wireless = proxy.isWireless() end)
+      table.insert(modems, addr == myAddr and 1 or #modems + 1,
+        { addr = addr, proxy = proxy, wireless = wireless })
+      if log then
+        log.info("net", string.format("Modem %d: %s [%s]",
+          #modems, wireless and "wireless" or "wired", addr:sub(1, 8) .. "..."))
+      end
+    end
+  end
+  if modems[1] then
+    modem, myAddr = modems[1].proxy, modems[1].addr
+    if log and #modems > 1 then
+      log.info("net", #modems .. " NICs active (multi-modem)")
+    end
+    if log then
+      local portInfo = broadcastPort
+        and ("ports " .. listenPort .. ", " .. broadcastPort)
+        or  ("port " .. listenPort .. " (single-port mode)")
+      log.info("net", "Listening on " .. portInfo)
+    end
+  end
+
+  -- Detect tunnel (linked card)
+  for addr in component.list("tunnel") do
+    local ok, proxy = pcall(component.proxy, addr)
+    if ok and proxy then
+      tunnel = proxy
+      if log then log.info("net", "Linked card detected") end
+    end
+    break
+  end
+  return modem ~= nil or tunnel ~= nil
+end
+
+--! A card came or went. They were looked for once, at boot: one taken out
+--! and put back had no port open and heard nothing until the next boot, and
+--! another in its place was never found. (test_net_card_swap.lua)
+local function cardChanged(_, _, kind)
+  if kind ~= "modem" and kind ~= "tunnel" then return end
+  local was = myAddr
+  if not findCards() then
+    if log then log.warn("net", "No network card is left. The network goes on when one is in.") end
+    return
+  end
+  if net._meshctl then net._meshctl.myAddr = myAddr end
+  if was and myAddr ~= was and log then
+    log.warn("net", "This machine goes by " .. myAddr:sub(1, 8) .. "... on the network now, not "
+      .. was:sub(1, 8) .. "...: whoever trusted the old card has to trust the new one")
+  end
+end
+
 -- ============================================================
 -- Initialization
 -- ============================================================
@@ -189,54 +263,7 @@ function net.init(modules)
     end
   end
 
-  -- Detect hardware: enumerate ALL modems (multi-NIC for server racks)
-  --
-  -- Tier-1 wireless modems can hold ONE open port at a time; opening
-  -- a second port silently closes the first. We default to one port
-  -- (listenPort) and only open broadcastPort if the operator
-  -- explicitly configured it (legacy tos.cfg). For T1 wireless the
-  -- single-port path is the only one that works.
-  modems = {}
-  for addr in component.list("modem") do
-    local ok, proxy = pcall(component.proxy, addr)
-    if ok and proxy then
-      pcall(proxy.open, listenPort)
-      if broadcastPort then pcall(proxy.open, broadcastPort) end
-      local wireless = false
-      pcall(function() wireless = proxy.isWireless() end)
-      modems[#modems + 1] = { addr = addr, proxy = proxy, wireless = wireless }
-      if log then
-        log.info("net", string.format("Modem %d: %s [%s]",
-          #modems, wireless and "wireless" or "wired", addr:sub(1, 8) .. "..."))
-      end
-    end
-  end
-  -- Primary modem = first one found (back-compat)
-  if #modems > 0 then
-    modem  = modems[1].proxy
-    myAddr = modems[1].addr
-    if log and #modems > 1 then
-      log.info("net", #modems .. " NICs active (multi-modem)")
-    end
-    if log then
-      local portInfo = broadcastPort
-        and ("ports " .. listenPort .. ", " .. broadcastPort)
-        or  ("port " .. listenPort .. " (single-port mode)")
-      log.info("net", "Listening on " .. portInfo)
-    end
-  end
-
-  -- Detect tunnel (linked card)
-  for addr in component.list("tunnel") do
-    local ok, proxy = pcall(component.proxy, addr)
-    if ok and proxy then
-      tunnel = proxy
-      if log then log.info("net", "Linked card detected") end
-    end
-    break
-  end
-
-  if not modem and not tunnel then
+  if not findCards() then
     if log then log.warn("net", "No network hardware detected") end
     return false
   end
@@ -251,6 +278,8 @@ function net.init(modules)
       -- mail package UI) also tick on open to cover quiet stretches.
       net.meshTick()
     end, "net")
+    event.on("component_added", cardChanged, "net")
+    event.on("component_removed", cardChanged, "net")
   end
 
   running = true
@@ -555,7 +584,7 @@ local function framedMacInput(...)
 end
 
 function net.send(address, packet, port)
-  if not modem and not tunnel then return false, "No modem" end
+  if not modem and not tunnel then return false, NO_CARD end
 
   port = port or listenPort
 
@@ -660,7 +689,7 @@ end
 -- Multi-NIC: broadcasts on ALL modems so the packet reaches every
 -- physical network the server is connected to.
 function net.broadcast(packet, port)
-  if not modem and not tunnel then return false, "No modem" end
+  if not modem and not tunnel then return false, NO_CARD end
   -- Fall back to listenPort when no separate broadcastPort is
   -- configured (single-port mode, the new default for T1 wireless).
   port = port or broadcastPort or listenPort
@@ -690,7 +719,7 @@ end
 --- callers must still fall back to net.broadcast on failure, since a
 --- learned neighbour may have moved out of range since we last heard it.
 function net.sendToAddress(address, packet, port)
-  if not modem and not tunnel then return false, "No modem" end
+  if not modem and not tunnel then return false, NO_CARD end
   port = port or broadcastPort or listenPort
 
   packet.from = myAddr
@@ -1758,8 +1787,10 @@ function net.findPeer(query)
 end
 
 --- Active scan: broadcast a ping, collect pong responses for `timeout`
---- seconds, return the peers found in this scan.
+--- seconds, return the peers found in this scan. With no card in: none, and
+--- why, at once.
 function net.scan(timeout)
+  if not net.isAvailable() then return {}, NO_CARD end
   timeout = timeout or 3
   local results = {}
   local listenId = net.on(protocol.TYPE.PONG, function(packet, remoteAddr)

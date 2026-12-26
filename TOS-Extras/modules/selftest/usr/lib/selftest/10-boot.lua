@@ -24,7 +24,11 @@ return function(t)
   local okH, hal = pcall(require, "kernel.hal")
   if okH and type(hal) == "table" and hal.freeMemory then
     local clean, n = hal.freeMemory(), 0
-    for i = 1, 1000 do n = n + #(tostring(i) .. ("y"):rep(60)) end
+    --! Long strings only. Lua keeps every short one in a table that doubles
+    --! when it is full and is not made smaller again by the collection meant
+    --! here: a thousand of them cost 18 KB on a machine near that size, and
+    --! this failed there with nothing wrong.
+    for i = 1, 1000 do n = n + #("y"):rep(60 + i % 8) end
     local dirty = computer.freeMemory()
     local again = hal.freeMemory()
     t.ok(string.format("free memory is read without the garbage (%dK, %dK littered, %dK)",

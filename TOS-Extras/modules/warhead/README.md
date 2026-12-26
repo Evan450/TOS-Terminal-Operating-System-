@@ -32,7 +32,7 @@ warhead config [set K V | reset [K]]
 | the designer | arrows move between the 27 slots · Enter (or just type) picks an ingredient · Del clears · B best design · G save · L load · K scan · M map · S shelter |
 | the map | A adds a place (your base, a farm) by its offset from ground zero · X removes one |
 | the shelter | Up/Down distance by 1, PgUp/PgDn by 10 · Left/Right material · + / - thickness |
-| everywhere | ^Q goes back, and quits from the list |
+| everywhere | ^Q goes back, and quits from the list. If a design you changed by hand is not saved, it says so first, and ^Q again leaves without it |
 
 The map draws the rings to scale, north up, with your places marked and a verdict for each: destroyed, killed in one tick, in blast range, in the fallout, or untouched.
 
@@ -70,7 +70,7 @@ The shelter planner fires one ray straight at your wall. That is the blast's sho
 - **Armour is not modelled**, nor HBM's radiation protection. Doses are what reaches you.
 - **A block whose class overrides its explosion resistance** is not in the material table, which uses each block's `setResistance` figure.
 - **The radiation dose is an upper bound**: it assumes the blast is still being computed on ticks 2 to 9, which a large one always is and a small one may not be.
-- **Server config.** The defaults are the mod's. If your server changed `hbm.cfg`, put its values in with `warhead config set`; they are kept in `~/.warhead`, with your saved designs and places.
+- **Server config.** The defaults are the mod's. If your server changed `hbm.cfg`, put its values in with `warhead config set`; they are kept in `~/.warhead`, with your saved designs and places. Values are whole numbers, as they are in that file.
 
 ## Checking it against another version
 

@@ -85,28 +85,45 @@ function B.cellOf(bp, axis, u, v, d)
 end
 
 -- ── Editing ────────────────────────────────────────────────────────────
+-- What an undo keeps of a cell is one number: its place, and what was there.
+--! It was a table a cell: 416 KB for one 64 by 64 slice, and 32 of them are
+--! kept. A few filled slices took all the memory, and the design with it.
+local function change(bp, undo, x, y, z, ch)
+  if not B.inside(bp, x, y, z) then return end
+  local k = key(bp, x, y, z)
+  local was = bp.cells[k]
+  if was ~= ch then
+    undo[#undo + 1] = k * 256 + (was and was:byte() or 0)
+    bp.cells[k] = ch
+  end
+end
+
 --- Set a list of { x, y, z } to `ch` (nil for air). Returns what it takes
---- to undo that, or nil if nothing changed.
+--- to undo that, one entry a cell, or nil if nothing changed.
 function B.paint(bp, list, ch)
   local undo = {}
-  for _, c in ipairs(list) do
-    if B.inside(bp, c[1], c[2], c[3]) then
-      local k = key(bp, c[1], c[2], c[3])
-      if bp.cells[k] ~= ch then
-        undo[#undo + 1] = { k, bp.cells[k] }
-        bp.cells[k] = ch
-      end
-    end
-  end
+  for _, c in ipairs(list) do change(bp, undo, c[1], c[2], c[3], ch) end
   if #undo > 0 then return undo end
 end
 
 --- Put back what paint returned.
 function B.undo(bp, undo)
   for i = #undo, 1, -1 do
-    local e = undo[i]
-    bp.cells[e[1]] = e[2]
+    local was = undo[i] % 256
+    bp.cells[undo[i] // 256] = was > 0 and string.char(was) or nil
   end
+end
+
+--- Paint a rectangle of one slice, either corner first. Returns the undo.
+function B.fill(bp, axis, d, u1, v1, u2, v2, ch)
+  local undo = {}
+  for v = math.min(v1, v2), math.max(v1, v2) do
+    for u = math.min(u1, u2), math.max(u1, u2) do
+      local x, y, z = B.cellOf(bp, axis, u, v, d)
+      change(bp, undo, x, y, z, ch)
+    end
+  end
+  if #undo > 0 then return undo end
 end
 
 --- A rectangle of cells in one slice, either corner first.
@@ -121,15 +138,14 @@ function B.rect(bp, axis, d, u1, v1, u2, v2)
   return out
 end
 
---- A slice as a table of { u, v, ch }, for pasting elsewhere.
+--- A slice as its rows of letters, for pasting elsewhere.
 function B.copySlice(bp, axis, d)
   local uw, vh = B.viewSize(bp, axis)
   local out = { axis = axis }
   for v = 1, vh do
-    for u = 1, uw do
-      local x, y, z = B.cellOf(bp, axis, u, v, d)
-      out[#out + 1] = { u, v, B.get(bp, x, y, z) or false }
-    end
+    local row = {}
+    for u = 1, uw do row[u] = B.get(bp, B.cellOf(bp, axis, u, v, d)) or B.AIR end
+    out[v] = table.concat(row)
   end
   return out
 end
@@ -139,10 +155,13 @@ end
 function B.pasteSlice(bp, clip, axis, d)
   if clip.axis ~= axis then return nil, "that slice was copied looking along " .. clip.axis:upper() end
   local undo = {}
-  for _, c in ipairs(clip) do
-    local x, y, z = B.cellOf(bp, axis, c[1], c[2], d)
-    local one = B.paint(bp, { { x, y, z } }, c[3] or nil)
-    if one then undo[#undo + 1] = one[1] end
+  for v, row in ipairs(clip) do
+    for u = 1, #row do
+      local x, y, z = B.cellOf(bp, axis, u, v, d)
+      local ch = row:sub(u, u)
+      if ch == B.AIR then ch = nil end
+      change(bp, undo, x, y, z, ch)
+    end
   end
   if #undo > 0 then return undo end
   return nil
@@ -205,7 +224,14 @@ end
 --- A name a blueprint can safely have: one line, at most 32 characters.
 function B.cleanName(s)
   s = tostring(s or ""):gsub("%c", " "):gsub("^%s+", ""):gsub("%s+$", "")
-  return s:sub(1, 32)
+  if (utf8.len(s) or #s) <= 32 then return s end
+  return s:sub(1, utf8.len(s) and utf8.offset(s, 33) - 1 or 32)     -- never half a letter
+end
+
+--- What to call the file of something called `name`.
+function B.fileName(name, ext)
+  local s = name:gsub("[^%w\128-\255]+", "-"):gsub("^%-", ""):gsub("%-$", ""):lower()
+  return (s ~= "" and s or "untitled") .. ext
 end
 
 --- Parse a blueprint. Returns it, or nil and what is wrong and where.

@@ -9,12 +9,12 @@ As admin, with the Optional Utilities disk inserted: `pkg install tape-authentic
 ## Use
 
 ```
-tape-auth init <label>          make the inserted tape a keycard (admin)
+tape-auth init <label> [--overwrite]   make the inserted tape a keycard (admin)
 tape-auth verify                check the inserted card is genuine (admin)
 tape-auth info                  say whose card it is; needs no secret
 ```
 
-`init` will not wipe a card that already holds a log or a menu: clear those first, or use a fresh tape.
+`init` will not wipe a card that already holds a log or a menu: clear those first, or use a fresh tape. Nor will it write over a tape that holds anything else, an archive of files or music, unless you give `--overwrite`.
 
 **The personal log**, encrypted with your passphrase:
 
@@ -59,4 +59,7 @@ It runs inside the package sandbox with `component` and `peripheral.tape` for th
 
 ## Tests
 
-From `TOS-Extras/`: `lua modules/tape-authenticator/test_tape_auth.lua`, against a fake tape drive. It covers the card format, signing and verifying, the log and the menu, `init` refusing to wipe a card with either on it, and passphrases given as `-`.
+From `TOS-Extras/`, against a fake tape drive:
+
+- `lua modules/tape-authenticator/test_tape_auth.lua`: the card format, signing and verifying, the log and the menu, `init` refusing to wipe a card with either on it, and passphrases given as `-`
+- `lua modules/tape-authenticator/test_tape_auth_drive.lua`: a tape that holds something else, or is taken out while it is written

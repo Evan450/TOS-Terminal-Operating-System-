@@ -200,7 +200,14 @@ R.console = console
 local CONSOLE = "c0c0c0c0-0000-4000-8000-0000000000c0"
 R.CONSOLE = CONSOLE
 local COMPONENTS = { [CONSOLE] = { "rbmk_console", console },
-  ["d0d0d0d0-0000-4000-8000-0000000000d0"] = { "modem", { broadcast = method("broadcast", function() return true end) } } }
+  ["d0d0d0d0-0000-4000-8000-0000000000d0"] = { "modem", { broadcast = method("broadcast", function(_, ...)
+    R.lastFrame = table.pack(...); return true
+  end) } } }
+--- What the other screens were last sent, as they read it.
+function R.frame()
+  local f = R.lastFrame
+  return f and require("rbmk.core").decodeWire(table.unpack(f, 1, f.n))
+end
 R.COMPONENTS, R.method = COMPONENTS, method
 local function hardware()
   return {

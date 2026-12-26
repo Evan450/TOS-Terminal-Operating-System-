@@ -95,6 +95,18 @@ function cache.age(stamp)
   return math.max(0, ((now.world or 0) - (stamp.world or 0)) / WORLD_PER_REAL)
 end
 
+--- Take a page out, on the disk and here. The index on the disk is the
+--- caller's to save: once, however many pages go. Cut before that, it names
+--- files that are gone, and init drops those.
+local function forget(key)
+  local rec = _index[key]
+  if not rec then return false end
+  pcall(fs.remove, _root .. "/" .. rec.id)
+  _used = math.max(0, _used - (rec.size or 0))
+  _index[key] = nil
+  return true
+end
+
 local function evictFor(need)
   if need > _max then return false end
   while _used + need > _max do
@@ -109,7 +121,7 @@ local function evictFor(need)
       end
     end
     if not oldKey then return false end
-    cache.drop(oldKey)
+    forget(oldKey)
   end
   return true
 end
@@ -118,16 +130,16 @@ end
 --- `meta` = { host, mime }. The file is moved, not copied.
 function cache.adopt(key, tmpPath, meta)
   local size = fs.size and fs.size(tmpPath) or #(fs.readFile(tmpPath) or "")
-  local old = _index[key]
-  if old then cache.drop(key) end
+  local old = forget(key)
   if not evictFor(size) then
     pcall(fs.remove, tmpPath)
+    if old then save() end
     return nil, "too_big_for_cache: " .. size .. " bytes, cache holds " .. _max
   end
   _seq = _seq + 1
   local id = string.format("p%05d", _seq)
   local okR = fs.rename(tmpPath, _root .. "/" .. id)
-  if not okR then pcall(fs.remove, tmpPath); return nil, "write_failed: cache" end
+  if not okR then pcall(fs.remove, tmpPath); save(); return nil, "write_failed: cache" end
   _index[key] = { id = id, size = size, host = meta and meta.host,
                   mime = meta and meta.mime, stamp = cache.stamp() }
   _used = _used + size
@@ -176,11 +188,7 @@ function cache.read(key, offset, n)
 end
 
 function cache.drop(key)
-  local rec = _index[key]
-  if not rec then return false end
-  pcall(fs.remove, _root .. "/" .. rec.id)
-  _used = math.max(0, _used - (rec.size or 0))
-  _index[key] = nil
+  if not forget(key) then return false end
   save()
   return true
 end

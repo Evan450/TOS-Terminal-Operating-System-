@@ -36,8 +36,12 @@ function M.buildItems(f, path, opens)
   for _, c in ipairs(opens or {}) do
     items[#items + 1] = { label = "Open in " .. c.cmd, action = "ctx_open:" .. c.cmd, cmd = c.cmd .. " FILE" }
   end
-  items[#items + 1] = { label = "View",   action = "ctx_view",  key = "F3", cmd = "cat FILE" }
-  items[#items + 1] = { label = "Edit",   action = "ctx_edit",  cmd = "edit FILE" }
+  if f.dir then
+    items[#items + 1] = { label = "Open", action = "ctx_into", cmd = "cd FILE" }
+  else
+    items[#items + 1] = { label = "View",   action = "ctx_view",  key = "F3", cmd = "cat FILE" }
+    items[#items + 1] = { label = "Edit",   action = "ctx_edit",  cmd = "edit FILE" }
+  end
   items[#items + 1] = { label = "Make Shortcut", action = "desk:file", cmd = "desktop add NAME open FILE" }
   if path:match("%.lua$") then
     items[#items + 1] = { label = "Run", action = "ctx_run", cmd = "run FILE" }
@@ -87,7 +91,9 @@ function M.execute(S, action, makeProgramEnv, exec)
     return
   end
 
-  if action == "ctx_view" then
+  if action == "ctx_into" then
+    filebrowser.navigateInto(S, S.ctxFile.name)
+  elseif action == "ctx_view" then
     if not helpers.canRead(S, S.ctxPath) then return end
     -- Streamed, with a memory floor (#MEM — see helpers.readLinesCapped).
     local buf = { { " Viewing: " .. S.ctxFile.name, T.title } }
@@ -135,25 +141,7 @@ function M.execute(S, action, makeProgramEnv, exec)
     -- its contents recursively — otherwise folder properties always read 0B.
     local sizeText
     if S.ctxFile.dir then
-      local F = S.F
-      local function join(a, b) return a:sub(-1) == "/" and (a .. b) or (a .. "/" .. b) end
-      local function fileSize(p)
-        if not F.size then return 0 end
-        local ok, s = pcall(F.size, p)
-        return (ok and tonumber(s)) or 0
-      end
-      local total, count = 0, 0
-      local function walk(path)
-        local ok, list = pcall(F.list, path)
-        if not ok or type(list) ~= "table" then return end
-        for _, name in ipairs(list) do
-          local p = join(path, (name:gsub("/$", "")))
-          local okD, isDir = pcall(F.isDirectory, p)
-          if okD and isDir then walk(p)
-          else count = count + 1; total = total + fileSize(p) end
-        end
-      end
-      walk(S.ctxPath)
+      local total, count = helpers.treeSize(S.F, S.ctxPath)
       sizeText = helpers.fmtSz(total) .. "  (" .. count .. " file" .. (count == 1 and "" or "s") .. ")"
     else
       sizeText = helpers.fmtSz(S.ctxFile.sz)

@@ -32,7 +32,9 @@ write tells TOS that `.wri` is its own format, and that a `.txt`, `.doc` or `.te
 
 A save that cannot be made (a full disk, a file this account may not write) leaves the old document as it was on the disk and the new one open on the screen, and says why. F2 again then asks for another name. `write` does not close on a save that failed.
 
-The page view is a read-only proof: PgUp and PgDn turn the sheets.
+The page view is a read-only proof: PgUp and PgDn turn the sheets, and on a screen too low for the 20 lines of one, go through it first.
+
+Any letter your keyboard types goes in, and what you paste goes in at the cursor. A click puts the cursor there. A document can be 64 KB; one that is full says so and takes no more. There is no search yet: `edit` has one, and the file is the same plain text.
 
 The rail under the title shows the page and line you are on, the word count, and the cost in sheets, black ink and colour ink. It ends `[printer widths]` when the breaks come from the attached printer's own measurements, or `[estimated widths]` when they come from the driver's transcribed table, because an estimated break and a real one are not equally trustworthy.
 
@@ -43,7 +45,7 @@ Formatting rides on dot commands at the start of a line, the roff way:
 ```
 .title My Report      the printed item's name
 .center               centre from here on (.left goes back)
-.color 0xFF0000       colour from here on (.color off stops)
+.color 0xFF0000       colour from here on (.color off stops); FF0000 will do
 .page                 start a new page
 .nf                   no fill: lines print as typed, spaces and all (.fi fills again)
 ..                    a line that really does start with a dot

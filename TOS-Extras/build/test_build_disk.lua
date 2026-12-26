@@ -506,23 +506,29 @@ do
       web = "1.2.1 reads a KNOWN proxy's cache, and its links work",
       webproxy = "1.0.2 sends a kept page whole",
       logwall = "1.0.0 is new",
+      mouse = "1.1.1 has a mousetest one can read in one colour, and put behind the shell",
       helper = "1.0.0 is new",
       foreman = "1.0.0 is new",
-      ["rc-pilot"] = "1.3.1 leaves pilot mode at Ctrl+C",
+      ["rc-pilot"] = "1.3.1 leaves pilot mode at Ctrl+C, and stops when a held key is let go",
       ["rbmk-control"] = "1.1.0 adds reactor-guard, tries a failed SCRAM again, "
         .. "and Ctrl+C leaves its panel",
-      tetris = "1.1.3 does not say it crashed at Ctrl+C",
+      tetris = "1.1.3 does not crash on Ctrl+C or a damaged score file",
+      snake = "1.0.2 is not ended by a key it does not know, and keeps its result up",
+      ttt = "1.0.2 is not ended by a key it does not know",
       write = "1.1.3 keeps the document when a save fails, and takes a plain name",
-      calc = "2.0.3 exports the real numbers, never costs the old file, and opens "
-        .. "a plain name where you are",
+      calc = "2.0.3 exports the real numbers, never costs the old file, opens a plain "
+        .. "name where you are, and copies to the cell pointed at",
+      warhead = "1.0.4 names no number of blocks where none would hold, and a key it does not know closes nothing",
       printer = "1.0.2 finds a real printer's methods, takes a plain name, and is not "
         .. "set aside in the middle of a job",
-      tape = "2.3.4 writes over nothing unasked, and takes a plain name",
-      blockfs = "1.2.3 has one record per open file",
+      tape = "2.3.4 writes over nothing unasked, takes a plain name, and moves a big file in pieces",
+      ["tape-authenticator"] = "1.0.4 leaves a tape alone that holds something else",
+      stock = "1.0.4 keeps what another monitor set, and shows a list that got shorter",
+      blockfs = "1.2.3 has one record per open file, and a power cut costs no other file",
       pic = "1.0.2 converts to the path you give, or a plain name",
       mail = "1.0.2 keeps a full mailbox, replies reach the writer, Ctrl+C leaves it, and "
         .. "its tab has a menu",
-      intercom = "1.0.3 has a menu, and its keys on the bottom row",
+      intercom = "1.0.3 has a menu, and shows a worse alarm at once",
       selftest = "1.0.2 takes the newline term.read answers with",
       ["cluster-master"] = "1.3.1 reads its state back at any size, jobs end, and a "
         .. "program can forget its own",

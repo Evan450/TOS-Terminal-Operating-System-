@@ -1147,6 +1147,7 @@ return function(C, S, deps)
     else
       refreshBrowser()
     end
+    return trashOk
   end
 
   C.rm = function(args, o)
@@ -1165,7 +1166,10 @@ return function(C, S, deps)
     --! trash refusal on one says so and moves to the next. This took
     --! targets[1] and dropped the rest without a word -- `rm a b c` said
     --! "Removed: a" and left b and c where they were. (test_rm_targets.lua)
-    for _, target in ipairs(targets) do removeOne(target, recursive, hard, o) end
+    local trashed = false
+    for _, target in ipairs(targets) do trashed = removeOne(target, recursive, hard, o) or trashed end
+    local full = trashed and helpers.trashFull(F)
+    if full then o(full, T.warning) end
   end
 
   -- FEAT-1 — trash management.
@@ -1862,30 +1866,16 @@ return function(C, S, deps)
     local target = rp(args[1] or (S.cwd or "/"))
     if not canRead(target, o) then return end
     if not F.exists(target) then o("No such file or directory: " .. tostring(args[1]), T.error); return end
-    local function join(a, b) return a:sub(-1) == "/" and (a .. b) or (a .. "/" .. b) end
-    local function sizeOf(path)
-      if F.isDirectory(path) then
-        local total, list = 0, F.list(path)
-        if type(list) == "table" then
-          for _, name in ipairs(list) do
-            coopYield()   -- big trees: give other seats a slice
-            total = total + sizeOf(join(path, (name:gsub("/$", ""))))
-          end
-        end
-        return total
+    local list, total = F.isDirectory(target) and F.list(target), 0
+    if type(list) == "table" then
+      for _, name in ipairs(list) do
+        local clean = name:gsub("/$", "")
+        local size = helpers.treeSize(F, F.join(target, clean))
+        total = total + size
+        o(string.format(" %8s  %s", fmtSz(size), clean), T.fg)
       end
-      return (F.size and F.size(path)) or 0
-    end
-    if F.isDirectory(target) then
-      local list = F.list(target)
-      if type(list) == "table" then
-        for _, name in ipairs(list) do
-          local clean = name:gsub("/$", "")
-          o(string.format(" %8s  %s", fmtSz(sizeOf(join(target, clean))), clean), T.fg)
-        end
-      end
-    end
-    o(string.format(" %8s  %s (total)", fmtSz(sizeOf(target)), target), T.title)
+    else total = helpers.treeSize(F, target) end
+    o(string.format(" %8s  %s (total)", fmtSz(total), target), T.title)
   end
 
   -- df — per-mount DISK SPACE (distinct from `du`, which sizes a path, and

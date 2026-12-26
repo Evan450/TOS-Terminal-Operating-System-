@@ -10,16 +10,24 @@
 
 local tabsMod = require("shell.panels.tabs")
 local ui      = require("shell.panels.ui")
+local tc      = require("shell.panels.textcol")     -- it counts as the screen does
 
 local M = {}
 local TOP, MOST = 2, 9
+
+-- The letter a key types, or nil. A TOS from before textcol had `typed` takes
+-- English ones, as it does at its own prompt.
+local function typed(ch)
+  if tc.typed then return tc.typed(ch) end
+  return ch and ch >= 32 and ch < 127 and string.char(ch) or nil
+end
 
 local function keysMod()
   local ok, keys = pcall(require, "shell.keys")
   return ok and keys or nil
 end
 local function isQuit(ch, co)
-  if ch and ch >= 32 and ch < 127 then return false end
+  if typed(ch) then return false end
   local keys = keysMod()
   if keys and keys.is then return keys.is("quit", ch, co) end
   return ch == 17 or co == 1
@@ -32,8 +40,10 @@ end
 
 local function fit(s, w)
   s = tostring(s)
-  return #s > w and s:sub(1, math.max(1, w - 1)) .. "~" or s
+  return tc.cells(s) > w and tc.slice(s, 1, math.max(1, w - 1)) .. "~" or s
 end
+
+local function lower(s) return tc.lower and tc.lower(s) or s:lower() end
 
 -- ── What is on it ──────────────────────────────────────────────────
 
@@ -56,9 +66,9 @@ end
 function M.look(S, tab)
   if tab.query == "" then tab.rows, tab.sel = tab.offer, 1; return end
   local book = require("helper.book")
-  local want, rows, have = tab.query:lower(), {}, {}
+  local want, rows, have = lower(tab.query), {}, {}
   for _, s in ipairs(tab.all or {}) do
-    if #rows < MOST and s.line:lower():find(want, 1, true) then
+    if #rows < MOST and lower(s.line):find(want, 1, true) then
       local show = book.here(S, s.line)
       rows[#rows + 1] = { line = s.line, show = show, why = "you ran it before", stat = s }
       have[show] = true
@@ -148,7 +158,7 @@ function M.draw(S, tab)
   D.set(2, TOP, fit("For now: " .. when .. ", " .. S.cwd, W - 2), T.title, T.bg)
 
   local wide = 0
-  for _, r in ipairs(tab.rows) do wide = math.max(wide, #r.show) end
+  for _, r in ipairs(tab.rows) do wide = math.max(wide, tc.cells(r.show)) end
   local both = W >= 70
   local first = both and math.min(wide, W - 38) or W - 7
   for i, r in ipairs(tab.rows) do
@@ -168,7 +178,9 @@ function M.draw(S, tab)
   end
 
   local row = tab.rows[tab.sel]
-  local line = "Not there? Type what it is: " .. tab.query .. "_"
+  local line = "Not there? Type what it is: "
+  local seen = tc.cells(tab.query)
+  line = line .. tc.slice(tab.query, math.max(1, seen - (W - 3 - #line) + 1), seen) .. "_"
   if tab.ask then line = "Leave it out:  N not now   A never again   Esc back"
   elseif not both and tab.query == "" and row then line = "(" .. row.why .. ")  Type to search: _" end
   D.set(2, bottom - 1, fit(line, W - 2), tab.ask and T.warning or T.fg, T.bg)
@@ -250,10 +262,10 @@ function M.handleKey(S, tab, ch, co, deps)
     return 3
   elseif co == 14 then                                                          -- Backspace
     if tab.query == "" then return 0 end
-    tab.query = tab.query:sub(1, -2); M.look(S, tab); return 3
+    tab.query = tab.query:sub(1, tc.prevCol(tab.query, #tab.query + 1) - 1); M.look(S, tab); return 3
   elseif ch and ch >= 49 and ch <= 57 and tab.query == "" then return choose(S, tab, ch - 48, deps)
-  elseif ch and ch >= 32 and ch < 127 and #tab.query < 40 then
-    tab.query = tab.query .. string.char(ch); M.look(S, tab); return 3
+  elseif typed(ch) and tc.cells(tab.query) < 40 then
+    tab.query = tab.query .. typed(ch); M.look(S, tab); return 3
   end
   return 0
 end

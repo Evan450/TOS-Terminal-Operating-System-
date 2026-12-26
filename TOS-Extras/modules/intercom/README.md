@@ -50,7 +50,7 @@ The tab's own menu (F9, on a TOS whose tabs have one) announces or tests the cue
 
 The levels are `info`, `notice`, `warn`, `alert` and `critical`. Below a receiver's popup level an announcement goes to the chat tab and the log. At or above it, a message box appears on their screen whatever they were doing.
 
-A failing reactor can announce itself every few seconds, and a box per announcement would make the computer unusable at exactly the moment someone needs to type on it. So after one box, no further box appears for `cooldown` seconds. Nothing is dropped: only the interruption is held back, and every announcement still reaches chat and `intercom log`.
+A failing reactor can announce itself every few seconds, and a box per announcement would make the computer unusable at exactly the moment someone needs to type on it. So after one box, no further box appears for `cooldown` seconds, unless it is for something more severe: `critical` still comes up right after a `warn`. Nothing is dropped: only the interruption is held back, and every announcement still reaches chat and `intercom log`.
 
 | `intercom set` | Default | What it does |
 |---|---|---|

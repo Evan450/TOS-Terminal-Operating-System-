@@ -3,20 +3,9 @@
 -- ╔══════════════════════════════════════════════════════════════╗
 -- ║  TOS Module: web — a text-mode browser                        ║
 -- ║                                                              ║
--- ║  browser-spec-draft.md's build order, steps 1-2: the pure     ║
--- ║  renderer (web.render) is done; this is the local browser --  ║
--- ║  one machine, its own internet card, no proxy. "Useful on     ║
--- ║  its own" per the spec, and shippable alone: no fetch proxy,  ║
--- ║  no cache, no cross-machine trust decision lives here, so      ║
--- ║  there is no security surface beyond the `internet` capability ║
--- ║  grant itself (§9's own reasoning for building these two steps  ║
--- ║  first and reviewing them lightly).                              ║
--- ║                                                              ║
--- ║  §9 steps 3-5 (webproxyd, the cache, the cluster back end) are   ║
--- ║  NOT here -- §10's open questions (proxy discovery, cache trust   ║
--- ║  defaults, the canonical URL key, whether the proxy strips        ║
--- ║  anything) need answering first, and they are trust decisions,    ║
--- ║  not code.                                                         ║
+-- ║  browser-spec-draft.md: the renderer is web.render, pure; the  ║
+-- ║  proxy and its cache are the `webproxy` package, and the       ║
+-- ║  exchange with one is in kernel.internet, not here.            ║
 -- ║                                                              ║
 -- ║  web.render is pure and unit-tested off-box (test_web.lua, §6.3).  ║
 -- ║  This file is fetching, drawing and keys.                           ║
@@ -76,24 +65,68 @@ local function screen(o, minW, minH)
     warn   = tier == 2 and 0xFF5555 or 0xFF4040,
   }
   local Dv = { W = W, H = H, tier = tier, T = T, gpu = gpu }
+  --! The whole screen was drawn at every key, and a card answers only so many
+  --! calls in a tick: the text went away and came back under the typing. So what
+  --! Dv.show draws goes into `frame` first, a list for each row, and a row that is
+  --! as it `was` is left alone. Drawing past it makes its rows unknown.
+  local frame, was, lastFg, lastBg = nil, {}, 0xFFFFFF, 0x000000
   function Dv.set(x, y, s, fg, bg)
-    if fg then pcall(gpu.setForeground, fg) end
-    if bg then pcall(gpu.setBackground, bg) end
+    lastFg, lastBg = fg or lastFg, bg or lastBg
+    if frame then
+      local row = frame[y]
+      if not row then row = {}; frame[y] = row end
+      local n = #row
+      row[n + 1], row[n + 2], row[n + 3], row[n + 4] = x, s, lastFg, lastBg
+      return
+    end
+    was[y] = nil
+    pcall(gpu.setForeground, lastFg)
+    pcall(gpu.setBackground, lastBg)
     pcall(gpu.set, x, y, s)
   end
   function Dv.fill(x, y, w, h, ch, fg, bg)
-    if fg then pcall(gpu.setForeground, fg) end
-    if bg then pcall(gpu.setBackground, bg) end
+    if frame then
+      local s = (ch or " "):rep(w)
+      for i = y, y + h - 1 do Dv.set(x, i, s, fg, bg) end
+      return
+    end
+    lastFg, lastBg = fg or lastFg, bg or lastBg
+    for i = y, y + h - 1 do was[i] = nil end
+    pcall(gpu.setForeground, lastFg)
+    pcall(gpu.setBackground, lastBg)
     pcall(gpu.fill, x, y, w, h, ch or " ")
   end
+  --- Have `draw` draw, and put on the screen what is not there yet.
+  function Dv.show(draw)
+    frame = {}
+    local ok, why = pcall(draw)
+    local rows, fgNow, bgNow = frame, nil, nil
+    frame = nil
+    if not ok then error(why, 0) end
+    for y = 1, H do
+      local row = rows[y]
+      local new = row and table.concat(row, "\1")
+      if new and was[y] ~= new then
+        was[y] = new
+        for i = 1, #row, 4 do
+          if row[i + 2] ~= fgNow then fgNow = row[i + 2]; pcall(gpu.setForeground, fgNow) end
+          if row[i + 3] ~= bgNow then bgNow = row[i + 3]; pcall(gpu.setBackground, bgNow) end
+          pcall(gpu.set, row[i], y, row[i + 1])
+        end
+      end
+    end
+  end
+  --- Something else has been on the screen: all of it is unknown.
+  function Dv.forget() was = {} end
   function Dv.clear() Dv.fill(1, 1, W, H, " ", T.fg, T.bg) end
   return Dv
 end
 
 local function pad(s, w)
   s = tostring(s or "")
-  if #s > w then return s:sub(1, math.max(1, w - 1)) .. "~" end
-  return s .. string.rep(" ", math.max(0, w - #s))
+  local n = render.cols(s)
+  if n > w then return render.cut(s, 1, math.max(1, w - 1)) .. "~" end
+  return s .. string.rep(" ", math.max(0, w - n))
 end
 
 -- ── Keys ──────────────────────────────────────────────────────────────
@@ -110,11 +143,23 @@ local function isQuit(ch, code)
   return code == K.F10 or ch == CTRL_Q or code == K.ESC
 end
 
+-- A key's character and code; or nil, nil and "focus" when the screen is ours
+-- again, "paste" and the text, or "scroll" and which way.
 local function pullKey(timeout)
   local e = { computer.pullSignal(timeout) }
   if e[1] == "key_down" then return e[3], e[4] end
   if e[1] == "interrupted" then return CTRL_Q, nil end
+  if e[1] == "tos_focus" then return nil, nil, "focus" end
+  if e[1] == "clipboard" and type(e[3]) == "string" then return nil, nil, "paste", e[3] end
+  if e[1] == "scroll" then return nil, nil, "scroll", tonumber(e[5]) or 0 end
   return nil, nil
+end
+
+--- What a key types, or nil. `ch` is the number of a character in Unicode;
+--- halves of a pair, and where some systems number their arrow keys, are none.
+local function typed(ch)
+  if type(ch) ~= "number" or ch < 32 or ch >= 127 and ch < 160 or ch >= 0xD800 and ch < 0xF900 then return nil end
+  return utf8.char(ch)
 end
 
 -- ── Fetching ──────────────────────────────────────────────────────────
@@ -142,6 +187,16 @@ local function ago(sec)
   return math.floor(sec / 86400 + 0.5) .. "d ago"
 end
 
+-- A header of the reply by its name in small letters, or nil.
+local function header(meta, name)
+  for k, v in pairs(type(meta) == "table" and type(meta.headers) == "table" and meta.headers or {}) do
+    if tostring(k):lower() == name then
+      if type(v) == "table" then v = v[1] end           -- the card gives each header as a list
+      return type(v) == "string" and v ~= "" and v or nil
+    end
+  end
+end
+
 --! The card follows a redirect by itself, and says nothing, while http stays
 --! http. From http to https it hands the answer back, and that is how most
 --! sites answer: `web example.com` ended at "HTTP 301 Moved Permanently".
@@ -149,17 +204,12 @@ end
 local MOVED = { [301] = true, [302] = true, [303] = true, [307] = true, [308] = true }
 local MAX_MOVES = 5
 local function movedTo(meta)
-  if type(meta) ~= "table" or not MOVED[tonumber(meta.status)] or type(meta.headers) ~= "table" then return nil end
-  for k, v in pairs(meta.headers) do
-    if tostring(k):lower() == "location" then
-      if type(v) == "table" then v = v[1] end           -- the card gives each header as a list
-      return type(v) == "string" and v ~= "" and v or nil
-    end
-  end
+  if type(meta) ~= "table" or not MOVED[tonumber(meta.status)] then return nil end
+  return header(meta, "location")
 end
 
---- Fetch `url` and return (body, note) or (nil, message, where it moved to,
--- when that is the reason). The message is
+--- Fetch `url` and return (body, note, its type) or (nil, message, where it
+-- moved to, when that is the reason). The message is
 -- written to read well on the status line, not as a bare error code --
 -- §7's table is the model. `note` says where the page came from when it
 -- was not this machine's own card: "via 1a2b3c4d, cached 3d ago (stale)".
@@ -173,7 +223,7 @@ local function fetchPage(url)
   if haveCard then
     local body, err, meta = internet.get(url, { maxBytes = MAX_PAGE })
     if not body then return nil, tostring(err or "fetch failed"), movedTo(meta) end
-    return body
+    return body, nil, header(meta, "content-type")
   end
   local proxy = proxyConfigured()
   if not proxy or not internet.viaProxy then
@@ -190,7 +240,35 @@ local function fetchPage(url)
     note = note .. ", cached " .. ago(meta.age) .. (meta.stale and " (stale)" or "")
     if meta.cache_only then note = note .. ", not sealed" end
   end
-  return body, note
+  return body, note, meta and meta.mime
+end
+
+--- How to read what came: "html", "plain", or nil for what is no text at all.
+--! Everything was read as HTML: a text file came out as one paragraph, and a
+--! picture as a screenful of its bytes.
+local function kindOf(mime, body)
+  mime = tostring(mime or ""):lower():match("^%s*([%w.+/-]+)") or ""
+  if mime:find("html", 1, true) then return "html" end
+  if mime:find("^text/") or mime:find("json$") or mime:find("xml$") then
+    return "plain"
+  end
+  if mime == "" or mime == "application/octet-stream" then       -- it does not say
+    if body:find("\0", 1, true) then return nil end
+    return body:sub(1, 400):find("<[%a!]") and "html" or "plain"
+  end
+  return nil
+end
+
+--- fn(...), or nil and why when this machine has not the memory for it.
+--! A page of 256 KB is more than a machine of 1 MB can take apart, and that
+--! ended the browser, with the way back to every page before it.
+local function inMemory(fn, ...)
+  local r = table.pack(pcall(fn, ...))
+  if r[1] then return table.unpack(r, 2, r.n) end
+  if tostring(r[2]):find("not enough memory", 1, true) then
+    return nil, "this machine has not enough memory for that page"
+  end
+  error(r[2], 0)
 end
 
 -- ── Normalizing what the operator typed ─────────────────────────────
@@ -201,6 +279,7 @@ end
 local function normalizeUrl(u)
   u = tostring(u or ""):gsub("^%s+", ""):gsub("%s+$", "")
   if u == "" then return u end
+  u = render.address(u)
   if u:match("^%a+://") then return u end
   -- "nas:8096/x" is a host and its port; "mailto:rex@a.test" is not a host.
   if u:match("^[%w.-]+:%d+$") or u:match("^[%w.-]+:%d+/") or not render.notWeb(u) then u = "http://" .. u end
@@ -216,30 +295,41 @@ local function run(initialUrl, o)
 
   local state = {
     url = nil, lines = {}, links = {}, status = nil, statusColor = T.fg,
-    scroll = 0, hscroll = 0, history = {},
+    scroll = 0, hscroll = 0, wide = 0, history = {},             -- history: { url, at }
   }
 
   local contentTop, contentBot = 2, D.H - 1
 
-  --- True once `url` is on the screen. When it cannot be read the page that
-  --- was there stays, under the reason.
-  local function load(url, pushHistory)
+  -- What went wrong can take more than a line; it is under the page then.
+  --! On a screen of 50 columns the reason stopped before what to do about it.
+  local function drawStatus()
+    local says = state.statusColor == T.warn and render.wrapText(state.status, D.W - 2)
+      or { pad(state.status or "", D.W - 2) }
+    local n, old = math.min(#says, math.max(1, math.floor(D.H / 3))), contentBot
+    contentBot = D.H - n
+    old = math.min(old, contentBot)
+    D.fill(1, old + 1, D.W, D.H - old, " ", T.fg, T.bg)
+    for i = 1, n do D.set(2, contentBot + i, says[i], state.statusColor, T.bg) end
+  end
+
+  --- True once `url` is on the screen, from line `at` on. When it cannot be
+  --- read the page that was there stays, under the reason.
+  local function load(url, pushHistory, at)
     url = normalizeUrl(url)
     if url == "" then return end
     if render.notWeb(url) then
       state.status, state.statusColor = "That is not a web page: " .. url, T.warn
       return
     end
-    local asked, moves, body, err, to = url, 0, nil, nil, nil
+    local asked, moves, body, err, to = url, 0, nil, nil, nil     -- to: with a body, its type
     repeat
       state.status = "Loading " .. url .. " ..."
       state.statusColor = T.dim
       -- Paint the status line immediately -- a fetch can take real
       -- seconds (kernel.internet's own timeout is 15s), and a program
       -- that looks frozen is worse than one that is merely slow.
-      D.fill(1, D.H, D.W, 1, " ", T.fg, T.bg)
-      D.set(2, D.H, pad(state.status, D.W - 2), state.statusColor, T.bg)
-      body, err, to = fetchPage((url:gsub("#.*$", "")))   -- "#part" is never sent
+      drawStatus()
+      body, err, to = inMemory(fetchPage, (url:gsub("#.*$", "")))   -- "#part" is never sent
       if not body and to then
         to = render.resolve(url, to)
         moves = moves + 1
@@ -248,62 +338,84 @@ local function run(initialUrl, o)
         else url = to end
       end
     until body or not to
-    local note = body and err or nil
+    local note, mime = body and err or nil, body and to
+    local kind = body and kindOf(mime, body)
+    if body and not kind then
+      body, err = nil, "it is no text but " .. (mime or "something else")
+    end
+    local out, short
+    if body then
+      local show = kind == "html" and render.render or render.plain
+      out, short = inMemory(show, body, D.W, url)
+      if not out then                                 -- with the old page out of the way
+        state.lines, state.links = {}, {}
+        out, short = inMemory(show, body, D.W, url)
+      end
+      if not out then body, err = nil, short end
+    end
     if not body then
       state.status = "Failed: " .. (url ~= asked and url .. ": " or "") .. tostring(err)
       state.statusColor = T.warn
       return
     end
     if pushHistory and state.url then
-      state.history[#state.history + 1] = state.url
+      state.history[#state.history + 1] = { url = state.url, at = state.scroll }
     end
     state.url = url
-    local out = render.render(body, D.W, url)
     state.lines, state.links = out.lines, out.links
-    state.scroll, state.hscroll = 0, 0
+    if #out.lines == 0 then
+      state.lines = render.wrapText("There is nothing on this page that can be shown here. "
+        .. "Tables, forms, pictures and what scripts would add are left out.", D.W - 1)
+    end
+    state.wide = 0
+    for _, l in ipairs(state.lines) do state.wide = math.max(state.wide, render.cols(l)) end
+    state.scroll, state.hscroll = at or 0, 0
     state.status = note and (url .. "  [" .. note .. "]") or url
     state.statusColor = (note and note:find("stale", 1, true)) and T.warn or T.dim
     return true
   end
 
   local function draw()
-    D.fill(1, 1, D.W, 1, " ", T.menubar_fg or T.bg, T.title)
-    D.set(2, 1, pad("web -- " .. (state.url or "(no page loaded)"), D.W - 2),
-      T.menubar_fg or T.bg, T.title)
+    D.show(function()
+      D.fill(1, 1, D.W, 1, " ", T.menubar_fg or T.bg, T.title)
+      D.set(2, 1, pad("web -- " .. (state.url or "(no page loaded)"), D.W - 2),
+        T.menubar_fg or T.bg, T.title)
 
-    D.fill(1, contentTop, D.W, contentBot - contentTop + 1, " ", T.fg, T.bg)
-    local rows = contentBot - contentTop + 1
-    local maxScroll = math.max(0, #state.lines - rows)
-    if state.scroll > maxScroll then state.scroll = maxScroll end
-    if state.scroll < 0 then state.scroll = 0 end
-    for i = 0, rows - 1 do
-      local l = state.lines[state.scroll + i + 1]
-      if l then
-        local visible = l:sub(state.hscroll + 1, state.hscroll + D.W)
-        D.set(1, contentTop + i, visible, T.fg, T.bg)
+      drawStatus()
+      D.fill(1, contentTop, D.W, contentBot - contentTop + 1, " ", T.fg, T.bg)
+      local rows = contentBot - contentTop + 1
+      local maxScroll = math.max(0, #state.lines - rows)
+      if state.scroll > maxScroll then state.scroll = maxScroll end
+      if state.scroll < 0 then state.scroll = 0 end
+      for i = 0, rows - 1 do
+        local l = state.lines[state.scroll + i + 1]
+        if l then
+          D.set(1, contentTop + i, render.cut(l, state.hscroll + 1, state.hscroll + D.W), T.fg, T.bg)
+        end
       end
-    end
-
-    D.fill(1, D.H, D.W, 1, " ", T.fg, T.bg)
-    D.set(2, D.H, pad(state.status or "", D.W - 2), state.statusColor, T.bg)
+    end)
   end
 
   local function promptLine(label)
-    D.fill(1, D.H, D.W, 1, " ", T.fg, T.bg)
-    D.set(2, D.H, label, T.hi, T.bg)
     local buf = ""
     local startX = 2 + #label
+    local room = D.W - startX - 1                      -- and the "_" after it
     while true do
-      D.fill(startX, D.H, D.W - startX, 1, " ", T.fg, T.bg)
-      D.set(startX, D.H, buf, T.fg, T.bg)
-      local ch, code = pullKey(nil)
+      --! The end of what is typed, however long it is: it took no more letters
+      --! at the edge of the screen, and most addresses are longer than that.
+      local n = render.cols(buf)
+      D.fill(1, D.H, D.W, 1, " ", T.fg, T.bg)
+      D.set(2, D.H, label, T.hi, T.bg)
+      D.set(startX, D.H, render.cut(buf, math.max(1, n - room + 1), math.max(1, n)) .. "_", T.fg, T.bg)
+      local ch, code, what, text = pullKey(nil)
       if code == K.ENTER then return buf
+      elseif code ~= K.BACK and typed(ch) then buf = buf .. typed(ch)
       elseif isQuit(ch, code) then return nil
-      elseif code == K.BACK then
-        if #buf > 0 then buf = buf:sub(1, -2) end
-      elseif ch and ch >= 32 and ch < 127 then
-        if startX + #buf < D.W then buf = buf .. string.char(ch) end
-      end
+      elseif code == K.BACK then buf = render.cut(buf, 1, n - 1)
+      elseif what == "paste" then
+        text = text:gsub("[%c\127]", "")
+        if utf8.len(text) then buf = buf .. text end
+      elseif what == "focus" then D.forget(); draw() end
     end
   end
 
@@ -317,8 +429,12 @@ local function run(initialUrl, o)
   draw()
   local running = true
   while running do
-    local ch, code = pullKey(nil)
-    if isQuit(ch, code) then
+    local ch, code, what, way = pullKey(nil)
+    if what == "focus" then
+      D.clear(); draw()
+    elseif what == "scroll" then
+      state.scroll = math.max(0, state.scroll + (way > 0 and -3 or 3)); draw()
+    elseif isQuit(ch, code) then
       running = false
     elseif code == K.UP then
       state.scroll = math.max(0, state.scroll - 1); draw()
@@ -335,22 +451,24 @@ local function run(initialUrl, o)
     elseif code == K.LEFT then
       state.hscroll = math.max(0, state.hscroll - 8); draw()
     elseif code == K.RIGHT then
-      state.hscroll = state.hscroll + 8; draw()
+      -- As far as the widest line goes: past it the page looked empty.
+      state.hscroll = math.min(state.hscroll + 8, math.max(0, state.wide - D.W + 1)); draw()
     elseif ch == 111 or ch == 79 then                       -- o / O: open URL
       local u = promptLine("Open: ")
       if u and u ~= "" then load(u, true) end
       D.clear(); draw()
     elseif ch == 98 or ch == 66 then                        -- b / B: back
       local prev = state.history[#state.history]
-      if prev and load(prev, false) then state.history[#state.history] = nil end
+      if prev and load(prev.url, false, prev.at) then state.history[#state.history] = nil end
       D.clear(); draw()
     elseif ch and ch >= 48 and ch <= 57 then                -- 0-9: follow link N
       local digits = string.char(ch)
       while true do
         D.fill(1, D.H, D.W, 1, " ", T.fg, T.bg)
         D.set(2, D.H, "Go to link: " .. digits, T.hi, T.bg)
-        local ch2, code2 = pullKey(nil)
-        if code2 == K.ENTER then break
+        local ch2, code2, what2 = pullKey(nil)
+        if what2 == "focus" then D.forget(); draw()
+        elseif code2 == K.ENTER then break
         elseif isQuit(ch2, code2) then digits = nil; break
         elseif ch2 and ch2 >= 48 and ch2 <= 57 then digits = digits .. string.char(ch2)
         elseif code2 == K.BACK then

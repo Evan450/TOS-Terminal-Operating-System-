@@ -58,7 +58,7 @@ do
   end
 end
 
--- ── Only the four programs declare it ─────────────────────────────
+-- ── Only the programs that take the screen declare it ──────────────
 do
   local declared, undeclared = {}, {}
   local names = { "calc", "snake", "ttt", "tetris",
@@ -71,8 +71,9 @@ do
     end
   end
   table.sort(declared)
-  eq("exactly the four full-screen programs declare it",
-    "calc,snake,tetris,ttt", table.concat(declared, ","))
+  -- mouse is there for mousetest: Ctrl+B did nothing in it.
+  eq("exactly the full-screen programs declare it",
+    "calc,mouse,snake,tetris,ttt", table.concat(declared, ","))
   test("the text-mode packages do NOT (" .. table.concat(undeclared, ",") .. ")",
     #undeclared > 0)
 

@@ -90,9 +90,11 @@ CASES: tuple[Case, ...] = (
          ("at 384 KB or less the kernel itself does not fit",),
          ("wait 120 ERR_OUT_OF_MEMORY", "snap stop"), down_is_proof=True),
     Case(768, "768", "you can log in; no shell fits",
-         ("At 768 KB you can log in, but no shell fits and the emergency terminal comes up instead",),
+         ("At 768 KB you can log in, but no shell fits, and at the second try the emergency terminal "
+          "comes up instead",),
          ("wait 120 New password:", "type headless1\\n", "type headless1\\n",
           "wait 60 Welcome to TOS v", "key ctrl+q", r"maybe 5 Skip tutorial\?", "type y",
+          "wait 60 Username: _", "sleep 1", "type root\\n", "type headless1\\n",
           "wait 60 TOS EMERGENCY", "snap stop"), down_after="Welcome to TOS v"),
     Case(1024, "1024", "the command line, started by itself",
          ("| Minimum | 1 MB (one Tier 3.5 stick) | The command line, which loads each command "
@@ -103,7 +105,7 @@ CASES: tuple[Case, ...] = (
          + ("type pkg list", "key enter", "sleep 8", "snap pkg",
             "type users", "key enter", "sleep 5", "type clear", "key enter", "sleep 1",
             "type mem", "key enter", "wait 20 === Memory ==="),
-         free_claim="often under 50 KB", probe_pkg=True),
+         free_claim="about 110 KB after one command", probe_pkg=True),
     Case(1024, "1024", "the command line starts; no command loads",
          ("With one, 1 MB starts the command line but none of its commands load",),
          NO_COMMAND, net=True, down_after="TOS CLI"),
@@ -119,15 +121,15 @@ CASES: tuple[Case, ...] = (
     Case(1536, "768,768", "the panels, and their commands load",
          ("| Recommended | 1.5 MB (two Tier 3 sticks) | The full panels interface",),
          ("firstboot", "wait 30 View:") + MEM,
-         free_claim="about 450 KB free after you log in"),
+         free_claim="about 330 KB free after you log in"),
     Case(1536, "768,768", "the panels, and their commands load",
          ("The panels still run at 1.5 MB",),
          ("firstboot", "wait 30 View:") + MEM, net=True,
-         free_claim="with about 280 KB free"),
+         free_claim="with about 130 KB free"),
     Case(2048, "1024,1024", "the panels, with room for add-ons",
          ("| Comfortable | 2 MB (two Tier 3.5 sticks) |",),
          ("firstboot", "wait 30 View:") + MEM,
-         free_claim="about 950 KB free after you log in"),
+         free_claim="about 840 KB free after you log in"),
 )
 
 

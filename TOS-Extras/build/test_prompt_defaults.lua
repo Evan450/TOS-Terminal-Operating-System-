@@ -72,8 +72,10 @@ do
   local to = calc:find("local function promptNumber", 1, true)
   test("found calc's prompt", from ~= nil and to ~= nil)
   local keys
+  local S = assert(load(read("modules/calc/sheet.lua"), "=sheet"))()
   local env = setmetatable({
     mode = "READY", stdQuit = function() return false end, redraw = function() end,
+    W = 80, S = S, ulen = S.ulen, M = { usub = S.usub },
     pull = function()
       local k = table.remove(keys, 1)
       return "key", k.ch, k.code

@@ -32,11 +32,22 @@
 -- graph.lua) are pure and unit-tested off-box; test_calc_ui.lua drives
 -- the real screen.
 return {
-  -- 2.0.3 — a CSV carries the real numbers, not the four digits the grid had
+  -- 2.0.3 — it draws only what changed. It drew the whole sheet at every key,
+  -- and three letters a second was all it took. A CSV carries the real numbers, not the four digits the grid had
   -- room for. A failed save keeps the old file and the open worksheet, a save
   -- asks before it replaces a file it did not open, an import that does not all
   -- fit says so, and large whole numbers no longer wrap round. `calc book` opens
-  -- the book in the folder you are in, not always the one in your home.
+  -- the book in the folder you are in, not always the one in your home. /Copy
+  -- and /Move pointed at with the arrows go to the cell pointed at: Copy filled
+  -- every cell on the way there, and Move moved nothing. A letter that is not
+  -- English, pressed in the menu, no longer ends calc, and labels, titles and
+  -- file names take any letter, which the text functions count as one. A graph
+  -- of a number too large to draw no longer runs for ever. Insert no longer
+  -- drops the last row of a full sheet, and the print, sort and graph ranges
+  -- follow Insert, Delete and Move. /Range Value keeps a label as it is. The
+  -- menus say when a print, a graph or a sort did not go and why, and can be
+  -- read on 50 columns. A long title is printed whole, and a 5" in a CSV no
+  -- longer takes the rest of the file into its cell.
   --
   name        = "calc",
   version     = "2.0.3",

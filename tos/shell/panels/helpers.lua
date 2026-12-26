@@ -291,6 +291,16 @@ function M.codeArg(S, args, from)
   return rest
 end
 
+--- What to add to "Trashed" on a disk that is nearly full, or nil: the trash
+--- is on it too, so nothing was freed yet. (test_rm_still_there.lua)
+function M.trashFull(F)
+  local total = F.spaceTotal and tonumber((F.spaceTotal("/"))) or 0
+  local free = F.spaceFree and tonumber((F.spaceFree("/")))
+  if free and total > 0 and free < total / 20 then
+    return "The disk is nearly full, and the trash is on it. `trash empty` makes room."
+  end
+end
+
 --- One word as it has to be typed: with quotes round it when it needs them.
 function M.quoteWord(w)
   w = tostring(w)
@@ -332,6 +342,19 @@ function M.fmtSz(sz)
   if sz >= 1048576 then return string.format("%.1fM", sz / 1048576) end
   if sz >= 1024    then return string.format("%dK", math.floor(sz / 1024)) end
   return sz .. "B"
+end
+
+--- The bytes and the files in `path`, with a turn for the others at each one.
+function M.treeSize(F, path)
+  if not F.isDirectory(path) then return tonumber(F.size and F.size(path)) or 0, 1 end
+  local P, total, n = package.loaded["kernel.process"], 0, 0
+  local list = F.list(path)
+  for _, name in ipairs(type(list) == "table" and list or {}) do
+    if P and P.yieldCooperative then P.yieldCooperative() end
+    local s, k = M.treeSize(F, (path .. "/" .. name:gsub("/$", "")):gsub("^//", "/"))
+    total, n = total + s, n + k
+  end
+  return total, n
 end
 
 function M.selPath(S)

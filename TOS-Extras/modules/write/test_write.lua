@@ -85,6 +85,12 @@ do
   -- A malformed directive is a WARNING and the line is kept as text. A
   -- word processor that refuses to open a document over a typo on line
   -- 40 has failed at its one job.
+  test("six hex digits are a colour without the 0x", 0x000080, D.parse(".color 000080\nx").blocks[1].color)
+  test("...also with an e in them", 0x1E90FF, D.parse(".color 1E90FF\nx").blocks[1].color)
+  for _, bad in ipairs({ "1e90", "-1", "0x1000000", "1e400" }) do
+    local q = D.parse(".color " .. bad .. "\nx")
+    ok(".color " .. bad .. " is a warning", q.blocks[1].color == nil and #q.warnings == 1)
+  end
   local p = D.parse(".color banana\ntext")
   test("a bad colour warns", 1, #p.warnings)
   test("and names the line", 1, p.warnings[1].line)
@@ -315,6 +321,46 @@ do
   -- here. Two definitions of "how tall is a page" is one too many.
   test("page height comes from printerfmt", fmt.MAX_LINES, D.MAX_LINES)
   test("page width comes from printerfmt", fmt.MAX_WIDTH, D.MAX_WIDTH)
+end
+
+-- What the editor keeps from one key to the next must not show: the same pages
+-- as from nothing, whatever was changed, and only the changed line measured.
+do
+  local L, seed = {}, 7
+  local function rnd(n) seed = (seed * 1103515245 + 12345) % 2147483648; return seed // 65536 % n + 1 end
+  local WORDS = { "a", "longer", "words", "мир", ".nf", ".fi", ".center", ".page", "   gap", "extraordinarily" }
+  local function line()
+    local t = {}
+    for i = 1, rnd(12) do t[i] = WORDS[rnd(#WORDS)] end
+    return table.concat(t, " ")
+  end
+  for i = 1, 60 do L[i] = line() end
+  local function flat(pages)
+    local t = {}
+    for p, page in ipairs(pages) do
+      for _, e in ipairs(page) do t[#t + 1] = table.concat({ p, e.src, e.align, tostring(e.color), e.text }, "|") end
+    end
+    return table.concat(t, "\n")
+  end
+  local cache, wrong = {}, nil
+  for step = 1, 200 do
+    local at, what = rnd(#L), rnd(3)
+    if what == 1 then L[at] = line() elseif what == 2 then table.insert(L, at, line())
+    elseif #L > 1 then table.remove(L, at) end
+    local text = table.concat(L, "\n") .. "\n"
+    if flat(D.layout(D.parse(L), { cache = cache })) ~= flat(D.layout(D.parse(text))) then wrong = wrong or step end
+  end
+  test("a layout that keeps what it wrapped is the same layout", nil, wrong)
+  local n = 0
+  local function measure(s) n = n + 1; return fmt.width(s) end
+  L = {}
+  for i = 1, 50 do L[i] = "line " .. i .. " of a document that has fifty" end
+  cache = {}
+  D.layout(D.parse(L), { cache = cache, measure = measure })
+  local whole = n
+  L[20], n = L[20] .. " x", 0
+  D.layout(D.parse(L), { cache = cache, measure = measure })
+  ok("a letter typed measures its own line (" .. n .. " of " .. whole .. ")", n > 0 and n * 20 < whole)
 end
 
 print()

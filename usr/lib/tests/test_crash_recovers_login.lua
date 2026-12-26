@@ -105,6 +105,19 @@ do
   _G.collectgarbage = nil
 end
 
+print("=== how often ===")
+do
+  local fn = src:match("\n(local function loginAgain%(.-%).-\nend)\n")
+  local again = fn and assert(load(fn .. "\nreturn loginAgain", "=loginAgain"))() or function() end
+  local K = 1024
+  local noRoom = "Out of memory loading 'shell.panels.commands' (/tos/shell/panels/commands.lua): not enough memory"
+  test("a crash: the login, three times", again(1, "attempt to index a nil value", 200 * K)
+    and again(3, "attempt to index a nil value", 200 * K) and not again(4, "attempt to index a nil value", 200 * K))
+  -- 768 KB: a login, "Shell crashed", a login... four times over.
+  test("a shell that does not fit: once", again(1, noRoom, 131 * K) and not again(2, noRoom, 131 * K))
+  test("not with less than the login takes", again(1, nil, 63 * K) == false)
+end
+
 print("=== in the kernel loop, with no process left ===")
 machine = { { "key_down", "kb", 120, 45, "p" }, { "modem_message", "a", "b", 1, 0, "x" } }
 local heard = 0

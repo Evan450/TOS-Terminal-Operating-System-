@@ -489,7 +489,7 @@ function M.shelter(o, e, mat, dist, thick)
   local v = { dist = dist, thick = thick }
   if e.kind == "mk5" then
     local used, through = M.wallStop(e.radius, mat.nuke, dist)
-    v.need = through and nil or used
+    v.need = not through and used or nil      -- nil: no number of them does it
     v.breached = through or used > thick
     if dist >= e.radius then v.need = 0; v.breached = false; v.outside = true end
     v.blastRange = dist <= e.blast

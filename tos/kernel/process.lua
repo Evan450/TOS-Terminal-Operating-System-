@@ -345,6 +345,10 @@ function proc.spawn(name, func, opts)
     signals   = {},
     sigHead   = 1,   -- index of next signal to deliver
     sigTail   = 0,   -- index of last enqueued signal (0 = empty)
+    --! Begun like a slice of work: with nothing, and this tick's signal kept
+    --! for its first wait. A coroutine's first resume is its function's
+    --! arguments, where no program looks for a key. (test_coop_yield.lua)
+    _coopYield = true,
     env       = {},
     parent    = currentPID,
 
@@ -895,6 +899,22 @@ function proc.unread(signals)
   end
 end
 
+--- What was typed while this process had the seat goes on to `pid`, the shell
+--- it hands it to. Not if it read any keys itself: those left over were for it,
+--- and a prompt would run the end of a lost game.
+--! `stock sides` typed while `stock list` ran arrived as `tock sides`.
+--! (test_program_ends_behind.lua)
+function proc.passOn(pid)
+  local p, to = processes[currentPID], processes[pid]
+  if not (p and to) or p.readKeys then return end
+  for i = p.sigHead, p.sigTail do
+    local s = p.signals[i]
+    if s and (s[1] == "key_down" or s[1] == "key_up" or s[1] == "clipboard") then
+      enqueueSignal(to, table.unpack(s, 1, s.n))
+    end
+  end
+end
+
 --- Run fn(...), which may wait, on behalf of a program rather than of the
 --- shell it runs in. Raises "interrupted" when ^C ended the program meanwhile:
 --- inside another such call, in both.
@@ -1323,6 +1343,7 @@ function proc.tick(signal)
 
         local ok, result
         if resumeData then
+          if resumeData[1] == "key_down" then p.readKeys = true end      -- proc.passOn
           ok, result = coroutine.resume(co, table.unpack(resumeData, 1, resumeData.n or #resumeData))
         else
           ok, result = coroutine.resume(co)

@@ -180,6 +180,18 @@ said = cmd("status")
 test("a run with no END is reported as stalled", said:find("STALLED in 20-wedge", 1, true) ~= nil)
 test("...naming the build it ran on", said:find("build=abc", 1, true) ~= nil)
 
+-- A prefix nothing starts with: zero of zero is not a pass.
+said = cmd("arm", "only=zz")
+test("arming for a check that is not there says so", said:find("No check found now starts with 'zz'", 1, true) ~= nil)
+test("...and arms: its disk may come later", selftest.enabled(F))
+test("one that is there needs no remark", cmd("arm", "only=20-"):find("No check", 1, true) == nil)
+cmd("arm", "only=zz")
+selftest.run({ fs = F, computer = comp, cfg = selftest.readMarker(F), files = kernelSees })
+said = cmd("status")
+test("a run in which nothing ran is not a result", said:find("Nothing was checked", 1, true) ~= nil)
+test("...for `selftest log` either", cmd("log"):find("Nothing was checked", 1, true) ~= nil)
+cmd("disarm")
+
 print()
 print("-- a developer's own check --")
 local tmpl = mod.lib.TEMPLATE

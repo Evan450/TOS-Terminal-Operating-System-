@@ -37,6 +37,7 @@ function S.aggregate(readings)
         row = {
           key = r.key, id = r.id, label = r.label or r.id or "?",
           total = 0, stacks = 0, sides = {}, _sideSeen = {},
+          max = tonumber(r.max),     -- what it stacks to: 16 for ender pearls
         }
         byKey[r.key] = row
         order[#order + 1] = row
@@ -179,8 +180,10 @@ end
 --- first digit REPLACES that rather than landing after it: typing 50 over a
 --- shown 64 used to set a threshold of 6450, with no sign anything was wrong.
 --- Backspace means the value is being edited, so digits append from there.
---- Returns the new text and whether it is still untouched.
+--- Returns the new text and whether it is still untouched. Nine digits are
+--- plenty, and twenty are no whole number any more: saving that raised.
 function S.numberKey(buf, fresh, k)
+  if not fresh and #buf >= 9 and k and k:match("^%d$") then return buf, false end
   if k == "back" then return buf:sub(1, -2), false end
   if k and k:match("^%d$") then return (fresh and "" or buf) .. k, false end
   return buf, fresh
@@ -234,11 +237,12 @@ end
 S.WATCH_FILE = "/etc/stock-watch.cfg"
 
 --- Thresholds and labels, through the caller's own `fs`. prefab reads the
---- list through this too, so there is one idea of where it is.
+--- list through this too, so there is one idea of where it is. A list that is
+--- there and cannot be read is empty as well, with the reason third.
 function S.readWatches(fs)
   if not (fs and fs.exists and fs.readFile) or not fs.exists(S.WATCH_FILE) then return {}, {} end
-  local ok, data = pcall(fs.readFile, S.WATCH_FILE)
-  if not ok or not data then return {}, {} end
+  local ok, data, why = pcall(fs.readFile, S.WATCH_FILE)
+  if not ok or not data then return {}, {}, tostring(ok and why or data or "no answer") end
   return S.decodeWatches(data)
 end
 
@@ -253,6 +257,20 @@ function S.saveWatches(fs, watches, labels)
   if not ok then return false, tostring(done) end
   if done == false or done == nil then return false, tostring(why or "the write was refused") end
   return true
+end
+
+--- Set the threshold of one item, or take it off (`min` nil). Returns the list
+--- as it is now with its labels, or nil and why.
+--! The list is read again for it. Each open monitor kept the one it had read
+--! at its start and saved all of that, so of two at two screens the last to
+--! press W took back every threshold set at the other. (test_stock_screen.lua)
+function S.changeWatch(fs, key, min, label)
+  local watches, labels, why = S.readWatches(fs)
+  if why then return nil, S.WATCH_FILE .. " cannot be read: " .. why end
+  watches[key], labels[key] = min, min and label or nil
+  local ok, sErr = S.saveWatches(fs, watches, labels)
+  if not ok then return nil, sErr end
+  return watches, labels
 end
 
 return S

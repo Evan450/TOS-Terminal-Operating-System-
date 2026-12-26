@@ -37,7 +37,8 @@ src = src:gsub("\r\n", "\n")
 local F = { f1 = 59, f2 = 60, f3 = 61, f4 = 62, f5 = 63, f8 = 66, f10 = 68 }
 local CTRL, Q = 29, 16
 
--- A session's input. A plain string is typed; a table is { ch, code }.
+-- A session's input. A plain string is typed; a table is { ch, code }, or a
+-- signal by its name.
 local function keys(...)
   local out = {}
   for _, k in ipairs({ ... }) do
@@ -122,11 +123,12 @@ end
 
 local function run(input, opts)
   opts = opts or {}
-  local W, H = 80, 25
+  local W, H = opts.W or 80, opts.H or 25
   local grid = {}
   for y = 1, H do grid[y] = {} end
   local function put(x, y, s)
     if not grid[y] then return end
+    if not utf8.len(s, 1, -1, true) then s = s:gsub("[\128-\255]", "?") end
     local i = 0
     for _, cp in utf8.codes(s, true) do
       if x + i >= 1 and x + i <= W then grid[y][x + i] = utf8.char(cp) end
@@ -210,16 +212,20 @@ local function run(input, opts)
     if opts.stop then error("interrupted", 0) end      -- OpenOS's Ctrl+Alt+C
     if type(a) == "string" then
       local k = table.remove(queue, 1)
-      if not k then error("a prompt was left waiting for a key", 0) end
+      -- The end of the session is ^C, and that asks about unsaved work: No.
+      if not k and #shots > 0 then return "key_down", "kb", 110, 49 end
+      if not k then shots[1] = screen(); error("a prompt was left waiting for a key", 0) end
       return "key_down", "kb", k[1], k[2]
     end
     local k = table.remove(queue, 1)
+    if k and k.signal then if opts.onSignal then opts.onSignal() end; return k.signal end
     if k then return "key_down", "kb", k[1], k[2] end
     shots[#shots + 1] = screen()
     return "interrupted"
   end
 
   local cried = {}
+  local wd, ran = "/home", {}
   local env = setmetatable({
     io = { stderr = { write = function(_, s) cried[#cried + 1] = s end }, open = io.open, write = function() end },
     require = function(name)
@@ -238,17 +244,27 @@ local function run(input, opts)
                  setCursorBlink = function() end, getCursorBlink = function() return true end }
       end
       if name == "unicode" then
-        return { len = utf8.len, sub = function(s, i, j)
+        return { len = function(s) return utf8.len(s) or #s end, char = utf8.char, sub = function(s, i, j)
           local n = utf8.len(s)
+          if not n then return s:sub(i, j) end
           j = j or n
+          if i < 0 then i = math.max(1, n + 1 + i) end
+          if j < 0 then j = n + 1 + j end
           if j > n then j = n end
           if i > j then return "" end
           return s:sub(utf8.offset(s, i), utf8.offset(s, j + 1) - 1)
         end, wlen = utf8.len, charWidth = function() return 1 end }
       end
       if name == "shell" then
-        return { resolve = function(p) return p end, execute = function() return true end,
-                 getWorkingDirectory = function() return "/home" end, setWorkingDirectory = function() end }
+        -- OpenOS's: a name is looked for in the working directory, and it
+        -- refuses one that is not there.
+        return { resolve = function(p) return p:sub(1, 1) == "/" and p or fs.canonical(wd .. "/" .. p) end,
+                 execute = function(cmd) ran[#ran + 1] = wd .. "$ " .. cmd; return true end,
+                 getWorkingDirectory = function() return wd end,
+                 setWorkingDirectory = function(p)
+                   if not fs.isDirectory(p) then error("not a directory", 0) end
+                   wd = p
+                 end }
       end
       error("the fake OpenOS has no " .. name)
     end,
@@ -262,6 +278,8 @@ local function run(input, opts)
     screen = shots[1] or screen(),
     disk = disk,
     cried = table.concat(cried),
+    ran = table.concat(ran, "; "), wd = wd,
+    shot = function(n) return shots[n] end,
   }
 end
 
@@ -468,6 +486,112 @@ if bench then
   end
   session({ ["/"] = l }, { 0, F.f4 }, { 33, 2 }, { 19, 31 })
   test("nor one that cannot be read replaced by nothing", l.data("/home/a.txt") == "short", l.data("/home/a.txt"))
+end
+
+print("=== a command runs in the folder on the screen ===")
+if bench then
+  local ENTER = { 13, 28 }
+  local d = bench.newDisk({})
+  d.put("/home/box"); d.put("/home/box/x.txt", "inner"); d.put("/home/x.txt", "outer")
+  local r = run(keys(ENTER, "rm x.txt\n"), { mounts = { ["/"] = d } })
+  --! It ran in the folder PaneUI was started from, whatever the prompt said:
+  --! on a headless OpenOS machine this deleted the other x.txt (2026-12-26).
+  test("rm in a folder that was opened", r.ran:find("/home/box$ rm x.txt", 1, true) == 1, r.ran)
+  test("...and the shell it came from is where it was", r.wd == "/home", r.wd)
+  r = run(keys(ENTER, "cd ..\n", "ls\n"), { mounts = { ["/"] = d } })
+  test("cd goes from the folder on the screen", r.ran:find("/home$ ls", 1, true) == 1, r.ran)
+  r = run(keys(ENTER, { 0, 67 }), { mounts = { ["/"] = d } })
+  test("the F9 shell starts there too", r.ran:find("/home/box$ /bin/sh", 1, true) == 1, r.ran)
+  -- The disk is pulled out: there is no such folder to run it in.
+  local usb = bench.newDisk({}); usb.put("/sub"); usb.put("/sub/y.txt", "y")
+  local all = { ["/"] = d, ["/mnt/usb"] = usb }
+  d.put("/mnt/usb")
+  r = run(keys("cd /mnt/usb/sub\n", { signal = "component_removed" }, "rm x.txt\n", "cd /home\n", "ls\n"),
+    { mounts = all, onSignal = function() all["/mnt/usb"] = bench.newDisk({}) end })
+  test("not in another one when that folder is gone", r.ran:find("rm", 1, true) == nil, r.ran)
+  test("...and cd still leaves it", r.ran:find("/home$ ls", 1, true) == 1, r.ran)
+end
+
+print("=== ^C does not throw unsaved work away ===")
+do
+  local r = run(keys({ 0, F.f4 }, "n.txt\n", "hi", { signal = "interrupted" }, "y"))
+  test("it asks, and Yes saves", r.disk["/home/n.txt"] == "hi", r.disk["/home/n.txt"])
+  local a, b = ctrlQ()
+  r = run(keys({ 0, F.f4 }, "n.txt\n", "hi", { signal = "interrupted" }, a, b, "!"))
+  test("...and Cancel stays", r.screen:find("hi!", 1, true) ~= nil)
+  r = run(keys({ signal = "interrupted" }, "x"))
+  test("with nothing unsaved it quits", r.left == 1 and r.rc == 0)
+end
+
+print("=== text in other alphabets ===")
+if bench then
+  local LEFT, RIGHT, BACK, DEL, SAVE = { 0, 203 }, { 0, 205 }, { 8, 14 }, { 127, 211 }, { 19, 31 }
+  local function edited(text, ...)
+    local d = bench.newDisk({}); d.put("/home/a.txt", text)
+    local r = run(keys({ 0, F.f4 }, ...), { mounts = { ["/"] = d } })
+    return d.data("/home/a.txt"), r.screen
+  end
+  local s = edited("caf\195\169!", RIGHT, RIGHT, RIGHT, RIGHT, BACK, SAVE)
+  test("Backspace takes the whole letter", s == "caf!", ("%q"):format(s))
+  s = edited("\195\169a", DEL, SAVE)
+  test("...and so does Delete", s == "a", ("%q"):format(s))
+  s = edited("\195\169\195\169", RIGHT, "x", SAVE)
+  test("Right steps over one letter", s == "\195\169x\195\169", ("%q"):format(s))
+  s = edited("\195\169\195\169", { 0, 207 }, LEFT, "x", SAVE)
+  test("...and Left", s == "\195\169x\195\169", ("%q"):format(s))
+  s = edited("\195\169\195\169\nabc", { 0, 208 }, RIGHT, { 0, 200 }, "x", SAVE)
+  test("Up lands beside a letter, not in one", s == "\195\169x\195\169\nabc", ("%q"):format(s))
+  s = edited("", { 1103, 44 }, { 1078, 39 }, SAVE)
+  test("letters of another alphabet can be typed", s == "\209\143\208\182", ("%q"):format(s))
+  local bad = edited("a\255\254b", { 0, 207 }, BACK, SAVE)
+  test("bytes that are no text at all are left alone", bad == "a\255\254", ("%q"):format(bad))
+  local _, scr = edited("-- \195\169\195\169 end", { 0, 207 })
+  test("the line is drawn whole", scr:find("\195\169\195\169 end", 1, true) ~= nil)
+  local r = run(keys({ 0, F.f4 }), { disk = { ["/home/a.lua"] = "x = '\195\169\195\169' + 1" } })
+  test("...by the highlighter too", r.screen:find("x = '\195\169\195\169' + 1", 1, true) ~= nil)
+  r = run(keys({ 1103, 44 }, { 1078, 39 }, { 8, 14 }))
+  test("the command line takes them", r.screen:find("$ \209\143_", 1, true) ~= nil)
+  r = run(keys({ 0, F.f4 }, { 1103, 44 }, ".txt\n", "hi", SAVE))
+  test("...and so does a file's name", r.disk["/home/\209\143.txt"] == "hi")
+end
+
+print("=== what does not fit on the screen ===")
+do
+  local long = ("abcdefghi "):rep(20)
+  local r = run(keys({ 0, F.f4 }, { 0, 207 }, "THE END"), { disk = { ["/home/a.txt"] = long } })
+  test("the end of a long line can be seen while typing there", r.screen:find("THE END", 1, true) ~= nil)
+  r = run(keys({ 0, F.f4 }, { 0, 207 }, "THE END"), { disk = { ["/home/a.lua"] = "local s = '" .. long } })
+  test("...in a Lua file too", r.screen:find("THE END", 1, true) ~= nil)
+  r = run(keys({ 0, F.f4 }, { 0, 207 }, "THE END", { 0, 199 }), { disk = { ["/home/a.txt"] = long } })
+  test("...and Home goes back to its beginning", r.screen:find(" abcdefghi abc", 1, true) ~= nil)
+
+  local deep = "a_rather_long_name_for_a_file_that_somebody_keeps.txt"
+  r = run(keys({ 0, F.f5 }, { 8, 14 }, { 8, 14 }, { 8, 14 }, { 8, 14 }, "2\n"),
+    { disk = { ["/home/" .. deep] = "x" }, W = 50, H = 16 })
+  test("a path longer than the row can be typed to its end", r.disk["/home/" .. deep .. "2"] == "x")
+
+  local log = ("a line of the log\n"):rep(5000)
+  r = run(keys({ 13, 28 }), { disk = { ["/home/a.txt"] = log } })
+  test("a file shown in part is said to be", r.screen:find("Only the first 64.0K of 87.9K", 1, true) ~= nil)
+  r = run(keys({ 0, F.f3 }), { disk = { ["/home/a.png"] = "x" } })
+  test("F3 on what it will not show says so", r.screen:find("binary", 1, true) ~= nil)
+
+  r = run(keys({ 0, F.f1 }, { 0, 209 }))
+  test("help goes on past the first screen", r.screen:find("HELP", 1, true) ~= nil
+    and r.screen:find("EDITOR", 1, true) ~= nil)
+  r = run(keys({ 0, F.f1 }, { 0, 207 }))
+  test("...to its last line", r.screen:find("Close current tab", 1, true) ~= nil)
+  r = run(keys(), { W = 50, H = 16 })
+  test("the smallest screen still says how to quit", r.screen:find("10Quit", 1, true) ~= nil)
+end
+
+print("=== a folder is not a file ===")
+if bench then
+  local d = bench.newDisk({})
+  d.put("/home/box"); d.put("/home/box/x.txt", "x")
+  local r = run(keys({ 0, F.f8 }), { mounts = { ["/"] = d } })
+  test("deleting one says what goes with it", r.screen:find("everything in it", 1, true) ~= nil)
+  test("...and it is still there until Yes", d.data("/home/box/x.txt") == "x")
 end
 
 print(string.format("\nResults: %d passed, %d failed", passed, failed))

@@ -30,19 +30,25 @@ local ROOT = base .. "../../"
 local rig = dofile(ROOT .. "build/rig.lua")(ROOT)
 
 --- A drive with a blank tape in it. What is written past the end is lost
---- without a word, as Computronics does it.
+--- without a word, as Computronics does it. While it plays, the head moves on
+--- by itself, so between two calls it is somewhere else.
 local function tapeDrive(size)
   local d = { address = "7a9e0000-0000-4000-8000-000000000001", type = "tape_drive" }
   local t = { data = "", pos = 0, size = size or 65536 }
-  local function def(name, f) d[name] = rig.method(f) end
+  local function def(name, f)
+    d[name] = rig.method(function(...)
+      if t.playing then t.pos = math.min(t.size, t.pos + 300) end
+      return f(...)
+    end)
+  end
   def("isReady", function() return true end)
   def("getSize", function() return t.size end)
   def("getPosition", function() return t.pos end)
-  def("getState", function() return "STOPPED" end)
+  def("getState", function() return t.playing and "PLAYING" or "STOPPED" end)
   def("getLabel", function() return "" end)
   def("setLabel", function() end)
-  def("stop", function() return true end)
-  def("play", function() return true end)
+  def("stop", function() t.playing = false; return true end)
+  def("play", function() t.playing = true; return true end)
   def("isEnd", function() return t.pos >= t.size end)
   def("seek", function(n)
     local want = math.max(0, math.min(t.size, t.pos + n))
@@ -113,6 +119,32 @@ do
   has("a blank tape needs no flag", m.run("tape", "store", m.home .. "/notes.txt"), "Done: 1 files")
   m.run("tape", "erase")
   has("nor does one that was erased", m.run("tape", "store", m.home .. "/notes.txt"), "Done: 1 files")
+end
+
+print()
+print("-- a tape that is playing --")
+do
+  local m, t = machine()
+  m.put("/notes.txt", "notes")
+  m.put("/song.dfpwm", ("\85\170\1\2"):rep(500))
+  t.put(("\85\170\1\2"):rep(10000))
+  m.run("tape", "seek", "20000")
+  m.run("tape", "play")
+  local out = m.run("tape", "info")
+  test("asking about it does not start the music again", true, t.playing and t.pos > 20000 or t.pos)
+  has("...and it says what it did not look at", out, "not read while it plays")
+  m.run("tape", "stop")
+  m.run("tape", "seek", "20000")
+  has("info on a stopped tape looks", m.run("tape", "info"), "raw data")
+  test("...and puts the head back", 20000, t.pos)
+
+  t.put("")
+  m.run("tape", "store", m.home .. "/notes.txt")
+  local archive = t.data
+  m.run("tape", "play")
+  out = m.run("tape", "load", m.home .. "/song.dfpwm")
+  test("an archive that is played is still known for one", archive, t.data)
+  has("...and the song is refused", out, "holds an archive of files")
 end
 
 print()

@@ -37,4 +37,4 @@ It runs entirely inside the package sandbox, with `fs.read`, `fs.write` and `com
 
 ## Tests
 
-From `TOS-Extras/`: `lua modules/snake/test_snake.lua` covers the rules (movement, growth, the reversal guard, walls, self-collision and the legal tail-chase, food never landing on the snake, the speed ramp). `lua modules/snake/test_snake_scores.lua` plays real games as two players and checks each keeps their own board.
+From `TOS-Extras/`: `lua modules/snake/test_snake.lua` covers the rules (movement, growth, the reversal guard, walls, self-collision and the legal tail-chase, food never landing on the snake, the speed ramp). `lua modules/snake/test_snake_scores.lua` plays real games as two players and checks each keeps their own board. `lua modules/snake/test_snake_play.lua` plays with someone at the keys: a pause, a key of another alphabet, one that comes too late, ^B, and a score file that is damaged or cannot be written.

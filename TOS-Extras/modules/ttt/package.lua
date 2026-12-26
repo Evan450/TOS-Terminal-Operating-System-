@@ -18,9 +18,10 @@
 -- 1.0.1 — Up moves the cursor up its column; it stepped back 4 cells, so
 -- from the centre Up then Enter placed X top-left. test_ttt.lua pins the
 -- arrows (logic.lua's L.step).
+-- 1.0.2 — a key of another alphabet does not end the game.
 return {
   name        = "ttt",
-  version     = "1.0.1",
+  version     = "1.0.2",
   kind        = "command",
   category    = "games",
   description = "Tic-tac-toe vs an unbeatable AI, or 2-player. Requires a T2+ screen.",

@@ -69,10 +69,14 @@ local function screen(o, minW, minH)
   return D
 end
 
+--! In characters. Counted in bytes, the footer's own dots cost it the quit
+--! key on an 80-column screen, and a label could be cut inside a letter.
 local function pad(s, w)
   s = tostring(s or "")
-  if #s > w then return s:sub(1, math.max(1, w - 1)) .. "…" end
-  return s .. string.rep(" ", w - #s)
+  local n = utf8.len(s)
+  if not n then s = s:gsub("[\128-\255]", "?"); n = #s end
+  if n > w then return s:sub(1, utf8.offset(s, math.max(1, w - 1) + 1) - 1) .. "…" end
+  return s .. string.rep(" ", w - n)
 end
 local function padL(s, w)
   s = tostring(s or "")
@@ -121,7 +125,6 @@ end
 local function haveFs() return fs and fs.readFile and fs.writeFile end
 
 local function loadWatches() return S.readWatches(haveFs() and fs or nil) end
-local function saveWatches(watches, labels) return S.saveWatches(fs, watches, labels) end
 
 -- ── Key decoding ──────────────────────────────────────────────────────
 
@@ -158,7 +161,9 @@ local function keyName(ch, code)
   elseif code == 28 then return "enter"
   elseif stdQuit(ch, code) then return "esc"
   elseif code == 14 then return "back"
-  elseif ch and ch > 0 then return string.char(ch):lower() end
+  --! A key is a character, not a byte: string.char raised on a Cyrillic one.
+  elseif ch and ch >= 128 then return utf8.char(ch)
+  elseif ch and ch >= 32 and ch ~= 127 then return string.char(ch):lower() end
   return nil
 end
 
@@ -181,13 +186,19 @@ local function monitor(o)
   local listTop, listBottom = 5, H - 2
   local pageSize = listBottom - listTop + 1
 
-  local function refresh()
-    local readings, sErr, sc = scan()
-    if not readings then rows, err = {}, sErr; return end
+  -- `asked`: somebody is waiting for it, so say which chest it is at. A call
+  -- to a transposer takes a tick, and a chest read slot by slot is seconds in
+  -- which this looked as if it had not started. Not said every ten seconds.
+  local function refresh(asked)
+    local readings, sErr, sc = scan(asked and function(side)
+      D.set(2, H - 1, pad("Counting " .. side .. "...", W - 2), T.hi, T.bg)
+    end)
+    if not readings then rows, err, scanned = {}, sErr, {}; return end
     err, scanned = nil, sc or {}
+    local w, l, why = loadWatches()      -- another monitor may have set one
+    if not why then watches, labels = w, l end
     rows = S.applyWatches(S.aggregate(readings), watches, labels)
     lastScan = computer.uptime()
-    if cursor > #rows then cursor = math.max(1, #rows) end
   end
 
   local function visible()
@@ -237,7 +248,10 @@ local function monitor(o)
         (query ~= "" or lowOnly) and "Nothing matches." or "No items found.",
         T.dim, T.bg)
     else
-      if cursor < top then top = cursor end
+      --! A list that got shorter, by a rescan or a threshold, left the cursor
+      --! past its end and nothing on the screen.
+      cursor = math.min(cursor, #list)
+      top = math.min(top, cursor, math.max(1, #list - pageSize + 1))
       if cursor > top + pageSize - 1 then top = cursor - pageSize + 1 end
       for i = 0, pageSize - 1 do
         local idx = top + i
@@ -254,7 +268,7 @@ local function monitor(o)
         D.set(2, y,
           pad(row.label, wName)
           .. padL(S.fmtCount(row.total), wCount)
-          .. padL(S.fmtStacks(row.total, 64), wStacks)
+          .. padL(S.fmtStacks(row.total, row.max), wStacks)
           .. padL(row.min and tostring(row.min) or "-", wMin)
           .. "  " .. where,
           fg, bg)
@@ -267,10 +281,18 @@ local function monitor(o)
 
     -- Footer
     D.fill(1, H, W, 1, " ", T.bg, T.border)
-    local help = typing
-      and "Enter=apply  Esc=cancel"
-      or ("R refresh · / filter · L low-only · W watch · U unwatch · ^B bg · "
-          .. quitLabel() .. " quit")
+    local help = "Enter=apply  Esc=cancel"
+    if not typing then
+      local quit = quitLabel()
+      for _, line in ipairs({
+        "R refresh · / filter · L low-only · W watch · U unwatch · ^B bg · " .. quit,
+        "R scan · / filter · L low · W watch · U unwatch · ^B bg · " .. quit,
+        "R scan · / filter · L low · W/U watch · " .. (quit:match("^%S+") or quit),
+      }) do
+        help = line .. " quit"
+        if utf8.len(help) <= W - 2 then break end
+      end
+    end
     D.set(2, H, pad(help, W - 2), T.bg, T.border)
     if status then
       D.set(2, H - 1, pad(status, W - 2), T.hi, T.bg)
@@ -291,11 +313,17 @@ local function monitor(o)
         buf, fresh = S.numberKey(buf, fresh, k)
       elseif e[1] == "interrupted" then
         return nil
+      elseif e[1] == "tos_focus" then
+        draw()
       end
     end
   end
 
-  refresh()
+  D.clear()
+  D.fill(1, 1, W, 1, " ", T.bg, T.border)
+  D.set(2, 1, "STOCK", T.bg, T.border)
+  D.set(2, H - 1, "Looking for chests...", T.hi, T.bg)
+  refresh(true)
   draw()
 
   local REFRESH_EVERY = 10   -- seconds
@@ -309,8 +337,8 @@ local function monitor(o)
       if typing then
         if k == "enter" then typing = false
         elseif k == "esc" then typing = false; query = ""
-        elseif k == "back" then query = query:sub(1, -2)
-        elseif k and #k == 1 then query = query .. k end
+        elseif k == "back" then query = query:sub(1, (utf8.offset(query, -1) or 1) - 1)
+        elseif k and utf8.len(k) == 1 then query = query .. k end
         cursor, top = 1, 1
       --! The quit key (^Q, or whatever `keys set quit` made it) arrives as
       --! "esc" -- keyName maps it there so it cancels a prompt -- and the main
@@ -320,7 +348,7 @@ local function monitor(o)
       elseif k == "q" or k == "esc" then
         break
       elseif k == "r" then
-        refresh(); status = "Rescanned."
+        refresh(true); status = not err and "Rescanned." or nil
       elseif k == "/" then
         typing = true
       elseif k == "l" then
@@ -343,27 +371,19 @@ local function monitor(o)
           local n = promptNumber("Warn when '" .. row.label .. "' drops below:",
             row.min or 64)
           if n then
-            local oldMin, oldLabel = watches[row.key], labels[row.key]
-            watches[row.key] = n
-            labels[row.key] = row.label
-            local ok, sErr = saveWatches(watches, labels)
+            -- A refused save changes nothing, on screen either.
+            local ok, sErr = S.changeWatch(fs, row.key, n, row.label)
             status = ok and ("Watching " .. row.label .. " (min " .. n .. ").")
               or ("Not saved (needs admin): " .. tostring(sErr))
-            -- A refused save changes nothing, on screen either.
-            if not ok then watches[row.key], labels[row.key] = oldMin, oldLabel end
             refresh()
           end
         end
       elseif k == "u" then
         local row = visible()[cursor]
         if row and watches[row.key] then
-          local oldMin, oldLabel = watches[row.key], labels[row.key]
-          watches[row.key] = nil
-          labels[row.key] = nil
-          local ok, sErr = saveWatches(watches, labels)
+          local ok, sErr = S.changeWatch(fs, row.key, nil)
           status = ok and ("Stopped watching " .. row.label .. ".")
             or ("Could not save: " .. tostring(sErr))
-          if not ok then watches[row.key], labels[row.key] = oldMin, oldLabel end
           refresh()
         end
       end
@@ -455,10 +475,10 @@ local function cmdStock(args, o)
           #rows - shown), 0xAAAAAA)
         break
       end
-      o(string.format(" %-30s %9s %8s %6s",
-        tostring(row.label):sub(1, 30),
+      o(string.format(" %s %9s %8s %6s",
+        pad(row.label, 30),
         S.fmtCount(row.total),
-        S.fmtStacks(row.total, 64),
+        S.fmtStacks(row.total, row.max),
         row.min and tostring(row.min) or "-"),
         row.low and 0xFF5555 or 0xFFFFFF)
       shown = shown + 1

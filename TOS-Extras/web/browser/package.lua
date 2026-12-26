@@ -10,8 +10,13 @@
 --   took the rest of the page with it. A site that moves from http to https
 --   is followed there, where it ended at "HTTP 301". A long page opens: one
 --   of 205 KB ended in "too long without yielding", and one of 119 KB with
---   many tags in "not enough memory". (test_web.lua, test_web_ui.lua,
---   test_web_big_page.lua)
+--   many tags in "not enough memory". An address may be longer than the
+--   screen, pasted, and in any alphabet, and a page is wrapped by its
+--   letters, not its bytes. "it&#8217;s" was "it?s"; a list item with a
+--   paragraph in it had no mark, and a link around a heading no words. A
+--   text file keeps its lines, back goes to where you were, and a page too
+--   big for the machine no longer ends the program. (test_web.lua,
+--   test_web_ui.lua, test_web_big_page.lua)
 --
 -- browser-spec-draft.md's steps 1-2 are this package: the pure HTML
 -- renderer (render.lua, §6) and the browser (init.lua). Steps 3-4, the

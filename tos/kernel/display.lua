@@ -97,19 +97,26 @@ local syncDerivedTheme
 -- ============================================================
 -- GPU hot-removal guard (#REV review finding #3)
 -- ============================================================
--- A player can pull the screen or GPU mid-frame; every raw gpu.set/
--- fill/copy then raises ("no screen" / "no such component") straight
--- out of whatever was drawing — shell draw code, dialogs, POST. Wrap
--- the proxy ONCE here so every method is pcall'd at a single choke
--- point: on the first failure the display goes quiet (draws no-op,
--- getters return last-known-good values so `W,H = gpu.getResolution()`
--- callers keep getting numbers) and a `tos_display_lost` signal is
--- pushed for interested code. This is deliberately NOT a retry loop —
--- OC gpu calls don't fail spuriously; if one raised, the hardware is
--- gone or unbound, and hammering it raises everywhere. Reattach path:
--- display.init(newProxy) re-wraps fresh and clears the lost flag.
+-- A player can pull the GPU mid-frame; every raw gpu.set/fill/copy then
+-- raises "no such component" straight out of whatever was drawing — the
+-- emergency shell, the goodbye screen, POST. Wrap the proxy ONCE here so
+-- every method is pcall'd at a single choke point: when the card is gone
+-- the display goes quiet (draws no-op, getters return last-known-good
+-- values so `W,H = gpu.getResolution()` callers keep getting numbers) and
+-- a `tos_display_lost` signal is pushed for interested code. Any other
+-- error is the caller's own and still raises. It is over when the same
+-- card is back in its slot, or with display.init(newProxy), which
+-- re-wraps fresh. A card without a screen raises nothing: it answers nil
+-- and "no screen", and the getters keep their numbers then too.
+--! A method of a real proxy is a CALLABLE TABLE (machine.lua). This asked
+--! for type "function", so for as long as it existed it guarded the test's
+--! fake and nothing on a machine. (test_display_lost.lua)
 local displayLost = false
 local function guardGpu(px)
+  local function isBack()
+    local ok, t = pcall(function() return require("component").type(px.address) end)
+    return ok and t == "gpu"
+  end
   -- Last-known-good fallbacks for value-returning methods.
   local fallback = {
     getResolution = function() return W, H end,
@@ -123,17 +130,23 @@ local function guardGpu(px)
   local wrapped = { _tosRawGpu = px }
   return setmetatable(wrapped, { __index = function(t, k)
     local v = px[k]
-    if type(v) ~= "function" then return v end
+    local mt = type(v) == "table" and getmetatable(v)
+    if type(v) ~= "function" and not (mt and mt.__call) then return v end
+    local fb = fallback[k]
     local fn = function(...)
+      if displayLost and isBack() then displayLost = false end
       if not displayLost then
         local ok, a, b, c, d, e = pcall(v, ...)
-        if ok then return a, b, c, d, e end
-        displayLost = true
-        pcall(function()
-          require("computer").pushSignal("tos_display_lost", tostring(a))
-        end)
+        if ok and (a ~= nil or not fb) then return a, b, c, d, e end
+        if not ok then
+          if not tostring(a):find("no such component", 1, true) then error(a, 0) end
+          displayLost = true
+          _lastFg, _lastBg = nil, nil    -- back in its slot, it has its own
+          pcall(function()
+            require("computer").pushSignal("tos_display_lost", tostring(a))
+          end)
+        end
       end
-      local fb = fallback[k]
       if fb then return fb() end
       return true
     end
@@ -542,14 +555,14 @@ end
 local function _setFg(fg)
   if fg ~= _lastFg then
     gpu.setForeground(fg)
-    _lastFg = fg
+    _lastFg = not displayLost and fg or nil
   end
 end
 
 local function _setBg(bg)
   if bg ~= _lastBg then
     gpu.setBackground(bg)
-    _lastBg = bg
+    _lastBg = not displayLost and bg or nil
   end
 end
 

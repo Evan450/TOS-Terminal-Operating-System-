@@ -31,18 +31,20 @@ A bare host gets `http://` assumed. Inside:
 
 | Key | Does |
 |---|---|
-| Up / Down | scroll one line |
+| Up / Down | scroll one line; the mouse wheel does three |
 | PgUp / PgDn | scroll one screen |
 | Home / End | jump to the top / bottom |
 | Left / Right | scroll sideways — for a `<pre>` block wider than the screen, which never wraps |
 | a digit, then Enter | follow the numbered link `[N]` |
-| `o` | open a new URL |
-| `b` | back to the previous page |
+| `o` | open a new URL: type it, or paste it |
+| `b` | back to the previous page, where you were on it |
 | F10 or Ctrl+Q | quit |
 
 Every link in the text gets a bracketed ordinal (`[12]`) inline and is listed again at the bottom under "References:" with its full URL, so you always know where a number actually goes before you follow it. A link relative to its page is worked out the way a browser does it, `<base>` included. A site that answers "that page has moved" from `http` to `https`, as most do, is followed, up to five times, and the page then stands under its new address, which its links start from. A move that stays `http` or stays `https` is followed inside the internet card, which does not say so: on such a page relative links are worked out from the address you asked for.
 
 When a page cannot be read, the one you were on stays, with the reason under it.
+
+A text file keeps its lines. Something that is no text, a picture say, is not shown, and the reason names what it is. A page made of nothing but tables, forms or scripts says so instead of staying empty. A letter is shown as itself in any alphabet, also from a page in the old Windows encoding of Western Europe; other old encodings (Cyrillic, Greek, Japanese) come out wrong.
 
 ## What it is not
 
@@ -63,5 +65,5 @@ Asks for `internet` (the fetch, here or through a proxy), `component` (the scree
 
 From `TOS-Extras/`:
 
-- `lua web/browser/test_web.lua` — the renderer against fixture HTML: entities, wrapping, headings, lists, links (including the bug a link near the end of a long paragraph used to trigger — its "text" was the whole paragraph, not just the anchor), `<pre>`, and tolerance for malformed markup.
-- `lua web/browser/test_web_ui.lua` — the real screen, driven like an operator would: opening a URL, following a link, going back, scrolling, and the no-capability / no-card / fetch-failure paths.
+- `lua web/browser/test_web.lua` — the renderer against fixture HTML: entities, other alphabets, wrapping, headings, lists, text files, links (including the bug a link near the end of a long paragraph used to trigger — its "text" was the whole paragraph, not just the anchor), `<pre>`, and tolerance for malformed markup.
+- `lua web/browser/test_web_ui.lua` — the real screen, driven like an operator would: opening a URL, following a link, going back, scrolling, a page too big for the machine, and the no-capability / no-card / fetch-failure paths.

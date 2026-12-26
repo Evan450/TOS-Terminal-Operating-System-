@@ -326,6 +326,13 @@ do
   p.key(nil, 48 + (want or 1))
   test("a digit runs it and the tab is gone", p.S.tabs[p.S.activeTab].type == "shell" and lines(p) == n + 1
        and #p.S.tabs == 1, log(p):match("([^\n]*)\n$"))
+  for _, c in utf8.codes("echo Привет") do p.key(nil, c) end
+  p.key("enter"); p.cmd("helper")
+  for _, c in utf8.codes("Приж") do p.key(nil, c) end
+  test("a letter that is not English is a letter", p.screen():find("Type what it is: Приж_", 1, true), p.screen())
+  p.key("back")
+  test("Backspace takes one away, and a line is found by the rest", p.screen():find("what it is: При_", 1, true)
+       and p.S.tabs[p.S.activeTab].rows[1].show == "echo Привет", p.screen())
 end
 
 do

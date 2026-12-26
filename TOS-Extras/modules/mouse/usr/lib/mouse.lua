@@ -105,5 +105,5 @@ function mouse.hit(regions, px, py)
   return nil
 end
 
-mouse._VERSION = "1.1.0"
+mouse._VERSION = "1.1.1"
 return mouse

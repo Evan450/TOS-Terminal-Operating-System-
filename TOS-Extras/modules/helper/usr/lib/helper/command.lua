@@ -98,12 +98,13 @@ local function run(S, args, o, book)
       o(n == 0 and "Nothing yet: it has not seen you run anything." or "Nothing fits.", T.dim)
       return
     end
-    local wide = 0
-    for _, r in ipairs(rows) do wide = math.max(wide, #r.show) end
+    local wide, tc = 0, require("shell.panels.textcol")
+    for _, r in ipairs(rows) do wide = math.max(wide, tc.cells(r.show)) end
     wide = math.min(wide, math.max(20, (S.W or 80) - 32))
     for i, r in ipairs(rows) do
-      local show = #r.show > wide and r.show:sub(1, wide - 1) .. "~" or r.show
-      o((" %d  %-" .. wide .. "s  %s"):format(i, show, r.why), T.fg)
+      local show = tc.cells(r.show) > wide and tc.slice(r.show, 1, wide - 1) .. "~" or r.show
+      show = show .. (" "):rep(wide - tc.cells(show))
+      o((" %d  %s  %s"):format(i, show, r.why), T.fg)
       r.stat = r.stat and { f = r.stat.f, n = r.stat.n, line = r.line }
     end
     mine.rows = rows

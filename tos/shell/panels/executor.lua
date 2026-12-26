@@ -242,9 +242,18 @@ function M.build(S, deps)
       if not ok and err ~= "interrupted" then
         printed[#printed + 1] = { "Error: " .. tostring(err), T.error }
       end
+      --! It may end behind another program: ^B, a second one started, and
+      --! this one done with its work. It took the seat and the screen's size
+      --! from under whoever was using that one. The seat goes back from the
+      --! front only, and the size when the last of them ends.
+      --! (test_program_ends_behind.lua)
+      local front = proc.getForeground and proc.getForeground(seat)
+      local fp = front and front ~= pid and front ~= shellPid and proc.get(front)
+      local other = fp and fp.display == seat and fp.state ~= proc.STATE.DEAD
       -- Give the seat back. Restore the resolution policy first so the
       -- shell is laid out for the size it is about to repaint into.
-      if fitted and screenMod and screenMod.restore then
+      if (fitted or S.fitted) and not other and screenMod and screenMod.restore then
+        S.fitted = nil
         pcall(screenMod.restore, seat)
       end
       -- Clear the record only if it is still OURS: with two programs
@@ -266,12 +275,13 @@ function M.build(S, deps)
       -- The program drew through a raw GPU proxy, past the seat's
       -- dirty-cell shadow: drop it or the repaint below elides
       -- "unchanged" cells and the shell comes back half-painted.
-      if S.D and S.D.invalidate then pcall(S.D.invalidate) end
+      if not other and S.D and S.D.invalidate then pcall(S.D.invalidate) end
       if #printed > 0 then S.outLines = helpers.expandBuf(S, printed) end
       local sp = proc.get and proc.get(shellPid)
-      if sp and sp.state ~= proc.STATE.DEAD then
+      if not other and sp and sp.state ~= proc.STATE.DEAD then
         proc.setForeground(shellPid, seat, { kernel = true })
         ;(proc.signalKernel or proc.signal)(shellPid, "tos_focus")
+        if front == pid and proc.passOn then proc.passOn(shellPid) end
       end
     end, {
       priority   = 3,
@@ -286,6 +296,7 @@ function M.build(S, deps)
       return false
     end
 
+    if fitted then S.fitted = true end      -- apps.lua: when it is ended from outside
     -- What it was started with, for `ps` and the Monitor.
     local p = proc.get and proc.get(pid)
     if p then p.cmd = (name .. " " .. table.concat(args or {}, " ")):sub(1, 200) end

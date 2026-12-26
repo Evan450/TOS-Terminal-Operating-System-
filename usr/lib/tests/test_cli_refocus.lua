@@ -52,6 +52,9 @@ local P = { getForeground = function() return 1 end,
 local U = { getSession = function() return { user = "root", tier = 3 } end }
 local ctx = { K = {}, E = {}, P = P, F = F, D = D, U = U, SC = nil, NM = nil,
               cwd = "/", who = "root", W = 80, H = 25, st = "tok", displayIdx = 1 }
+local front, cols = true, 80
+D.getGpu = function() return { getResolution = function() return cols, 25 end } end
+_G._TOS = { kernel = { isForeground = function() return front end } }
 
 print("=== the CLI repaints when a program hands the seat back ===")
 
@@ -81,6 +84,18 @@ if okL then
   test("...and the line typed so far is there again below them", drawn[#drawn - 1]:find("root:/$ l", 1, true) ~= nil
     or drawn[#drawn]:find("root:/$ l", 1, true) ~= nil, drawn[#drawn])
   coroutine.resume(co, "key_down", "kb", 8, 14)
+
+  -- The screen changes size while a program has it: that is the program's to
+  -- draw. The empty prompt came up over `stock`, which was still running.
+  front, cols, drawn, clears = false, 100, {}, 0
+  coroutine.resume(co, "screen_resized", "scr", 100, 25)
+  test("behind a program a new size of the screen draws nothing", #drawn == 0 and clears == 0, table.concat(drawn, "|"))
+  front = true
+  coroutine.resume(co, "tos_focus")
+  test("...and the seat is drawn at that size once it is back", clears == 1 and #drawn > 0, clears)
+  cols, drawn, clears = 80, {}, 0
+  coroutine.resume(co, "screen_resized", "scr", 80, 25)
+  test("in front it is drawn at once", clears == 1, clears)
 
   -- Still a working prompt afterwards.
   drawn = {}

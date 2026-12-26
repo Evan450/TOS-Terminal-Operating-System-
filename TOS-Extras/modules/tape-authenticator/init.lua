@@ -115,13 +115,15 @@ end
 local function writeImage(drive, data)
   drive.stop()
   drive.seek(-(drive.getSize() or 0))
-  local written = 0
-  while written < #data do
-    local chunk = data:sub(written + 1, written + BLOCK)
-    local ok, werr = pcall(drive.write, chunk)
-    if not ok then return false, "write failed at " .. written .. ": " .. tostring(werr) end
-    written = written + #chunk
-    if (written / BLOCK) % 8 == 0 then computer.pullSignal(0) end
+  --! In one write: every change re-encrypts the whole region, so a card with
+  --! half of the new one opens with no passphrase at all.
+  local ok, werr = pcall(drive.write, data)
+  if not ok then return false, "write failed: " .. tostring(werr) end
+  --! The drive answers nothing, with a tape in it or without. Only where the
+  --! head stands afterwards says that the bytes went somewhere.
+  local okP, at = pcall(drive.getPosition)
+  if okP and at ~= #data then
+    return false, "The tape was taken out, so nothing was changed on it."
   end
   -- Terminate any stale bytes left behind by a longer previous image.
   pcall(drive.write, string.rep("\0", 16))
@@ -272,7 +274,7 @@ local function openCard(o, forWrite, extraBytes)
     end
     local projected = #img.body + MAC_LEN + 4 + (img.logLen or 0)
       + 4 + (img.menuLen or 0) + (extraBytes or 0)
-    if projected > (drive.getSize() or 0) then
+    if projected >= (drive.getSize() or 0) then   -- a block never reaches the last byte
       o("Tape too small for that change.", 0xFF0000)
       return nil
     end
@@ -316,7 +318,7 @@ local function writeLog(drive, img, entries, passphrase, o)
   end
   -- Preserve the menu region when rewriting the log (and vice versa).
   local image = buildImage(img.body, img.mac, blob, img.menuBlob)
-  if #image > (drive.getSize() or 0) then
+  if #image >= (drive.getSize() or 0) then
     o("Tape too small for the updated log.", 0xFF0000)
     return false
   end
@@ -357,7 +359,7 @@ local function writeMenu(drive, img, entries, passphrase, o)
   end
   -- Preserve the log region while rewriting the menu.
   local image = buildImage(img.body, img.mac, img.logBlob, blob)
-  if #image > (drive.getSize() or 0) then
+  if #image >= (drive.getSize() or 0) then
     o("Tape too small for the updated menu.", 0xFF0000)
     return false
   end
@@ -415,9 +417,29 @@ end
 
 -- ── Commands ─────────────────────────────────────────────────
 
+--- An empty region decrypts under any passphrase, so the first entry is what
+--- gives it one. Said out loud: silence reads as "it already knew mine".
+local function firstPassphrase(o, what)
+  o("This tape had no " .. what .. ", so the passphrase you just used is now", 0xFFAA00)
+  o("ITS passphrase. Anyone holding the tape can try it: don't", 0xFFAA00)
+  o("reuse your login password. Change it with '" .. what .. " passwd'.", 0xFFAA00)
+end
+
+--- Is there nothing on this tape that a card would replace? A tape that `tape
+--- erase` cleared starts with the mark of an empty archive.
+local function isBlank(drive)
+  drive.seek(-(drive.getSize() or 0))
+  local head = readN(drive, math.min(BLOCK, drive.getSize() or 0))
+  return head:sub(1, 4) == "TOS\0" or not head:find("[^%z]")
+end
+
 local function cmdInit(args, o)
-  local label = args[2]
-  if not label then o("Usage: tape-auth init <label>", 0xAAAAAA); return end
+  local words, overwrite = {}, false
+  for i = 2, #args do
+    if args[i] == "--overwrite" then overwrite = true else words[#words + 1] = args[i] end
+  end
+  local label = table.concat(words, " ")
+  if label == "" then o("Usage: tape-auth init <label> [--overwrite]", 0xAAAAAA); return end
   if #label > MAX_LABEL then o("Label too long (max " .. MAX_LABEL .. ").", 0xFF0000); return end
   local drive = requireTape(o)
   if not drive then return end
@@ -435,6 +457,14 @@ local function cmdInit(args, o)
     if (existing.logLen or 0) > 0 and (existing.menuLen or 0) > 0 then what = "a personal log and menu" end
     o("Tape already holds a keycard WITH " .. what .. ".", 0xFF6600)
     o("`tape-auth log clear` / `tape-auth menu clear <passphrase>` first, or use a fresh tape.", 0xAAAAAA)
+    return
+  end
+
+  --! Only a card was looked for, so an archive of files, a song or a card too
+  --! damaged to read was written over under "Keycard initialized".
+  if not existing and not overwrite and not isBlank(drive) then
+    o("This tape holds something that is not a keycard, or a damaged one. Nothing was changed.", 0xFF6600)
+    o("`tape info` says what it is. To replace it: tape-auth init " .. label .. " --overwrite", 0xAAAAAA)
     return
   end
 
@@ -524,13 +554,15 @@ local function cmdLog(args, o)
     text = text:gsub("[\r\n]", " ")
     local drive, img = openCard(o, true, #text + 96)
     if not drive then return end
-    pass = passFor(o, pass, "Log passphrase", img.logLen == 0)
+    local first = img.logLen == 0
+    pass = passFor(o, pass, "Log passphrase", first)
     if not pass then return end
     local entries = decryptLog(img, pass, o)
     if not entries then return end
     entries[#entries + 1] = ("[t%d] %s"):format(math.floor(computer.uptime()), text)
     if writeLog(drive, img, entries, pass, o) then
       o(("Logged entry #%d."):format(#entries), 0x00FF00)
+      if first then firstPassphrase(o, "log") end
     end
 
   elseif action == "list" then
@@ -578,6 +610,10 @@ local function cmdLog(args, o)
     if not newPass then o("Usage: tape-auth log passwd <old|-> <new|->", 0xAAAAAA); return end
     local drive, img = openCard(o, true)
     if not drive then return end
+    if img.logLen == 0 then
+      o("This tape has no log yet. Its passphrase is set by the first 'log add'.", 0xAAAAAA)
+      return
+    end
     pass = passFor(o, pass, "Current log passphrase")
     if not pass then return end
     local entries = decryptLog(img, pass, o)
@@ -633,10 +669,6 @@ local function cmdMenu(args, o)
     cmd   = cmd:gsub("[\r\n]", " ")
     local drive, img = openCard(o, true, #label + #cmd + 96)
     if not drive then return end
-    -- An EMPTY menu decrypts under any passphrase (there is nothing to
-    -- decrypt), so this first write is what actually SETS the tape's
-    -- passphrase. That was silent, and silence reads as "it already knew
-    -- my password" — say it out loud instead.
     local fresh = (img.menuLen == 0 or img.menuBlob == "")
     pass = passFor(o, pass, "Menu passphrase", fresh)
     if not pass then return end
@@ -645,11 +677,7 @@ local function cmdMenu(args, o)
     entries[#entries + 1] = label .. "|" .. cmd
     if writeMenu(drive, img, entries, pass, o) then
       o(("Added menu item #%d."):format(#entries), 0x00FF00)
-      if fresh then
-        o("This tape had no menu, so the passphrase you just used is now", 0xFFAA00)
-        o("ITS passphrase. Anyone holding the tape can try it: don't", 0xFFAA00)
-        o("reuse your login password. Change it with 'menu passwd'.", 0xFFAA00)
-      end
+      if fresh then firstPassphrase(o, "menu") end
     end
 
   elseif action == "passwd" then

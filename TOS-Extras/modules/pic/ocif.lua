@@ -231,6 +231,7 @@ end
 --- Width, height and method from the header alone.
 function M.size(data)
   local method = M.method(data)
+  if #data < 9 then return nil end
   if method == 5 then
     return byte(data, 6) * 256 + byte(data, 7), byte(data, 8) * 256 + byte(data, 9), method
   elseif method == 6 or method == 7 then

@@ -49,7 +49,10 @@ rbmk guard off | on    the switch (admin); off stays off until `rbmk guard on`
 channel, with a rail of lettered parameter keys — **N** power, **T**
 core temp, **X** steam, **K** rod depth, **G** coolant — that swap what
 the map shows, plus **alarm** and **trend** pages. Arrow keys move an
-inspection cursor; `Q`, Ctrl+Q or F10 leaves.
+inspection cursor; `Q`, Ctrl+Q or F10 leaves. It says WARN, with the
+reason on the alarm page, while the service is not running or a SCRAM
+that fired has not been cleared, however good the readings are. A screen
+too small for the map lists the readings and what is wrong.
 
 `--wall` drives *every* screen on the machine, each with a different
 page. It is opt-in because TOS is multi-seat: painting every display by
@@ -95,7 +98,10 @@ later with rods still out: they had no power, or somebody withdrew them.
 Automatic control rods are not driven
 by it, and the ReaSim control rods only move while they have power, so a
 core whose rods can lose power wants the hard-wired AZ-5
-(`az5RedstoneSide`).
+(`az5RedstoneSide`: 0 to 5, or a name such as `"back"`). `rbmk limits` and
+`rbmk survey` say so when that line cannot work, because the side is none or
+there is no redstone card, and a line that cannot work does not count as a
+way to shut the core down.
 
 **Which console.** The one of the profile's own type, and the lowest address
 when there are two, which the log then says. `address` in `/etc/rbmk.cfg`

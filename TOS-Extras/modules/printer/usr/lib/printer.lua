@@ -269,8 +269,7 @@ function Job:_cur() return self._pages[#self._pages] end
 --- it is sanitized hard and length-capped. OpenPrinter enforces neither.
 function Job:title(t)
   local clean = fmt.sanitize(tostring(t or ""), { strip = true })
-  if #clean > 64 then clean = clean:sub(1, 64) end
-  self._title = clean
+  self._title = fmt.cut(clean, 64)
   return self
 end
 
@@ -481,8 +480,7 @@ function printer.tag(text)
   if not feat("printTag") then return nil, "this printer cannot print tags" end
   local clean = fmt.sanitize(tostring(text or ""), { strip = true })
   if clean == "" then return nil, "a name tag needs some text" end
-  if #clean > 64 then clean = clean:sub(1, 64) end
-  return call("printTag", clean)
+  return call("printTag", fmt.cut(clean, 64))
 end
 
 --- Forget the cached proxy — for an operator who just replaced the block

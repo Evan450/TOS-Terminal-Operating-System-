@@ -518,6 +518,39 @@ do
   test("...staying as it was", "1.0.0", v("stuck"))
 end
 
+--! "Bring the add-ons up to date" on the Actions page runs this line, and all it
+--! did was to say that --yes has to be typed.
+print("-- `pkg upgrade --all` without --yes asks --")
+do
+  local D = machine()
+  local function put(root, name, version)
+    D.put(root, { name = name, version = version, kind = "lib" },
+      { ["/usr/lib/" .. name .. ".lua"] = "return '" .. version .. "'" })
+  end
+  local function v(n) return D.pkg.info(n).version end
+  for i = 1, 12 do
+    local name = string.format("lib%02d", i)
+    put("/usr/repo", name, "1.0.0")
+    assert(D.install(name))
+    D.fs.remove("/usr/repo/" .. name)
+    put("/mnt/disk", name, "2.0.0")
+  end
+  local text, box
+  D.answer = function(t, opts) text, box = t, opts; return false end
+  local out = D.shell("upgrade", "--all")
+  has("the box names what would change", text, "lib01 1.0.0 -> 2.0.0")
+  has("...and says how many more there are, where they do not fit", text, "4 more")
+  has("...under a title that counts them", box and box.title, "12")
+  test("no: nothing is upgraded", "1.0.0 1.0.0", v("lib01") .. " " .. v("lib12"))
+  has("...and it says so", out, "Nothing was changed")
+  D.answer = function() return true end
+  out = D.shell("upgrade", "--all")
+  test("yes: all of them are", "2.0.0 2.0.0", v("lib01") .. " " .. v("lib12"))
+  has("...and it counts them", out, "12 upgraded, 0 failed")
+  D.answer = function() error("asked") end
+  has("with nothing left it does not ask", D.shell("upgrade", "--all"), "Nothing to upgrade")
+end
+
 print()
 print(string.format("Results: %d passed, %d failed", passed, failed))
 if failed > 0 then print("*** TESTS FAILED ***"); os.exit(1)

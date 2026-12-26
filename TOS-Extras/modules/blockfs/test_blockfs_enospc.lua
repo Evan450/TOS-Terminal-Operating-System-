@@ -25,7 +25,11 @@ local function findUp(rel)
   for _, base in ipairs({ "modules/blockfs/usr/lib/", "../TOS-Extras/modules/blockfs/usr/lib/",
                           "TOS-Extras/modules/blockfs/usr/lib/", "usr/lib/", "" }) do
     local f = io.open(base .. rel, "r")
-    if f then local s = f:read("a"); f:close(); return s end
+    if f then
+      local s = f:read("a"); f:close()
+      package.path = base .. "?.lua;" .. package.path      -- blockfs.repair
+      return s
+    end
   end
 end
 

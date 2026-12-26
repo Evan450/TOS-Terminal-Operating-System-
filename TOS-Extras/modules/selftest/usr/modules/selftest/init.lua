@@ -24,6 +24,9 @@ local DIRS     = { "/usr/lib/selftest" }   -- kernel/selftest.lua's DIRS
 
 local RED, YELLOW, GREEN, DIM, FG, TITLE = 0xFF5555, 0xFFFF55, 0x55FF55, 0xAAAAAA, 0xFFFFFF, 0x55FFFF
 
+local COLOUR = { passed = GREEN, failed = RED, empty = YELLOW }
+local NOTHING = "Nothing was checked: no check reported anything. Was only= right?  (selftest list)"
+
 local M = {}
 
 -- ── Marker options, read the way the kernel reads them ─────────────
@@ -121,6 +124,9 @@ function M.summarise(body)
     elseif line:match("^  i ") then s.notes[#s.notes + 1] = line end
   end
   if not s.begin then s.state = "none"
+  --! only= with a slip in it runs no check at all, and nothing failing read as
+  --! a pass.
+  elseif s.finish and #s.fails == 0 and s.finish:match("%schecks=0%s") then s.state = "empty"
   elseif s.finish then s.state = (#s.fails > 0) and "failed" or "passed"
   else s.state = "stalled" end
   return s
@@ -186,7 +192,8 @@ local function status(F, o)
     if s.state == "stalled" then
       o("STALLED in " .. tostring(s.lastRun or "?") .. " -- the run never finished.", RED)
     else
-      o(s.finish:gsub("^SELFTEST END%s*", "Result: "), s.state == "passed" and GREEN or RED)
+      o(s.finish:gsub("^SELFTEST END%s*", "Result: "), COLOUR[s.state])
+      if s.state == "empty" then o(NOTHING, YELLOW) end
     end
   end
 end
@@ -216,6 +223,11 @@ function M.run(args, o, F)
       return
     end
     o("Armed. The battery runs at the next boot and writes " .. RESULTS .. ".", GREEN)
+    if opts.only and opts.only ~= "" then
+      local n = 0
+      for _, c in ipairs(M.discover(F)) do if c.name:sub(1, #opts.only) == opts.only then n = n + 1 end end
+      if n == 0 then o("No check found now starts with '" .. opts.only .. "'.  (selftest list)", YELLOW) end
+    end
     if opts.shutdown then o("The machine powers itself off when the run finishes.", YELLOW) end
     o("Disarm with:  selftest disarm", DIM)
 
@@ -257,7 +269,8 @@ function M.run(args, o, F)
     if s.state == "stalled" then
       o("STALLED in " .. tostring(s.lastRun or "?") .. " -- no SELFTEST END line.", RED)
     elseif s.finish then
-      o(s.finish, s.state == "passed" and GREEN or RED)
+      o(s.finish, COLOUR[s.state])
+      if s.state == "empty" then o(NOTHING, YELLOW) end
     end
 
   elseif sub == "template" then

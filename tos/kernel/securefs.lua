@@ -219,8 +219,8 @@ end
 --- refused write leaves the old file or the new one, never a truncated one.
 --- For per-user state that is costly to lose (the keychain vault). The
 --- staged `<path>.tos-tmp` (or `.tos-part`) sits in the same directory and users.decide
---- applies the same rule to it, so checking `path` covers both. Kernel-only:
---- not on the forSession proxy handed to sandboxed code.
+--- applies the same rule to it, so checking `path` covers both. Packages have
+--- it too: a game's scores are as easily cut short as the vault.
 function securefs.writeFileAtomic(path, content, session)
   local ok, err, norm = checkWrite(path, session)
   if not ok then return false, err end
@@ -781,7 +781,7 @@ function securefs.forSession(session)
     local fn = securefs[name]
     proxy[name] = function(a) return fn(a, session) end
   end
-  local TWO_ARGS = { "writeFile", "appendFile", "open", "rename", "copy" }
+  local TWO_ARGS = { "writeFile", "writeFileAtomic", "appendFile", "open", "rename", "copy" }
   for _, name in ipairs(TWO_ARGS) do
     local fn = securefs[name]
     proxy[name] = function(a, b) return fn(a, b, session) end

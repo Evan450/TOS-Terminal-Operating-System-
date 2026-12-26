@@ -52,6 +52,13 @@ test("every binding has two spaces before its description", #crowded == 0, table
 local same = true
 for i = 2, #helpAt do if helpAt[i] ~= helpAt[1] then same = false end end
 test("and the descriptions start in one column", same and #helpAt == rows, table.concat(helpAt, ","))
+-- The last lines said that every program follows the table. No program looks up
+-- four of its rows, and the manual and `keys set` say so.
+local all = table.concat(out, "\n")
+test("it does not promise what `keys set` takes back", not all:find("Every first-party", 1, true))
+for action in pairs(require("shell.keys").UNREAD) do
+  test("it says that nothing looks up " .. action, all:match("Not looked up by any program yet:[^\n]*" .. action) ~= nil)
+end
 local widest = 0
 for _, line in ipairs(out) do widest = math.max(widest, #line) end
 test("no line is wider than 80 columns", widest <= 80, widest)

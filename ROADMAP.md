@@ -2,16 +2,16 @@
 
 What is actually open. Generated from our working notes, which are not published — the notes interleave open work with a long done-history and occasional machine-local paths, so this is the extracted, scrubbed view of it. Do not hand-edit; raise an item in an issue or pull request instead.
 
-**28 open items.** This is the honest list, including the things deliberately *not* done and the reasons why — those entries are often the most useful ones to read before proposing a change.
+**29 open items.** This is the honest list, including the things deliberately *not* done and the reasons why — those entries are often the most useful ones to read before proposing a change.
 
 | Status | Count | Meaning |
 |---|---:|---|
 | Open bug | 0 | Known broken. Fixing one of these is the most valuable thing you can do. |
 | In progress | 1 | Started, unfinished. Ask before duplicating the work. |
-| Planned | 11 | Planned or under investigation. Most contributions belong here. |
+| Planned | 12 | Planned or under investigation. Most contributions belong here. |
 | Idea / far future | 16 | Idea, no commitment. Discuss before building. |
 
-**By area:** [Testing in the game](#testing-in-the-game) (5) · [Add-ons](#add-ons) (4) · [Packages](#packages) (4) · [Networking](#networking) (1) · [Security and accounts](#security-and-accounts) (2) · [Boot, memory and the kernel](#boot-memory-and-the-kernel) (4) · [Files and storage](#files-and-storage) (1) · [Shell and interface](#shell-and-interface) (3) · [The project](#the-project) (4)
+**By area:** [Testing in the game](#testing-in-the-game) (5) · [Add-ons](#add-ons) (4) · [Packages](#packages) (4) · [Networking](#networking) (1) · [Security and accounts](#security-and-accounts) (2) · [Boot, memory and the kernel](#boot-memory-and-the-kernel) (4) · [Files and storage](#files-and-storage) (1) · [Shell and interface](#shell-and-interface) (3) · [The project](#the-project) (5)
 
 The *Testing in the game* items need a real OpenComputers machine to check — the off-box suite runs on stock Lua and cannot see that class of bug. Many can now be run without Minecraft on the headless machine (`build/headless-session.py`); the rest are good contributions if you play the mod.
 
@@ -31,6 +31,9 @@ IN-WORLD CHECKS THE HEADLESS RUNNER CANNOT DO. Belongs with NEXT REAL-MINECRAFT 
 - `stock` on a transposer, then a slot number from `inventory` against the same stack through inv.stacks().
 - `components` with OpenSecurity's readers and door controller, an adapter on an ME controller and on an NTM battery, and the OpenGlasses terminal, recording the exact names the candidates below need.
 - after the key-table fix: `keys set quit F4`, then the picker, a delete confirm, both mail UIs, intercom and `rbmk skala`.
+- rbmk-control 1.1.0 on a real reactor: AZ-5 tried again until the rods are down, the line about it on the panel, and the telemetry after the network card was swapped. rc-pilot 1.3.1 with a key held and let go. Both before the pack is signed, if possible.
+- a screen block added or taken away with `calc` or `web` in front: it draws itself again at the new size (454f76a1).
+- a graphics card and a network card swapped while logged in.
 - docs/screenshots/rbmk.png: the supervisor's core map on a linked console, 640x400 at 80x25 (SHOTS.md has the method). The README shows files.png in its place until it exists.
 
 ### Next real-minecraft round
@@ -302,6 +305,13 @@ WHAT ITS BUILDERS LEFT. Small, none urgent.
 - kernel.pkgops did not fit once on a 2 MB Master with two people logged in, clusterd and ai-exec; the message was right, and a power cycle made the room. Splitting install from the rest would ask for less.
 - A schedule of the Foreman's that stopped because its account was locked stays off after the unlocking (its README says so). A password change in TOS ends no session, either.
 - HELPER ignores a .helper.cfg over 16 KB, learns nothing until a clock that was once in the future gets there, and does not refresh its tab's list when one comes back to it. A password given as an argument to a program of one's own is learned like any other word.
+- PaneUI, the kiosk, a user's name at the login and the emergency prompt take only English letters. textcol.typed does the rest elsewhere.
+- The helper tab takes no paste (M.paste is the hook for it).
+- The Monitor hides programs on other seats, from root too, while `ps -t` lists them. Better: dimmed, for admins and root.
+- `pkg install --all` names --yes and does not ask, as `upgrade --all` does now.
+- /etc/netfs-exports.cfg can be written only by root and with `protect off`. Meant that way; `netfs export` is the way to change it.
+- executor.lua's handOff is dead weight on the minimal system, which has no programs that own the screen. It could go to apps.lua; four tests look for its text in executor.lua.
+- A machine that started without a network card uses one from the next reboot on: the services the network brings start only at boot.
 
 ### Split tabs — two or more tabs sharing one screen
 
@@ -339,6 +349,21 @@ Translate TOS to other languages by the following priority table:
 |   10 | 🇺🇦 Ukrainian            | **Lower, but worthwhile if community interest appears** |
 
 ## The project
+
+### What the review of the add-ons left (2026-12-26)
+
+*Planned* · from the round *The operator's request of 2026-12-25*
+
+WHAT THE REVIEW OF THE ADD-ONS LEFT (2026-12-26). Every add-on was read and driven by two reviewers; what they found is fixed (the merges 4cdea30d and 516a7d3d, and 25267b11 to f762359a for TOS itself). None of this loses anything:
+
+- write has no Find and no undo. Find first.
+- web leaves out the text inside tables and forms, where many pages have their content. A table's rows and a form's text as plain lines.
+- printer: OpenPrinter queues 32 pages, so a longer job stops after 32 and says how far it came. It could wait for the queue and go on. The cost it shows for a line in colour 0 counts colour ink; the mod takes black.
+- snake and tetris keep no score when a game is quit in the middle, and snake drops a second turn within one step (a fast U-turn). In tetris a piece that locks partly above the board ends the game even when it completes a line. Whether that is meant: THE OPERATOR'S CALL.
+- stock could take clicks and the wheel; it no longer recommends the mouse driver, which it did not use.
+- `drive defrag` does not say which files it could not move (its answer has them, in `left`).
+- logwall with two walls: a line that one of them did not get is not sent to it again if the other did.
+- Some test leaves an empty TOS-Extras/dist behind; not known which.
 
 ### What the reviews left (2026-12-24)
 

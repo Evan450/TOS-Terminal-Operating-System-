@@ -162,7 +162,8 @@ local function transmit(lan, from, to, port, data)
   if lan.filter and lan.filter(from, to, data) == false then return true end
   local function arrive()
     for _, n in ipairs(lan.nodes) do
-      if n ~= from and n.up and (to == "*" or n.addr == to) then
+      -- A card hears only the ports that were opened on IT: a new one, none.
+      if n ~= from and n.up and (to == "*" or n.addr == to) and (n.ports == nil or n.ports[port]) then
         n.queue[#n.queue + 1] = { "modem_message", n.addr, from.addr, port, 1, data }
       end
     end
@@ -172,8 +173,43 @@ local function transmit(lan, from, to, port, data)
   return true
 end
 
+-- Give machine `n` a slot with a network card in it, and pullCard() and
+-- putCard(). `fit(card)` tells its component module what is in, and the
+-- machine gets the signals `kinds` for it.
+local function cardSlot(lan, n, addr, kinds, fit)
+  local card
+  function n:putCard(a)
+    local mine, ports = { address = a or addr }, {}
+    for k, fn in pairs({
+      open = function(p) if ports[p] then return false end ports[p] = true return true end,
+      close = function(p) if p then ports[p] = nil else for q in pairs(ports) do ports[q] = nil end end return true end,
+      isOpen = function(p) return ports[p] == true end, isWireless = function() return false end,
+      maxPacketSize = function() return LAN.MAX_PACKET end,
+      send = function(to, port, data) return transmit(lan, n, to, port, data) end,
+      broadcast = function(port, data) return transmit(lan, n, "*", port, data) end,
+    }) do
+      mine[k] = method(function(...)
+        if card ~= mine then error("no such component", 0) end
+        return fn(...)
+      end)
+    end
+    card, n.addr, n.ports = mine, mine.address, ports
+    fit(mine)
+    n.queue[#n.queue + 1] = kinds.added(mine)
+  end
+  function n:pullCard()
+    local was = card
+    card, n.ports = nil, {}
+    fit(nil)
+    n.queue[#n.queue + 1] = kinds.removed(was)
+  end
+  n:putCard(addr)
+  n.queue = {}
+end
+
 --- Add a machine. `opts.disk` is a LAN.disk (made if absent), `opts.loaded`
---- extra modules, `opts.config` tos.cfg values.
+--- extra modules, `opts.config` tos.cfg values. `n:pullCard()` takes its
+--- network card out, `n:putCard([address])` puts it, or another one, in.
 function lan_mt:node(name, addr, opts)
   opts = opts or {}
   local lan = self
@@ -222,23 +258,22 @@ function lan_mt:node(name, addr, opts)
       end
     end,
   }
-  local modem = { address = addr }
-  for k, fn in pairs({
-    open = function() return true end, close = function() return true end,
-    isOpen = function() return true end, isWireless = function() return false end,
-    maxPacketSize = function() return LAN.MAX_PACKET end,
-    send = function(to, port, data) return transmit(lan, n, to, port, data) end,
-    broadcast = function(port, data) return transmit(lan, n, "*", port, data) end,
-  }) do modem[k] = method(fn) end
+  local card
   loaded["component"] = {
     list = function(kind)
-      local done = kind ~= "modem"
-      return function() if not done then done = true; return addr, "modem" end end
+      local done = kind ~= "modem" or not card
+      return function() if not done then done = true; return card.address, "modem" end end
     end,
-    proxy = function(a) return a == addr and modem or n.disk.proxy end,
-    isAvailable = function(kind) return kind == "modem" end,
-    modem = modem,
+    proxy = function(a)
+      if card and a == card.address then return card end
+      return a == n.disk.proxy.address and n.disk.proxy or nil, "no such component"
+    end,
+    isAvailable = function(kind) return kind == "modem" and card ~= nil end,
   }
+  cardSlot(lan, n, addr, {
+    added = function(c) return { "component_added", c.address, "modem" } end,
+    removed = function(c) return { "component_removed", c.address, "modem" } end,
+  }, function(c) card, loaded["component"].modem = c, c end)
   local function logger(level)
     return function(tag, msg)
       n.logs[#n.logs + 1] = level .. " " .. tostring(tag) .. ": " .. tostring(msg)
@@ -335,14 +370,15 @@ function lan_mt:openos(name, addr, path, cfg, edit)
   local lan = self
   local n = { name = name, addr = addr, queue = {}, up = true, prints = {}, booted = lan.clock }
   local listeners, timers, nextTimer = {}, {}, 0
-  local modem = { address = addr }
-  for k, fn in pairs({
-    open = function() return true end, close = function() return true end,
-    send = function(to, port, data) return transmit(lan, n, to, port, data) end,
-    broadcast = function(port, data) return transmit(lan, n, "*", port, data) end,
-  }) do modem[k] = method(fn) end
+  local parts = {}
+  function parts.isAvailable(t) return t == "modem" and parts.modem ~= nil end
+  -- As OpenOS tells it: the primary card is there, or is not.
+  cardSlot(lan, n, addr, {
+    added = function() return { "component_available", "modem" } end,
+    removed = function() return { "component_unavailable", "modem" } end,
+  }, function(c) parts.modem = c end)
   local mods = {
-    component = { isAvailable = function(t) return t == "modem" end, modem = modem },
+    component = parts,
     computer = { uptime = function() return lan.clock - n.booted end,
                  address = function() return "computer-" .. addr end },
     filesystem = { exists = function() return cfg ~= nil end },

@@ -84,6 +84,12 @@ function fmt.charCount(s)
   return #codepoints(s)
 end
 
+--- The first `n` characters of `s`: never half of one.
+function fmt.cut(s, n)
+  if fmt.charCount(s) <= n then return s end
+  return s:sub(1, (utf8 and utf8.len(s) and utf8.offset(s, n + 1) or n + 1) - 1)
+end
+
 -- ── Sanitizing ────────────────────────────────────────────────────────
 -- Control bytes are stripped, always, and this is not cosmetic: the text
 -- written to a page becomes part of an ITEM's NBT, and the title becomes

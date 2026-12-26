@@ -371,6 +371,7 @@ function M.run(ctx)
         -- Seen on the headless machine: quitting calc from the CLI left a
         -- blank screen -- no prompt, no header -- until the operator
         -- typed blind. (test_cli_refocus.lua)
+        if D.invalidate then D.invalidate() end
         redraw()
         if refocused then refocused() end
         paint()
@@ -381,8 +382,14 @@ function M.run(ctx)
         listed()
         paint()
       elseif sig == "screen_resized" then
+        --! Not under a program: this prompt came up over it, and the program
+        --! was still there. tos_focus has the new size once the seat is back.
+        --! (test_cli_refocus.lua)
+        local k = _G._TOS and _G._TOS.kernel
         local w, h = sizeNow()
-        if w ~= W or h ~= H then redraw(); paint() end
+        if (w ~= W or h ~= H) and not (k and k.isForeground and not k.isForeground()) then
+          redraw(); paint()
+        end
       elseif sig == "tos_interrupt" then
         -- ^C, by the kernel's name for it. The prompt waited for OpenOS's,
         -- "interrupted", which never comes.

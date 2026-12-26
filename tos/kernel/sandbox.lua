@@ -585,6 +585,17 @@ local function makeSafeComponent(caps, opts)
     return g
   end
 
+  -- A device as a program is given it. The card of a full-screen program
+  -- stops drawing while something else is in front of it (kernel/glass.lua).
+  local function given(ctype, px)
+    if ctype == "modem" then return modemView(px) end
+    if ctype == "gpu" then
+      local ok, glass = pcall(require, "kernel.glass")
+      if ok and type(glass) == "table" then return glass.over(px) end
+    end
+    return px
+  end
+
   -- Resolved per call, not once at build time: seats come and go with
   -- hot-plug, and a sandbox env outlives any single screen.
   local function seatDenies(addr, ctype)
@@ -618,8 +629,7 @@ local function makeSafeComponent(caps, opts)
       return nil, "access denied"
     end
     if seatDenies(addr, ctype) then return nil, "not your seat" end
-    if ctype == "modem" then return modemView(comp.proxy(addr)) end
-    return comp.proxy(addr)
+    return given(ctype, comp.proxy(addr))
   end
 
   function safe.type(addr) return comp.type(addr) end
@@ -646,6 +656,10 @@ local function makeSafeComponent(caps, opts)
     if ctype == "modem" and (method == "open" or method == "close") then
       return modemView(comp.proxy(addr))[method](...)
     end
+    if ctype == "gpu" then
+      local px = given(ctype, comp.proxy(addr))
+      if px and px[method] then return px[method](...) end
+    end
     return comp.invoke(addr, method, ...)
   end
 
@@ -662,10 +676,9 @@ local function makeSafeComponent(caps, opts)
     -- the machine's first device — same reasoning as safe.list.
     if SEAT_SCOPED_TYPES[ctype] then
       local mine = seatOwnAddress(ctype)
-      if mine then return comp.proxy(mine) end
+      if mine then return given(ctype, comp.proxy(mine)) end
     end
-    if ctype == "modem" then return modemView(comp.getPrimary(ctype)) end
-    return comp.getPrimary(ctype)
+    return given(ctype, comp.getPrimary(ctype))
   end
 
   return safe

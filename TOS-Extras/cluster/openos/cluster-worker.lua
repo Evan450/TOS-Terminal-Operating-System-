@@ -269,11 +269,12 @@ local function sendFrame(addr, frame)
   end
   local data = serialization.serialize(frame)
   if #data > MAX_FRAME then return false, "frame too large" end
-  if addr then
-    return modem.send(addr, workerPort, data)
-  else
-    return modem.broadcast(workerPort, data)
-  end
+  -- A card that has been taken out raises.
+  local ok, sent, why
+  if addr then ok, sent, why = pcall(modem.send, addr, workerPort, data)
+  else ok, sent, why = pcall(modem.broadcast, workerPort, data) end
+  if not ok then return false, tostring(sent) end
+  return sent, why
 end
 
 -- ============================================================
@@ -603,6 +604,14 @@ end
 
 event.listen("modem_message", handleIncoming)
 
+-- A card put back in, or another one in its place, has no port open.
+local function cardIn(_, kind)
+  if kind ~= "modem" then return end
+  modem = component.modem
+  modem.open(workerPort)
+end
+event.listen("component_available", cardIn)
+
 -- Initial registration: broadcast REGISTER until we get a REGISTER_ACK.
 -- Repeat every REGISTER_RETRY seconds until managerAddr is known, then
 -- fall silent. A Manager that restarted knows no workers and pings none, so
@@ -640,6 +649,7 @@ while not stopping do
 end
 
 event.ignore("modem_message", handleIncoming)
+event.ignore("component_available", cardIn)
 if regTimer then event.cancel(regTimer) end
-modem.close(workerPort)
+pcall(modem.close, workerPort)
 print("[cluster-worker] shut down")

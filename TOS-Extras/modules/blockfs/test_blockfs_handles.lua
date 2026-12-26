@@ -25,6 +25,7 @@ end
 
 local base = ((arg and arg[0]) or "modules/blockfs/x"):gsub("[^/\\]*$", "")
 local ROOT = base .. "../../"
+package.path = base .. "usr/lib/?.lua;" .. package.path      -- blockfs.repair
 local B = dofile(base .. "usr/lib/blockfs.lua")
 
 local function drive(kb)

@@ -44,8 +44,11 @@ def test_every_case_matches_the_readme():
 
 
 def test_a_changed_readme_is_caught():
-    out = fc.readme_mismatches(README.replace("about 450 KB free", "about 300 KB free"))
-    assert out == ["1536K: the README no longer says 'about 450 KB free after you log in'"]
+    # The figure comes from the case: it changes with every new measurement.
+    claim = next(c.free_claim for c in fc.CASES if c.name == "1536K")
+    assert README.count(claim) == 1
+    out = fc.readme_mismatches(README.replace(claim, claim.replace("KB", "MB")))
+    assert out == [f"1536K: the README no longer says {claim!r}"]
 
 
 def test_the_panels_floor_is_bootcfgs():

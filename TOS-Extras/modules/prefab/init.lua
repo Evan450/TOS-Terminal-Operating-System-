@@ -33,7 +33,7 @@ local isQuit, quitLabel, K = U.isQuit, U.quitLabel, U.K
 local ulen, pad = U.ulen, U.pad
 V.fitKeys, V.wrap = U.fitKeys, U.wrap
 
-V.KEY_LINES = { "R Rect  C Copy", "V Paste U Undo", "A Add   M Report", "S Save  O Open" }
+V.KEY_LINES = { "R Rect  C Copy", "V Paste U Undo", "A Add  M Report", "S Save  O Open" }
 
 --- A name typed into the designer with no folder: in the user's own.
 local function inHome(name)
@@ -56,10 +56,19 @@ end
 --! The sandbox's fs.writeFile refuses by returning false and a reason, not
 --! by throwing, so `pcall` alone calls a refused write a success, and its
 --! second value is only that false. (test_prefab_links.lua)
+local function put(path, data)
+  local ok, done, why = pcall(fs.writeFile, path, data)
+  if not ok then return false, tostring(done) end
+  if done == false or done == nil then return false, tostring(why or "the write was refused") end
+  return true
+end
+
 local function writeFile(path, data)
   if not (fs and fs.writeFile) then return false, "nothing here can write a file" end
   path = inFull(path)
   if notFull(path) then return false, notFull(path) end
+  local dir = path:match("^(.+)/[^/]*$")
+  if dir and fs.isDirectory and not fs.isDirectory(dir) then return false, "there is no folder " .. dir end
   -- Writing a file empties it first: one that will not fit is not begun.
   local free = fs.spaceFree and fs.spaceFree(path)
   -- 0 is a share that did not answer, not a full one.
@@ -67,10 +76,24 @@ local function writeFile(path, data)
     local short = #data - free - (fs.exists(path) and fs.size(path) or 0)
     if short > 0 then return false, string.format("not enough room: %d bytes short", short) end
   end
-  local ok, done, why = pcall(fs.writeFile, path, data)
-  if not ok then return false, tostring(done) end
-  if done == false or done == nil then return false, tostring(why or "the write was refused") end
-  return true
+  --! With room for both, the new one is written beside the old and then takes
+  --! its name, so a power cut in the middle costs neither. The name is the one
+  --! the kernel's own saves use, which the next boot puts right.
+  if fs.exists and fs.exists(path) and fs.rename and type(free) == "number" and free >= #data + 1024 then
+    local tmp = path .. ".tos-tmp"
+    local ok, why = put(tmp, data)
+    if ok then
+      pcall(fs.remove, path)
+      if fs.exists(path) then pcall(fs.remove, tmp); return false, "the old file could not be replaced" end
+      local okR, moved = pcall(fs.rename, tmp, path)
+      if okR and moved then return true end
+      return false, "it is in " .. tmp .. ", which could not be renamed"
+    end
+    local begun = fs.exists(tmp)
+    pcall(fs.remove, tmp)
+    if begun then return false, why end
+  end                                                -- a folder that takes no new file
+  return put(path, data)
 end
 
 local function saveFile(path, bp) return writeFile(path, B.serialize(bp)) end
@@ -228,14 +251,22 @@ local function ui(o, bp, path)
     S.fill(1, 2, Wd, 1, S.mono and "-" or "─", T.dim, T.bg)
   end
 
+  --! The list follows the block in hand: on 50x16 it holds four, and a fifth
+  --! one, just added, was nowhere to be seen.
+  local ROWS = GH - 8
+  local function firstBlock()
+    return math.max(1, math.min(current - math.floor(ROWS / 2), #bp.order - ROWS + 1))
+  end
+
   local function drawPanel()
     S.fill(PX - 1, GY, PANEL + 1, GH, " ", T.fg, T.bg)
     for y = GY, GY + GH - 1 do S.set(PX - 1, y, S.mono and "|" or "│", T.dim, T.bg) end
     local y = GY
     S.set(PX + 1, y, "Blocks", T.dim, T.bg)
     y = y + 1
-    for i, ch in ipairs(bp.order) do
-      if y > GY + GH - 8 then break end
+    local first = firstBlock()
+    for i = first, math.min(#bp.order, first + ROWS - 1) do
+      local ch = bp.order[i]
       local isSel = i == current
       S.set(PX, y, pad((i <= 9 and tostring(i) or " ") .. " " .. ch .. " " .. bp.palette[ch].label, PANEL - 1),
         isSel and T.selfg or T.fg, isSel and T.selbg or T.bg)
@@ -264,28 +295,28 @@ local function ui(o, bp, path)
       quitLabel() .. " Quit", Wd - 2), Wd - 2), T.bg, T.border)
   end
 
-  local function draw() header(); drawGrid(); drawPanel(); footer() end
+  local function draw() S.show(function() header(); drawGrid(); drawPanel(); footer() end) end
 
-  --- Keep the cursor on the screen. Says whether the view moved.
+  --- Keep the cursor on the screen.
   local function follow()
-    local ou, ov = su, sv
     if cu <= su then su = cu - 1 elseif cu > su + GW then su = cu - GW end
     if cv <= sv then sv = cv - 1 elseif cv > sv + GH then sv = cv - GH end
-    return ou ~= su or ov ~= sv
   end
 
   local function moveTo(u, v)
     local uw, vh = view()
-    local ou, ov = cu, cv
     cu, cv = math.max(1, math.min(uw, u)), math.max(1, math.min(vh, v))
-    if follow() or corner then drawGrid() else drawCell(ou, ov); drawCell(cu, cv) end
-    drawPanel()
+    follow()
   end
 
   local function remember(u)
     if not u then return end
     undoList[#undoList + 1] = u
-    if #undoList > 32 then table.remove(undoList, 1) end
+    local cells = 0
+    for _, one in ipairs(undoList) do cells = cells + #one end
+    while #undoList > 32 or #undoList > 1 and cells > 12288 do
+      cells = cells - #table.remove(undoList, 1)
+    end
     dirty = true
   end
 
@@ -297,7 +328,7 @@ local function ui(o, bp, path)
   end
 
   local kit = U.kit(S, draw)
-  local popup, nextKey, prompt, yesNo = kit.popup, kit.nextKey, kit.prompt, kit.yesNo
+  local prompt, yesNo = kit.prompt, kit.yesNo
 
   local function addBlock()
     local ch = B.freeKey(bp)
@@ -316,12 +347,11 @@ local function ui(o, bp, path)
   end
 
   local function report()
-    popup("What this takes", V.reportLines(bp, robotSlots), "Any key to go back", 0)
-    nextKey()
+    kit.read("What this takes", V.reportLines(bp, robotSlots))
   end
 
   local function save()
-    local name = askSave(kit, "Save blueprint", path, bp.name:gsub("%W+", "-"):lower() .. ".bp")
+    local name = askSave(kit, "Save blueprint", path, B.fileName(bp.name, ".bp"))
     if not name then return end
     local ok, err = saveFile(name, bp)
     if ok then path, dirty = name, false; say("Saved " .. name .. ".")
@@ -346,11 +376,10 @@ local function ui(o, bp, path)
 
   local function selected() return bp.order[current] end
 
-  draw()
-  while true do
-    local kind, ch, code, button, how = U.pullEvent()
+  --- One event. Says "quit" to end the designer.
+  local function handle(kind, ch, code, button, how)
     local redraw = true
-    if kind == "tos_focus" then draw(); redraw = false
+    if kind == "tos_focus" then S.forget(); draw(); redraw = false
     elseif kind == "mouse" then
       -- ch and code carry x and y here: OC's touch is (x, y, button).
       local mx, my = ch, code
@@ -362,33 +391,33 @@ local function ui(o, bp, path)
           cu, cv = u, v
           if button == 1 then paintHere(nil) else paintHere(selected()) end
         end
-      elseif how == "touch" and mx >= PX and my > GY and my <= GY + #bp.order then
-        current = my - GY
+      elseif how == "touch" and mx >= PX and my > GY and my <= GY + math.min(ROWS, #bp.order) then
+        current = firstBlock() + my - GY - 1
       end
     elseif kind == "key" then
       status = nil
-      local c = ch and ch > 0 and string.char(ch):lower() or ""
+      local c = ch and ch > 0 and ch < 128 and string.char(ch):lower() or ""
       local _, _, deep = view()
       if isQuit(ch, code) then
         if corner then corner = nil
-        elseif not dirty or yesNo("Leave without saving?") then break end
-      elseif code == K.LEFT then moveTo(cu - 1, cv); redraw = false; footer()
-      elseif code == K.RIGHT then moveTo(cu + 1, cv); redraw = false; footer()
-      elseif code == K.UP then moveTo(cu, cv - 1); redraw = false; footer()
-      elseif code == K.DOWN then moveTo(cu, cv + 1); redraw = false; footer()
+        elseif not dirty or yesNo("Leave without saving?") then return "quit" end
+      elseif code == K.LEFT then moveTo(cu - 1, cv)
+      elseif code == K.RIGHT then moveTo(cu + 1, cv)
+      elseif code == K.UP then moveTo(cu, cv - 1)
+      elseif code == K.DOWN then moveTo(cu, cv + 1)
       elseif code == K.PGUP then slice = math.min(deep, slice + 1)
       elseif code == K.PGDN then slice = math.max(1, slice - 1)
       elseif code == K.TAB then current = current % math.max(1, #bp.order) + 1
       elseif c == " " then if corner then corner = nil else paintHere(selected()) end
       elseif code == K.DEL or code == K.BACK then
         if corner then
-          remember(B.paint(bp, B.rect(bp, axis, slice, corner[1], corner[2], cu, cv), nil))
+          remember(B.fill(bp, axis, slice, corner[1], corner[2], cu, cv, nil))
           corner = nil
         else paintHere(nil) end
       elseif c == "x" or c == "y" or c == "z" then setView(c)
       elseif c == "r" then
         if corner then
-          remember(B.paint(bp, B.rect(bp, axis, slice, corner[1], corner[2], cu, cv), selected()))
+          remember(B.fill(bp, axis, slice, corner[1], corner[2], cu, cv, selected()))
           corner = nil
         else corner = { cu, cv } end
       elseif c == "c" then
@@ -414,6 +443,16 @@ local function ui(o, bp, path)
     end
     if redraw then draw() end
   end
+
+  draw()
+  repeat
+    local done, short = U.guard(handle, U.pullEvent())
+    if short then
+      undoList, clip, corner = {}, nil, nil
+      say("Not enough memory for that here. Undo and the copy are gone.", "warn")
+      draw()
+    end
+  until done == "quit"
   S.fill(1, 1, Wd, Ht, " ", T.fg, T.bg)
 end
 
@@ -783,7 +822,7 @@ local function prefabCmd(args, o)
     if not args[2] then o("Which blueprint?", 0xFF5555); return end
     local bp, err = loadFile(args[2])
     if not bp then o(tostring(err), 0xFF5555); return end
-    local slots = math.max(1, math.min(64, tonumber(args[3]) or 16))
+    local slots = math.floor(math.max(1, math.min(64, tonumber(args[3]) or 16)))
     local colours = { title = 0xFFFF55, fg = 0xFFFFFF, hi = 0x55FF55, warn = 0xFF5555 }
     for _, l in ipairs(V.reportLines(bp, slots)) do o(l[1], colours[l[2]]) end
     return

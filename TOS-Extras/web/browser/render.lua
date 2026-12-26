@@ -21,8 +21,9 @@ local render = {}
 
 -- ============================================================
 -- Entities (§6.2: "decode to the closest thing the T1/T2 font
--- actually has" -- plain ASCII substitutes, never a glyph the font
--- might not have, and never a blank box).
+-- actually has" -- plain ASCII substitutes for signs, never a glyph the
+-- font might not have, and never a blank box; a letter is itself, as it
+-- is when the page has it in UTF-8).
 -- ============================================================
 local ENTITIES = {
   amp = "&", lt = "<", gt = ">", quot = "\"", apos = "'",
@@ -33,7 +34,40 @@ local ENTITIES = {
   laquo = "<<", raquo = ">>", middot = "*", bull = "*",
   deg = " deg", plusmn = "+/-", times = "x", divide = "/",
   frac12 = "1/2", frac14 = "1/4", frac34 = "3/4",
+  shy = "", zwnj = "", zwj = "",
 }
+
+-- The same signs by number, and by the numbers Windows gave some of them, which
+-- pages use all the same. "it&#8217;s" was "it?s".
+local SIGNS = {
+  [160] = "nbsp", [169] = "copy", [171] = "laquo", [173] = "shy", [174] = "reg", [176] = "deg",
+  [177] = "plusmn", [183] = "middot", [187] = "raquo", [188] = "frac14", [189] = "frac12",
+  [190] = "frac34", [215] = "times", [247] = "divide", [8203] = "shy", [8204] = "zwnj", [8205] = "zwj",
+  [8209] = "mdash", [8211] = "ndash", [8212] = "mdash", [8216] = "lsquo", [8217] = "rsquo",
+  [8218] = "sbquo", [8220] = "ldquo", [8221] = "rdquo", [8222] = "bdquo", [8226] = "bull",
+  [8230] = "hellip", [8482] = "trade", [8722] = "minus",
+  [133] = "hellip", [145] = "lsquo", [146] = "rsquo", [147] = "ldquo", [148] = "rdquo",
+  [149] = "bull", [150] = "ndash", [151] = "mdash",
+}
+
+-- The named letters are the characters 192 to 255, in this order.
+local LETTERS = {}
+do
+  local n = 192
+  for name in ([[Agrave Aacute Acirc Atilde Auml Aring AElig Ccedil Egrave Eacute Ecirc Euml Igrave
+    Iacute Icirc Iuml ETH Ntilde Ograve Oacute Ocirc Otilde Ouml times Oslash Ugrave Uacute Ucirc Uuml
+    Yacute THORN szlig agrave aacute acirc atilde auml aring aelig ccedil egrave eacute ecirc euml igrave
+    iacute icirc iuml eth ntilde ograve oacute ocirc otilde ouml divide oslash ugrave uacute ucirc uuml
+    yacute thorn yuml]]):gmatch("%a+") do
+    LETTERS[name], n = n, n + 1
+  end
+end
+
+local function byNumber(n)
+  if n >= 32 and n < 127 then return string.char(n) end
+  if SIGNS[n] then return ENTITIES[SIGNS[n]] end
+  return (n >= 192 and n < 0x2000 or n >= 0x2E80 and n < 0xD800) and utf8.char(n) or "?"
+end
 
 --! No pattern in this file may run over text of 500 characters or more: OC
 --! does that in a matcher written in Lua, some 540 instructions for every
@@ -41,10 +75,9 @@ local ENTITIES = {
 --! 205 KB in long paragraphs ended in "too long without yielding". Plain finds
 --! stay in C, and so do patterns on short pieces. (test_web_big_page.lua)
 
---- Decode HTML entities in `s` to plain ASCII. Pure. An entity this
---- table (or a numeric reference under 128) doesn't cover becomes "?",
---- the honest-substitute rule above -- never left as a literal "&...;"
---- and never a byte the screen can't show.
+--- Decode HTML entities in `s`. Pure. One that is neither a letter nor in
+--- the table becomes "?", the honest-substitute rule above -- never left as
+--- a literal "&...;" and never something the screen can't show.
 function render.decodeEntities(s)
   local at = s:find("&", 1, true)
   if not at then return s end
@@ -56,7 +89,8 @@ function render.decodeEntities(s)
       local x, d = name:match("^#([xX]?)(%x+)$")
       local n = d and tonumber(d, x ~= "" and 16 or 10)
       out[#out + 1] = s:sub(from, at - 1)
-      if n then out[#out + 1] = (n >= 32 and n < 127) and string.char(n) or "?"
+      if n then out[#out + 1] = byNumber(n)
+      elseif LETTERS[name] then out[#out + 1] = byNumber(LETTERS[name])
       elseif name:find("^%a") then out[#out + 1] = ENTITIES[name:lower()] or "?"
       else out[#out + 1] = whole end
       from = at + #whole
@@ -66,6 +100,19 @@ function render.decodeEntities(s)
   end
   out[#out + 1] = s:sub(from)
   return table.concat(out)
+end
+
+-- s:gsub(find, put), for one byte at a time in a text of any length.
+local function inPieces(s, find, put)
+  local out = {}
+  for i = 1, #s, 400 do out[#out + 1] = s:sub(i, i + 399):gsub(find, put) end
+  return table.concat(out)
+end
+
+--! A page in the letters of old Windows has no UTF-8 in it, and each of its
+--! accents was a byte the screen has no sign for.
+local function fromWindows(s)
+  return inPieces(s, "[\128-\255]", function(c) return byNumber(c:byte()) end)
 end
 
 -- Every run of whitespace as one space.
@@ -115,9 +162,13 @@ function render.resolve(page, href)
   return scheme .. ":" .. host .. "/" .. table.concat(out, "/") .. rest
 end
 
---- An href as the address it stands for: "&amp;" is one "&", and what an
---- address may not hold (a space, a letter outside ASCII) goes as its bytes.
---- An entity it does not know is left as it is: a "?" would change the page.
+--- `s` with what an address may not hold (a space, a letter outside ASCII) as
+--- its bytes. Pure.
+function render.address(s)
+  return (s:gsub("[%c \128-\255]", function(c) return string.format("%%%02X", c:byte()) end))
+end
+
+--- An href as the address it stands for: "&amp;" is one "&". An entity it does not know is left as it is: a "?" would change the page.
 local function hrefText(s)
   s = s:gsub("^%s+", ""):gsub("%s+$", "")
   s = s:gsub("&#([xX]?)(%x+);", function(x, d)
@@ -125,7 +176,7 @@ local function hrefText(s)
     return n and n < 0x110000 and utf8.char(n) or nil
   end)
   s = s:gsub("&(%a+);", { amp = "&", lt = "<", gt = ">", quot = "\"", apos = "'" })
-  return (s:gsub("[%c \128-\255]", function(c) return string.format("%%%02X", c:byte()) end))
+  return render.address(s)
 end
 
 --- Does an address name something other than a web page (a mail address)?
@@ -223,14 +274,20 @@ render._attrOf = attrOf   -- test hook
 
 -- Tags whose own content is never rendered at all (and, for the paired
 -- ones, whose text between open and close is dropped wholesale).
+-- <noscript> is not one: it is written for a browser without scripts, and it is
+-- often all such a page has to say.
 local SKIP_ELEMENT = { script = true, style = true, head = true, title = true,
-  table = true, form = true, select = true, noscript = true }
+  table = true, form = true, select = true }
 
 -- Tags that end whatever inline run was accumulating and start a new
 -- block. Headings keep their level so the caller can add a blank line
 -- around them; everything else is plain prose.
+--! One that is missing runs into the text before it: <dt>Apple</dt><dd>A fruit
+--! read "AppleA fruit".
 local BLOCK_TAG = { p = true, div = true, section = true, article = true,
-  header = true, footer = true, nav = true, blockquote = true,
+  header = true, footer = true, nav = true, blockquote = true, main = true,
+  aside = true, figure = true, figcaption = true, dl = true, dt = true, dd = true,
+  address = true, details = true, summary = true, center = true, hr = true,
   h1 = true, h2 = true, h3 = true, h4 = true, h5 = true, h6 = true }
 
 local VOID_TAG = { br = true, hr = true, img = true, input = true,
@@ -253,15 +310,23 @@ local function newState()
     inPre = false,
     preLines = nil,
     preLine = nil,
-    linkStack = {},        -- nested <a> depth guard (never actually nests)
     curLinkUrl = nil,
     listStack = {},        -- { kind="ul"|"ol", n=counter }
-    liDepth = 0,
   }
+end
+
+-- A link can stand around several blocks, or inside a <pre>: what it said so
+-- far, up to a point, since one that never closes takes the rest of the page.
+local function linkSays(st)
+  if #st.linkText < 200 then
+    st.linkText = st.linkText .. " " .. table.concat(st.buf, "", st.linkBufStart)
+  end
+  st.linkBufStart = 1
 end
 
 local function flushInline(st)
   local text = table.concat(st.buf)
+  if st.curLinkUrl then linkSays(st) end
   -- Collapse ALL whitespace (HTML's own rule -- a literal newline in the
   -- source is just readability and must collapse like a space), THEN
   -- turn the <br> sentinel into the one kind of break that survives:
@@ -284,8 +349,11 @@ local function flushInline(st)
   while to >= from and text:sub(to, to):find("%s") do to = to - 1 end
   text = text:sub(from, to)
   if text ~= "" then
-    local prefix = nil
-    if st.kind == "li" then
+    local prefix, kind = nil, st.kind
+    if st.item == "new" then
+      --! The first text of an item gets its mark, whatever it stands in: with
+      --! a <p> inside, as every list written in Markdown with blank lines
+      --! between its items has, there was none.
       local top = st.listStack[#st.listStack]
       if top and top.kind == "ol" then
         top.n = top.n + 1
@@ -293,9 +361,10 @@ local function flushInline(st)
       else
         prefix = "- "
       end
-      prefix = string.rep("  ", math.max(0, #st.listStack - 1)) .. prefix
-    end
-    st.blocks[#st.blocks + 1] = { kind = st.kind, text = text, prefix = prefix }
+      prefix, kind = string.rep("  ", math.max(0, #st.listStack - 1)) .. prefix, "li"
+      st.item = string.rep(" ", #prefix)
+    elseif st.item then prefix = st.item end      -- more of it stands under the first
+    st.blocks[#st.blocks + 1] = { kind = kind, text = text, prefix = prefix }
   end
   st.buf = {}
 end
@@ -310,6 +379,20 @@ local function flushPre(st)
   end
   st.preLines = nil
   st.inPre = false
+end
+
+local function endLink(st)
+  if not st.curLinkUrl then return end
+  local rest = table.concat(st.buf, "", st.linkBufStart)
+  local text = collapse(st.linkText .. " " .. rest):gsub("^ ", ""):gsub(" $", "")
+  st.links[#st.links + 1] = { url = st.curLinkUrl, text = text ~= "" and text or st.curLinkUrl }
+  local mark, last = string.format(" [%d] ", #st.links), st.blocks[#st.blocks]
+  --! A link around a heading or a <div>, as every list of news has, left its
+  --! number on a line by itself and its words out of the references.
+  if st.inPre then st.preLine[#st.preLine + 1] = mark:sub(2, -2)
+  elseif #st.blocks > st.linkBlock and last.text and not rest:find("%S") then last.text = last.text .. mark:sub(1, -2)
+  else st.buf[#st.buf + 1] = mark end
+  st.curLinkUrl, st.linkBufStart, st.linkText, st.linkBlock = nil, nil, nil, nil
 end
 
 local function startTag(st, tok)
@@ -328,7 +411,8 @@ local function startTag(st, tok)
     return
   end
   if VOID_TAG[name] or tok.selfclose then
-    if name == "br" then
+    if name == "hr" then flushInline(st)
+    elseif name == "br" then
       if st.inPre then
         if st.preLine then st.preLines[#st.preLines + 1] = table.concat(st.preLine) end
         st.preLine = {}
@@ -350,15 +434,17 @@ local function startTag(st, tok)
   end
   if name == "ul" or name == "ol" then
     flushInline(st)
-    st.listStack[#st.listStack + 1] = { kind = name, n = 0 }
+    local n = name == "ol" and tonumber(attrOf(tok.raw, "start") or "")
+    st.listStack[#st.listStack + 1] = { kind = name, n = n and math.floor(n) - 1 or 0 }
     return
   end
   if name == "li" then
     flushInline(st)
-    st.kind = "li"
+    st.kind, st.item = "p", "new"
     return
   end
   if name == "a" then
+    endLink(st)                             -- one never stands inside another
     local href = hrefText(attrOf(tok.raw, "href") or "")
     if href ~= "" and not href:match("^#") and not href:lower():match("^javascript:") then
       st.curLinkUrl = href
@@ -367,6 +453,7 @@ local function startTag(st, tok)
       -- block since the last flush, which was every word of the
       -- paragraph the link happened to sit in.
       st.linkBufStart = #st.buf + 1
+      st.linkText, st.linkBlock = "", #st.blocks
     end
     return
   end
@@ -389,23 +476,15 @@ local function endTag(st, tok)
     return
   end
   if name == "pre" then flushPre(st); return end
-  if name == "a" then
-    if st.curLinkUrl then
-      local start = st.linkBufStart or (#st.buf + 1)
-      local text = table.concat(st.buf, "", start):gsub("^%s+", ""):gsub("%s+$", "")
-      st.links[#st.links + 1] = { url = st.curLinkUrl, text = text ~= "" and text or st.curLinkUrl }
-      st.buf[#st.buf + 1] = string.format(" [%d] ", #st.links)
-      st.curLinkUrl = nil
-      st.linkBufStart = nil
-    end
-    return
-  end
+  if name == "a" then return endLink(st) end
   if name == "li" then
     flushInline(st)
-    st.kind = "p"
+    st.kind, st.item = "p", nil
     return
   end
   if name == "ul" or name == "ol" then
+    flushInline(st)
+    st.item = nil
     if #st.listStack > 0 then st.listStack[#st.listStack] = nil end
     return
   end
@@ -417,8 +496,9 @@ end
 
 local function addText(st, text)
   if st.skip then return end
-  text = render.decodeEntities(text)
+  text = render.decodeEntities(utf8.len(text) and text or fromWindows(text))
   if st.inPre then
+    if st.curLinkUrl and #st.linkText < 200 then st.linkText = st.linkText .. text end
     local first = true
     split(text, "\n", function(part)
       if not first then
@@ -426,7 +506,12 @@ local function addText(st, text)
         st.preLine = {}
       end
       first = false
-      if part ~= "" then st.preLine[#st.preLine + 1] = part end
+      -- A tab is one cell of the screen, and moved the columns after it.
+      split(part, "\t", function(piece)
+        if piece ~= "" then st.preLine[#st.preLine + 1] = piece end
+        st.preLine[#st.preLine + 1] = "    "
+      end)
+      st.preLine[#st.preLine] = nil
     end)
   else
     st.buf[#st.buf + 1] = text
@@ -446,7 +531,9 @@ function render.toBlocks(html)
       startTag(st, tok)
     end
   end)
-  if st.inPre then flushPre(st) else flushInline(st) end
+  if not st.inPre then flushInline(st) end
+  endLink(st)
+  if st.inPre then flushPre(st) end
   return st.blocks, st.links, st.base and hrefText(st.base)
 end
 
@@ -455,6 +542,19 @@ end
 -- sideways -- the caller's job, not this module's: a pre block's lines
 -- are handed through unmodified, however wide they are).
 -- ============================================================
+
+--- How many columns `s` takes: one a character, whatever its bytes; and one a
+--- byte where they make no characters.
+function render.cols(s) return utf8.len(s) or #s end
+
+--- Columns `a` to `b` of `s`.
+function render.cut(s, a, b)
+  if #s <= b - a + 1 and a == 1 then return s end
+  local n = utf8.len(s)
+  if not n or n == #s then return s:sub(a, b) end
+  if a > n then return "" end
+  return s:sub(utf8.offset(s, a), b >= n and #s or utf8.offset(s, b + 1) - 1)
+end
 
 --- Word-wrap `text` to `width` columns. Breaks only at spaces; a single
 --- token longer than `width` is hard-broken (same shape as this tree's
@@ -471,14 +571,17 @@ function render.wrapText(text, width)
       split(collapse(rawLine), " ", function(word)
         if word == "" then return end
         local candidate = (line == "") and word or (line .. " " .. word)
-        if #candidate <= width then
+        --! A Russian page was wrapped at half the screen, and a long word of it
+        --! cut in the middle of a letter: this counted bytes.
+        if #candidate <= width or render.cols(candidate) <= width then
           line = candidate
         else
           if line ~= "" then out[#out + 1] = line end
-          local at = 1
-          while #word - at + 1 > width do
-            out[#out + 1] = word:sub(at, at + width - 1)
-            at = at + width
+          local at, left, whole = 1, render.cols(word), utf8.len(word)
+          while left > width do
+            local to = whole and utf8.offset(word, width + 1, at) or at + width
+            out[#out + 1] = word:sub(at, to - 1)
+            at, left = to, left - width
           end
           line = word:sub(at)
         end
@@ -539,13 +642,29 @@ function render.render(html, width, url)
     lines[#lines + 1] = ""
     lines[#lines + 1] = "References:"
     for i, l in ipairs(links) do
-      for _, wl in ipairs(render.wrapText(string.format("[%d] %s -- %s", i, l.text, l.url), usable)) do
+      local says = "[" .. i .. "] " .. (l.text ~= l.url and l.text .. " -- " or "") .. l.url
+      for _, wl in ipairs(render.wrapText(says, usable)) do
         lines[#lines + 1] = wl
       end
     end
   end
 
   return { lines = lines, links = links }
+end
+
+--- A page that is plain text: a line is a line, and only one too long for the
+--- screen is wrapped. Pure.
+function render.plain(text, width)
+  local lines, usable = {}, math.max(10, math.floor(tonumber(width) or 80)) - 1
+  if not utf8.len(text) then text = fromWindows(text) end
+  split(text, "\n", function(l)
+    if l:sub(-1) == "\r" then l = l:sub(1, -2) end
+    if l:find("\t", 1, true) then l = inPieces(l, "\t", "    ") end
+    if render.cols(l) <= usable then lines[#lines + 1] = l
+    else for _, w in ipairs(render.wrapText(l, usable)) do lines[#lines + 1] = w end end
+  end)
+  while #lines > 0 and lines[#lines] == "" do lines[#lines] = nil end
+  return { lines = lines, links = {} }
 end
 
 return render

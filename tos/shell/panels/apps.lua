@@ -251,6 +251,16 @@ local function procOf(tab)
   return proc, p
 end
 
+--- The screen back to its own size after a program that asked for another
+--- (executor.handOff notes it in S.fitted) and was ended from outside: killed,
+--- or its tab closed. Not under one that is in front now.
+local function sizeBack(S)
+  if not (S and S.fitted) or S.suspendIdleDraw then return end
+  S.fitted = nil
+  local ok, scr = pcall(require, "kernel.screen")
+  if ok and type(scr) == "table" and scr.restore then pcall(scr.restore, S.displayIdx) end
+end
+
 --- Is this program still alive? Closes its tab if not.
 local function alive(S, tab)
   local proc, p = procOf(tab)
@@ -263,6 +273,7 @@ local function alive(S, tab)
       if t == tab then tabsMod.close(S, i); break end
     end
   end
+  sizeBack(S)
   return nil, nil
 end
 
@@ -305,7 +316,7 @@ PROGRAM_APP = {
 
   onClose = function(S, tab)
     local proc, p = procOf(tab)
-    if proc and p then pcall(proc.kill, tab.pid, { kernel = true }) end
+    if proc and p then pcall(proc.kill, tab.pid, { kernel = true }); sizeBack(S) end
   end,
 }
 M.register(PROGRAM_APP)

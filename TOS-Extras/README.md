@@ -109,14 +109,14 @@ You don't usually install the cluster packages by name: `cluster-setup`, which i
 | Path | What it is |
 |---|---|
 | [pane-ui/](pane-ui/README.md) | PaneUI, the TOS look and file manager for OpenOS machines. One file, copied by hand rather than installed with `pkg`. |
-| [prefab](modules/prefab/README.md) | A base designer: lay out a base from hallways and rooms, or draw blueprints in slices along X, Y and Z, count what a build takes, read a real site with a geolyzer, and write a program for a robot to build it. Works with `stock`, `printer` and `calc`. 0.7.2, held back until a robot has built one in a real world. |
+| [prefab](modules/prefab/README.md) | A base designer: lay out a base from hallways and rooms, or draw blueprints in slices along X, Y and Z, count what a build takes, read a real site with a geolyzer, and write a program for a robot to build it. Works with `stock`, `printer` and `calc`. 0.7.3, held back until a robot has built one in a real world. |
 | [robot/](robot/README.md) | The program on the robot's own chip for `rc-pilot`. The rc-pilot package ships it ready to burn. |
 | [cluster/openos/](cluster/README.md) | The cluster's OpenOS worker and its setup wizard, copied onto OpenOS machines by hand. |
 | [cluster/ai-proxy/](cluster/ai-proxy/README.md) | The model proxy `ai-uplink` talks to: a Python program for a real computer, not a TOS package. `ai-exec` and `ai-uplink` do nothing without it. |
 | [rbmk/openos/](rbmk/README.md) | `rbmk-display.lua`, a reactor display for an OpenOS machine, copied by hand. |
 | [web/](web/README.md) | The design behind `web` and `webproxy`. Its build steps 1-4 are those two packages; step 5, a cluster back end for the page cache, is design only. |
 
-A package below version 1.0.0 is not finished, so it stays off the pack: the builder goes by the version number and prints each one it skips, and why. Today that is prefab (0.7.2) alone; every other package is 1.0.0 or later.
+A package below version 1.0.0 is not finished, so it stays off the pack: the builder goes by the version number and prints each one it skips, and why. Today that is prefab (0.7.3) alone; every other package is 1.0.0 or later.
 
 ## Building the pack
 

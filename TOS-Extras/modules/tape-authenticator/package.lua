@@ -1,4 +1,9 @@
 -- FEAT-7 native package manifest for tape-authenticator.
+-- 1.0.4 — `init` leaves a tape alone that holds something else than a
+-- keycard (an archive of files, music) unless it is given --overwrite, and
+-- takes a label of several words. What is written to a tape that was taken
+-- out is no longer "Logged", and a card taken out in the middle of a change
+-- keeps the log it had. (test_tape_auth_drive.lua)
 -- 1.0.3 — any passphrase argument can be "-": it is asked for, masked, and
 -- stays out of the seat's command history (a new one is asked twice). The
 -- typed form still works and now says it is kept in history. Also: the
@@ -19,7 +24,7 @@
 -- disk; it now ships.
 return {
   name        = "tape-authenticator",
-  version     = "1.0.3",
+  version     = "1.0.4",
   kind        = "command",
   category    = "security",
   description = "Tape keycard + encrypted personal log: HMAC identity for access control, private notes you can edit any time.",

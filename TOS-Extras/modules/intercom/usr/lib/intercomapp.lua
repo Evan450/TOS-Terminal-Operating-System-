@@ -53,7 +53,9 @@ function M.label() return "Intercom" end
 function M.fitLine(s, width)
   s = tostring(s or "")
   width = width or 40
-  if #s > width then return s:sub(1, math.max(1, width - 1)) .. "~" end
+  local n = utf8.len(s)
+  if not n then s = s:gsub("[\128-\255]", "?"); n = #s end
+  if n > width then return s:sub(1, utf8.offset(s, math.max(1, width - 1) + 1) - 1) .. "~" end
   return s
 end
 
@@ -64,7 +66,9 @@ end
 function M.cueRow(cue, width)
   width = width or 40
   local tag = (cue.severity or "info"):sub(1, 4):upper()
-  local line = string.format(" %-4s %-14s %s", tag, cue.name:sub(1, 14), cue.text)
+  local name = M.fitLine(cue.name, 14)
+  local line = string.format(" %-4s %s%s %s", tag, name,
+    (" "):rep(14 - utf8.len(name)), cue.text)
   return M.fitLine(line, width)
 end
 
@@ -90,6 +94,17 @@ function M.refresh(tab)
   tab.cues, tab.errors = ic.loadCatalog(store)
   tab.log = ic.loadSpool(store)
   tab.cfg = ic.loadCfg(store)
+  tab.sel = math.max(1, math.min(tab.sel or 1, #tab.cues))
+end
+
+-- The rows of either list on this screen.
+local function listRows(S) return S.H - 5 end
+
+-- Bring the lit cue onto the screen.
+local function follow(S, tab)
+  local rows, scroll = listRows(S), tab.scroll or 0
+  tab.sel = math.max(1, math.min(tab.sel or 1, #tab.cues))
+  tab.scroll = math.max(tab.sel - rows, math.min(scroll, tab.sel - 1))
 end
 
 -- ── Draw ────────────────────────────────────────────────────
@@ -114,7 +129,7 @@ function M.draw(S, tab)
   D.set(split, top, "| Heard", T.title, T.bg)
 
   -- Cue list (left)
-  local rows = bottom - top - 2
+  local rows = listRows(S)
   local first = 1 + (tab.scroll or 0)
   for i = 0, rows - 1 do
     local cue = tab.cues[first + i]
@@ -135,7 +150,7 @@ function M.draw(S, tab)
   end
   for i, e in ipairs(tab.errors) do
     if top + rows - i >= top + 1 then
-      D.set(2, top + rows - i + 1, ("line %d: %s"):format(e.line, e.why):sub(1, split - 3),
+      D.set(2, top + rows - i + 1, M.fitLine(("line %d: %s"):format(e.line, e.why), split - 3),
         T.error, T.bg)
     end
   end
@@ -156,7 +171,7 @@ function M.draw(S, tab)
   -- What the last key did, and the bottom row: the one every tab of TOS has,
   -- on a TOS that has it (1.4.7 has not).
   D.fill(1, bottom, W, 1, " ", T.fg, T.bg)
-  if tab.status then D.set(2, bottom, tab.status:sub(1, W - 2), tab.statusColor or T.dim, T.bg) end
+  if tab.status then D.set(2, bottom, M.fitLine(tab.status, W - 2), tab.statusColor or T.dim, T.bg) end
   local facts = { ready and "tape ready" or drive and "no tape" or "no drive",
                   #tab.cues .. (#tab.cues == 1 and " cue" or " cues") }
   local keyNames = { "Enter Announce", "T Test here", "R Reload", quitHint() .. " Close" }
@@ -196,14 +211,16 @@ function M.handleKey(S, tab, ch, co)
   if isQuit(ch, co, true) then                        -- the quit key
     tabsMod.close(S); return 3
   elseif co == 200 then                               -- Up
-    tab.sel = math.max(1, (tab.sel or 1) - 1)
-    if tab.sel <= (tab.scroll or 0) then tab.scroll = tab.sel - 1 end
+    tab.sel = (tab.sel or 1) - 1
+    follow(S, tab)
     return 3
   elseif co == 208 then                               -- Down
-    tab.sel = math.min(#tab.cues, (tab.sel or 1) + 1)
+    tab.sel = (tab.sel or 1) + 1
+    follow(S, tab)
     return 3
   elseif ch == 114 or ch == 82 then                   -- R: reload
     M.refresh(tab)
+    follow(S, tab)
     tab.status = "Catalog reloaded (" .. #tab.cues .. " cues)."
     tab.statusColor = T.highlight
     return 3
@@ -225,7 +242,8 @@ function M.handleKey(S, tab, ch, co)
         .. (rep.played and " + tape" or " — text only")
       tab.statusColor = T.highlight
     else
-      tab.status = "Not announced: " .. (rep.errors[1] or "?")
+      -- The last one: what kept it from going out. The first may be the tape's.
+      tab.status = "Not announced: " .. (rep.errors[#rep.errors] or "?")
       tab.statusColor = T.error
     end
     M.refresh(tab)
@@ -245,9 +263,12 @@ end
 
 --- Live: pull in newly heard announcements while this tab is front.
 function M.tick(S, tab)
-  local before = #(tab.log or {})
+  local function last() local a = tab.log and tab.log[#tab.log]; return a and a.rxSeq end
+  local before = last()
   tab.log = ic.loadSpool(fsMod())
-  if #tab.log ~= before then return 3 end
+  --! By its number: a log that is full stays a hundred lines long, and the
+  --! tab stood still from the hundredth announcement on.
+  if last() ~= before then return 3 end
   return 0
 end
 

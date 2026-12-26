@@ -268,10 +268,17 @@ def test_the_runner_knows_the_floppy_steps():
     assert '"--floppy"' in java and '"--floppy-in"' in java
 
 
+def test_a_touch_is_a_click_without_its_release():
+    """A screen block touched by hand sends no drop, and the Desktop goes by it."""
+    java = (HERE / "HeadlessTOS.java").read_text(encoding="utf-8")
+    assert re.search(r'case "touch":\s*case "click": \{', java)
+    assert 'if (w[0].equals("click")) input.add(() -> screen.mouseUp(' in java
+
+
 def test_the_runner_knows_hostmv_and_reports_beeps():
     java = (HERE / "HeadlessTOS.java").read_text(encoding="utf-8")
     assert 'case "hostmv": {' in java
-    assert 'case "pullcard":' in java
+    assert 'case "pullcard":' in java and 'case "putcard":' in java
     assert 'case "resolution": {' in java
     assert 'case "seat": {' in java
     assert '"--seats"' in java

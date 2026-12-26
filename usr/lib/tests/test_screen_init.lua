@@ -18,7 +18,7 @@ local function test(name, cond)
 end
 
 -- Mutable component inventory the stub reads (swapped per case).
-local STATE = { gpu = {}, screen = {}, keyboard = {} }
+local STATE = { gpu = {}, screen = {}, keyboard = {}, on = {} }   -- on: screen -> its keyboards
 local LOG = {}
 
 package.loaded["component"] = {
@@ -28,8 +28,8 @@ package.loaded["component"] = {
     return function() i = i + 1; return a[i] end
   end,
   slot   = function() return 0 end,          -- everything is local
-  invoke = function(_, method)
-    if method == "getKeyboards" then return {} end
+  invoke = function(addr, method)
+    if method == "getKeyboards" then return STATE.on[addr] or {} end
     if method == "getAspectRatio" then return 1, 1 end
     return nil
   end,
@@ -72,6 +72,30 @@ test("returns a display count (number)", type(nA) == "number")
 test("logged the seat-init summary", logHas("Seat init:"))
 test("summary reports 2 screens (not nil)", logHas("and 2 screens"))
 test("warns about the unused screen", logHas("will sit unused"))
+
+-- The keyboard of a screen that no card drives. It was handed to a seat that
+-- has its own, so what was typed at the dark screen went into somebody else's
+-- shell: seen on the headless machine with one of two cards pulled out.
+STATE.keyboard = { "k1", "k2" }; STATE.on = { s1 = { "k1" }, s2 = { "k2" } }
+screen.init()
+test("a seat has the keyboard on its screen", screen.displayForKeyboard("k1") == 1)
+test("a dark screen's keyboard types nowhere", screen.displayForKeyboard("k2") == 0)
+test("...and is not listed as the other seat's", #screen.get(1).keyboards == 1)
+STATE.on = { s2 = { "k2" } }; STATE.keyboard = { "k2" }
+screen.init()
+test("unless it is the only one there is: then the seat gets it", screen.displayForKeyboard("k2") == 1)
+STATE.on = {}; STATE.keyboard = { "k1", "k2" }
+screen.init()
+test("a machine that cannot say whose they are hands them all out",
+  screen.displayForKeyboard("k1") == 1 and screen.displayForKeyboard("k2") == 1)
+STATE.keyboard = {}
+do
+  local f = assert(io.open("tos/kernel/init.lua", "rb")); local src = f:read("a"):gsub("\r\n", "\n"); f:close()
+  local loop = src:sub((src:find("event.takeKept()", 1, true)))
+  local drop = loop:find("displayForKeyboard(signal[2]) == 0", 1, true)
+  test("the kernel drops such a key before anything looks at it",
+    drop ~= nil and drop < loop:find('signal[1] == "tos_shutdown"', 1, true))
+end
 
 -- Case B: 2 GPUs + 1 screen — the "#screenAddrs < #gpus" warn branch.
 STATE.gpu = { "g1", "g2" }; STATE.screen = { "s1" }; LOG = {}

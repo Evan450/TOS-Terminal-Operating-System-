@@ -25,11 +25,17 @@
 -- Aggregation, thresholds and formatting are PURE (stock/stock.lua) and
 -- unit-tested off-box by test_stock.lua — 53 assertions, no hardware.
 --
+-- 1.0.4 — two open monitors no longer take back each other's thresholds. A
+-- list that got shorter under the cursor is still shown, a stack is what
+-- the item stacks to (16 ender pearls, not 64), the last line keeps the
+-- quit key on a narrow screen, a key of another alphabet does not end the
+-- monitor, and it says which chest it is counting. (test_stock_screen.lua)
+--
 -- 1.0.1 — ^Q (the quit key) closes the monitor, as its footer says; only
 -- plain Q did. test_stock.lua runs the real command and feeds it the key.
 return {
   name        = "stock",
-  version     = "1.0.3",
+  version     = "1.0.4",
   kind        = "command",
   category    = "automation",
   description = "Inventory monitor: totals every adjacent chest, warns on low stock.",
@@ -52,7 +58,4 @@ return {
   -- `internet` — this reads chests, it has nobody to tell.
   capabilities = { "fs.read", "fs.write", "component", "peripheral.inventory" },
   requires    = {},
-  -- Soft suggestion only: the monitor is keyboard-first and complete
-  -- without a mouse.
-  recommends  = { "mouse" },
 }

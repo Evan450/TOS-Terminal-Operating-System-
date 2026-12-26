@@ -65,6 +65,18 @@ test("the tape package is not said to be hidden by one",
 s = b.cmd("tape")
 test("...and typing it runs it", has(s, "the package ran"), s)
 
+-- A path installs that one package. What it needs beside it was named in the
+-- same breath as the file count, with no word of what to do.
+sample("needy", 'return { commands = { needy = function() end } }')
+put["/mnt/d/needy/package.lua"] = put["/mnt/d/needy/package.lua"]:gsub("files =", 'requires = { "greet", { name = "absent", version = ">=2" }, { name = "nice", optional = true } }, files =', 1)
+b = bench.new({ user = "root", put = put })
+s = b.cmd("pkg install /mnt/d/needy --allow-unverified")
+test("a package that needs others says which are not here", has(s, "Installed: needy (1 files)") and has(s, "needs"), s)
+test("...and the command that gets them", has(s, "pkg install greet absent") and not has(s, "nice"), s)
+b.cmd("pkg install /mnt/d/greet --allow-unverified")
+s = b.cmd("pkg info greet")
+test("...which is quiet for one that has all it needs", has(s, "enabled"), s)
+
 -- Several places at once: only the first was installed, and nothing said so.
 b = bench.new({ user = "root", put = put })
 s = b.cmd("pkg install /mnt/d/greet /mnt/d/backup --allow-unverified")

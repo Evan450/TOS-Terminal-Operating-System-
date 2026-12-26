@@ -178,6 +178,16 @@ TOS is a Norton-Commander-inspired operating system for OpenComputers
   own login and foreground. It works best when operators take **turns**, not
   when they work at the same instant — one computer has one CPU, and
   simultaneous users share it (see the note below).
+- **Cards can be swapped while it runs.** A network or data card is used as soon
+  as it is in, and `net scan` says so when there is none. Taking out a graphics
+  card or a screen ends the session on that seat, and its keyboard types
+  nowhere; put it back and the seat starts at the login. The other seats carry
+  on, and a machine with no seat left waits for one. Two things to know: a
+  different network card is a new address, so the machines that trusted the old
+  one have to trust it again, and a machine that started with no network card at
+  all uses one from the next reboot on. A disk that is taken out is not written
+  to anywhere else: saving a file of it says `nothing is mounted at /mnt/NAME`,
+  and works again once the disk is back.
 
 > **Multi-seat is sequential-friendly, not simultaneous-friendly.** OpenComputers
 > gives a computer a single CPU: one Lua execution stream and one per-tick call
@@ -1177,6 +1187,7 @@ and the commands below.
   it asks you to confirm first).
 - `drive mount <addr> [path]` — mount it at `/mnt/<label>`; from then on it
   behaves like any managed disk (browse, `cp`, securefs ACLs — all unmodified).
+  If the volume was not unmounted cleanly, or the drive is locked, it says so.
 - `drive unmount <addr>` — unmount it and mark the volume clean (`umount
   <path>` does the same).
 - **Format, `check --repair` and `defrag` need the volume out of the mount
@@ -1191,6 +1202,10 @@ and the commands below.
   detached.
   A read-only `check` needs none of this and leaves the mount alone (it also
   doesn't report the dirty flag a mounted volume is guaranteed to have).
+- **The drive TOS is running from** cannot be taken out, so those three refuse
+  it. Start the machine from another disk and do it there.
+- With one raw drive in the machine `<addr>` can be left out. With two, TOS
+  asks which one you mean.
 - `drive check <addr> [--repair]` — fsck: verify the block map and, with
   `--repair`, rebuild the free counts from what the files actually reference.
 - `drive defrag <addr> [--if-over N]` — compact each file's blocks into
@@ -1213,7 +1228,9 @@ self-contained stage-2 boot blob into a reserved boot region (the blob embeds
 the TBFS driver, so the disk can read itself before any package loads). Because
 TBFS lives in the `blockfs` package, `deploy drive` checks for it first and, if
 it's missing, stops before touching the drive and tells you to
-`pkg install blockfs`. It also checks that the OS will fit. If a copy fails
+`pkg install blockfs`. It also checks that the OS will fit. A drive that is
+mounted is refused: the one TOS runs from always, another one until you
+`drive unmount` it. If a copy fails
 part-way it reports `Wrote N files, M failed`; run it again.
 
 **Booting from a raw drive.** The TOS BIOS understands TBFS boot volumes
@@ -1552,9 +1569,9 @@ auto-detects the driver (like DOS programs probing for MOUSE.COM):
   it is one; from then on one touch opens.
 - Click a **tab** to switch to it; right-click closes a closable tab
   (an editor with unsaved changes is surfaced instead of closed).
-- Click a **file row** to select it; click it again to open it
-  (directories navigate, files get the context menu). Right-click opens
-  the context menu directly.
+- Click a **file row** to select it; click it again to open it (a folder is
+  entered, a file is shown). Right-click has everything that can be done
+  with it.
 - The **scroll wheel** moves the file-list selection and scrolls
   viewer/editor tabs; clicking in the editor places the cursor.
 - In *Settings → Status Bar*, click a checkbox to toggle that widget.
@@ -1609,6 +1626,13 @@ integrity verification at install and run.
 A file name in `args` is as the operator typed it, and the `fs` functions count
 from the top of the disk. `fs.resolve(name)` gives the full path of a name typed
 in the folder the shell is in, and of one starting with `~`.
+
+A program that uses the whole screen says `fullscreen = true` in its manifest. It
+is then a tab of its own, and `^B` puts it behind the shell. There it runs at half
+speed for 30 seconds and then stops until it is looked at again (`background =
+"always"` never stops, `"freeze"` stops at once), and nothing it draws reaches the
+screen. When it is in front again it gets the signal `tos_focus`, and draws
+everything anew.
 
 A package that ships a service can give its own program a way to reach it:
 `ipc:<name>` lets the program call that one service endpoint with `ipc.call`. The
@@ -1757,7 +1781,7 @@ both fields, and `--force` goes past them.
 ```
 pkg outdated                  what has a newer version on a disk or a repo you added
 pkg upgrade <name> [<name>…]  replace those
-pkg upgrade --all --yes       replace everything with a newer version
+pkg upgrade --all             replace everything with a newer version; it asks first (--yes: it does not)
 pkg upgrade <name> --dry-run  print the plan, change nothing
 pkg audit <name> on           (root) find out what a package really needs
 pkg compact <name>            one archive instead of a file each
@@ -2287,7 +2311,8 @@ whatever they were doing.
 **The cooldown is why that's safe.** A failing reactor can announce itself
 every few seconds, and a modal per announcement would make the computer
 unusable at exactly the moment you need to type on it. After one popup, no
-further popup appears for `cooldown` seconds (default 60). Nothing is dropped
+further popup appears for `cooldown` seconds (default 60), unless it is for
+something more severe: `critical` still comes up right after a `warn`. Nothing is dropped
 — only the *interruption* is suppressed; every announcement still reaches
 chat and `intercom log`.
 
@@ -2619,7 +2644,8 @@ printer clear              empty the printer's buffer
 ```
 
 Flags for `file` / `preview`: `--title=T` `--copies=N` `--center`
-`--color=0xRRGGBB` `--no-wrap` `--dry-run` `--force`.
+`--color=0xRRGGBB` `--no-wrap` `--dry-run` `--force`. `scan` takes `--force`
+too, to write over a file that is there.
 
 Two things worth knowing before you print anything long:
 
@@ -3180,7 +3206,8 @@ low." [0005]  warn`. `intercom play <cue>` seeks the tape, plays it, stops at
 the end position, and broadcasts those same words to every machine willing to
 hear them; `intercom test <cue>` plays it locally and tells nobody, which is
 how you check the positions really bracket the recording. `intercom say
-"<text>"` announces text with no tape at all. Severity (`info` `notice` `warn`
+"<text>"` announces text with no tape at all. Both take `--severity <level>` and
+`--to <machine>`, to tell only one. Severity (`info` `notice` `warn`
 `alert` `critical`) decides whether a receiver just logs it or gets a message
 box; a **cooldown** (default 60s) means an alarm storm can't lock an operator
 out of their own keyboard. With no subcommand, opens the Intercom tab.

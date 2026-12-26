@@ -115,7 +115,8 @@ local WHY = {
 function B.why(S, row, now)
   if row.reason == "after" then
     local prev = B.here(S, now.prev or "")
-    return "after " .. (#prev > 18 and prev:sub(1, 17) .. "~" or prev)
+    local tc = require("shell.panels.textcol")
+    return "after " .. (tc.cells(prev) > 18 and tc.slice(prev, 1, 17) .. "~" or prev)
   end
   if row.reason == "often" and row.stat.n < 1.5 then return "once before" end
   return WHY[row.reason] or row.reason

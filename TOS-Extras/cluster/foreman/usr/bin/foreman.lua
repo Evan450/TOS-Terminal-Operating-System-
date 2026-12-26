@@ -35,7 +35,11 @@ end
 
 --- Ask without showing what is typed. nil: left with Ctrl+C, or there is
 --- nobody to ask.
+--! `status` first, which anybody may call: a code was asked for twice, and
+--! only then came "the Foreman is not running". (test_foreman_people.lua)
+local there
 local function ask(prompt)
+  there = there or call("status")
   local okT, term = pcall(require, "compat.term")
   if not okT or type(term) ~= "table" or type(term.read) ~= "function" then return nil end
   io.write(prompt .. ": ")

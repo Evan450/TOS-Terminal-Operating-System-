@@ -77,6 +77,55 @@ return function(C, S, deps)
     return r.text
   end
 
+  --- Where the raw drive `addr` is mounted, or nil.
+  local function driveAt(addr)
+    for _, m in ipairs(F.mounts and F.mounts() or {}) do
+      if m.address == addr then return m.mountPoint end
+    end
+  end
+
+  --- The raw drive whose address begins with `prefix`, or that is mounted
+  --- where it says: proxy and address, or nil and why. With no prefix it is
+  --- the only one: which of two is not for TOS to pick, when what follows may
+  --- erase it.
+  --! EXACT match (the `true`): OC's component.list filters by SUBSTRING, so a
+  --! bare "drive" also returns `tape_drive` and `disk_drive`. What this finds is
+  --! formatted and written to -- a tape or a floppy drive offered as a block
+  --! device would be a genuinely destructive mistake, not just a mislabel.
+  local function pickDrive(prefix)
+    prefix = prefix or ""
+    local matches = {}
+    for addr in component.list("drive", true) do
+      if addr:sub(1, #prefix) == prefix then matches[#matches + 1] = addr end
+    end
+    local at = #matches == 0 and prefix ~= "" and helpers.findMount(S, prefix)
+    if at then
+      for addr in component.list("drive", true) do
+        if addr == at.address then matches[1] = addr end
+      end
+    end
+    local named = prefix ~= "" and " for '" .. prefix .. "'" or ""
+    if #matches == 0 then return nil, "no unmanaged drive found" .. named end
+    if #matches > 1 then
+      return nil, "There are " .. #matches .. " raw drives" .. named .. ": say which one ('drive' lists them)."
+    end
+    local okP, px = pcall(component.proxy, matches[1])
+    if not okP or not px then return nil, "cannot proxy drive" end
+    return px, matches[1]
+  end
+
+  --- Root cannot be taken out of use, so what has to have the drive to itself
+  --- cannot be done to this one. Says so, and true.
+  --! Said before anything is asked: `drive format` had two warnings answered
+  --! with yes first, and `deploy drive` erased it, with TOS running from it.
+  --! (test_drive_unmount_flow.lua, test_deploy_drive_preflight.lua)
+  local function runsFrom(addr, o)
+    if driveAt(addr) ~= "/" then return false end
+    o("That is the drive TOS is running from. Nothing was changed.", T.error)
+    o("Start this machine from another disk, and do it there.", T.dim)
+    return true
+  end
+
   C.redstone = function(args, o)
     local ok2, rs = pcall(require, "peripheral.redstone")
     if not ok2 then o("No redstone module", T.error); return end
@@ -350,23 +399,31 @@ return function(C, S, deps)
     local sub = (args[1] or ""):lower()
 
     -- Flags anywhere; the rest are positional words.
+    --! One it does not know was dropped, and its value became part of what
+    --! everybody was told. (test_intercom_cue_edit.lua)
     local flags, rest = {}, {}
     do
       local skip
       for i = 2, #args do
         local a = tostring(args[i])
+        local k, v = a:match("^%-%-([%w%-]+)=?(.*)$")
         if i == skip then                                -- consumed as a value
-        elseif a:sub(1, 2) == "--" then
-          local k, v = a:match("^%-%-([%w%-]+)=?(.*)$")
-          if k then
-            if v ~= "" then flags[k] = v
-            elseif (k == "severity" or k == "to" or k == "drive") and args[i + 1]
-                   and tostring(args[i + 1]):sub(1, 2) ~= "--" then
-              flags[k] = tostring(args[i + 1]); skip = i + 1
-            else flags[k] = true end
+        elseif k then
+          if k ~= "severity" and k ~= "to" and k ~= "drive" then
+            o("No such option: --" .. k .. ". There are --severity, --to and --drive.", T.error); return
           end
+          if v == "" then v, skip = tostring(args[i + 1] or ""), i + 1 end
+          if v == "" or v:sub(1, 2) == "--" then o("--" .. k .. " needs a value after it.", T.error); return end
+          flags[k] = v
         else rest[#rest + 1] = a end
       end
+    end
+    -- One as the library has it, or nil and it has been said.
+    local function severity(word)
+      word = tostring(word or ""):lower()
+      if ic.validSeverity(word) then return word end
+      o("Unknown severity: " .. (word == "" and "(none)" or word), T.error)
+      o("Use one of: " .. table.concat(ic.SEVERITIES, " "), T.dim)
     end
 
     local function loadCues()
@@ -381,7 +438,7 @@ return function(C, S, deps)
       if rep.played then
         o(string.format("Playing on the tape (%.1fs).", rep.seconds or 0), T.highlight)
       end
-      if rep.sent then o("Broadcast to the network.", T.highlight)
+      if rep.sent then o(flags.to and "Sent to " .. flags.to .. "." or "Broadcast to the network.", T.highlight)
       elseif not rep.localOnly then o("Nothing was broadcast.", T.warning) end
     end
 
@@ -493,14 +550,10 @@ return function(C, S, deps)
         o('Usage: intercom say "your announcement" [--severity warn] [--to <peer>]', T.dim)
         o("Severities: " .. table.concat(ic.SEVERITIES, " "), T.dim); return
       end
-      local sev = type(flags.severity) == "string" and flags.severity or "info"
-      if not ic.validSeverity(sev) then
-        o("Unknown severity: " .. sev, T.error)
-        o("Use one of: " .. table.concat(ic.SEVERITIES, " "), T.dim); return
-      end
+      local sev = severity(flags.severity or "info")
+      if not sev then return end
       o("Announcing (" .. sev .. "): " .. text, T.title)
-      report(ic.announce({ text = text, severity = sev,
-        to = type(flags.to) == "string" and flags.to or nil }))
+      report(ic.announce({ text = text, severity = sev, to = flags.to }))
 
     elseif sub == "play" or sub == "test" then
       local name = rest[1]
@@ -509,6 +562,8 @@ return function(C, S, deps)
       end
       local cue = ic.findCue(loadCues(), name)
       if not cue then o("No such cue: " .. name, T.error); return end
+      local sev = flags.severity and severity(flags.severity)
+      if flags.severity and not sev then return end
       if sub == "test" then
         -- The "check it before you trust it" path the operator asked for:
         -- plays the recording so you can hear whether the positions really
@@ -517,12 +572,11 @@ return function(C, S, deps)
         o("  should say: " .. cue.text, T.dim)
         o("  tape " .. cue.start .. " -> " .. cue.stop, T.dim)
       else
-        o("Announcing cue '" .. cue.name .. "' (" .. cue.severity .. ")", T.title)
+        o("Announcing cue '" .. cue.name .. "' (" .. (sev or cue.severity) .. ")", T.title)
         o("  " .. cue.text, T.fg)
       end
-      report(ic.announce({ cue = cue, localOnly = (sub == "test"),
-        driveAddr = type(flags.drive) == "string" and flags.drive or nil,
-        to = type(flags.to) == "string" and flags.to or nil }))
+      report(ic.announce({ cue = cue, severity = sev, localOnly = (sub == "test"),
+        driveAddr = flags.drive, to = flags.to }))
 
     elseif sub == "log" then
       local spool = ic.loadSpool(fsMod)
@@ -550,16 +604,20 @@ return function(C, S, deps)
       end
       key = key:lower()
       if key == "popuplevel" or key == "minlevel" then
-        if not ic.validSeverity(val) then
-          o("Severities: " .. table.concat(ic.SEVERITIES, " "), T.error); return
-        end
+        val = severity(val)
+        if not val then return end
         cfg[key == "popuplevel" and "popupLevel" or "minLevel"] = val
       elseif key == "cooldown" then
         local n = tonumber(val)
         if not n or n < 0 or n > 3600 then o("cooldown: 0-3600 seconds", T.error); return end
         cfg.popupCooldown = n
       elseif key == "echotape" then
-        cfg.echoToTape = (val == "on" or val == "true" or val == "1")
+        val = tostring(val):lower()
+        local on = val == "on" or val == "true" or val == "1"
+        if not on and val ~= "off" and val ~= "false" and val ~= "0" then
+          o("echotape: on or off", T.error); return
+        end
+        cfg.echoToTape = on
       else
         o("Unknown setting: " .. key, T.error); return
       end
@@ -1150,30 +1208,9 @@ return function(C, S, deps)
       local ok, mod = pcall(require, "blockfs")
       return ok and mod or nil
     end
-    -- EXACT match (the `true`): OC's component.list filters by SUBSTRING,
-    -- so a bare "drive" also returns `tape_drive` and `disk_drive`. This
-    -- command formats and writes to what it finds — offering a tape or a
-    -- floppy drive as an unmanaged block device would be a genuinely
-    -- destructive mistake, not just a mislabel.
-    local function proxyFor(prefix)
-      local matches = {}
-      for addr in component.list("drive", true) do
-        if not prefix or addr:sub(1, #prefix) == prefix then matches[#matches + 1] = addr end
-      end
-      -- Or where its volume is mounted, which is the name `df` has for it.
-      local at = prefix and #matches == 0 and helpers.findMount(S, prefix)
-      if at then
-        for addr in component.list("drive", true) do
-          if addr == at.address then matches[1] = addr end
-        end
-      end
-      table.sort(matches)
-      if #matches == 0 then return nil, "no unmanaged drive found" .. (prefix and (" for '" .. prefix .. "'") or "") end
-      if prefix and #matches > 1 then return nil, "ambiguous prefix '" .. prefix .. "' (" .. #matches .. " drives)" end
-      local addr = matches[1]
-      local okP, px = pcall(component.proxy, addr)
-      if not okP or not px then return nil, "cannot proxy drive" end
-      return px, addr
+    -- `drive check --repair`: an option where the address goes, so none is given.
+    if tostring(args[2] or ""):sub(1, 2) == "--" then
+      args = { sub, "", table.unpack(args, 2) }
     end
 
     if not sub or sub == "list" then
@@ -1186,12 +1223,13 @@ return function(C, S, deps)
           local ss  = (px.getSectorSize and px.getSectorSize()) or 0
           local cap = (px.getCapacity and px.getCapacity()) or 0
           local pl  = (px.getPlatterCount and px.getPlatterCount()) or 1
-          local fsinfo = "unformatted"
-          if lib then
-            local s = lib.stats(px)
-            if s then fsinfo = string.format('TBFS "%s"  %s used  %d%% frag',
-              s.label, fmtSz(s.usedBlocks * s.sectorSize), math.floor(s.fragmentation * 100 + 0.5)) end
-          end
+          local s = lib and lib.stats(px)
+          local holds = not s and driveHolds(px) or "unformatted"
+          local fsinfo = s and string.format('TBFS "%s"  %s used  %d%% frag',
+              s.label, fmtSz(s.usedBlocks * s.sectorSize), math.floor(s.fragmentation * 100 + 0.5))
+            or holds:find("^nothing in") and "unformatted" or "holds " .. holds
+          local at = driveAt(addr)
+          if at then fsinfo = fsinfo .. (at == "/" and "  (TOS runs from it)" or "  at " .. at) end
           o(string.format("  %s  %s  %dB/sector  %d platter(s)  %s",
             addr:sub(1, 8) .. "...", fmtSz(cap), ss, pl, fsinfo), T.fg)
         end
@@ -1208,7 +1246,7 @@ return function(C, S, deps)
     end
 
     if sub == "info" then
-      local px, addr = proxyFor(args[2])
+      local px, addr = pickDrive(args[2])
       if not px then o(tostring(addr), T.error); return end
       o("Drive " .. addr:sub(1, 8) .. "...", T.title)
       o(string.format("  capacity   %s", fmtSz((px.getCapacity and px.getCapacity()) or 0)), T.fg)
@@ -1252,13 +1290,6 @@ return function(C, S, deps)
     --! mount -- and then it says which. The remount runs on the way out
     --! of a FAILED action too, so a drive is never left detached because
     --! an fsck errored.
-    local function mountedAt(addr)
-      for _, m in ipairs(F.mounts and F.mounts() or {}) do
-        if m.address == addr then return m.mountPoint, m end
-      end
-      return nil
-    end
-
     --- What is using the volume at `mp`? A list of human-readable reasons;
     --- empty means nothing noticed. `unknown` is true when the driver
     --- could not report its open handles, which is not the same as idle.
@@ -1289,7 +1320,7 @@ return function(C, S, deps)
     --- Run `action` with the drive unmounted, then put it back. Returns
     --- false when the operator declined. `action` gets the raw drive proxy.
     local function withUnmounted(addr, px, verb, action)
-      local mp = mountedAt(addr)
+      local mp = driveAt(addr)
       if not mp then return action() end          -- not mounted: nothing to do
 
       local reasons, unknown = mountUsers(mp)
@@ -1346,9 +1377,9 @@ return function(C, S, deps)
 
     if sub == "unmount" or sub == "umount" then
       if not adminOnly(o) then return end
-      local px, addr = proxyFor(args[2])
+      local px, addr = pickDrive(args[2])
       if not px then o(tostring(addr), T.error); return end
-      local mp = mountedAt(addr)
+      local mp = driveAt(addr)
       if not mp then o("Drive " .. addr:sub(1, 8) .. "... is not mounted.", T.dim); return end
       local sess = helpers.sessionOf(S)
       local uok, uerr = F.unmount(mp, sess)   -- kernel.fs tells the proxy (clean flag)
@@ -1360,8 +1391,9 @@ return function(C, S, deps)
 
     if sub == "format" then
       if not adminOnly(o) then return end
-      local px, addr = proxyFor(args[2])
+      local px, addr = pickDrive(args[2])
       if not px then o(tostring(addr), T.error); return end
+      if runsFrom(addr, o) then return end
       local label = args[3] or ("disk" .. addr:sub(1, 4))
       local holds = driveHolds(px, lib)
       local okFmt
@@ -1385,7 +1417,7 @@ return function(C, S, deps)
         if ok2 then o('Formatted as TBFS "' .. label .. '".', T.highlight)
         else o("Format failed: " .. tostring(err), T.error) end
       end)
-      if not mountedAt(addr) then
+      if not driveAt(addr) then
         o("Mount it with: drive mount " .. addr:sub(1, 8), T.dim)
       end
       return
@@ -1393,8 +1425,9 @@ return function(C, S, deps)
 
     if sub == "mount" then
       if not adminOnly(o) then return end
-      local px, addr = proxyFor(args[2])
+      local px, addr = pickDrive(args[2])
       if not px then o(tostring(addr), T.error); return end
+      local before = lib.stats(px)              -- a mounted one is never clean
       local proxy, fsOrErr = lib.mount(px, { now = hostClock() })
       if not proxy then o("Mount failed: " .. tostring(fsOrErr), T.error); return end
       -- The label belongs to whoever formatted the volume: sanitised the
@@ -1407,10 +1440,15 @@ return function(C, S, deps)
       local sess = helpers.sessionOf(S)
       local mok, merr = F.mount(mnt, proxy, sess)
       if mok == false then o(tostring(merr or "mount failed"), T.error); return end
-      o("Mounted TBFS at " .. mnt, T.highlight)
+      local locked = proxy.isReadOnly and proxy.isReadOnly()
+      o("Mounted TBFS at " .. mnt .. (locked and ", to read only: the drive is locked" or ""), T.highlight)
+      if before and not before.clean and not locked then
+        o("  It was not unmounted cleanly, as after a power cut. To look it over: drive check "
+          .. addr:sub(1, 8) .. " --repair", T.warning)
+      end
       -- Auto-defrag advisory: a heavily fragmented volume seeks a lot on
       -- the simulated head. Nudge (don't force) at mount time.
-      local s = lib.stats(px)
+      local s = before
       if s and s.fragmentation > 0.30 then
         o(string.format("  Note: %d%% fragmented — 'drive defrag %s' to compact.",
           math.floor(s.fragmentation * 100 + 0.5), addr:sub(1, 8)), T.warning)
@@ -1421,9 +1459,10 @@ return function(C, S, deps)
 
     if sub == "check" or sub == "fsck" then
       if not adminOnly(o) then return end
-      local px, addr = proxyFor(args[2])
+      local px, addr = pickDrive(args[2])
       if not px then o(tostring(addr), T.error); return end
       local repair = args[3] == "--repair" or args[3] == "-r"
+      if repair and runsFrom(addr, o) then return end
       local res
       if repair then
         -- A repair rewrites the bitmap: the volume has to come out first.
@@ -1438,7 +1477,7 @@ return function(C, S, deps)
       -- A read-only check of a MOUNTED volume always sees the dirty flag
       -- (mount sets it; unmount clears it). Say so, rather than let it
       -- read as damage.
-      local mp = mountedAt(addr)
+      local mp = driveAt(addr)
       if mp and not repair then
         local kept = {}
         for _, p in ipairs(res.problems) do
@@ -1458,7 +1497,7 @@ return function(C, S, deps)
 
     if sub == "defrag" then
       if not adminOnly(o) then return end
-      local px, addr = proxyFor(args[2])
+      local px, addr = pickDrive(args[2])
       if not px then o(tostring(addr), T.error); return end
       -- --if-over N : only defrag when fragmentation ≥ N%, for a line that
       -- runs at every login. No flag = always (manual mode).
@@ -1477,6 +1516,7 @@ return function(C, S, deps)
           return
         end
       end
+      if runsFrom(addr, o) then return end
       o("Defragmenting...", T.title)
       withUnmounted(addr, px, "defrag", function()
         local dr, derr = lib.defrag(px, { now = hostClock() })
@@ -1493,7 +1533,7 @@ return function(C, S, deps)
       --! every ACL on it: on a TBFS volume -- a raw-drive boot disk included --
       --! a plain user could page through /etc/users.dat and other homes.
       if not adminOnly(o) then return end
-      local px, addr = proxyFor(args[2])
+      local px, addr = pickDrive(args[2])
       if not px then o(tostring(addr), T.error); return end
       local sec = tonumber(args[3])
       if not sec then o("Usage: drive read <addr> <sector>", T.dim); return end
@@ -1582,17 +1622,14 @@ return function(C, S, deps)
         o("    pkg install blockfs", T.highlight)
         return
       end
-      -- Resolve the drive component (prefix match).
-      local addrs = {}
-      for a in component.list("drive", true) do       -- exact: not tape_/disk_drive
-        if not args[2] or a:sub(1, #args[2]) == args[2] then addrs[#addrs + 1] = a end
+      local drive, addr = pickDrive(args[2])
+      if not drive then o(tostring(addr), T.error); return end
+      if runsFrom(addr, o) then return end
+      if driveAt(addr) then
+        o("That drive is in use at " .. driveAt(addr) .. ". Take it out first: drive unmount "
+          .. addr:sub(1, 8), T.error)
+        return
       end
-      table.sort(addrs)
-      if #addrs == 0 then o("No unmanaged drive" .. (args[2] and (" matching '" .. args[2] .. "'") or "") .. " found.", T.error); return end
-      if args[2] and #addrs > 1 then o("Ambiguous prefix '" .. args[2] .. "' (" .. #addrs .. " drives).", T.error); return end
-      local addr = addrs[1]
-      local okP, drive = pcall(component.proxy, addr)
-      if not okP or not drive then o("Cannot proxy drive " .. addr:sub(1, 8), T.error); return end
 
       -- Assemble the boot blob NOW so we can size the boot region for it.
       local blob = blockfs.bootBlob(blockfsSrc)
@@ -1761,7 +1798,7 @@ return function(C, S, deps)
       if wok and failed == 0 then
         o(string.format("TBFS install written: %d files + boot blob (%s).", copied, fmtSz(#blob)), T.highlight)
         o("The TOS BIOS boots TBFS drives directly. If this box runs an older", T.dim)
-        o("EEPROM, reflash first: 'flash /bios.lua'.", T.dim)
+        o("EEPROM, reflash first: 'flash <file>' with a release's bios.lua.", T.dim)
         o("The disk also mounts like any volume: 'drive mount " .. addr:sub(1, 8) .. "'.", T.dim)
       else
         o(string.format("Wrote %d files, %d failed; boot blob: %s.", copied, failed,
@@ -1956,7 +1993,7 @@ return function(C, S, deps)
   end
   C.chat = function(args, o)
     if helpers.needsTabs(S, o, "chat") then return end
-    if not NM then o("No network available", T.error); return end
+    if not NM then o(require("shell.ext").noNetwork(), T.error); return end
     -- Chat is an app TAB now (stage 4): it stays open, and messages
     -- keep arriving (unread badge) while you work in other tabs.
     local ok2, chatApp = pcall(require, "shell.panels.chatapp")
@@ -2215,7 +2252,7 @@ return function(C, S, deps)
       o("  Code with | < or > in it: rsh two 'print(6 | 1)'", T.dim)
       return
     end
-    if not NM then o("No network available", T.error); return end
+    if not NM then o(require("shell.ext").noNetwork(), T.error); return end
     local ok2, remoteMod = pcall(require, "kernel.net.remote")
     if not ok2 then o("Remote module unavailable", T.error); return end
     local addr, none = peerAddress(args[1])
@@ -2247,7 +2284,7 @@ return function(C, S, deps)
       o("  Copies a file from a TRUSTED peer's /public.", T.dim)
       return
     end
-    if not NM then o("No network available", T.error); return end
+    if not NM then o(require("shell.ext").noNetwork(), T.error); return end
     local ok2, transferMod = pcall(require, "kernel.net.transfer")
     if not ok2 then o("Transfer module unavailable", T.error); return end
     -- Parse address:path format

@@ -23,10 +23,13 @@ answers off the real screen.
 A script is one step per line (HeadlessTOS.java's runScript lists them):
 `wait SECS REGEX`, `gone SECS REGEX`, `maybe SECS REGEX` (run the next step
 only if the text appears), `type TEXT` (\\n is Enter), `key NAME [N]`
-(ctrl+q, f10, up, ...), `paste TEXT`, `click X Y [right]`,
+(ctrl+q, f10, up, ...), `paste TEXT`, `click X Y [right]`, `touch X Y` (a click
+with no release, which is all a screen block touched by hand sends),
 `drag X Y X2 Y2 [X3 Y3 ...]`, `sleep SECS`, `mark NAME`,
 `snap NAME`, `off SECS`, `powercycle`, `eject`, `insert NAME`, `pullcard`
-(the internet card out of its slot), `resolution W H` (resize the screen
+(the internet card out of its slot), `pullcard KIND` / `putcard` (another
+part of machine 1 out and in again: gpu, net, data, or disk, the one of --disk),
+`resolution W H` (resize the screen
 from outside, which raises the same screen_resized a real resize does),
 `redin SIDE LEVEL` / `redout` (with --redstone: set what the card hears on
 a side; print what it is emitting on each),

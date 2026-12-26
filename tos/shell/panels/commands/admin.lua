@@ -78,10 +78,18 @@ return function(C, S, deps)
     if not adminOnly(o) then return end
     if not args[1] then o("Usage: fg <pid>", T.dim); return end
     local pid = tonumber(args[1])
-    if not pid or not P.get(pid) then o("No such process", T.error); return end
+    local p = pid and P.get(pid)
+    if not p then o("No such process", T.error); return end
+    if not p.display then o("It has no screen to switch to.", T.error); return end
     local ok, err = P.setForeground(pid, S.displayIdx)
     if not ok then o(tostring(err or "Cannot foreground that process"), T.error); return end
-    o("Foreground: PID " .. pid, T.highlight)
+    local me = P.current and P.current()
+    if me and me.pid == pid then o("PID " .. pid .. " is this shell.", T.dim); return end
+    --! It has the screen now: it is told to draw, and nothing is written into
+    --! what it draws. It came up under this shell's text, which said so.
+    S.suspendIdleDraw = true
+    if D and D.invalidate then pcall(D.invalidate) end
+    P.signalKernel(pid, "tos_focus")
   end
 
   C.verify = function(args, o)
@@ -2259,9 +2267,14 @@ return function(C, S, deps)
       for i = #(cfg.pools or {}), 1, -1 do
         if cfg.pools[i].mount == mount then table.remove(cfg.pools, i); removed = true end
       end
-      if removed then jb.saveConfig(F, cfg) end
       S.lastOut = { removed and ("Destroyed JBOD pool " .. mount)
         or ("No JBOD pool at " .. mount), removed and T.highlight or T.warning }
+      if removed then
+        local saved, serr = jb.saveConfig(F, cfg)
+        if saved == false then
+          o("It could not be saved, so the pool is back at the next boot: " .. tostring(serr), T.warning)
+        end
+      end
 
     else
       o("Usage: jbod [list | create <mount> <disk...> | destroy <mount>]", T.dim)

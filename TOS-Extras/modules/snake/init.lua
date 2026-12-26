@@ -105,26 +105,28 @@ local function loadScores(path)
   local t = {}
   for line in (data .. "\n"):gmatch("(.-)\n") do
     local n, s = line:match("^(%d+)%s+(.*)$")
-    if n then t[#t + 1] = { score = tonumber(n), when = s } end
+    if n and #n <= 9 then t[#t + 1] = { score = tonumber(n), when = s } end
   end
   return t
 end
+--- True, or nil and why: a refusal is a return, not an error.
 local function saveScores(path, t)
-  if not (fs and fs.writeFile) then return end
+  if not (fs and fs.writeFile) then return nil, "no filesystem" end
   local out = {}
   for i, e in ipairs(t) do
     if i > MAX_SCORES then break end
     out[#out + 1] = tostring(e.score) .. " " .. tostring(e.when or "")
   end
-  pcall(fs.writeFile, path, table.concat(out, "\n"))
+  local okW, done, why = pcall(fs.writeFileAtomic or fs.writeFile, path, table.concat(out, "\n"))
+  if okW and done ~= false then return true end
+  return nil, tostring(okW and why or done)
 end
 local function recordScore(path, score)
   local t = loadScores(path)
   t[#t + 1] = { score = score, when = string.format("up %.0fs", computer.uptime()) }
   table.sort(t, function(a, b) return (a.score or 0) > (b.score or 0) end)
   while #t > MAX_SCORES do t[#t] = nil end
-  saveScores(path, t)
-  return t
+  return t, saveScores(path, t)
 end
 
 -- Key helper: OC delivers (char, code). Arrows are codes; letters chars.
@@ -160,7 +162,9 @@ local function keyName(ch, code)
   -- Mapping them here fixes every call site at once.
   elseif code == 28 then return "enter"
   elseif stdQuit(ch, code) then return "esc" end
-  if type(ch) == "number" and ch > 0 then
+  --! Not every character is a byte: string.char raised on a Cyrillic key,
+  --! and the game with it.
+  if type(ch) == "number" and ch > 0 and ch < 256 then
     return string.char(ch):lower()
   end
   return nil
@@ -215,7 +219,9 @@ local function snake(args, o)
   local paused = false
   local nextTick = computer.uptime() + L.snakeDelay(0)
   while true do
-    local timeout = math.max(0, nextTick - computer.uptime())
+    --! Paused, the next step never comes due, and a wait of 0 for it spun
+    --! this loop for as long as the pause lasted.
+    local timeout = paused and 1 or math.max(0, nextTick - computer.uptime())
     local ev, _, ch, code = computer.pullSignal(timeout)
     -- The seat came back after a Ctrl+B suspend. Repaint the whole
     -- board — and come back PAUSED, because the snake was frozen while
@@ -269,19 +275,31 @@ local function snake(args, o)
   -- Game over.
   pcall(computer.beep, 200, 0.4)
   local path = scorePath()
-  local scores = path and recordScore(path, s.score) or { { score = s.score } }
-  local by = oy + math.floor(BH / 2) - 3
-  D.box(ox + 4, by, BW - 8, 8, "Game Over")
-  D.centre(by + 2, "Score: " .. s.score, T.hi)
-  D.centre(by + 3, "Best scores", T.dim)
-  for i = 1, math.min(3, #scores) do
-    D.centre(by + 3 + i, string.format("%d. %d", i, scores[i].score),
-      (scores[i].score == s.score) and T.hi or T.fg)
+  local scores, saved
+  if path then scores, saved = recordScore(path, s.score)
+  else scores, saved = { { score = s.score } }, true end
+  local function drawOver()
+    local by = oy + math.floor(BH / 2) - 3
+    D.fill(ox + 5, by + 1, BW - 10, 6, " ", T.fg, T.bg)
+    D.box(ox + 4, by, BW - 8, 8, "Game Over")
+    D.centre(by + 2, "Score: " .. s.score .. (saved and "" or " (not saved)"), saved and T.hi or T.warn)
+    D.centre(by + 3, "Best scores", T.dim)
+    for i = 1, math.min(3, #scores) do
+      D.centre(by + 3 + i, string.format("%d. %d", i, scores[i].score),
+        (scores[i].score == s.score) and T.hi or T.fg)
+    end
+    D.centre(by + 7, "Press any key", T.dim)
   end
-  D.centre(by + 7, "Press any key", T.dim)
+  drawOver()
+  --! For a second no key counts: the turn that came too late, or a key still
+  --! held down, closed this before the score could be read.
+  local open = computer.uptime() + 1
   while true do
-    local ev = computer.pullSignal()
-    if ev == "key_down" then break end
+    local left = open - computer.uptime()
+    local ev
+    if left > 0 then ev = computer.pullSignal(left) else ev = computer.pullSignal() end
+    if ev == "tos_focus" then drawFrame(); drawScore(); drawOver()
+    elseif ev == "key_down" and computer.uptime() >= open then break end
   end
   D.clear()
 end

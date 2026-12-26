@@ -14,7 +14,10 @@ return {
   -- 1.0.2 — a name without a folder is one in the folder you are in, and on an
   -- older TOS, which cannot say which that is, `pic convert` asks for the full
   -- path instead of writing to the top of the disk. The old picture is kept when
-  -- the new one does not fit.
+  -- the new one does not fit, and is only written over with --force. A letter that is not English no longer ends it.
+  -- A PNG takes far less memory to unpack, so bigger ones show on 2 MB, and one
+  -- that is still too big says so instead of ending the look through a folder.
+  -- On a small screen the bar always says how to leave.
   --
   name        = "pic",
   version     = "1.0.2",

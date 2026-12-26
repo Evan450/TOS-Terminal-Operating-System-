@@ -26,7 +26,7 @@ A name without a folder, as in `pic picture.png`, is one in the folder you are i
 | N, P | next and previous, also PgDn and PgUp |
 | Ctrl+Q | quit |
 
-`pic convert` takes `--width N` and `--height N` in cells, `--tier 1|2|3` for the screen it's meant for, and `--no-dither`. It defaults to 160x50 and tier 3, so say `--tier` if the picture is for a smaller GPU: dithering for the colours a screen really has looks far better than letting the GPU pick the nearest one.
+`pic convert` takes `--width N` and `--height N` in cells, `--tier 1|2|3` for the screen it's meant for, and `--no-dither`. A file that's there already is only written over with `--force`. It defaults to 160x50 and tier 3, so say `--tier` if the picture is for a smaller GPU: dithering for the colours a screen really has looks far better than letting the GPU pick the nearest one.
 
 ## What to expect
 
@@ -34,7 +34,7 @@ A cell is `▀` with one colour above and one below, so a picture gets two squar
 
 - **Photographs** look best on tier 3. Tier 2 has only 16 fixed colours, so a photograph comes out grainy, and flat artwork fares better there.
 - **A big PNG takes time**, because it's unpacked in Lua. A 512x384 picture took about 3 seconds on an emulated machine with a tier 2 APU. Keep `.pic` for anything you open often: it needs no unpacking.
-- **Memory**: a `.pic` showed on 1.25 MB, the least an add-on runs on. A 512x384 PNG needed 2 MB: at 1.25 MB it says there isn't enough memory and goes back to the shell. Unpacking holds a 32 KB window, and Lua stores that a number at a time. On a small machine, convert the picture on a bigger one and bring the `.pic`.
+- **Memory**: a `.pic` showed on 1.25 MB, the least an add-on runs on. What a PNG needs goes with the size of the file: on 2 MB one of 252 KB showed and one of 328 KB did not, and on 1.5 MB one of 82 KB did not. It says so when a picture is too big, and in a folder N goes on to the next. On a small machine, convert the picture on a bigger one and bring the `.pic`.
 - **Interlaced PNGs and JPEGs** aren't read. Save as a plain PNG.
 - **Transparency** shows the dark behind the picture.
 

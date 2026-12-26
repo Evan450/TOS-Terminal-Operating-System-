@@ -5,9 +5,17 @@ return {
   -- replaced an encrypted archive, or a song. Two stored folders that each
   -- had a notes.txt restored as one file, counted as two. `tape restore` put
   -- the tape's copy over a file you had worked on since: yours is kept beside
-  -- it now. `tape vault` and `tape raw read` replaced the file they were told
+  -- it now. `tape info` on a playing tape started it from the beginning; it
+  -- leaves the tape alone. `tape vault` and `tape raw read` replaced the file they were told
   -- to write; they leave one that is there alone. A name without a folder is
   -- one in the folder you are in. (test_tape_keep.lua)
+  -- Files go through in pieces: a 300 KB one did not fit in the memory of a
+  -- 2 MB machine, so it could be neither stored nor loaded. A tape taken out
+  -- half way is said (it was "Done"), and an archive always has its end, so
+  -- a store that is cut off costs the file it was at. `tape raw read` stops
+  -- at the end of the tape instead of filling the disk with zeros. Words
+  -- that are too many are refused: `tape encrypt correct horse` locked the
+  -- tape with "correct". (test_tape_drive.lua)
   --
   -- 2.3.3 — `tape store` no longer puts a file it cannot read on the tape as
   -- an empty file. It did, under "Done", and `tape restore` then wrote the

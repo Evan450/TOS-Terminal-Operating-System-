@@ -701,7 +701,7 @@ return function(C, S, deps)
       end
       behindLines(late)
       o("", T.dim)
-      o("pkg upgrade <name>   or   pkg upgrade --all --yes", T.dim)
+      o("pkg upgrade <name>   or   pkg upgrade --all", T.dim)
 
     elseif sub == "upgrade" then
       if unknownOption({ ["--all"] = true, ["--yes"] = true, ["--force"] = true,
@@ -755,15 +755,30 @@ return function(C, S, deps)
         o("(--dry-run: nothing was changed)", T.dim)
         return
       end
-      -- An upgrade REPLACES running code, so --all needs the same explicit
-      -- confirmation `install --all` does.
+      -- An upgrade REPLACES running code, so --all is not enough by itself.
+      --! It is asked where there is somebody to ask. It only said to add
+      --! --yes, and "Bring the add-ons up to date" on the Actions page, which
+      --! runs this line, never upgraded anything. (test_pkg_shared_upgrade.lua)
       if wantAll and not assumeYes then
-        o(string.format("--all would upgrade %d package(s):", #todo), T.warning)
-        for _, u in ipairs(todo) do
-          o(string.format("  %-20s %s -> %s", u.name, tostring(u.from), tostring(u.to)), T.fg)
+        local title = string.format("Upgrade %d package(s)?", #todo)
+        local most = confirmBox and math.min(8, math.max(3, (S.H or 25) - 10)) or #todo
+        local said = {}
+        for i, u in ipairs(todo) do
+          if i > most then said[#said + 1] = "  and " .. (#todo - most) .. " more"; break end
+          said[#said + 1] = "  " .. upgradeText(u)
         end
-        o("Add --yes to proceed.", T.dim)
-        return
+        local yes
+        if confirmBox then
+          yes = confirmBox(table.concat(said, "\n"),
+            { title = title, severity = "install", yes = "Upgrade", no = "Cancel" })
+        else
+          o(string.format("--all would upgrade %d package(s):", #todo), T.warning)
+          for _, line in ipairs(said) do o(line, T.fg) end
+          if not promptInput then o("Add --yes to proceed.", T.dim); return end
+          local typed = (promptInput("Upgrade them? [y/N]: ", 4) or ""):lower()
+          yes = typed == "y" or typed == "yes"
+        end
+        if not yes then o("Nothing was changed.", T.dim); return end
       end
 
       local okN, failN = 0, 0
@@ -1232,8 +1247,22 @@ return function(C, S, deps)
           local new = {}
           for n in pairs(installedNames()) do if not before[n] then new[#new + 1] = n end end
           table.sort(new)
+          info = tostring(info):gsub(" %(unmet requires:.*", "")
           o("Installed: " .. (#new > 0 and (table.concat(new, ", ") .. " (") or "")
-            .. tostring(info) .. (#new > 0 and ")" or ""), T.highlight)
+            .. info .. (#new > 0 and ")" or ""), T.highlight)
+          -- A path is that one package: what it needs is not looked for.
+          for _, n in ipairs(new) do
+            local met, missing = pkgMod.checkRequires(n)
+            local get = { install = {}, upgrade = {} }
+            for _, m in ipairs(missing) do
+              local t = m:find("(have ", 1, true) and get.upgrade or get.install
+              t[#t + 1] = m:match("^%S+")
+            end
+            if not met then o("  " .. n .. " needs " .. table.concat(missing, ", ") .. ". To get it:", T.warning) end
+            for _, verb in ipairs({ "install", "upgrade" }) do
+              if get[verb][1] then o("    pkg " .. verb .. " " .. table.concat(get[verb], " "), T.warning) end
+            end
+          end
           serviceHint(new)
           nameHint(new)
         else

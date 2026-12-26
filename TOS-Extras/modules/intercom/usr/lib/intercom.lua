@@ -110,6 +110,20 @@ function M.atLeast(sev, threshold)
   return M.rank(sev) >= M.rank(threshold)
 end
 
+--- One line of text, at most `max` bytes, never cut inside a letter. Pure.
+function M.clean(s, max)
+  s = tostring(s):sub(1, 4 * max):gsub("%c", " ")
+  --! The cut above may have left half a letter at the end: that is no reason
+  --! to call the rest of it broken.
+  local _, bad = utf8.len(s)
+  if bad and bad > max then s = s:sub(1, bad - 1)
+  elseif bad then s = s:gsub("[\128-\255]", "?") end
+  if #s <= max then return s end
+  local n = max
+  while n > 0 and s:byte(n + 1) & 0xC0 == 0x80 do n = n - 1 end
+  return s:sub(1, n)
+end
+
 -- ============================================================
 -- The catalog (pure codec)
 -- ============================================================
@@ -330,6 +344,11 @@ end
 --- Returns (true, seconds) or (false, reason).
 M.BYTES_PER_SECOND = 4096
 
+--! Which announcement each drive is playing. Announced while another was still
+--! on the tape, the second was stopped within 50 ms: what watched the first
+--! saw the drive past the first one's end. (test_intercom.lua)
+local onTape = {}
+
 function M.playCue(drive, cue, opts)
   opts = opts or {}
   if not drive then return false, "no tape drive" end
@@ -346,7 +365,11 @@ function M.playCue(drive, cue, opts)
   local rate = opts.bytesPerSecond or M.BYTES_PER_SECOND
   local seconds = (cue.stop - cue.start) / rate
 
+  local mine, key = {}, drive.address or drive
+  onTape[key] = mine
   local function finish()
+    if onTape[key] ~= mine then return end
+    onTape[key] = nil
     pcall(drive.stop)
     if opts.onDone then pcall(opts.onDone) end
   end
@@ -372,6 +395,11 @@ function M.playCue(drive, cue, opts)
     local id, done = nil, false
     id = interval(0.05, function()
       if done then return end
+      if onTape[key] ~= mine then
+        done = true
+        if cancel and id then pcall(cancel, id) end
+        return
+      end
       local okP, pos = pcall(drive.getPosition)
       local ended = false
       if drive.getState then
@@ -458,22 +486,27 @@ end
 -- ============================================================
 
 --- Decide what to DO with an arriving announcement. Pure — takes the
---- config, the announcement, the last popup time and the current time, and
---- returns a plan. Keeping this a function of its inputs is what makes the
---- cooldown testable without waiting a real minute.
+--- config, the announcement, the last popup's time and severity and the
+--- current time, and returns a plan. Keeping this a function of its inputs is
+--- what makes the cooldown testable without waiting a real minute.
 ---
 --- @return { accept = bool, popup = bool, why = string }
-function M.receivePlan(cfg, ann, lastPopupAt, now)
+function M.receivePlan(cfg, ann, lastPopupAt, now, lastSeverity)
   cfg = M.normalizeCfg(cfg)
   local sev = (type(ann) == "table" and ann.severity) or "info"
-  if not M.atLeast(sev, cfg.minLevel) then
+  --! A level this machine has never heard of ranks below all of them, and was
+  --! dropped here without a word, though M.rank promises it is logged.
+  if M.validSeverity(sev) and not M.atLeast(sev, cfg.minLevel) then
     return { accept = false, popup = false, why = "below minLevel" }
   end
   if not M.atLeast(sev, cfg.popupLevel) then
     return { accept = true, popup = false, why = "logged (below popupLevel)" }
   end
   local since = (now or 0) - (lastPopupAt or -math.huge)
-  if lastPopupAt and since < cfg.popupCooldown then
+  --! A worse one is not the same alarm again: "evacuate", half a minute after
+  --! "coolant low", only went to the log.
+  local worse = lastSeverity and M.rank(sev) > M.rank(lastSeverity)
+  if lastPopupAt and since < cfg.popupCooldown and not worse then
     -- Still accepted and still shown in chat — only the interruption is
     -- suppressed. An operator who dismissed one alarm 10 seconds ago does
     -- not need the modal again; they need their keyboard.
@@ -500,9 +533,8 @@ end
 --- that decides what an announcement IS — so the sender, the receiver and
 --- the tests can't disagree about the shape.
 function M.newAnnouncement(opts)
-  local text = tostring(opts.text or ""):sub(1, M.MAX_TEXT)
   return {
-    text     = text,
+    text     = M.clean(opts.text or "", M.MAX_TEXT),
     severity = M.validSeverity(opts.severity) and opts.severity or "info",
     from     = opts.from or "?",
     cue      = opts.cue,                 -- cue name, when it came from tape
@@ -558,6 +590,9 @@ function M.announce(opts)
     text = text, severity = severity, cue = cue and cue.name or nil,
     from = (net.getHostname and net.getHostname()) or "?",
   })
+  if #ann.text < #text then
+    fail("too long: cut after " .. utf8.len(ann.text) .. " letters")
+  end
   local to = opts.to or "*"
   -- A bulletin ("*") is public by definition and the transport requires
   -- allowPlaintext for it — same rule mail follows. A unicast announcement
@@ -580,7 +615,7 @@ end
 -- ============================================================
 
 local running = false
-local lastPopupAt = nil
+local lastPopupAt, lastPopupSev = nil, nil
 
 --- Raise an announcement as a dialog box in the operator's face.
 ---
@@ -618,12 +653,17 @@ end
 --- network: pass the announcement and a clock, get the plan back.
 function M.deliver(ann, now, deps)
   deps = deps or {}
+  --! It came off the wire: keep what an announcement has, in the size it has.
+  --! A number for a severity raised in everything that shows the log.
+  local function word(v, max) return type(v) == "string" and M.clean(v, max) or nil end
+  ann = { text = word(ann.text, M.MAX_TEXT) or "", severity = word(ann.severity, 16) or "info",
+          from = word(ann.from, 32) or "?", cue = word(ann.cue, 32), at = tonumber(ann.at) }
   local store = deps.fs or fs
   local ser   = deps.serialize or serialize
   local cfg   = deps.cfg or M.loadCfg(store, ser)
   now = now or (computer and computer.uptime and computer.uptime()) or 0
 
-  local plan = M.receivePlan(cfg, ann, deps.lastPopupAt or lastPopupAt, now)
+  local plan = M.receivePlan(cfg, ann, deps.lastPopupAt or lastPopupAt, now, lastPopupSev)
   if not plan.accept then return plan end
 
   -- Always spool. The log is what an operator reads after the fact, and
@@ -640,9 +680,13 @@ function M.deliver(ann, now, deps)
     -- spooled and still reaches chat, so nothing is lost — say why in the
     -- plan so a caller/test can see the difference between "we chose not
     -- to interrupt" and "we were not allowed to".
-    if not id then plan.why = "popup refused: " .. tostring(why) end
-    lastPopupAt = now
-    if deps.setLastPopup then deps.setLastPopup(now) end
+    if not id then plan.why = "popup refused: " .. tostring(why)
+    else
+      --! Only a box that was put up starts the rest between two. A refused
+      --! one did too, and kept the next evacuation off the screen for it.
+      lastPopupAt, lastPopupSev = now, ann.severity
+      if deps.setLastPopup then deps.setLastPopup(now) end
+    end
   end
 
   -- Echo onto this machine's own tape, if the operator asked for that and
@@ -705,6 +749,6 @@ function M.running() return running end
 --- The cooldown deliberately lives in a module upvalue so it survives across
 --- deliveries — which is exactly why a test that wants a clean clock needs a
 --- way to say so.
-function M._reset() lastPopupAt = nil end
+function M._reset() lastPopupAt, lastPopupSev = nil, nil end
 
 return M

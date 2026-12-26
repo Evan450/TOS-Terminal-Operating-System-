@@ -18,6 +18,7 @@ printer test                print one test page, to prove the wiring
 printer file <path>         print a text file
 printer preview <path>      paginate it without printing anything
 printer scan [<path>]       read the page in the input slot, optionally into a file
+                            (--force to write over one that is there)
 printer tag <text>          print a name tag
 printer clear               empty the printer's buffer
 ```
@@ -31,7 +32,7 @@ A name without a folder is one in the folder you are in. An older TOS cannot tel
 | `--title=T` | the printed item's name |
 | `--copies=N` | print N copies |
 | `--center` | centre every line |
-| `--color=0xRRGGBB` | print in a colour |
+| `--color=0xRRGGBB` | print in a colour (`--color=RRGGBB` is the same) |
 | `--no-wrap` | cut long lines instead of wrapping them |
 | `--dry-run` | say what it would cost, print nothing |
 | `--force` | try even when the paper or ink looks short |

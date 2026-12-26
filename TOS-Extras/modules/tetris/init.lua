@@ -199,16 +199,28 @@ local function loadScores(path)
   local SZ = getSerializer()
   if not SZ then return {} end
   local t = SZ.unserialize(data)
-  return type(t) == "table" and t or {}
+  --! Only the entries that are scores. One that was not (a file edited by
+  --! hand, or cut off by a full disk) ended every game in "Tetris crashed"
+  --! from then on, with no result shown and none kept.
+  local good = {}
+  for _, e in ipairs(type(t) == "table" and t or {}) do
+    local function int(v) return type(v) == "number" and math.tointeger(v) or nil end
+    if type(e) == "table" and int(e.score) then
+      good[#good + 1] = { score = int(e.score), lines = int(e.lines) or 0, level = int(e.level) or 1, t = e.t }
+    end
+  end
+  return good
 end
 
+--- True, or false and why: a refusal is a return, not an error.
 local function saveScores(path, tbl)
-  if not path or type(fs) ~= "table" then return end
   local SZ = getSerializer()
-  if SZ then fs.writeFile(path, SZ.serialize(tbl)) end
+  if not path or type(fs) ~= "table" or not SZ then return false, "nowhere to keep it" end
+  return (fs.writeFileAtomic or fs.writeFile)(path, SZ.serialize(tbl))
 end
 
--- Insert a new score entry, keep the top MAX_SCORES, persist and return list.
+-- Insert a new score entry, keep the top MAX_SCORES, persist; returns the
+-- list, and whether it was saved.
 local function recordScore(path, score, lines, level)
   local tbl = loadScores(path)
   tbl[#tbl + 1] = {
@@ -217,8 +229,7 @@ local function recordScore(path, score, lines, level)
   }
   table.sort(tbl, function(a, b) return a.score > b.score end)
   while #tbl > MAX_SCORES do tbl[#tbl] = nil end
-  saveScores(path, tbl)
-  return tbl
+  return tbl, saveScores(path, tbl)
 end
 
 -- ── Game ─────────────────────────────────────────────────────────────────────
@@ -425,7 +436,7 @@ local function play(o)
       gpu.set(pnx, cy,     "LR/AD: move")
       gpu.set(pnx, cy + 1, "U/W/X: rot")
       gpu.set(pnx, cy + 2, "Z: rot CCW")
-      gpu.set(pnx, cy + 3, "D/dn: soft")
+      gpu.set(pnx, cy + 3, "S/dn: soft")
       gpu.set(pnx, cy + 4, "SPC: drop")
       -- The panel is pniw (16) columns inside its border. The default quit
       -- label, "^Q / F10", made this line 21 and it ran over the border on
@@ -530,6 +541,7 @@ local function play(o)
 
     -- Next piece type
     local nxt = nextPiece()
+    local early                      -- a signal that came while a cleared row flashed
 
     -- ── Helpers ─────────────────────────────────────────────────────────────
 
@@ -602,7 +614,10 @@ local function play(o)
           gpu.setBackground(0xFFFFFF)
           gpu.fill(pfx, pfy + r - 1, BW * CW, 1, " ")
         end
-        E.pull(0.07)   -- brief pause; yields to scheduler properly
+        --! The pause ends at the first signal, and that one is kept for
+        --! the loop: it was dropped, so the key pressed right after a drop
+        --! that cleared a row did nothing.
+        early = table.pack(E.pull(0.07))
 
         -- Collapse ALL cleared rows at once (see removeRows — the old inline
         -- loop cleared the wrong rows when 2+ lines went together).
@@ -677,7 +692,10 @@ local function play(o)
       -- only the F10/Esc scancodes still worked. An operator who rebinds
       -- quit to another ^key would have had no way out at all.
       -- (test_tetris_sandbox.lua)
-      local sig, _, ch, code = E.pull(timeout)
+      local sig, _, ch, code
+      if early and early[1] then sig, _, ch, code = table.unpack(early, 1, 4)
+      else sig, _, ch, code = E.pull(timeout) end
+      early = nil
 
       -- The seat came back after a Ctrl+B suspend. Repaint everything,
       -- and come back PAUSED: the piece was frozen while we were away
@@ -747,7 +765,7 @@ local function play(o)
 
   -- ── Game-over overlay ───────────────────────────────────────────────────────
 
-  local function showGameOver(fs, fl, fv, bestScores)
+  local function drawGameOver(fs, fl, fv, bestScores, saved)
     local dw = PF_BOX_W        -- full playfield box width (22 chars)
     local dh = 10
     local iw = dw - 4          -- interior usable width (text inset 2 from each edge)
@@ -773,18 +791,31 @@ local function play(o)
           and (#bestScores == 1 or fs > bestScores[2].score)
       if isNew then
         gpu.setForeground(C.hi)
-        gpu.set(dx + 2, dy + 5, D.fit("* NEW HIGH SCORE! *", iw))
+        gpu.set(dx + 2, dy + 5, D.fit("*NEW HIGH SCORE!*", iw))
       end
+    end
+    if not saved then
+      gpu.setForeground(C.danger)
+      gpu.set(dx + 2, dy + 6, D.fit("(score not saved)", iw))
     end
 
     gpu.setForeground(C.dim)
     gpu.set(dx + 2, dy + 7, D.fit("[R] Play Again", iw))
     gpu.set(dx + 2, dy + 8, D.fit("[Q] Quit", iw))
+  end
 
+  --- True for another game.
+  local function showGameOver(...)
+    drawGameOver(...)
     -- Wait for R (replay) or Q/Esc (quit)
     while true do
       local sig, _, ch, code = E.pull(120)   -- 2-min idle timeout
-      if sig == "key_down" then
+      if sig == "tos_focus" then             -- back from ^B
+        local fs, fl, fv = ...
+        drawFrame()
+        updatePanel(fs, fl, fv)
+        drawGameOver(...)
+      elseif sig == "key_down" then
         if code == K.R or code == K.ENTER then return true  end
         if code == K.Q or stdQuit(ch, code) then return false end
       elseif not sig then
@@ -804,8 +835,9 @@ local function play(o)
         playing = false
       else
         -- Persist the score and show the game-over screen
-        local best = recordScore(path, fs, fl, fv)
-        playing = showGameOver(fs, fl, fv, best)
+        local best, saved = recordScore(path, fs, fl, fv)
+        -- With nobody logged in there is no table to keep it in.
+        playing = showGameOver(fs, fl, fv, best, saved or not path)
       end
     end
   end)

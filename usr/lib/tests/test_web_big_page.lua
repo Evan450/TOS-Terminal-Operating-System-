@@ -60,6 +60,9 @@ for _, c in ipairs({
   { "one word", ("x"):rep(SIZE), "xxx" },
   { "nothing but spaces", (" "):rep(SIZE) .. "the page", "the page" },
   { "nothing but <br>", fill("<br> ") .. "the page", "the page" },
+  { "one text in Russian", "<p>" .. fill("слово "), "слово слово" },
+  { "one text in the letters of old Windows", "<p>" .. fill("caf\233 "), "café café" },
+  { "a link that never closes", '<a href="/x">' .. fill("<p>word</p>"), "word" },
   { "one list of one item", "<ul><li>" .. fill("item ") .. "</ul>", "- item" },
 }) do
   local work, out = WORK.of(render.render, c[2], 80, "http://a.test/dir/x.html")
@@ -67,6 +70,17 @@ for _, c in ipairs({
   local seen = false
   for _, l in ipairs(out.lines) do if l:find(c[3], 1, true) then seen = true; break end end
   test("...and it is read", seen, out.lines[1])
+end
+
+-- What is no HTML.
+for _, c in ipairs({
+  { "a text file of short lines", fill("a\tline of text\r\n"), "a    line of text" },
+  { "a text file of one line", fill("word\t"), "word word" },
+  { "one in the letters of old Windows", fill("caf\233 "), "café café" },
+}) do
+  local work, out = WORK.of(render.plain, c[2], 80)
+  test(c[1], work < LIMIT, string.format("%.0f million instructions", work / 1e6))
+  test("...and it is read", out.lines[1] and out.lines[1]:find(c[3], 1, true) ~= nil, out.lines[1])
 end
 
 print("\n-- in the memory a computer has --")

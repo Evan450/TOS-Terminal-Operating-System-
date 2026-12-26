@@ -35,9 +35,14 @@ local bench = dofile(here .. "fixture_shell.lua")
 local CUES = "/etc/intercom.cues"
 local MINE = "# my tape\nfuel-low  [0001] \"Warning: Reactor fuel low.\" [0005]  warn\nbroken line\n\n# the end"
 
+local asked                    -- what the last announcement was made with
 local function seat(user, cues)
   return bench.new({ user = user, put = { [CUES] = cues }, before = function()
-    package.preload["intercom"] = function() return assert(load(LIB, "=intercom"))() end
+    package.preload["intercom"] = function()
+      local ic = assert(load(LIB, "=intercom"))()
+      ic.announce = function(opts) asked = opts; return { sent = not opts.localOnly, localOnly = opts.localOnly } end
+      return ic
+    end
     package.loaded["intercom"] = nil
   end })
 end
@@ -81,6 +86,37 @@ test("without a file there is one", has(b.disk.data(CUES), 'first [0001] "Hello"
 b = seat("alice", MINE)
 out = b.cmd('intercom cue add evac 11 "Run" 20')
 test("an ordinary user cannot", b.disk.data(CUES) == MINE and not has(out, "Added"), out)
+
+print("=== what a command cannot use, it says ===")
+b = seat("root", MINE)
+local function cfg() return b.disk.data("/etc/intercom.cfg") or "" end
+local function say(line) asked = nil; return b.cmd(line) end
+say("intercom set popuplevel WARN")
+test("a severity in capitals is one", cfg():find("warn", 1, true) ~= nil, cfg())
+say("intercom set echotape ON")
+test("...and so is ON", cfg():find("echoToTape%W+true") ~= nil, cfg())
+now = cfg()
+out = say("intercom set echotape maybe")
+test("a setting that is neither on nor off is not saved as off", cfg() == now and has(out, "on or off"), out)
+say("intercom set echotape off")
+test("off is", cfg() ~= now and cfg():find("echoToTape%W+false") ~= nil, cfg())
+say('intercom say "Fuel low" --severity ALERT')
+test("say: a severity in capitals", asked and asked.severity == "alert" and asked.text == "Fuel low", asked and asked.severity)
+out = say('intercom say "Fuel low" --sev alert')
+test("say: an option it does not know is not made part of the words", asked == nil and has(out, "--sev"), out)
+out = say('intercom say "Fuel low" --severity')
+test("say: a severity left out is asked for, not taken as info", asked == nil and has(out, "--severity"), out)
+say("intercom say Fuel low -- go")
+test("say: a dash is only a dash", asked and asked.text == "Fuel low -- go", asked and asked.text)
+out = say("intercom play fuel-low --severity critical")
+test("play: a severity counts", asked and asked.severity == "critical" and has(out, "(critical)"), out)
+out = say("intercom play fuel-low --severity loud")
+test("...if it is one", asked == nil and has(out, "Unknown severity"), out)
+out = say("intercom play fuel-low")
+test("without it the cue's own", asked and asked.severity == nil and has(out, "(warn)") and has(out, "Broadcast"), out)
+out = say('intercom say "Fuel low" --to reactor')
+test("said to one machine, it does not say everyone was told",
+  asked and asked.to == "reactor" and has(out, "Sent to reactor") and not has(out, "Broadcast"), out)
 
 print()
 print(string.format("Results: %d passed, %d failed", passed, failed))

@@ -205,7 +205,9 @@ function M.parse(text)
     local function bad(why) return nil, string.format("line %d: %s", n, why) end
     local w, d = line:match("^size (%d+) (%d+)$")
     local ch, id, meta, label = line:match("^block (%S+) (%S+) (%d+) ?(.*)$")
-    local pname, px, pz, turns = line:match("^part (%S+) (%d+) (%d+) (%d)$")
+    --! The name of a part of your own is a path, and a folder may have a space
+    --! in its name: such a base was saved, and never opened again.
+    local pname, px, pz, turns = line:match("^part (.+) (%d+) (%d+) (%d)$")
     if n == 1 or line == "" then -- the magic, or nothing
     elseif line:match("^name ") then
       name = B.cleanName(line:sub(6))

@@ -147,6 +147,11 @@ do
   test("...and is said to be no pool", r.text:find("No JBOD pool at /mnt/disk_bbbb", 1, true) ~= nil, r.text)
   r = run("destroy", "/mnt/first/")
   test("a pool is", r.unmounted[1] == "/mnt/first" and r.text:find("Destroyed", 1, true) ~= nil, r.text)
+  CONFIG, UNSAVABLE = { pools = { { mount = "/mnt/first", members = { "aaaa0000-1" } } } }, true
+  r = run("destroy", "/mnt/first")
+  UNSAVABLE = false
+  test("one that comes back at the next boot says so", r.text:find("next boot", 1, true)
+    and r.text:find("disk full", 1, true), r.text)
 end
 
 _G._TOS = nil

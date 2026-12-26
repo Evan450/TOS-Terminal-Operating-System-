@@ -63,6 +63,13 @@ function M.new(component, computer, KEYS)
   end
   U.ulen, U.usub, U.pad = ulen, usub, pad
 
+  --- What a key types, or nil. `ch` is the number of a character in Unicode;
+  --- halves of a pair, and where some systems number their arrow keys, are none.
+  function U.typed(ch)
+    if type(ch) ~= "number" or ch < 32 or ch >= 127 and ch < 160 or ch >= 0xD800 and ch < 0xF900 then return nil end
+    return utf8.char(ch)
+  end
+
   --- The key bar: hints that fit whole, and the way out always last.
   function U.fitKeys(hints, out, width)
     local sep = " \194\183 "
@@ -84,6 +91,22 @@ function M.new(component, computer, KEYS)
       else out[#out + 1] = line; line = word end
     end
     if line ~= "" then out[#out + 1] = line end
+    return out
+  end
+
+  --- { { text, tone }, ... } with nothing longer than `width`. What goes on
+  --- in a second line stands under the first one's words, past its count.
+  function U.fold(lines, width)
+    local out = {}
+    for _, l in ipairs(lines) do
+      if ulen(l[1]) <= width then out[#out + 1] = l
+      else
+        local lead = l[1]:match("^ *%d+  ") or ""
+        for i, part in ipairs(U.wrap(l[1]:sub(#lead + 1), width - #lead)) do
+          out[#out + 1] = { (i == 1 and lead or string.rep(" ", #lead)) .. part, l[2] }
+        end
+      end
+    end
     return out
   end
 
@@ -110,16 +133,59 @@ function M.new(component, computer, KEYS)
     }
     local S = { W = Wd, H = Ht, tier = tier, T = T, gpu = gpu, mono = tier == 1,
                 blocks = tier == 2 and T2_BLOCKS or T3_BLOCKS }
+    --! The whole screen was drawn at every key, and a card answers only so many
+    --! calls in a tick: the text went away and came back under the typing. So what
+    --! S.show draws goes into `frame` first, a list for each row, and a row that is
+    --! as it `was` is left alone. Drawing past it makes its rows unknown.
+    local frame, was, lastFg, lastBg = nil, {}, 0xFFFFFF, 0x000000
     function S.set(x, y, s, fg, bg)
-      if fg then pcall(gpu.setForeground, fg) end
-      if bg then pcall(gpu.setBackground, bg) end
+      lastFg, lastBg = fg or lastFg, bg or lastBg
+      if frame then
+        local row = frame[y]
+        if not row then row = {}; frame[y] = row end
+        local n = #row
+        row[n + 1], row[n + 2], row[n + 3], row[n + 4] = x, s, lastFg, lastBg
+        return
+      end
+      was[y] = nil
+      pcall(gpu.setForeground, lastFg)
+      pcall(gpu.setBackground, lastBg)
       pcall(gpu.set, x, y, s)
     end
     function S.fill(x, y, w, h, ch, fg, bg)
-      if fg then pcall(gpu.setForeground, fg) end
-      if bg then pcall(gpu.setBackground, bg) end
+      if frame then
+        local s = (ch or " "):rep(w)
+        for i = y, y + h - 1 do S.set(x, i, s, fg, bg) end
+        return
+      end
+      lastFg, lastBg = fg or lastFg, bg or lastBg
+      for i = y, y + h - 1 do was[i] = nil end
+      pcall(gpu.setForeground, lastFg)
+      pcall(gpu.setBackground, lastBg)
       pcall(gpu.fill, x, y, w, h, ch or " ")
     end
+    --- Have `draw` draw, and put on the screen what is not there yet.
+    function S.show(draw)
+      frame = {}
+      local ok, why = pcall(draw)
+      local rows, fgNow, bgNow = frame, nil, nil
+      frame = nil
+      if not ok then error(why, 0) end
+      for y = 1, Ht do
+        local row = rows[y]
+        local new = row and table.concat(row, "\1")
+        if new and was[y] ~= new then
+          was[y] = new
+          for i = 1, #row, 4 do
+            if row[i + 2] ~= fgNow then fgNow = row[i + 2]; pcall(gpu.setForeground, fgNow) end
+            if row[i + 3] ~= bgNow then bgNow = row[i + 3]; pcall(gpu.setBackground, bgNow) end
+            pcall(gpu.set, row[i], y, row[i + 1])
+          end
+        end
+      end
+    end
+    --- Something else has been on the screen: all of it is unknown.
+    function S.forget() was = {} end
     return S
   end
 
@@ -127,8 +193,19 @@ function M.new(component, computer, KEYS)
     local e = { computer.pullSignal() }
     if e[1] == "key_down" then return "key", e[3], e[4] end
     if e[1] == "interrupted" then return "key", 17, nil end
+    if e[1] == "clipboard" and type(e[3]) == "string" then return "paste", e[3] end
     if e[1] == "touch" or e[1] == "drag" then return "mouse", e[3], e[4], e[5], e[1] end
     return e[1]
+  end
+
+  --- fn(...), or nil and true when there was not the memory for it.
+  --! That error ended the designers, with everything not yet saved. The one
+  --! who called can give up what is not needed, and go on.
+  function U.guard(fn, ...)
+    local ok, r = pcall(fn, ...)
+    if ok then return r end
+    if tostring(r):find("not enough memory", 1, true) then return nil, true end
+    error(r, 0)
   end
 
   -- ── Pop-ups, in the shell's dialog style ─────────────────────────
@@ -156,7 +233,9 @@ function M.new(component, computer, KEYS)
         (mono and "[ " or "╡ ") .. label .. (mono and " ]" or " ╞"), T.title, T.bg)
     end
 
+    local again                          -- draws the pop-up on the screen anew
     function kit.popup(title, lines, hint, rows)
+      again = function() kit.popup(title, lines, hint, rows) end
       draw()
       local w = math.min(Wd - 6, 64)
       local n = math.min(#lines, Ht - 6 - rows)
@@ -168,10 +247,32 @@ function M.new(component, computer, KEYS)
       return x, y + n + 1, w
     end
 
+    --- A key's character and code. Nil, nil and the text for a paste, and
+    --- three nils when the screen was somebody else's and the box is back.
     function kit.nextKey()
       while true do
         local kind, a, b = U.pullEvent()
         if kind == "key" then return a, b end
+        if kind == "paste" then return nil, nil, a end
+        if kind == "tos_focus" then S.forget(); again(); return end
+      end
+    end
+
+    --- Show `lines` until a key is pressed, all of them.
+    --! What did not fit the box was left out, at the right and at the bottom:
+    --! on 50x16 seven kinds of block hid how many blocks a robot cannot place.
+    function kit.read(title, lines)
+      local width, rows = math.min(Wd - 6, 64) - 4, Ht - 6
+      lines = U.fold(lines, width)
+      local top, last = 1, math.max(1, #lines - rows + 1)
+      while true do
+        local part = {}
+        for i = top, math.min(#lines, top + rows - 1) do part[#part + 1] = lines[i] end
+        kit.popup(title, part, last > 1 and "Up/Down for the rest · Enter to go back" or "Any key to go back", 0)
+        local ch, code = kit.nextKey()
+        local step = ({ [U.K.UP] = -1, [U.K.DOWN] = 1, [U.K.PGUP] = 1 - rows, [U.K.PGDN] = rows - 1 })[code or 0]
+        if last > 1 and step then top = math.max(1, math.min(last, top + step))
+        elseif (ch or code) and not (ch == 0 and code and (code == 42 or code == 54)) then return end   -- not Shift
       end
     end
 
@@ -184,15 +285,16 @@ function M.new(component, computer, KEYS)
         local over = ulen(line) - (w - 4)
         if over > 0 then line = usub(line, over + 1, ulen(line)) end
         S.set(x + 2, y, pad(line, w - 4), T.title, T.bg)
-        local ch, code = kit.nextKey()
+        local ch, code, paste = kit.nextKey()
         if code == U.K.ENTER then return buf end
         if U.isQuit(ch, code) then return nil end
-        if code == U.K.BACK then buf = buf:sub(1, -2)
-        elseif ch and ch >= 32 and ch < 127 then
-          if fresh then buf = "" end
-          buf = buf .. string.char(ch)
+        if code == U.K.BACK then buf, fresh = usub(buf, 1, ulen(buf) - 1), false
+        else
+          --! Only a letter ends `fresh`: Shift is a key too, and a name typed
+          --! with a capital was put behind the one it should replace.
+          local more = paste and utf8.len(paste) and paste:gsub("%c", "") or U.typed(ch)
+          if more then buf, fresh = (fresh and "" or buf) .. more, false end
         end
-        fresh = false
       end
     end
 
@@ -203,7 +305,7 @@ function M.new(component, computer, KEYS)
       while true do
         local ch, code = kit.nextKey()
         if U.isQuit(ch, code) then return false end
-        if ch and ch > 0 then
+        if ch and ch < 128 then
           local c = string.char(ch):lower()
           if c == "y" then return true end
           if c == "n" then return false end

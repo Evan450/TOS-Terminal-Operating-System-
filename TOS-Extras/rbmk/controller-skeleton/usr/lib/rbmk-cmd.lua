@@ -232,6 +232,29 @@ function M.setRods(proxy, binding, rods, level)
   return false, name .. (ok and " refused (" .. tostring(res) or " failed (" .. said(res)) .. ")"
 end
 
+--- The hard-wired AZ-5 line of the config: the side to drive (a number, and
+--- its card), nil when none is set, or nil and why the one that is set cannot
+--- work.
+--! Asked wherever the line is counted on, not only when it is needed. A side
+--! by its name ("back") or out of range was no side to the SCRAM and still "a
+--! SCRAM path" to the service, which then supervised a reactor it had no way
+--! to shut down. (test_reactor_faults.lua)
+function M.az5(cfg)
+  local v = cfg and cfg.az5RedstoneSide
+  if v == nil then return nil end
+  local sides = firstRequire("compat.sides", "sides")
+  local side = tonumber(v) or (type(v) == "string" and sides and sides[v:lower()])
+  if type(side) ~= "number" or side % 1 ~= 0 or side < 0 or side > 5 then
+    return nil, "az5RedstoneSide = " .. tostring(v) .. " in " .. CFG_PATH .. " is not a side (0 to 5, or a name such as \"back\")"
+  end
+  local addr = component and component.list and component.list("redstone")()
+  local ok, card = pcall(component.proxy, addr or "")
+  if not (addr and ok and card and card.setOutput) then
+    return nil, "no redstone card or I/O block for the AZ-5 line"
+  end
+  return math.floor(side), nil, card
+end
+
 --- Fire the shutdown. Returns (ok, how); `how` names every path that was
 --- tried and what came of it, so a failure can be put right. Tries the
 --- console method, then the redstone AZ-5 backup line — Plan.md §Safety rule 2 requires SCRAM
@@ -256,19 +279,13 @@ function M.scram(proxy, binding, cfg)
       end
     end
   end
-  local side = cfg and tonumber(cfg.az5RedstoneSide)
-  if side and component and component.list then
-    local rsAddr = component.list("redstone")()
-    if rsAddr then
-      local okP, rs = pcall(component.proxy, rsAddr)
-      if okP and rs and rs.setOutput then
-        local ok, err = pcall(rs.setOutput, side, 15)
-        if ok then fired = true; how[#how + 1] = "redstone side " .. side
-        else how[#how + 1] = "redstone side " .. side .. " failed (" .. said(err) .. ")" end
-      end
-    else
-      how[#how + 1] = "no redstone card or I/O block for the AZ-5 line"
-    end
+  local side, bad, card = M.az5(cfg)
+  if side then
+    local ok, err = pcall(card.setOutput, side, 15)
+    if ok then fired = true; how[#how + 1] = "redstone side " .. side
+    else how[#how + 1] = "redstone side " .. side .. " failed (" .. said(err) .. ")" end
+  elseif bad then
+    how[#how + 1] = bad
   end
   if #how == 0 then how[1] = "no console method and no redstone AZ-5 line" end
   return fired, table.concat(how, " + ")
@@ -294,6 +311,11 @@ function M.service()
   local svc = package and package.loaded and package.loaded["rbmk-controld"]
   local st = type(svc) == "table" and svc.state and svc.state()
   return type(st) == "table" and st or {}
+end
+
+--- A SCRAM that has worked, in words, for whoever only sees the readings.
+function M.scrammed(svc)
+  return "SCRAM fired (" .. tostring(svc.scramWhy) .. "); restart the service to clear it"
 end
 
 -- ── `rbmk guard` ───────────────────────────────────────────────────
@@ -465,6 +487,7 @@ function M.run(args, o, ctx)
   if sub == "guard" then return guardCmd(args, o, ctx) end
 
   if sub == "survey" then
+    local line, lineBad = M.az5(cfg)
     o("RBMK component survey", 0x00AAFF)
     o("")
     local cands = candidates(profile)
@@ -553,11 +576,12 @@ function M.run(args, o, ctx)
           end
         end
       end
-      local usable, why = core.bindingUsable(binding, cfg.az5RedstoneSide ~= nil)
+      local usable, why = core.bindingUsable(binding, line ~= nil)
       o("    usable:  " .. (usable and "YES" or ("NO — " .. tostring(why))),
         usable and 0x00FF00 or 0xFF0000)
       o("")
     end
+    if lineBad then o("AZ-5 line: NOT WORKING. " .. lineBad, 0xFF0000); o("") end
     o("Default profile is hbm-ntm (the mod's real rbmk_console API). A console", 0xAAAAAA)
     o("with per-reading getters instead: profileName = \"hbm-generic\", or add", 0xAAAAAA)
     o("profile = { temp = { \"theRealName\" }, ... } to " .. CFG_PATH .. " and re-run.", 0xAAAAAA)
@@ -573,6 +597,9 @@ function M.run(args, o, ctx)
     for _, k in ipairs(keys) do
       o(string.format("  %-12s %s", k, tostring(lim[k])), 0xFFFFFF)
     end
+    local line, lineBad = M.az5(cfg)
+    o("AZ-5 redstone line: " .. (line and "side " .. line or lineBad and "NOT WORKING. " .. lineBad or "none"),
+      lineBad and 0xFF0000 or 0xFFFFFF)
     o("Edit " .. CFG_PATH .. " (admin) to change them.", 0xAAAAAA)
     return
   end
@@ -648,6 +675,8 @@ function M.run(args, o, ctx)
   else
     o("  service    supervising", 0x00FF00)
   end
+  local _, lineBad = M.az5(cfg)
+  if lineBad then o("  AZ-5 line  NOT WORKING: " .. lineBad, 0xFF0000) end
 end
 
 return M

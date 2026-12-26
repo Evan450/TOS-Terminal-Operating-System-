@@ -53,6 +53,8 @@ rc <robot-address>
 
 A drone has no facing, so it moves along the world's axes. An operation the machine cannot do is simply not done.
 
+Hold a key to keep going. A press is always sent, but while the key is held the next step goes out only when the robot has answered that the last one is done, so it stops when the key is let go. `rc` says so when nothing has answered for 5 seconds: the robot is off or out of range, the address is another one, or the secret is not the one on its chip.
+
 Ctrl+Q or F10 leaves pilot mode, and so does Ctrl+C. Esc does not: Minecraft takes it to close the screen and the computer never sees it.
 
 ## The wire format

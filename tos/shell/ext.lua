@@ -110,8 +110,17 @@ end
 
 X.resolvePeer = resolvePeer
 
+--- Why there is no network at all: "No network" left one to guess.
+function X.noNetwork()
+  local ok, hal = pcall(require, "kernel.hal")
+  if ok and hal.has and (hal.has("modem") or hal.has("tunnel")) then
+    return "The network is not running. A card that came in after the start is used from the next reboot on; else `log` says why."
+  end
+  return "No network card is in this machine."
+end
+
 function X.net(a,ctx)
-  local NM=ctx.K.getNet() if not NM then ctx.o("No network",0xFF0000) return end
+  local NM=ctx.K.getNet() if not NM then ctx.o(X.noNetwork(),0xFF0000) return end
   if not a[1] then
     ctx.o("net <subcommand>",0xFFFF00)
     ctx.o("  status                       Show network state",0xAAAAAA)
@@ -183,7 +192,8 @@ function X.net(a,ctx)
   elseif s=="discover" or s=="scan" then
     ctx.o("Scanning...", 0xFFFF00)
     if NM.scan then
-      local found = NM.scan(3)
+      local found, why = NM.scan(3)
+      if why then ctx.o(why .. ".", 0xFF0000) return end
       -- #NET-3 — sort + index + cache the result so the operator can
       -- refer to peers as `trust 2 full` instead of typing the UUID.
       table.sort(found, function(a2, b2)
@@ -511,9 +521,10 @@ end
 --! sends protocol.ping(), accepts an alias or scan index like `net`, and
 --! waits briefly for the PONG so it can say whether anything answered.
 function X.ping(a,ctx)
-  local NM=ctx.K.getNet() if not NM then ctx.o("No network",0xFF0000) return end
+  local NM=ctx.K.getNet() if not NM then ctx.o(X.noNetwork(),0xFF0000) return end
   if not a[1] then
-    NM.discover()
+    local sent, why = NM.discover()
+    if sent == false then ctx.o(tostring(why) .. ".",0xFF0000) return end
     ctx.o("Discovery ping broadcast. 'net peers' lists who answered.",0x00FF00)
     return
   end

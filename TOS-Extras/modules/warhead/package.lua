@@ -20,8 +20,16 @@
 -- inventory library could, which is why the capability is declared here
 -- so `pkg info` says so, and why this file says it does not use it.
 return {
+  -- 1.0.4 — `warhead shelter` says that a material cannot stop the blast where
+  -- it cannot. It named a number of blocks that would not have held. A key of
+  -- another alphabet no longer closes the program, and a design or a place can
+  -- be called anything, by typing it or by pasting. A design made by hand is
+  -- asked about before it goes or replaces another; a scanned bomb's report
+  -- stays up; two of them open keep each other's designs; and a word the
+  -- command line cannot use is said.
+  --
   name        = "warhead",
-  version     = "1.0.3",
+  version     = "1.0.4",
   kind        = "command",
   category    = "hbm",
   description = "HBM Nuclear Tech nuke designer + simulator: best custom nuke, blast/fallout/radiation, shelters.",

@@ -416,6 +416,62 @@ end
 
 -- ══════════════════════════════════════════════════════════════════
 print()
+print("-- small screens and big cores say all of it --")
+-- ══════════════════════════════════════════════════════════════════
+do
+  local function with(t) local s = {}; for k, v in pairs(st) do s[k] = v end
+    for k, v in pairs(t) do s[k] = v end; return s end
+  local view = { page = "map", param = skala.param("T"), cur = { x = 2, y = 1 }, series = {} }
+
+  -- 50x16 is a tier-1 screen: too small for the map, and the one a small base has.
+  local D = fakeDisplay(50, 16)
+  ui.drawPane(D, with({ level = "scram", why = { "core 1210 C over the scram limit 1000 C" } }), view, {})
+  test("a screen too small for the map still says why it is a SCRAM",
+    D.screenText():find("over the scram limit", 1, true) ~= nil)
+
+  -- 80x25 with every limit there is.
+  D = fakeDisplay(80, 25)
+  ui.drawPane(D, st, { page = "panel", param = skala.param("T"), series = {} }, {})
+  local missing = {}
+  for k in pairs(st.limits) do if not D.screenText():find(k, 1, true) then missing[#missing + 1] = k end end
+  eq("every limit is on the PARAMS page of an 80x25 screen; missing", "", table.concat(missing, " "))
+
+  -- A 19x19 core on it: cells of 4 columns, drawn as blocks of colour.
+  D = fakeDisplay(80, 30)
+  local whole = true
+  local set = D.set
+  D.set = function(x, y, s, ...)
+    if type(s) == "string" and not utf8.len(s) then whole = false end
+    return set(x, y, s, ...)
+  end
+  local big = with({ grid = core.mergeGrid({ w = 19, h = 19, shape = "square" }) })
+  local L = ui.drawPane(D, big, view, {})
+  eq("(the map is there, in blocks)", "true 4", tostring(L.ok) .. " " .. L.cellW)
+  test("no character is cut in half for the cursor", whole)
+  local px, py = skala.cellPos(L, 2, 1, big.grid)
+  eq("the cursor is seen on a block of colour", "[  ]", D.textAt(px, py, 4))
+end
+
+-- ══════════════════════════════════════════════════════════════════
+print()
+print("-- a key of another alphabet --")
+-- ══════════════════════════════════════════════════════════════════
+do
+  local keys = { { 1081, 16 }, { 0x20AC, 18 }, { 110, 49 }, { 113, 16 } }
+  local D, lines = fakeDisplay(80, 25), {}
+  local pulls = 0
+  ui.run({ display = D, mode = "local", cfg = cmd.loadCfg(), o = function(s) lines[#lines + 1] = tostring(s) end,
+    event = { pull = function()
+      pulls = pulls + 1
+      local k = table.remove(keys, 1)
+      if not k then return "interrupted" end
+      return "key_down", "kb", k[1], k[2]
+    end } })
+  eq("the panel stays up through it", "4 ", pulls .. " " .. table.concat(lines, " "))
+end
+
+-- ══════════════════════════════════════════════════════════════════
+print()
 print("-- the reactor goes wrong --")
 -- ══════════════════════════════════════════════════════════════════
 do
@@ -538,6 +594,69 @@ do
     stripped:find("event%.on") == nil and stripped:find("net%.on") == nil)
   test("...and does not call modem.open anywhere",
     stripped:find("%.open%s*%(") == nil)
+
+  --! A network card can be swapped while the machine runs. The service kept
+  --! the card it had found first, and no display heard the reactor again.
+  local OLD, NEW = "m0dem-0000-0000-0000-0000000000002", "m0dem-0000-0000-0000-0000000000003"
+  local heard, old = 0, COMPONENTS[OLD]
+  local function modemIs(addr, proxy)
+    COMPONENTS[OLD], COMPONENTS[NEW] = nil, nil
+    if addr then COMPONENTS[addr] = { type = "modem", proxy = proxy } end
+  end
+  modemIs(nil); clock = clock + 1; ticker()
+  modemIs(NEW, { broadcast = function() heard = heard + 1; return true end })
+  clock = clock + 1; ticker()
+  eq("another network card: the reactor is heard through it", 1, heard)
+  local said = 0
+  for _, l in ipairs(logged) do if l[2]:find("telemetry on port", 1, true) then said = said + 1 end end
+  clock = clock + 1; ticker()
+  local again = 0
+  for _, l in ipairs(logged) do if l[2]:find("telemetry on port", 1, true) then again = again + 1 end end
+  eq("...and the log says so once, not at every poll", said, again)
+
+  -- And a display: the port is open on the card that is there now.
+  local function card()
+    local c = { open = {} }
+    c.proxy = { open = function(p) c.open[p] = true; return true end, close = function(p) c.open[p] = nil; return true end }
+    return c
+  end
+  local a, b = card(), card()
+  modemIs(OLD, a.proxy)
+  local src = ui.netSource({ telemetryPort = 2200 })
+  test("a TOS display opens the port", a.open[2200])
+  modemIs(nil); src.poll(clock)
+  test("...says it has no card when it is out", src.poll(clock).why[1]:find("no modem", 1, true) ~= nil)
+  modemIs(NEW, b.proxy); src.poll(clock)
+  test("...and opens it on the next card", b.open[2200])
+  src.close()
+  test("...and closes it there", not b.open[2200])
+
+  local c, d = card(), card()
+  modemIs(OLD, c.proxy)
+  local chunk
+  for _, pre in ipairs({ "rbmk/", "TOS-Extras/rbmk/", "../TOS-Extras/rbmk/", (arg and arg[0] or ""):gsub("[^/\\]*$", "") }) do
+    local h = io.open(pre .. "openos/rbmk-display.lua", "rb")
+    if h then chunk = h:read("*a"); h:close(); break end
+  end
+  local turn = 0
+  local env = setmetatable({ print = function() end, os = setmetatable({ sleep = function()
+    turn = turn + 1
+    if turn == 1 then modemIs(nil) elseif turn == 2 then modemIs(NEW, d.proxy) elseif turn == 4 then error("done", 0) end
+  end }, { __index = os }), require = function(name)
+    if name == "filesystem" then return { exists = function() return false end } end
+    if name == "event" then return { listen = function() return true end, ignore = function() return true end } end
+    return require(name)
+  end }, { __index = _G })
+  COMPONENTS.gpu = { type = "gpu", proxy = { address = "gpu", getScreen = function() return "scr" end,
+    getResolution = function() return 80, 25 end, bind = function() return true end, getDepth = function() return 8 end,
+    set = function() end, fill = function() end, setForeground = function() end, setBackground = function() end } }
+  COMPONENTS.scr = { type = "screen", proxy = { address = "scr" } }
+  local fn = assert(load((chunk:gsub("^#[^\n]*", "")), "=display", "t", env))
+  local _, why = pcall(fn)
+  eq("(the OpenOS display ran)", "done", why)
+  test("an OpenOS display opens the port on the next card too", c.open[2200] and d.open[2200])
+  COMPONENTS.gpu, COMPONENTS.scr = nil, nil
+  modemIs(nil); COMPONENTS[OLD] = old
 
   controld.stop()
   eq("the service stops", false, controld.running())

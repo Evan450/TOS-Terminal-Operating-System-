@@ -2,7 +2,7 @@
 
 A base designer, two ways. Lay out a base from ready-made hallways and rooms, which fit together because they all share one grid. Or draw a building yourself: a screen is flat and a building isn't, so you draw one slice at a time, looking along X, Y or Z, with the slice behind it showing faintly under the one you're drawing. Either way it counts what a build takes, finds any block a robot couldn't place, reads a real site with a geolyzer to find the best place for the floor, and writes a program for a robot to build it.
 
-**Not on the pack yet.** This is 0.7.2: it has been tested against simulations of a geolyzer and a robot, but never in a real world. `docs/PREFAB.md` on the `dev` branch has what was checked against OpenComputers itself, and what's left.
+**Not on the pack yet.** This is 0.7.3: it has been tested against simulations of a geolyzer and a robot, but never in a real world. `docs/PREFAB.md` on the `dev` branch has what was checked against OpenComputers itself, and what's left.
 
 ## Use
 
@@ -21,7 +21,7 @@ prefab check camp.base          doors that lead nowhere, rooms cut off
 prefab compile camp.base out.bp the base as one blueprint
 ```
 
-On the command line, a name without a folder is one in the folder you are in. An older TOS cannot tell the program which folder that is: there, give the full path. In the designer, a name with no folder is one in your home folder, and a name that's already taken is asked about before it's written over.
+On the command line, a name without a folder is one in the folder you are in. An older TOS cannot tell the program which folder that is: there, give the full path. In the designer, a name with no folder is one in your home folder, and a name that's already taken is asked about before it's written over. Typing starts the name anew, Backspace shortens the one offered, and a name can be pasted.
 
 `compile`, `export` and `csv` leave a file that's already there alone. The program and the list may replace an earlier one of their own.
 
@@ -69,7 +69,7 @@ A base is a map of tiles, and each tile is 7 by 7 by 5 high. A doorway is always
 | C | check: a door into a wall, a part cut off, no way in |
 | M | what the base takes |
 | B | what the walls, floor, roof and windows are made of |
-| A | add a blueprint of your own as a part |
+| A | add a blueprint of your own as a part, by its name in your home folder or its full path |
 | S, O | save, open |
 | X | save the base as one blueprint |
 | Ctrl+Q | quit, asking first if there's unsaved work |
@@ -86,7 +86,7 @@ prefab export camp.base build.lua --chest --clear
 
 That 5-part camp is 21x5x21: 705 blocks, 13 stacks, and 1297 moves along the build order. A base has one floor for now, because stairs need blocks that face a set way.
 
-**Your own parts.** Draw a blueprint whose footprint is whole tiles, say `prefab new 7 5 7`, leave a gap in the middle of an edge for a door, and press A in the layout to add it by its full path. Its doors are found by looking. It keeps its own blocks, while B changes only the built-in parts. To change a built-in part, put it alone in a 1 by 1 base, compile that, and draw on the blueprint.
+**Your own parts.** Draw a blueprint whose footprint is whole tiles, say `prefab new 7 5 7`, leave a gap in the middle of an edge for a door, and press A in the layout to add it. Its doors are found by looking. It keeps its own blocks, while B changes only the built-in parts. To change a built-in part, put it alone in a 1 by 1 base, compile that, and draw on the blueprint.
 
 ## Drawing a blueprint
 
@@ -100,7 +100,7 @@ That 5-part camp is 21x5x21: 705 blocks, 13 stacks, and 1297 moves along the bui
 | PgUp, PgDn | the next slice, or the one before |
 | R | mark a corner. Move, then R fills the rectangle and Del clears it |
 | C, V | copy this slice, paste it onto another |
-| U | undo, up to 32 steps |
+| U | undo, up to 32 steps, fewer when they are thousands of cells each |
 | A | add a block by registry name |
 | M | what the build takes |
 | S, O | save, open |

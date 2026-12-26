@@ -6,9 +6,9 @@
 -- ║  MineOS sends a picture to a web service to be converted.    ║
 -- ║  This does it on the machine, so a PNG off the internet card ║
 -- ║  shows with nothing else in the loop: inflate, the five      ║
--- ║  filters and every colour type, one row at a time. Only two  ║
--- ║  rows and the 32 KB window are ever held, so the image's     ║
--- ║  size costs time rather than memory.                         ║
+-- ║  filters and every colour type, one row at a time. Only the   ║
+-- ║  file, two rows and the 32 KB window are ever held, so the   ║
+-- ║  picture's size costs time rather than memory.               ║
 -- ║                                                              ║
 -- ║  No bit operators, no //: this has to parse on Lua 5.2 too.  ║
 -- ║  Pure: bytes in, rows out.                                   ║
@@ -16,7 +16,8 @@
 
 local M = {}
 
-local byte, floor = string.byte, math.floor
+local byte, char, floor = string.byte, string.char, math.floor
+local unpack = table.unpack
 
 --- The biggest side accepted, because a header is a stranger's and a row
 --- costs memory.
@@ -57,19 +58,29 @@ local fixedLit, fixedDist
 --- Inflate raw deflate data from `data` at `pos`, handing every byte to
 --- sink(b). sink returns true when it has all it wants, which ends this
 --- however much the stream claims is left: a small header cannot be made
---- to unpack forever.
-local function inflate(data, pos, sink)
+--- to unpack forever. `parts` says where in `data` the rest is, as a list of
+--- first and last places: a PNG has its stream in pieces, and joining them
+--- took the size of the file twice over.
+local function inflate(data, pos, sink, parts)
   local cur, left = 0, 0                 -- the byte being read, bits left
+  local stop, part = #data, 1
+  if parts then stop = pos - 1 end
+
+  local function nextByte()
+    while pos > stop do
+      local p = parts and parts[part]
+      if not p then error("the file stops early", 0) end
+      pos, stop, part = p[1], p[2], part + 1
+    end
+    local v = byte(data, pos)
+    pos = pos + 1
+    return v
+  end
 
   local function bits(n)
     local v, mul = 0, 1
     for _ = 1, n do
-      if left == 0 then
-        cur = byte(data, pos)
-        if not cur then error("the file stops early", 0) end
-        pos = pos + 1
-        left = 8
-      end
+      if left == 0 then cur, left = nextByte(), 8 end
       local b = cur % 2
       cur = (cur - b) / 2
       left = left - 1
@@ -83,12 +94,7 @@ local function inflate(data, pos, sink)
     local code, first, index = 0, 0, 0
     local count, symbol = h.count, h.symbol
     for len = 1, 15 do
-      if left == 0 then
-        cur = byte(data, pos)
-        if not cur then error("the file stops early", 0) end
-        pos = pos + 1
-        left = 8
-      end
+      if left == 0 then cur, left = nextByte(), 8 end
       local b = cur % 2
       cur = (cur - b) / 2
       left = left - 1
@@ -102,14 +108,26 @@ local function inflate(data, pos, sink)
     error("the compressed data is damaged", 0)
   end
 
-  -- The window: the last 32 KB out, as a ring. It only grows as far as the
-  -- output has, so a small picture never pays for all of it.
-  local win, wpos, total = {}, 0, 0
+  -- The window: the last 32 KB out, as strings of 128 in a ring, and the
+  -- string being gathered. A table of 32,768 numbers was 512 KB, half of
+  -- what a small machine has.
+  local ring, slot, new, at, total = {}, 0, {}, 0, 0
   local function emit(b)
-    win[wpos] = b
-    wpos = (wpos + 1) % 32768
+    at = at + 1
+    new[at] = b
     total = total + 1
+    if at == 128 then
+      ring[slot] = char(unpack(new, 1, 128))
+      slot, at = (slot + 1) % 257, 0
+    end
     return sink(b)
+  end
+  --- The byte `d` places back.
+  local function back(d)
+    local i = at - d
+    if i >= 0 then return new[i + 1] end
+    local off = i % 128
+    return byte(ring[(slot + (i - off) / 128) % 257], off + 1)
   end
 
   local function codes(lit, dist)
@@ -130,7 +148,7 @@ local function inflate(data, pos, sink)
         local d = dbase + bits(DIST_EXTRA[ds])
         if d > total then error("the compressed data is damaged", 0) end
         for _ = 1, len do
-          if emit(win[(wpos - d) % 32768]) then return true end
+          if emit(back(d)) then return true end
         end
       end
     end
@@ -141,16 +159,11 @@ local function inflate(data, pos, sink)
     local kind = bits(2)
     if kind == 0 then
       left = 0
-      local a, b = byte(data, pos, pos + 1)
-      if not b then error("the file stops early", 0) end
-      local len = a + b * 256
-      pos = pos + 4
-      for i = 0, len - 1 do
-        local v = byte(data, pos + i)
-        if not v then error("the file stops early", 0) end
-        if emit(v) then return end
+      local len = nextByte() + nextByte() * 256
+      nextByte(); nextByte()               -- the length again, upside down
+      for _ = 1, len do
+        if emit(nextByte()) then return end
       end
-      pos = pos + len
     elseif kind == 1 then
       if not fixedLit then
         local l = {}
@@ -341,7 +354,7 @@ function M.read(data, onHeader, onRow, progress)
           trans = { r = byte(data, body + o), g = byte(data, body + 2 + o), b = byte(data, body + 4 + o) }
         end
       elseif name == "IDAT" then
-        idat[#idat + 1] = data:sub(body, body + len - 1)
+        if len > 0 then idat[#idat + 1] = { body, body + len - 1 } end
       elseif name == "IEND" then
         return
       end
@@ -356,9 +369,13 @@ function M.read(data, onHeader, onRow, progress)
   local bpp = math.max(1, floor(CHANNELS[ctype] * depth / 8))
   local stride = math.ceil(width * CHANNELS[ctype] * depth / 8)
   local want = onHeader and onHeader(width, height)
-  local z = table.concat(idat)
-  idat = nil
-  if (byte(z, 1) or 0) % 16 ~= 8 then return nil, "this PNG is not compressed the usual way" end
+  if byte(data, idat[1][1]) % 16 ~= 8 then return nil, "this PNG is not compressed the usual way" end
+  -- Two bytes of header, which a piece can end inside.
+  local skip = 2
+  for _, p in ipairs(idat) do
+    local n = math.min(skip, p[2] - p[1] + 1)
+    p[1], skip = p[1] + n, skip - n
+  end
 
   local cur, prev = {}, {}
   for i = 1, stride do prev[i] = 0 end
@@ -390,7 +407,7 @@ function M.read(data, onHeader, onRow, progress)
     return false
   end
 
-  local okI, errI = pcall(inflate, z, 3, sink)
+  local okI, errI = pcall(inflate, data, 1, sink, idat)
   if not okI then
     if type(errI) == "string" and errI:find("not enough memory", 1, true) then
       return nil, "not enough memory to unpack this PNG"

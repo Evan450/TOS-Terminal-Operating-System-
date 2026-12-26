@@ -31,9 +31,13 @@
 return {
   -- 1.0.2 — it prints on a real printer. OpenComputers hands a program every
   -- component method as a callable table, and the driver looked for functions, so
-  -- it found none. A scan that does not fit keeps the file that was there. A
+  -- it found none. A scan that does not fit keeps the file that was there, and
+  -- one that does asks for --force before it writes over it. A
   -- name without a folder is one in the folder you are in. Two seats printing at
   -- once get a page each, where TOS gives programs time slices.
+  -- `--color` and `--copies` without a number say what they need, six hex
+  -- digits are a colour (000080 was the number eighty), and a long title in
+  -- another alphabet is not cut in the middle of a letter.
   -- (test_printer_cmd.lua; not yet tried on a real OpenPrinter)
   --
   name        = "printer",

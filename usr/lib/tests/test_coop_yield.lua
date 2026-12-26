@@ -201,6 +201,24 @@ do
   coroutine.isyieldable = saved
 end
 
+print("\n=== a process that has not begun ===")
+do
+  -- What it is resumed with first is what its function is called with, and no
+  -- function given to spawn looks: whatever came in that tick was lost.
+  local with, got
+  local pid = proc.spawn("late", function(...)
+    with = select("#", ...)
+    got = { coroutine.yield() }
+    while true do coroutine.yield() end
+  end)
+  proc.tick(table.pack("modem_message", "card", "peer", 1, 0, "hello"))
+  proc.tick()
+  eq("it begins with nothing", 0, with)
+  eq("...and the signal of that tick is the first it reads", "modem_message hello",
+    got and table.concat({ tostring(got[1]), tostring(got[6]) }, " "))
+  proc.kill(pid, { kernel = true })
+end
+
 print()
 print(string.format("Results: %d passed, %d failed", passed, failed))
 if failed > 0 then print("*** TESTS FAILED ***"); os.exit(1)

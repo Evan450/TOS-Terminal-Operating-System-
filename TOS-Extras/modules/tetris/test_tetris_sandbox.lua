@@ -118,7 +118,10 @@ local function makeFixture(opts)
     home = function() return opts.home or "/home/tester" end,
     exists = function(p) return fx.files[p] ~= nil end,
     readFile = function(p) return fx.files[p] end,
-    writeFile = function(p, d) fx.files[p] = d; return true end,
+    writeFile = function(p, d)
+      if opts.full then return false, "not enough space" end
+      fx.files[p] = d; return true
+    end,
   }
 
   -- Faithful to kernel.sandbox: kernel.* raises; only the prebound
@@ -409,6 +412,76 @@ test("the default bindings' footer fits the 16-column panel", true, def ~= nil a
 test("...and names the first key", "P:pause ^Q:quit", def)
 test("a single short binding is shown whole", "P:pause F4:quit", footerFor("F4"))
 test("a binding too long to name falls back to plain Q", "P:pause Q:quit", footerFor("Ctrl+Shift+F12"))
+
+-- ── What a player meets ─────────────────────────────────────────
+local function drew(f, text, from)
+  for i = from or 1, #f.gpuCalls do
+    local c = f.gpuCalls[i]
+    if c[1] == "set" and tostring(c[4]):find(text, 1, true) then return i end
+  end
+end
+local QUIT, SPACE = { "key_down", "kb", 113, 16 }, { "key_down", "kb", 32, 57 }
+
+fx = makeFixture({ signals = { QUIT } })
+pcall(loadTetris(fx).commands.tetris, {}, fx.o)
+test("the panel names the soft drop's keys: S, not D, which moves right", true,
+  drew(fx, "S/dn: soft") ~= nil and drew(fx, "D/dn") == nil)
+
+-- A score file that is damaged: by hand, or cut off by a full disk.
+for _, bad in ipairs({ "return {1,2,3}", 'return {{score="x"}}', "return {{lines=4}}", "return 5",
+    'return {{score=1e30,lines=1,level=1},{score=40}}' }) do
+  fx = makeFixture({ files = { ["/home/tester/.tetris_hs"] = bad } })   -- nobody plays: it tops out
+  local okS, whyS = pcall(loadTetris(fx).commands.tetris, { "scores" }, fx.o)
+  test("`tetris scores` with " .. bad .. ": no error", "true", okS and "true" or tostring(whyS))
+  fx = makeFixture({ files = { ["/home/tester/.tetris_hs"] = bad } })
+  local okG = pcall(loadTetris(fx).commands.tetris, {}, fx.o)
+  test("...and a game with it ends in its result", true, okG and drew(fx, "GAME OVER") ~= nil and #fx.out == 0)
+end
+
+-- One row full by hard drops, with the bag dealt I, O, J, L: a row of
+-- 4 + 2 + 3 + 1. The row flashes for a moment, and what is pressed in it counts.
+local function rowThen(...)
+  local LEFT, RIGHT, CCW = { "key_down", "kb", 0, 203 }, { "key_down", "kb", 0, 205 }, { "key_down", "kb", 122, 44 }
+  local s = { LEFT, LEFT, LEFT, SPACE, SPACE, RIGHT, RIGHT, RIGHT, SPACE,
+    CCW, RIGHT, RIGHT, RIGHT, RIGHT, RIGHT, SPACE }
+  for _, k in ipairs({ ... }) do s[#s + 1] = k end
+  local f = makeFixture({ signals = s })
+  local pick = { [7] = 3, [6] = 4, [5] = 5, [4] = 3, [3] = 3, [2] = 2 }
+  f.env.math = setmetatable({ random = function(n) return pick[n] end, randomseed = function() end }, { __index = math })
+  pcall(loadTetris(f).commands.tetris, {}, f.o)
+  return f
+end
+fx = rowThen(QUIT)
+local cleared = false
+for _, c in ipairs(fx.gpuCalls) do if c[1] == "set" and tostring(c[4]):match("^1 +$") then cleared = true end end
+test("(a row was cleared)", true, cleared)
+test("a key pressed while the cleared row flashes is not lost", nil, drew(fx, "GAME OVER"))
+
+-- The result on the screen.
+fx = makeFixture({ full = true, signals = { SPACE } })
+pcall(loadTetris(fx).commands.tetris, {}, fx.o)
+test("a score that could not be saved says so", true, drew(fx, "not saved") ~= nil)
+fx = makeFixture({ signals = { SPACE } })
+pcall(loadTetris(fx).commands.tetris, {}, fx.o)
+test("...and one that was does not", nil, drew(fx, "not saved"))
+test("a new high score is named whole", true, drew(fx, "NEW HIGH SCORE!*") ~= nil)
+
+-- ^B at the result, and back.
+do
+  local waits = 0
+  fx = makeFixture({ signals = {} })
+  local pull = fx.env.require("computer").pullSignal
+  fx.env.require("computer").pullSignal = function(timeout)
+    if timeout == 120 then
+      waits = waits + 1
+      if waits == 1 then fx.back = #fx.gpuCalls; return "tos_focus" end
+      return "key_down", "kb", 113, 16
+    end
+    return pull(timeout)
+  end
+  pcall(loadTetris(fx).commands.tetris, {}, fx.o)
+  test("back from ^B, the result is drawn again", true, drew(fx, "GAME OVER", (fx.back or 0) + 1) ~= nil)
+end
 
 print()
 print(string.format("Results: %d passed, %d failed", passed, failed))

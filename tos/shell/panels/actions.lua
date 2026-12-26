@@ -53,7 +53,7 @@ size|0|See how big a folder is|du {Folder:%here}|
 trash|1|See what is in the trash|trash|
 restore|1|Get a file back from the trash|trash restore {File@trash} {To folder*}|It goes back where it was, or to the folder you name.
 empty|1!|Empty the trash|trash empty|What is in it cannot be brought back.
-encrypt|1|Encrypt a file|vault encrypt-in-place {File:%file}|It asks for a passphrase. Nobody can read the file without it, you included.
+encrypt|1|Encrypt a file|vault encrypt-in-place {File:%file}|Forget the passphrase, lose the file. Weak without a Tier 2 data card.
 decrypt|1|Decrypt a file|vault decrypt-in-place {File:%file}|
 compress|1|Make a file smaller|compress {File:%file}|
 decompress|1|Unpack a .tcz file|decompress {File:%file}|
@@ -65,6 +65,7 @@ mount|2|Put a disk into the file system|mount {Disk@disks} {At folder:/mnt/disk}
 format|2@module:blockfs|Format a raw drive|drive format {Drive@drives} {Name*}|Everything on it is destroyed. It asks once more.
 attach|2@module:blockfs|Use a raw drive|drive mount {Drive@drives}|It has to be formatted.
 pool|2|Make one folder of several disks|jbod create {At folder:/mnt/pool} {First disk@pool} {Second disk@pool}|TOS leaves its own disk out. What is on them stays, and shows in both places.
+apart|2|Take such a folder apart|jbod destroy {Folder@pools}|What is on the disks stays on them.
 #backup|Backups
 backup|2|Back up a folder|backup snapshot {Folder:/home} {Into file}|Best on another disk, as /mnt/disk/home.bak. It replaces an older one.
 inspect|2|Look into a backup|backup inspect {Backup file:%file}|
@@ -107,7 +108,7 @@ addons|1|See what is installed|pkg list|
 search|1|Look for an add-on|pkg search {Word}|
 install|2|Install from a disk|pkg install|It looks at every disk that is in, and asks.
 download|2@component:internet|Install from the internet|pkg fetch {Name}|
-upgrade|2|Bring the add-ons up to date|pkg upgrade --all|From the disks that are in.
+upgrade|2|Bring the add-ons up to date|pkg upgrade --all|From the disks that are in, and over an internet card.
 switchon|2|Switch an add-on on|pkg enable {Add-on@packages}|
 switchoff|2|Switch an add-on off|pkg disable {Add-on@packages}|
 remove|2|Remove an add-on|pkg uninstall {Add-on@packages}|
@@ -397,6 +398,14 @@ function LISTS.pool(S)
   end
   table.sort(rows, function(a, b) return a[1] < b[1] end)
   return split(#rows > 1 and rows or {}, say("none.pool", "it takes two disks besides the one TOS starts from"))
+end
+
+function LISTS.pools(S)
+  local jb, rows = S.K.getJBOD and S.K.getJBOD(), {}
+  for i, p in ipairs(jb and (jb.loadConfig(S.F) or {}).pools or {}) do
+    rows[i] = { p.mount, p.mount .. " · " .. #(p.members or {}) }
+  end
+  return split(rows, say("none.pools", "no folder of several disks was made"))
 end
 
 --- Machines heard since the start, and those this one knows from before.

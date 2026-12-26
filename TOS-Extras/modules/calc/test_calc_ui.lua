@@ -217,6 +217,23 @@ do
 end
 
 do
+  -- Where something goes TO is one place, pointed at with the arrows: the
+  -- pointer starts free, and only . anchors it.
+  local fx = run({ keys = script(
+    typed("7"), { DOWN }, typed("8"), { DOWN }, typed("9"), { UP, UP },  -- A1..A3
+    typed("/c"), { ENTER }, { RIGHT, RIGHT }, { ENTER },                 -- A1 to C1
+    { DOWN }, typed("/m"), { ENTER }, { RIGHT, DOWN, DOWN }, { ENTER },  -- A2 to B4
+    { DOWN }, typed("/c"), { ENTER }, { RIGHT, RIGHT, RIGHT }, typed("."), { DOWN }, { ENTER },  -- A3 to D3..D4
+    typed("/fs"), { ENTER }, { CTRL_Q }) })
+  local S, sh = fx.sheet()
+  test("the prompt names one cell", fx.any("Enter range to copy TO: C1") and not fx.any("Enter range to copy TO: A1..C1"))
+  test("/Copy puts it there", S.raw(sh, 3, 1) == "7")
+  test("...and into nothing on the way", S.raw(sh, 2, 1) == "")
+  test("/Move moves it there", S.raw(sh, 2, 4) == "8" and S.raw(sh, 1, 2) == "")
+  test(". still anchors a range", S.raw(sh, 4, 3) == "9" and S.raw(sh, 4, 4) == "9" and S.raw(sh, 2, 3) == "")
+end
+
+do
   -- /Print File: range, go, a .prn on disk; the Print menu waits for Quit.
   local fx = run({ keys = script(
     typed("Item"), { RIGHT }, typed("Qty"), { DOWN }, { LEFT },

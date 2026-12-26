@@ -12,9 +12,12 @@
 -- 1.0.1 — the board really is per player: scores go to .snake_hs in the
 -- player's own home (fs.home()), not to /home/.snake_hs, which admins
 -- shared and ordinary users could not write. test_snake_scores.lua.
+-- 1.0.2 — a key of another alphabet does not end the game; the result stays
+-- until a key pressed after it, comes back after ^B, and says when the score
+-- was not saved; a pause lets the machine rest. test_snake_play.lua.
 return {
   name        = "snake",
-  version     = "1.0.1",
+  version     = "1.0.2",
   kind        = "command",
   category    = "games",
   description = "Classic snake with per-user high scores. Requires a T2+ screen.",

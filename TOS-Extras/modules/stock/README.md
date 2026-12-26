@@ -4,7 +4,7 @@ Totals every item across every inventory next to a transposer or an inventory co
 
 ## Install
 
-As admin, with the Optional Utilities disk inserted: `pkg install stock`. No disk? [Install it over the network](../../README.md#installing-them). It needs a transposer or an inventory controller with at least one inventory beside it. `mouse` is recommended, not needed.
+As admin, with the Optional Utilities disk inserted: `pkg install stock`. No disk? [Install it over the network](../../README.md#installing-them). It needs a transposer or an inventory controller with at least one inventory beside it.
 
 ## Use
 
@@ -38,7 +38,7 @@ Thresholds are kept in `/etc/stock-watch.cfg`, one item a line: the item's key, 
 minecraft:iron_ingot#0	64	Iron Ingot
 ```
 
-The file is plain data, and is never run. Changing it needs admin, because a base-wide alarm level is not a personal preference; the monitor says so instead of quietly dropping the setting.
+Every monitor on the machine shares the one list. The file is plain data, and is never run. Changing it needs admin, because a base-wide alarm level is not a personal preference; the monitor says so instead of quietly dropping the setting.
 
 ## Counted by what an item is, not what it is called
 
@@ -57,4 +57,7 @@ It asks for `fs.read` and `fs.write` for the threshold file, `component` for the
 
 ## Tests
 
-From `TOS-Extras/`: `lua modules/stock/test_stock.lua` tests the totalling, the thresholds and the formatting off-box, including the registry-name rule in both directions.
+From `TOS-Extras/`:
+
+- `lua modules/stock/test_stock.lua` tests the totalling, the thresholds and the formatting off-box, including the registry-name rule in both directions
+- `lua modules/stock/test_stock_screen.lua` runs the installed monitor over a stand-in transposer and reads its screen, at three sizes

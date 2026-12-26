@@ -53,20 +53,31 @@ local function alignText(text, align, w, measure, padUnit)
   return text, tw, align
 end
 
+--! A long label goes on over the empty cells beside it, as it does on the
+--! screen. A title over a table was cut to the width of its first column, in a
+--! file and on paper.
+
 --- Text of row r across columns c1..c2 for a fixed-pitch file.
 function P.fileRow(sh, ctx, r, c1, c2)
   local parts = {}
-  for c = c1, c2 do
+  local c = c1
+  while c <= c2 do
     local w = S.width(sh, c)
     local text, align = S.cellText(sh, ctx, c, r, w)
-    if #text > w then text = text:sub(1, w) end
-    local pad = w - #text
+    local need = S.spills(sh, c, r)
+    while need and need > w and c < c2 and not sh.cells[S._key(c + 1, r)] do
+      c = c + 1
+      w = w + 1 + S.width(sh, c)
+    end
+    text = S.usub(text, 1, w)
+    local pad = w - S.ulen(text)
     if align == "R" then text = string.rep(" ", pad) .. text
     elseif align == "C" then
       local l = math.floor(pad / 2)
       text = string.rep(" ", l) .. text .. string.rep(" ", pad - l)
     else text = text .. string.rep(" ", pad) end
     parts[#parts + 1] = text
+    c = c + 1
   end
   return (table.concat(parts, " "):gsub("%s+$", ""))
 end
@@ -76,9 +87,16 @@ end
 --- with spaces measured by `measure`.
 function P.pixelRow(sh, ctx, r, cols, measure)
   local line, pos = "", 0
-  for _, col in ipairs(cols) do
+  for i, col in ipairs(cols) do
     local text, align = S.cellText(sh, ctx, col.c, r, S.width(sh, col.c))
-    local t, tw = alignText(text, align, col.w, measure)
+    local w = col.w
+    if S.spills(sh, col.c, r) then
+      while cols[i + 1] and not sh.cells[S._key(cols[i + 1].c, r)] do
+        i = i + 1
+        w = cols[i].x + cols[i].w - col.x
+      end
+    end
+    local t, tw = alignText(text, align, w, measure)
     local target = col.x
     if align == "R" then target = col.x + col.w - tw
     elseif align == "C" then target = col.x + math.floor((col.w - tw) / 2) end
@@ -125,7 +143,7 @@ function P.pages(sh, ctx, c1, r1, c2, r2, opts)
   local headLines = (opts.header and opts.header ~= "") and 2 or 0
   local footLines = (opts.footer and opts.footer ~= "") and 2 or 0
   local body = (perPage > 0) and math.max(1, perPage - headLines - footLines) or math.huge
-  local measure = opts.measure or function(s) return #s * P.CHAR_PX end
+  local measure = opts.measure or function(s) return S.ulen(s) * P.CHAR_PX end
   local maxW = opts.maxWidth or 164
 
   -- The rows of every band of columns, as text.
@@ -163,9 +181,9 @@ function P.pages(sh, ctx, c1, r1, c2, r2, opts)
     if target == "file" then
       local width = 0
       for cc = c1, c2 do width = width + S.width(sh, cc) + 1 end
-      local mid = math.max(0, math.floor((width - #m) / 2) - #l)
+      local mid = math.max(0, (width - S.ulen(m)) // 2 - S.ulen(l))
       text = l .. string.rep(" ", mid) .. m
-      local rest = math.max(1, width - #text - #rr)
+      local rest = math.max(1, width - S.ulen(text) - S.ulen(rr))
       text = (text .. string.rep(" ", rest) .. rr):gsub("%s+$", "")
     else
       text = l

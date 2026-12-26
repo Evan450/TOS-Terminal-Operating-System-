@@ -522,8 +522,19 @@ function kernel.boot(opts)
   -- Register hardware hot-plug handlers
   local SEAT_COMPONENT_TYPES = { screen = true, gpu = true, keyboard = true }
 
+  --! Encryption and compression looked for a data card at boot and never
+  --! again: one put in later did nothing until a restart, and with it taken
+  --! out hasHardware() still said yes. (test_data_card_swap.lua)
+  local function dataCardChanged()
+    for _, name in ipairs({ "kernel.crypto", "kernel.compress" }) do
+      local mod = package.loaded[name]
+      if mod then pcall(mod.init) end
+    end
+  end
+
   event.on("component_added", function(_, addr, ctype)
     hal.handleComponentAdded(addr, ctype)
+    if ctype == "data" then dataCardChanged() end
     log.info("hotplug", "Added: " .. ctype .. " [" .. addr:sub(1, 8) .. "]")
     if SEAT_COMPONENT_TYPES[ctype] then
       event.push("tos_seat_changed", "added", ctype, addr)
@@ -541,6 +552,7 @@ function kernel.boot(opts)
 
   event.on("component_removed", function(_, addr, ctype)
     hal.handleComponentRemoved(addr, ctype)
+    if ctype == "data" then dataCardChanged() end
     log.info("hotplug", "Removed: " .. ctype .. " [" .. addr:sub(1, 8) .. "]")
     if SEAT_COMPONENT_TYPES[ctype] then
       event.push("tos_seat_changed", "removed", ctype, addr)
@@ -1367,8 +1379,20 @@ end                                                         --[[/TEST-EXTRACT-SE
 --! waits for the signal it sent: every ordinary `exit` was logged as "All
 --! processes terminated" and "Unexpected shell exit". The five seconds are for
 --! a signal that got lost. (test_seat_watchdog.lua)
-local function nothingLeft(count, shellEndedAt, now)
-  return count == 0 and not (shellEndedAt and now - shellEndedAt < 5)
+--! Nor is a machine finished whose last screen or graphics card was taken
+--! out: its shell went with the seat, and it powered off under whoever was
+--! changing the card. It waits; a screen that comes back gets a login.
+local function nothingLeft(count, shellEndedAt, now, seats)
+  return count == 0 and seats > 0 and not (shellEndedAt and now - shellEndedAt < 5)
+end
+
+--! The room the dead shell left is enough for a login each time, and on a
+--! 768 KB machine that was four of them before the emergency terminal, none of
+--! which could work. One more, for a shell that had other company the first time.
+--! (test_crash_recovers_login.lua)
+local function loginAgain(crashes, why, free)
+  local noRoom = why and why:find("Out of memory loading", 1, true)
+  return crashes <= (noRoom and 1 or 3) and free >= 64 * 1024
 end
 
 function kernel.loginAndStartShell()
@@ -1590,6 +1614,12 @@ function kernel.loginAndStartShell()
   local shellPIDs = {}
   local loginPIDs = {}      -- each seat's latest login, for the seat watchdog
   local shellEndedAt        -- when a shell last ended by itself
+  local crashedWith         -- what the last one that crashed said
+  -- #OOM — consecutive unexpected "all processes gone" recoveries. A shell
+  -- that was left, or that worked for a minute, starts it again, so it only
+  -- climbs on one that cannot run (typically OOM at login on a tight box).
+  -- Bounded so an OOM-crash-loop drops to the emergency shell.
+  local crashRespawns = 0
 
   -- Forward-declare spawnShellForSeat so spawnLoginProcess (below) can
   -- close over it. Without the `local` the assignment at definition
@@ -1767,9 +1797,12 @@ function kernel.loginAndStartShell()
       dIdx, math.floor(computer.freeMemory() / 1024)))
 
     local pid = proc.spawn("shell:" .. userName .. "@" .. dIdx, function()
+      local began = computer.uptime()
       local ok2, err2 = pcall(shellRunner, kernelCopy, token)
+      if ok2 or computer.uptime() - began > 60 then crashRespawns = 0 end
       if not ok2 then
         local msg = tostring(err2)
+        crashedWith = msg
         -- An OOM crash can leave the heap too starved to even format the
         -- message; GC first so the log + on-screen notice can allocate.
         forceGC()
@@ -1870,11 +1903,6 @@ function kernel.loginAndStartShell()
     -- Main kernel loop
     local lastEntropyFeed = 0  -- keypress-timing RNG feed throttle (#REV #12)
     local monitorPIDs = {}     -- per-display live System Monitor process (#REV multi-seat)
-    -- #OOM — consecutive unexpected "all processes gone" recoveries. A clean
-    -- logout/exit respawns login (count never hits 0), so this only climbs on
-    -- real crashes (typically OOM at login on a tight box). Bounded so an
-    -- OOM-crash-loop drops to the emergency shell instead of spinning.
-    local crashRespawns = 0
     -- The seat watchdog's state (seatsWithoutLogin).
     local lastSeatCheck, seatTries = 0, {}
     local DEAD = proc.STATE and proc.STATE.DEAD or "dead"
@@ -1895,6 +1923,12 @@ function kernel.loginAndStartShell()
       -- Nor between the slices of a process at work (proc.restFor).
       -- First whatever a wait inside a listener popped (event.keep).
       local signal = event.takeKept() or table.pack(event.pull((proc.hasQueued and proc.hasQueued()) and 0 or proc.restFor(0.1)))
+
+      -- Typed at a screen that is dark: for nobody (screen.init).
+      if (signal[1] == "key_down" or signal[1] == "key_up" or signal[1] == "clipboard")
+          and screenMod.displayForKeyboard(signal[2]) == 0 then
+        signal = table.pack(nil)
+      end
 
       if signal[1] == "tos_shutdown" then
         running = false
@@ -1961,9 +1995,8 @@ function kernel.loginAndStartShell()
           log.info("kernel", "Seat " .. dIdx .. ": shell exited, respawning login")
           spawnLoginProcess(dIdx)
         end
-        -- A clean exit means the shell ran fine; reset the OOM-recovery
-        -- budget so a much-later, unrelated crash gets its full retries.
-        crashRespawns = 0
+        --! Not the end of a crash loop: a shell that crashed says this too, and
+        --! the count went back to 0 with each. (test_seat_watchdog.lua)
         signal = table.pack(nil)
       end
 
@@ -2156,6 +2189,7 @@ function kernel.loginAndStartShell()
           end
           log.warn("hotplug", "Display " .. dIdx .. " removed")
         end
+        if screenMod.count() == 0 then log.warn("hotplug", "No display left: waiting for one") end
         for _, dIdx in ipairs(added) do
           spawnLoginProcess(dIdx)
           log.info("hotplug", "Display " .. dIdx .. " added, spawning login")
@@ -2187,7 +2221,7 @@ function kernel.loginAndStartShell()
 
       proc.tick(signal.n > 0 and signal or nil)
 
-      if nothingLeft(proc.count(), shellEndedAt, computer.uptime()) then
+      if nothingLeft(proc.count(), shellEndedAt, computer.uptime(), screenMod.count()) then
         log.warn("kernel", "All processes terminated")
         for dIdx, token in pairs(sessionTokens) do
           if usersmod then usersmod.logout(token) end
@@ -2212,12 +2246,12 @@ function kernel.loginAndStartShell()
           if name:find("^shell%.") and name ~= "shell.login" then package.loaded[name] = nil end
         end
         forceGC()
-        local seats = (screenMod.count and screenMod.count()) or 0
+        local seats = screenMod.count()
         if running and seats > 0 then
           crashRespawns = crashRespawns + 1
-          if crashRespawns <= 3 and computer.freeMemory() >= 64 * 1024 then
+          if loginAgain(crashRespawns, crashedWith, computer.freeMemory()) then
             log.warn("kernel", string.format(
-              "Unexpected shell exit — recovering login on %d seat(s) [try %d/3, %dKB free]",
+              "Unexpected shell exit — recovering login on %d seat(s) [try %d, %dKB free]",
               seats, crashRespawns, math.floor(computer.freeMemory() / 1024)))
             -- #FIX (stable seat indices) — real indices, not 1..count.
             for _, dIdx in ipairs(screenMod.indices()) do spawnLoginProcess(dIdx) end

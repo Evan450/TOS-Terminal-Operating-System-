@@ -38,7 +38,10 @@ local S = {}
 
 S.MAX_COLS = 26 * 3      -- A..Z, AA..AZ, BA..BZ — plenty for an 80-col screen
 S.MAX_ROWS = 512
-S.MAX_DEPTH = 32         -- reference-chain depth guard (belt with the cycle brace)
+-- How far one formula may nest, and how long it may be. A sum of a hundred cells
+-- by hand nests a hundred deep (32 was the limit, and the sum said #DEPTH!); a
+-- line of brackets in a damaged file must not take the machine's memory.
+S.MAX_DEPTH, S.MAX_NEST, S.MAX_TOKENS = 200, 60, 1200
 S.DEFAULT_WIDTH = 9      -- 1-2-3's column width
 S.MIN_WIDTH, S.MAX_WIDTH = 1, 60
 
@@ -57,8 +60,46 @@ S.E_REF   = "#REF!"
 S.E_VALUE = "#VALUE!"
 S.E_SYNTAX = "#SYNTAX!"
 S.E_DEPTH = "#DEPTH!"
+S.E_MEM   = "#MEM!"
 S.E_NA    = "#N/A"
 S.E_ERR   = "#ERR!"
+
+-- ============================================================
+-- Text: a character is one column wide and one to four bytes long
+-- ============================================================
+-- In UTF-8 a character is any byte that is not a 10xxxxxx continuation byte,
+-- and every glyph calc draws is one column wide, so characters and columns
+-- agree. The text functions count them too: @LENGTH("мир") is 3.
+local function ascii(s) return not s:find("[\128-\255]") end
+function S.ulen(s)
+  if ascii(s) then return #s end
+  return select(2, s:gsub("[^\128-\191]", ""))
+end
+--- Characters `a` to `b` of `s`; b defaults to the last.
+function S.usub(s, a, b)
+  a, b = math.max(1, a), b or #s
+  if ascii(s) then return s:sub(a, math.max(0, b)) end
+  local n, from, to = 0, nil, #s
+  for at in s:gmatch("()[^\128-\191]") do
+    n = n + 1
+    if n == a then from = at end
+    if n == b + 1 then to = at - 1; break end
+  end
+  return from and b >= a and s:sub(from, to) or ""
+end
+--- What a key types: its character, or nil for a key that is none. `ch` is the
+--- number of a character in Unicode; half of a pair, and the range some
+--- systems number their arrow keys in, are none.
+function S.typed(ch)
+  if type(ch) ~= "number" or ch < 32 or ch >= 127 and ch < 160 or ch >= 0xD800 and ch < 0xF900 then return nil end
+  return utf8.char(ch)
+end
+-- Capitals and small letters of other alphabets are OpenComputers' to know;
+-- Lua has only the English ones.
+local okU, uni = pcall(require, "unicode")
+if not (okU and type(uni) == "table" and uni.upper and uni.lower) then uni = nil end
+function S.upper(s) return uni and not ascii(s) and uni.upper(s) or s:upper() end
+function S.lower(s) return uni and not ascii(s) and uni.lower(s) or s:lower() end
 
 -- ============================================================
 -- Column / cell addressing
@@ -235,6 +276,7 @@ function S.tokenize(src)
   local toks, i, n = {}, 1, #src
   while i <= n do
     local ch = src:sub(i, i)
+    if #toks > S.MAX_TOKENS then return nil, S.E_DEPTH end
     if ch == " " or ch == "\t" then
       i = i + 1
     elseif ch == '"' then
@@ -333,7 +375,7 @@ end
 --   power       ^                   (right)
 
 local function parser(toks)
-  local p = { toks = toks, i = 1 }
+  local p = { toks = toks, i = 1, nest = 0 }
   function p:peek() return self.toks[self.i] end
   function p:next() local t = self.toks[self.i]; self.i = self.i + 1; return t end
   function p:accept(tt, v)
@@ -344,6 +386,15 @@ local function parser(toks)
 end
 
 local parseExpr   -- forward
+
+--- `parse`, one level further in: everything that calls itself goes through here.
+local function deeper(p, parse)
+  p.nest = p.nest + 1
+  if p.nest > S.MAX_NEST then return nil, S.E_DEPTH end
+  local node, e = parse(p)
+  p.nest = p.nest - 1
+  return node, e
+end
 
 local function parsePrimary(p)
   local t = p:next()
@@ -356,7 +407,7 @@ local function parsePrimary(p)
     return { k = "range", c1 = t.c1, r1 = t.r1, c2 = t.c2, r2 = t.r2 }
   end
   if t.t == "(" then
-    local node, e = parseExpr(p)
+    local node, e = deeper(p, parseExpr)
     if not node then return nil, e end
     if not p:accept(")") then return nil, S.E_SYNTAX end
     return node
@@ -366,7 +417,7 @@ local function parsePrimary(p)
       local args = {}
       if not p:accept(")") then
         while true do
-          local a, e = parseExpr(p)
+          local a, e = deeper(p, parseExpr)
           if not a then return nil, e end
           args[#args + 1] = a
           if p:accept(",") then
@@ -385,7 +436,7 @@ local function parsePrimary(p)
     return { k = "name", v = t.v }
   end
   if t.t == "op" and (t.v == "-" or t.v == "+") then
-    local node, e = parsePrimary(p)
+    local node, e = deeper(p, parsePrimary)
     if not node then return nil, e end
     return { k = "unary", op = t.v, a = node }
   end
@@ -398,7 +449,7 @@ local function parsePower(p)
   local t = p:peek()
   if t and t.t == "op" and t.v == "^" then
     p:next()
-    local rhs, e2 = parsePower(p)          -- right-associative
+    local rhs, e2 = deeper(p, parsePower)  -- right-associative
     if not rhs then return nil, e2 end
     return { k = "bin", op = "^", a = base, b = rhs }
   end
@@ -409,7 +460,7 @@ local function parseUnary(p)
   local t = p:peek()
   if t and t.t == "op" and (t.v == "-" or t.v == "+") then
     p:next()
-    local a, e = parseUnary(p)
+    local a, e = deeper(p, parseUnary)
     if not a then return nil, e end
     return { k = "unary", op = t.v, a = a }
   end
@@ -445,7 +496,7 @@ local function parseNot(p)
   local t = p:peek()
   if t and t.t == "op" and t.v == "#NOT#" then
     p:next()
-    local a, e = parseNot(p)
+    local a, e = deeper(p, parseNot)
     if not a then return nil, e end
     return { k = "not", a = a }
   end
@@ -807,7 +858,7 @@ local function lookup(vertical)
       local kc, kr = vertical and c1 or (c1 + i), vertical and (r1 + i) or r1
       local k = ctx.get(kc, kr)
       if type(x) == "string" then
-        if type(k) == "string" and k:lower() == x:lower() then hit = i; break end
+        if type(k) == "string" and S.lower(k) == S.lower(x) then hit = i; break end
       else
         local nk = type(k) == "number" and k or nil
         if nk ~= nil then
@@ -849,24 +900,24 @@ end
 FUNCS.LEN = function(ctx, args, evalNode)
   if #args ~= 1 then return err(S.E_VALUE) end
   local s, e = str1(ctx, args, evalNode, 1)
-  return s and #s or e
+  return s and S.ulen(s) or e
 end
 FUNCS.LENGTH = function(...) return FUNCS.LEN(...) end
 FUNCS.UPPER = function(ctx, args, evalNode)
   if #args ~= 1 then return err(S.E_VALUE) end
   local s, e = str1(ctx, args, evalNode, 1)
-  return s and s:upper() or e
+  return s and S.upper(s) or e
 end
 FUNCS.LOWER = function(ctx, args, evalNode)
   if #args ~= 1 then return err(S.E_VALUE) end
   local s, e = str1(ctx, args, evalNode, 1)
-  return s and s:lower() or e
+  return s and S.lower(s) or e
 end
 FUNCS.PROPER = function(ctx, args, evalNode)
   if #args ~= 1 then return err(S.E_VALUE) end
   local s, e = str1(ctx, args, evalNode, 1)
   if not s then return e end
-  return (s:lower():gsub("(%a)(%a*)", function(a, b) return a:upper() .. b end))
+  return (S.lower(s):gsub("[%a\128-\255]+", function(w) return S.upper(S.usub(w, 1, 1)) .. S.usub(w, 2) end))
 end
 FUNCS.TRIM = function(ctx, args, evalNode)
   if #args ~= 1 then return err(S.E_VALUE) end
@@ -879,7 +930,7 @@ FUNCS.LEFT = function(ctx, args, evalNode)
   local s, e = str1(ctx, args, evalNode, 1); if not s then return e end
   local n, e2 = whole(ctx, args, evalNode, 2); if not n then return e2 end
   if n < 0 then return err(S.E_VALUE) end
-  return s:sub(1, n)
+  return S.usub(s, 1, n)
 end
 FUNCS.RIGHT = function(ctx, args, evalNode)
   if #args ~= 2 then return err(S.E_VALUE) end
@@ -887,7 +938,7 @@ FUNCS.RIGHT = function(ctx, args, evalNode)
   local n, e2 = whole(ctx, args, evalNode, 2); if not n then return e2 end
   if n < 0 then return err(S.E_VALUE) end
   if n == 0 then return "" end
-  return s:sub(-n)
+  return S.usub(s, S.ulen(s) - n + 1)
 end
 FUNCS.MID = function(ctx, args, evalNode)
   if #args ~= 3 then return err(S.E_VALUE) end
@@ -895,7 +946,7 @@ FUNCS.MID = function(ctx, args, evalNode)
   local st, e2 = whole(ctx, args, evalNode, 2); if not st then return e2 end
   local n, e3 = whole(ctx, args, evalNode, 3); if not n then return e3 end
   if st < 0 or n < 0 then return err(S.E_VALUE) end
-  return s:sub(st + 1, st + n)
+  return S.usub(s, st + 1, st + n)
 end
 FUNCS.FIND = function(ctx, args, evalNode)
   if #args < 2 or #args > 3 then return err(S.E_VALUE) end
@@ -906,9 +957,9 @@ FUNCS.FIND = function(ctx, args, evalNode)
     local n, e3 = whole(ctx, args, evalNode, 3); if not n then return e3 end
     st = n
   end
-  local at = hay:find(needle, st + 1, true)
-  if not at then return err(S.E_VALUE) end
-  return at - 1
+  local at = hay:find(needle, #S.usub(hay, 1, st) + 1, true)
+  if not at or st < 0 or st > S.ulen(hay) then return err(S.E_VALUE) end
+  return S.ulen(hay:sub(1, at - 1))
 end
 FUNCS.EXACT = function(ctx, args, evalNode)
   if #args ~= 2 then return err(S.E_VALUE) end
@@ -1053,13 +1104,16 @@ end
 --- keyed like the store, plus a get(c, r) accessor. A cell currently
 --- being evaluated that is reached again is a CYCLE — reported as
 --- #CYCLE! on every cell in the loop rather than hanging.
+--- In manual recalculation a cell typed since is worked out by itself, as in
+--- 1-2-3: what it was is kept for as long as its own text is what it was.
 function S.evaluator(sh)
   local memo, visiting = {}, {}
+  local texts = sh.recalc == "manual" and {} or nil
   local ctx = { names = sh.names }
-  function ctx.get(c, r)
+  local function get(c, r)
     local k = key(c, r)
-    if memo[k] ~= nil then
-      local m = memo[k]
+    local m = memo[k]
+    if m ~= nil and not (texts and texts[k] ~= sh.cells[k]) then
       if m == "\0nil" then return nil end
       return m
     end
@@ -1084,7 +1138,26 @@ function S.evaluator(sh)
       value = body
     end
     memo[k] = (value == nil) and "\0nil" or value
+    if texts then texts[k] = rawTxt end
     return value
+  end
+  --! One cell that asks for more than there is (512 rows of running total,
+  --! asked for from the bottom, are 512 formulas inside each other) says so
+  --! and the program goes on. It ended, with the worksheet unsaved.
+  local inside = false
+  function ctx.get(c, r)
+    if inside then return get(c, r) end
+    inside = true
+    local ok, v = pcall(get, c, r)
+    inside = false
+    if ok then return v end
+    for k in pairs(visiting) do visiting[k] = nil end
+    -- The machine stopping a program that has run too long is not a cell's error.
+    if tostring(v):find("yielding", 1, true) then error(v, 0) end
+    v = err(tostring(v):find("memory", 1, true) and S.E_MEM or S.E_ERR)
+    memo[key(c, r)] = v
+    if texts then texts[key(c, r)] = sh.cells[key(c, r)] end
+    return v
   end
   ctx.values = memo
   return ctx
@@ -1191,8 +1264,7 @@ function S.cellText(sh, ctx, c, r, width)
   if kind == "label" then
     if align == "REP" then
       if body == "" then return "", "L" end
-      local s = body:rep(math.ceil(width / #body) + 1)
-      return s:sub(1, width), "L"
+      return S.usub(body:rep(math.ceil(width / S.ulen(body)) + 1), 1, width), "L"
     end
     align = align or PREFIX_ALIGN[sh.gprefix or "'"] or "L"
     return body, align
@@ -1203,6 +1275,17 @@ function S.cellText(sh, ctx, c, r, width)
   if isErr(v) then return v.e, "R" end
   if type(v) == "number" then return (S.formatNumber(v, code, width)), "R" end
   return tostring(v), "L"
+end
+
+--- The columns cell (c, r) would take, when it is a left-aligned label wider
+--- than its own: it goes on over the empty cells to its right. Otherwise nil.
+function S.spills(sh, c, r)
+  local raw = sh.cells[key(c, r)]
+  if not raw or S.cellFmt(sh, c, r) == "H" then return nil end
+  local kind, body, align = S.classify(raw)
+  if kind ~= "label" or (align or PREFIX_ALIGN[sh.gprefix or "'"]) ~= "L" then return nil end
+  local need = S.ulen(body)
+  return need > S.width(sh, c) and need or nil
 end
 
 -- ============================================================
@@ -1333,9 +1416,12 @@ S.validFmt = validFmt
 function S.deserialize(text)
   local sh = S.new()
   if type(text) ~= "string" then return sh end
+  text = text:gsub("^\239\187\191", "")   -- the mark some editors start a file with
   local first = true
   local skipped = 0
-  local v1 = true
+  -- A file whose first line was lost is calc 2's when it has settings: read as
+  -- calc 1's, its formulas starting with + or @ would be turned into text.
+  local v1 = not text:find("\n#%l+ %S")
   local function setCell(line)
     local ref, val = line:match("^(%$?%a+%$?%d+)\t(.*)$")
     -- Same truncation trap as the tokenizer's range branch: keep the
@@ -1354,7 +1440,7 @@ function S.deserialize(text)
       if line == "TOSCALC2" then v1 = false
       elseif line ~= "TOSCALC1" then
         -- No or unknown header: try to read it anyway (hand-made file).
-        setCell(line)
+        if line ~= "" and not setCell(line) then skipped = skipped + 1 end
       end
     elseif line:sub(1, 1) == "#" and not v1 then
       local what, a, b = line:match("^#(%a+) (%S+) ?(.*)$")
@@ -1399,6 +1485,12 @@ end
 -- CSV export (a spreadsheet people can take elsewhere)
 -- ============================================================
 
+--- A number as text, to the fifteen digits other spreadsheets write.
+function S.numText(v)
+  if v == math.floor(v) and math.abs(v) < 1e15 then return string.format("%d", v) end
+  return string.format("%.15g", v)
+end
+
 --! What the cell IS, not what the grid has room for. This was the display
 --! text, four digits: 1234.56 left as 1235 and 98765.43 as 9.877e+04, and
 --! the export said it had worked. Fifteen digits, as other spreadsheets
@@ -1407,10 +1499,7 @@ local function csvValue(sh, ctx, c, r)
   local raw = S.raw(sh, c, r)
   if S.classify(raw) == "number" and raw:find("^%-?%d[%d%.]*$") then return raw end
   local v = ctx.get(c, r)
-  if type(v) == "number" and v == v and math.abs(v) ~= math.huge then
-    if v == math.floor(v) and math.abs(v) < 1e15 then return string.format("%d", v) end
-    return string.format("%.15g", v)
-  end
+  if type(v) == "number" and v == v and math.abs(v) ~= math.huge then return S.numText(v) end
   return S.display(sh, ctx, c, r)
 end
 
@@ -1469,7 +1558,9 @@ function S.fromCSV(sh, text, c0, r0)
         if text:sub(i + 1, i + 1) == '"' then field[#field + 1] = '"'; i = i + 1
         else inQuotes = false end
       else field[#field + 1] = ch end
-    elseif ch == '"' then inQuotes = true
+    --! Only at the start of a field: the inch mark of a 5" pipe opened a quote
+    --! that nothing closed, and the rest of the file went into one cell.
+    elseif ch == '"' and #field == 0 then inQuotes = true
     elseif ch == "," then endField()
     elseif ch == "\n" then endRow()
     elseif ch ~= "\r" then field[#field + 1] = ch end

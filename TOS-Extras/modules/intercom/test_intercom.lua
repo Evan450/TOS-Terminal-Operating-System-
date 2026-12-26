@@ -332,6 +332,36 @@ do
   test("...with a plain reason", type(why) == "string" and why:find("tape") ~= nil)
 end
 
+do
+  -- A second announcement while the first is still on the tape. The poll that
+  -- watched the first saw the drive past ITS end, and stopped the second.
+  local d = fakeDrive(65536)
+  d.getState = function() return d.playing and "PLAYING" or "STOPPED" end
+  local polls, t = {}, 0
+  local opts = {
+    interval = function(_, fn) polls[#polls + 1] = fn; return #polls end,
+    cancelTimer = function(id) polls[id] = false end,
+    clock = function() return t end,
+  }
+  ic.playCue(d, { name = "fuel", start = 0, stop = 8192 }, opts)
+  d.pos = 1500
+  ic.playCue(d, { name = "evac", start = 20000, stop = 28192 }, opts)
+  local function poll(n)
+    for _ = 1, n do
+      t = t + 0.05
+      for i = 1, #polls do if polls[i] then polls[i]() end end
+    end
+  end
+  poll(5)
+  test("a second announcement is not stopped by the end of the first", d.playing)
+  d.pos = 28500
+  poll(1)
+  eq("...and stops at its own end", false, d.playing)
+  local left = 0
+  for i = 1, #polls do if polls[i] then left = left + 1 end end
+  eq("...with nothing left watching the drive", 0, left)
+end
+
 -- ============================================================
 -- 4. Receive policy
 -- ============================================================
@@ -389,6 +419,9 @@ do
   -- must still be logged, never promoted to an interruption.
   local p = ic.receivePlan(CFG, { severity = "cataclysmic" }, nil, 0)
   test("unknown severity is not promoted to a popup", not p.popup)
+  test("...and it is not dropped either", p.accept)
+  p = ic.receivePlan(ic.normalizeCfg({ minLevel = "warn" }), { severity = "cataclysmic" }, nil, 0)
+  test("...not by a filter that cannot tell where it belongs", p.accept)
 end
 
 do
@@ -508,6 +541,22 @@ do
 end
 
 do
+  -- The pause is against the same alarm over and over. A worse one is news.
+  ic._reset()
+  local store, nfy = fakeStore(), fakeNotify()
+  local deps = { fs = store, serialize = serialize, notify = nfy,
+                 cfg = ic.normalizeCfg({ popupLevel = "warn", popupCooldown = 60 }) }
+  local function heard(at, sev) return ic.deliver({ text = sev .. at, severity = sev, from = "a" }, at, deps) end
+  heard(0, "warn"); heard(5, "critical")
+  eq("a critical one is shown in the pause after a warning", 2, #nfy.posts)
+  heard(10, "critical"); heard(15, "alert")
+  eq("...and then the pause is on for that, and for less", 2, #nfy.posts)
+  heard(66, "warn")
+  eq("...until it is over", 3, #nfy.posts)
+  ic._reset()
+end
+
+do
   -- An `alert` (not critical) should warn, not scream.
   -- _reset() clears the popup cooldown the previous block left behind: it
   -- lives in a module upvalue on purpose (it has to survive across
@@ -535,6 +584,47 @@ do
   eq("...and the plan records the refusal", false, plan.raised)
   test("...with the reason", type(plan.why) == "string"
     and plan.why:find("refused", 1, true) ~= nil)
+  -- Nobody was interrupted, so there is nothing to give a rest from: the
+  -- next one, five seconds on, gets its box.
+  nfy = fakeNotify()
+  plan = ic.deliver({ text = "EVACUATE", severity = "critical", from = "a" }, 5,
+    { fs = store, serialize = serialize, notify = nfy,
+      cfg = ic.normalizeCfg({ popupLevel = "alert" }) })
+  eq("...and it does not start the rest between two boxes", 1, #nfy.posts)
+  ic._reset()
+end
+
+do
+  -- What came off the wire is a table somebody else made. These lines are
+  -- drawn by the tab, by chat and by `intercom log`, and stay in the file.
+  local store = fakeStore()
+  local d = { fs = store, serialize = serialize, notify = fakeNotify(), cfg = ic.normalizeCfg({}) }
+  local plan = ic.deliver({ text = ("\195\169"):rep(3000), severity = 5, from = {}, cue = {}, junk = ("x"):rep(9000) }, 0, d)
+  test("an announcement with odd fields is still taken", plan.accept)
+  ic.deliver({ text = "two\nlines\27", severity = "warn", from = "pump\nroom" }, 0, d)
+  local spool = ic.loadSpool(store, serialize)
+  eq("both are kept", 2, #spool)
+  local okL, line = pcall(ic.formatLine, spool[1] or {})
+  test("...and can be shown", okL and utf8.len(line) ~= nil)
+  test("...no longer than an announcement is", #tostring(spool[1] and spool[1].text) <= ic.MAX_TEXT)
+  eq("...with nothing in the file that is none of it", nil, spool[1] and spool[1].junk)
+  eq("one announcement is one line", "[WARN] pump room: two lines ", spool[2] and ic.formatLine(spool[2]))
+end
+
+do
+  -- Too much to say: what goes out is cut, and the one saying it is told.
+  local sent
+  local before = package.loaded["kernel.net"]
+  package.loaded["kernel.net"] = { meshAvailable = function() return true end,
+    meshSend = function(m) sent = m; return "id" end, getHostname = function() return "a" end }
+  local ic2 = loadMod("usr/lib/intercom.lua")
+  package.loaded["kernel.net"] = before
+  local rep = ic2.announce({ text = "x" .. ("\195\169"):rep(200) })
+  test("a long announcement goes out", rep.sent)
+  test("...cut between two letters", sent and utf8.len(sent.payload.text) ~= nil)
+  test("...and the sender is told", tostring(rep.errors[1]):find("cut", 1, true) ~= nil)
+  rep = ic2.announce({ text = "short" })
+  eq("a short one has nothing to tell", 0, #rep.errors)
 end
 
 do
@@ -675,6 +765,67 @@ if app then
   test("empty catalog names the file", emptyPaint:find(ic.CUES_PATH, 1, true) ~= nil)
   test("empty catalog shows an example line",
     emptyPaint:find("[0001]", 1, true) ~= nil)
+
+  -- More cues than rows: the lit one is on the screen, whichever it is.
+  local function paint(tb)
+    calls.set = {}
+    local okP, errP = pcall(app.draw, S, tb)
+    local all, lit = {}, nil
+    for _, c in ipairs(calls.set) do
+      all[#all + 1] = tostring(c.text)
+      if c.bg == "color:sel_bg" then lit = c.text end
+    end
+    return okP and table.concat(all, "\n") or "ERROR " .. tostring(errP), lit
+  end
+  local many = { type = "intercom", sel = 1, scroll = 0, cues = {}, errors = {}, log = {} }
+  for i = 1, 40 do
+    many.cues[i] = { name = "cue" .. i, start = i, stop = i + 1, text = "Number " .. i .. ".", severity = "warn" }
+  end
+  for _ = 1, 39 do app.handleKey(S, many, 0, 208) end
+  local _, lit = paint(many)
+  test("the last of forty cues is shown when it is the one lit",
+    tostring(lit):find("Number 40.", 1, true) ~= nil)
+  app.handleScroll(S, many, { dir = 1 })
+  for _ = 1, 39 do app.handleKey(S, many, 0, 200) end
+  _, lit = paint(many)
+  test("...and so is the first", tostring(lit):find("Number 1.", 1, true) ~= nil)
+
+  -- Down in an empty list, and a cue added since: Enter meets one.
+  local files = {}
+  _G._TOS = { fs = { exists = function(p) return files[p] ~= nil end,
+    readFile = function(p) return files[p] end } }
+  local none = { type = "intercom", sel = 1, scroll = 0, cues = {}, errors = {}, log = {} }
+  app.handleKey(S, none, 0, 208)
+  files[ic.CUES_PATH] = ic.formatCatalog({ many.cues[1], many.cues[2] })
+  app.handleKey(S, none, 114, 19)
+  _, lit = paint(none)
+  test("a cue is lit once there is one", tostring(lit):find("Number 1.", 1, true) ~= nil)
+  none.sel = 2
+  files[ic.CUES_PATH] = ic.formatCatalog({ many.cues[1] })
+  app.handleKey(S, none, 114, 19)
+  _, lit = paint(none)
+  test("...and when the lit one was taken off the list", tostring(lit):find("Number 1.", 1, true) ~= nil)
+
+  -- Nothing went out and nothing played: say what kept it from going out.
+  app.handleKey(S, none, 13, 28)
+  test("a failed announcement names the network, not the tape",
+    tostring(none.status):find("nobody was told", 1, true) ~= nil)
+
+  -- The log is full at a hundred, and the next one still shows.
+  local spool = {}
+  for i = 1, ic.MAX_SPOOL do spool[i] = { rxSeq = i, text = "n" .. i, severity = "info", from = "a" } end
+  files[ic.SPOOL_PATH] = serialize.encode(spool)
+  app.refresh(none)
+  eq("nothing new, nothing drawn", 0, app.tick(S, none))
+  files[ic.SPOOL_PATH] = serialize.encode(ic.spoolAppend(spool, { rxSeq = 101, text = "EVACUATE", severity = "critical", from = "a" }))
+  test("a new line in a full log is drawn", app.tick(S, none) > 0)
+  test("...and it is there", (paint(none)):find("EVACUATE", 1, true) ~= nil)
+
+  -- Counted in letters, and cut between two of them.
+  local cyr = ("\208\175"):rep(60)
+  eq("a line in another alphabet is cut between letters", 30, utf8.len(app.fitLine(cyr, 30)) or "broken")
+  test("...and so is a cue's name", utf8.len(app.cueRow({ name = "a" .. cyr, text = cyr, severity = "warn" }, 40)) ~= nil)
+  _G._TOS = nil
 end
 
 print()

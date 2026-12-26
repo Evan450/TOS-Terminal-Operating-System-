@@ -142,6 +142,64 @@ function rig.disk(cap, address)
   return d
 end
 
+function rig.newTape(size) return { data = "", pos = 0, size = size } end
+
+--- Computronics' tape drive as its bytecode has it (TapeStorage,
+--- TileTapeDrive), and what holds the tape: `t.tape` is nil with none in.
+--- `t.pullWrite = n` takes the tape out at the n-th write, `t.pullRead` at
+--- the n-th read; t.writes and t.reads count them.
+function rig.tapeDrive()
+  local d = { address = "7a9e0000-0000-4000-8000-000000000001", type = "tape_drive" }
+  local t = { writes = 0, reads = 0 }      -- t.tape: what is in it, or nil
+  local function def(name, f) d[name] = method(f) end
+  def("isReady", function() return t.tape ~= nil end)
+  def("getSize", function() return t.tape and t.tape.size or 0 end)
+  def("getPosition", function() return t.tape and t.tape.pos or 0 end)
+  def("getState", function() return "STOPPED" end)
+  def("getLabel", function() return "" end)
+  def("setLabel", function() end)
+  def("stop", function() return true end)
+  def("play", function() return true end)
+  def("isEnd", function() return not t.tape or t.tape.pos + 1024 > t.tape.size end)
+  def("seek", function(n)
+    local s = t.tape
+    if not s then return end
+    local want = math.max(0, math.min(s.size - 1, s.pos + n))
+    local moved = want - s.pos
+    s.pos = want
+    return moved
+  end)
+  local function byteAt(s, i) return s.data:byte(i + 1) or 0 end
+  def("read", function(n)
+    t.reads = t.reads + 1
+    if t.reads > 5000 then error("RIG: this read never ends", 0) end
+    if t.pullRead and t.reads >= t.pullRead then t.tape = nil end
+    local s = t.tape
+    if not s then return end
+    if not n then
+      if s.pos >= s.size then return 0 end
+      s.pos = s.pos + 1
+      return byteAt(s, s.pos - 1)
+    end
+    local got = math.max(0, math.min(s.size - s.pos - 1, n))
+    local out = s.data:sub(s.pos + 1, s.pos + got)
+    s.pos = s.pos + got
+    return out .. ("\0"):rep(n - #out)
+  end)
+  def("write", function(v)
+    t.writes = t.writes + 1
+    if t.pullWrite and t.writes >= t.pullWrite then t.tape = nil end
+    local s = t.tape
+    if not s then return end
+    if type(v) == "number" then v = s.pos < s.size and string.char(v) or ""
+    else v = v:sub(1, math.max(0, s.size - s.pos - 1)) end
+    if #s.data < s.pos then s.data = s.data .. ("\0"):rep(s.pos - #s.data) end
+    s.data = s.data:sub(1, s.pos) .. v .. s.data:sub(s.pos + #v + 1)
+    s.pos = s.pos + #v
+  end)
+  return d, t
+end
+
 --- A graphics card and its screen: `s.row(y)`, `s.text()`.
 function rig.screen(W, H)
   local s = { W = W, H = H, cells = {} }
@@ -267,7 +325,7 @@ function rig.machine(opts)
       if type(k) == "table" then queue[#queue + 1] = { signal = k }
       elseif KEY[k] then queue[#queue + 1] = KEY[k]
       elseif k:match("^%^%l$") then queue[#queue + 1] = { k:byte(2) - 96, 0 }
-      else for c in k:gmatch(".") do queue[#queue + 1] = { c:byte(), 0 } end end
+      else for _, c in utf8.codes(k) do queue[#queue + 1] = { c, 0 } end end
     end
   end
 

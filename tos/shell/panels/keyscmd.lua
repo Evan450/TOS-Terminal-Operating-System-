@@ -54,7 +54,11 @@ return function(S, helpers, args, o)
     o("Undo:        keys reset [action]", T.dim)
     -- Say out loud what the standard buys, because the operator asked
     -- for it by name: one combination that closes anything of ours.
-    o("Every first-party TOS program follows this table.", T.dim)
+    local unread = {}
+    for action in pairs(K2.UNREAD) do unread[#unread + 1] = action end
+    table.sort(unread)
+    o("TOS's programs look their keys up here.", T.dim)
+    o("Not looked up by any program yet: " .. table.concat(unread, ", "), T.dim)
 
   elseif sub == "set" then
     local action, keyName = args[2], args[3]

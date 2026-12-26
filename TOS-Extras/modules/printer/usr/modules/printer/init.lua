@@ -133,14 +133,19 @@ local function layoutOpts(flags)
     force  = flags.force == true,
   }
   if flags.copies then
-    opts.copies = tonumber(flags.copies)
-    if not opts.copies then return nil, "--copies needs a number" end
+    local n = flags.copies ~= true and tonumber(flags.copies)
+    if not (n and n >= 1 and n < 2 ^ 31) then return nil, "--copies needs a number, 1 or more: --copies=2" end
+    opts.copies = math.floor(n)
   end
   if flags.color then
     -- Accept 0xRRGGBB or plain decimal. A colour here colours EVERY line
     -- and costs a colour-ink unit per line; the cost report says so.
-    opts.color = tonumber(flags.color) or tonumber(flags.color, 16)
-    if not opts.color then return nil, "--color needs a number like 0xFF0000" end
+    -- Six hex digits are a colour with or without the 0x, as in `write`:
+    -- 000080 was read as the number eighty.
+    local s = flags.color ~= true and flags.color or ""
+    local v = s:match("^%x%x%x%x%x%x$") and tonumber(s, 16) or tonumber(s) or s ~= "" and tonumber(s, 16)
+    if not (v and v >= 0 and v <= 0xFFFFFF) then return nil, "--color needs a colour: --color=0xFF0000" end
+    opts.color = math.floor(v)
   end
   return opts
 end
@@ -277,11 +282,15 @@ local function cmdTest(flags, o)
 end
 
 -- ── printer scan ──────────────────────────────────────────────────────
-local function cmdScan(pos, o)
+local function cmdScan(pos, flags, o)
   local out = pos[2]
   if out then
     out = fullPath(out, o)
     if not out then return end
+    if fs and fs.exists and fs.exists(out) and not flags.force then
+      o("Already exists: " .. out .. ". Nothing was written (--force replaces it).", C_ERR)
+      return
+    end
   end
   local lines, err = P.scan()
   if not lines then o("Scan failed: " .. tostring(err), C_ERR); return end
@@ -337,6 +346,7 @@ local function help(o)
   o("Flags for file/preview:", C_DIM)
   o("  --title=T  --copies=N  --center  --color=0xRRGGBB", C_DIM)
   o("  --no-wrap  --dry-run   --force", C_DIM)
+  o("scan --force writes over a file that is there.", C_DIM)
   o("Colour costs one unit of colour ink PER LINE; leave it off for black.", C_DIM)
 end
 
@@ -350,7 +360,7 @@ local function printerCmd(args, o)
   elseif sub == "test" then cmdTest(flags, o)
   elseif sub == "file" or sub == "print" then cmdFile(pos, flags, o)
   elseif sub == "preview" then cmdPreview(pos, flags, o)
-  elseif sub == "scan" then cmdScan(pos, o)
+  elseif sub == "scan" then cmdScan(pos, flags, o)
   elseif sub == "tag" then cmdTag(pos, o)
   elseif sub == "clear" then
     local ok, err = P.clear()

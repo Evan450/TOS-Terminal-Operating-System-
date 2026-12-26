@@ -30,6 +30,10 @@
 --
 -- 1.0.3 — the tab has a menu of its own on a TOS whose tabs can have one, and
 -- its keys are on the bottom row, where another tab's used to be left standing.
+-- A second announcement is no longer cut off by the end of the first, the cue
+-- list follows the cursor past the bottom of the screen, and the tab goes on
+-- showing what is heard after the hundredth. And a more severe announcement is
+-- shown in the pause after a lesser one.
 return {
   name        = "intercom",
   version     = "1.0.3",

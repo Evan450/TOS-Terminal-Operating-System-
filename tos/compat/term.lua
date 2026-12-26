@@ -5,6 +5,13 @@
 
 local display = require("kernel.display")
 
+--- kernel/glass.lua, when the program that asks is a tab with something else in
+--- front of it: nothing it draws may land there.
+local function behind()
+  local ok, glass = pcall(require, "kernel.glass")
+  return ok and type(glass) == "table" and glass.behind() and glass or nil
+end
+
 -- Everything below draws through kernel.display, which writes STRAIGHT
 -- to the GPU. A seat proxy watching that same GPU keeps a dirty-cell
 -- shadow and elides any repaint of cells it believes are already
@@ -27,6 +34,7 @@ local display = require("kernel.display")
 -- being wrong here is a black status bar, being redundant here is one
 -- extra setForeground.
 local function markGlassDirty()
+  if behind() then return end
   local ok, screenMod = pcall(require, "kernel.screen")
   if ok and screenMod and screenMod.invalidateAll then
     pcall(screenMod.invalidateAll)
@@ -140,6 +148,11 @@ end
 local function target()
   local dev = seatDevices()
   if not (dev and dev.gpu) then return display end
+  local glass = behind()
+  if glass then
+    local ok, raw = pcall(component.proxy, dev.gpu)
+    if ok and raw then return seatDrawer(glass.over(raw)) end
+  end
   local okG, mine = pcall(function() return display.getGpu().address end)
   if okG and mine == dev.gpu then return display end
   local R = seatDrawers[dev.gpu]
@@ -164,7 +177,7 @@ function term.clear()
   target().clear()
   local c = cursor()
   c.x, c.y = 1, 1
-  c.taken = true
+  if not behind() then c.taken = true end
   markGlassDirty()
 end
 
@@ -355,6 +368,8 @@ local function makeGpuProxy(allowMutate)
           -- whatever the last compat program left behind. Tell both layers
           -- the truth changed: the colour cache, and the seat's shadow.
           return function(...)
+            local glass = behind()
+            if glass then return glass.over(g)[key](...) end
             local r = table.pack(g[key](...))
             markGlassDirty()
             return table.unpack(r, 1, r.n)

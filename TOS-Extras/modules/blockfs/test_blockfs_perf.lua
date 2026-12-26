@@ -48,6 +48,7 @@ for _, p in ipairs({ base .. "usr/lib/blockfs.lua",
   chunk = loadfile(p); if chunk then blockfsPath = p; break end
 end
 if not chunk then print("FAIL: could not load blockfs.lua"); print("*** TESTS FAILED ***"); os.exit(1) end
+package.path = blockfsPath:gsub("blockfs%.lua$", "?.lua") .. ";" .. package.path   -- blockfs.repair
 local blockfs = chunk()
 
 -- A counting fake drive. `failAfterWrites` makes the drive die (raise)

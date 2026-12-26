@@ -147,6 +147,8 @@ return function()
       for t in pairs(bodies) do m.files[#m.files + 1] = t end
       table.sort(m.files)
     end
+    -- A folder here, where a machine has a disk.
+    fs.makeDirectory(root:match("^/mnt/[^/]+") or root)
     for t, b in pairs(bodies) do assert(fs.writeFile(root .. "/" .. m.name .. t, b)) end
     assert(fs.writeFile(root .. "/" .. m.name .. "/package.lua", serialize.encode(m)))
   end
@@ -161,12 +163,12 @@ return function()
   function D.upgrade(name, o) return pkg.upgrade(name, with(o)) end
   function D.uninstall(name, o) return pkg.uninstall(name, with(o)) end
   --- Type `pkg ...` at the real shell command, as root. Returns what it said.
-  --- Every question is answered yes, unless D.answer(text) says otherwise.
+  --- Every question is answered yes, unless D.answer(text, opts) says otherwise.
   function D.shell(...)
     local C, lines = {}, {}
     local yes = function() return true end
-    local function confirm(text)
-      if D.answer then return D.answer(text) end
+    local function confirm(text, opts)
+      if D.answer then return D.answer(text, opts) end
       return true
     end
     require("shell.panels.commands.pkg")(C, {

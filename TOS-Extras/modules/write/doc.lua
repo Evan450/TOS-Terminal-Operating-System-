@@ -30,13 +30,53 @@
 local fmt = require("printerfmt")
 
 local doc = {}
-doc._VERSION = "1.1.1"
+doc._VERSION = "1.1.3"
 
 doc.MAX_LINES = fmt.MAX_LINES
 doc.MAX_WIDTH = fmt.MAX_WIDTH
 
+-- ── Characters ────────────────────────────────────────────────────────
+-- A line is bytes and the screen is characters: one key types one, the cursor
+-- stops on one, Backspace takes one. A byte that belongs to no character (a
+-- file from elsewhere) counts as one, so it can be seen and taken out.
+
+--- The byte where character `n` of `s` starts; one past the end beyond it.
+local function byteOf(s, n)
+  if n <= 1 then return 1 end
+  if not s:find("[\128-\255]") then return math.min(n, #s + 1) end
+  local i = 1
+  while n > 1 and i <= #s do
+    i = utf8.len(s, i, i) and utf8.offset(s, 2, i) or i + 1
+    n = n - 1
+  end
+  return i
+end
+
+--- How many characters `s` has.
+function doc.len(s)
+  if not s:find("[\128-\255]") then return #s end
+  local whole = utf8.len(s)
+  if whole then return whole end
+  local n, i = 0, 1
+  while i <= #s do i = byteOf(s:sub(i), 2) + i - 1; n = n + 1 end
+  return n
+end
+
+--- Characters `a` to `b` of `s`; to the end without `b`.
+function doc.sub(s, a, b)
+  return s:sub(byteOf(s, a), b and byteOf(s, b + 1) - 1 or #s)
+end
+
+--- What a key types: its character, or nil for a key that is none. `ch` is the
+--- number of a character in Unicode; half of a pair, and the range some
+--- systems number their arrow keys in, are none.
+function doc.typed(ch)
+  if type(ch) ~= "number" or ch < 32 or ch >= 127 and ch < 160 or ch >= 0xD800 and ch < 0xF900 then return nil end
+  return utf8.char(ch)
+end
+
 -- ── Parsing ───────────────────────────────────────────────────────────
---- Parse source text into a title plus a flat list of formatted blocks.
+--- Parse source text (or the editor's lines as they are) into a title plus a flat list of formatted blocks.
 -- @return { title=, blocks = { { text=, align=, color=, page=bool } }, warnings = {} }
 --
 -- Unknown or malformed dot commands are WARNINGS, never errors, and the
@@ -61,7 +101,7 @@ function doc.parse(text)
   -- the editor cannot use its cursor row as a block index, and carrying
   -- the number here is what stops the page ruler drifting the moment a
   -- document acquires its first dot command.
-  for n, raw in ipairs(fmt.lines(text or "")) do
+  for n, raw in ipairs(type(text) == "table" and text or fmt.lines(text or "")) do
     if raw:sub(1, 2) == ".." then
       -- Escaped literal: ".." at the start means one leading dot.
       out.blocks[#out.blocks + 1] =
@@ -85,9 +125,15 @@ function doc.parse(text)
         if rest == "" or rest:lower() == "off" then
           color = nil
         else
-          local v = tonumber(rest) or tonumber(rest, 16)
-          if v then
-            color = math.floor(v) & 0xFFFFFF
+          -- Six hex digits are a colour with or without the 0x: 000080 was
+          -- read as the number eighty.
+          local v = rest:match("^%x%x%x%x%x%x$") and tonumber(rest, 16)
+            or tonumber(rest) or tonumber(rest, 16)
+          --! The line is read at every key, half typed. "1e90", on the way to
+          --! 1E90FF, is a number of ninety digits, and taking its low bits
+          --! ended the program with the document unsaved.
+          if v and v >= 0 and v <= 0xFFFFFF then
+            color = math.floor(v)
           else
             warn(n, "'" .. rest .. "' is not a colour (try 0xFF0000)")
           end
@@ -108,7 +154,7 @@ end
 -- ── Layout ────────────────────────────────────────────────────────────
 --- Lay a parsed document out into printed pages.
 -- @param parsed  from doc.parse
--- @param opts    { measure=, maxWidth=, perPage= }
+-- @param opts    { measure=, maxWidth=, perPage=, cache= }
 -- @return pages — array of arrays of { text=, align=, color=, src= }
 --
 -- Every emitted line carries `src`, the SOURCE LINE NUMBER it came from.
@@ -117,11 +163,18 @@ end
 -- editor answer "the line under the cursor prints on page 2, line 7",
 -- which is the one question a word processor exists to answer and a
 -- plain text editor cannot.
+--! `cache`, a table the caller keeps, holds how each line was wrapped the last
+--! time. The editor lays the document out at every key, and doing all of it
+--! again went through 3 MB of memory for each letter typed in 16 KB.
 function doc.layout(parsed, opts)
   opts = opts or {}
   local measure  = opts.measure or fmt.width
   local maxWidth = tonumber(opts.maxWidth) or fmt.MAX_WIDTH
   local perPage  = tonumber(opts.perPage) or fmt.MAX_LINES
+
+  local cache = opts.cache or {}
+  local before, now = cache, { fill = {}, nofill = {} }
+  before.fill, before.nofill = before.fill or {}, before.nofill or {}
 
   local pages, page = {}, {}
   local function flush()
@@ -136,15 +189,19 @@ function doc.layout(parsed, opts)
     if b.page then
       flush()
     else
-      local clean = fmt.sanitize(b.text or "")
-      -- A no-fill line that fits goes out exactly as typed; one too wide
-      -- for the page still wraps rather than being clipped by the printer.
-      local pieces
-      if b.nofill and measure((clean:gsub("%s+$", ""))) <= maxWidth then
-        pieces = { (clean:gsub("%s+$", "")) }
-      else
-        pieces = fmt.wrap(clean, maxWidth, measure)
+      local text, kind = b.text or "", b.nofill and "nofill" or "fill"
+      local pieces = now[kind][text] or before[kind][text]
+      if not pieces then
+        local clean = fmt.sanitize(text)
+        -- A no-fill line that fits goes out exactly as typed; one too wide
+        -- for the page still wraps rather than being clipped by the printer.
+        if b.nofill and measure((clean:gsub("%s+$", ""))) <= maxWidth then
+          pieces = { (clean:gsub("%s+$", "")) }
+        else
+          pieces = fmt.wrap(clean, maxWidth, measure)
+        end
       end
+      now[kind][text] = pieces
       for _, piece in ipairs(pieces) do
         emit({ text = piece, align = b.align or "left",
                color = b.color, src = b.srcLine })
@@ -152,6 +209,7 @@ function doc.layout(parsed, opts)
     end
   end
   flush()
+  cache.fill, cache.nofill = now.fill, now.nofill
   if #pages == 0 then pages[1] = {} end
   return pages
 end
@@ -200,7 +258,7 @@ function doc.stats(parsed, pages)
   local words, chars = 0, 0
   for _, b in ipairs(parsed.blocks or {}) do
     if b.text then
-      chars = chars + fmt.charCount(b.text)
+      chars = chars + doc.len(b.text)
       for _ in b.text:gmatch("%S+") do words = words + 1 end
     end
   end

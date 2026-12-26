@@ -389,6 +389,172 @@ do
 end
 
 print()
+print("=== Insert keeps every cell, and what is set by range follows ===")
+do
+  local sh = S.new()
+  for r = 1, 30 do S.set(sh, 1, r, tostring(r)) end
+  O.insertRows(sh, 5, 3)
+  local csv = S.toCSV(sh, S.evaluator(sh))
+  eq("an export after an insert has the last rows", "30", csv:match("[^\n]*$"))
+  sh = S.new()
+  for c = 1, 10 do S.set(sh, c, 1, tostring(c)) end
+  O.insertCols(sh, 2, 2)
+  eq("...and the last columns", "1,,,2,3,4,5,6,7,8,9,10", S.toCSV(sh, S.evaluator(sh)))
+
+  sh = S.new()
+  for r = 1, S.MAX_ROWS do S.set(sh, 1, r, tostring(r)) end
+  local before = S.serialize(sh)
+  local ok, why = O.insertRows(sh, 10, 2)
+  test("an insert that would push row 512 off the sheet is refused (" .. tostring(why) .. ")",
+    ok == nil and why and why:find("511", 1, true))
+  test("...and nothing is changed", S.serialize(sh) == before)
+  test("one above empty rows is not", O.insertRows(sheet({ A500 = "1" }), 1, 12) == true)
+  test("nor a column, when only the rows are full", O.insertCols(sh, 1, 1) == true)
+  ok, why = O.insertCols(sheet({ BZ1 = "1" }), 1, 1)
+  test("a full last column is refused by its name", ok == nil and why:find("BZ", 1, true))
+
+  -- Sorting A2..A5 again after a row was put in above sorted the heading.
+  sh = sheet({ A1 = "'Name", A2 = "4", A3 = "3", A4 = "2", A5 = "1" })
+  sh.sort = { range = "A2..A5", k1 = "A2", o1 = "A" }
+  sh.print.range, sh.graph.a = "A1..A5", "A2..A5"
+  O.insertRows(sh, 1, 1)
+  eq("the sort range follows an insert", "A3..A6", sh.sort.range)
+  eq("...and its key", "A3", sh.sort.k1)
+  eq("the print range too", "A2..A6", sh.print.range)
+  eq("...and a graph's data", "A3..A6", sh.graph.a)
+  O.move(sh, 1, 2, 1, 6, 3, 2)
+  eq("they follow a move", "C2..C6 C3..C6 C3", sh.print.range .. " " .. sh.sort.range .. " " .. sh.sort.k1)
+  O.deleteRows(sh, 5, 2)
+  eq("they shrink with a delete", "C2..C4 C3..C4", sh.print.range .. " " .. sh.graph.a)
+  O.deleteRows(sh, 3, 1)
+  test("a key whose row went is asked for again", sh.sort.k1 == nil and sh.sort.o1 == nil and sh.sort.range == "C3..C3")
+end
+
+print()
+print("=== Range Value, Fill and long formulas ===")
+do
+  local v = sheet({ A1 = "\\-", A2 = '"Total', A3 = "+10^400", A4 = "+1/3", A5 = "+0^-1-0^-1", A6 = "^mid" })
+  O.values(v, 1, 1, 1, 6, 1, 1)               -- in place, to freeze it
+  eq("a rule stays a rule", "\\-", raw(v, "A1"))
+  eq("a label keeps its side", '"Total ^mid', raw(v, "A2") .. " " .. raw(v, "A6"))
+  eq("a number too large is text that says so", "'#INF!", raw(v, "A3"))
+  eq("...and what is no number", "'#NAN!", raw(v, "A5"))
+  eq("a fraction keeps fifteen digits", "0.333333333333333", raw(v, "A4"))
+  local f = S.new()
+  eq("Fill reaches a stop that binary cannot hold exactly", 4, O.fill(f, 1, 1, 1, 10, 0, 0.1, 0.3))
+  eq("...and writes it as typed", "0.3", raw(f, "A4"))
+  eq("a long sum by hand is a number", 100, evalOne("+1" .. ("+1"):rep(99)))
+  eq("...and a long text", 60, #evalOne('+"a"' .. ('&"a"'):rep(59)))
+  do
+    -- A cell the machine has no memory for: the others are still there.
+    local sh = sheet({ A1 = "7", B1 = "+A1*2", C1 = "+B1+1" })
+    local ctx, real = S.evaluator(sh), S.evalAst
+    S.evalAst = function() error("not enough memory", 0) end
+    local ok, v = pcall(ctx.get, 3, 1)
+    S.evalAst = function() error("too long without yielding", 0) end
+    local stopped = not pcall(ctx.get, 2, 1)
+    S.evalAst = real
+    test("the machine stopping calc is not a cell's error", stopped)
+    test("no memory for a cell is an error in that cell (" .. tostring(ok and v and v.e or v) .. ")", ok and S.isErr(v) and v.e == S.E_MEM)
+    eq("...and a cell it needed is worked out when asked for", 14, ctx.get(2, 1))
+  end
+  for _, f2 in ipairs({ "(", "-", "@ABS(", "1^", "#NOT#" }) do
+    collectgarbage()
+    local was = collectgarbage("count")
+    collectgarbage("stop")
+    local r = evalOne("+" .. f2:rep(20000) .. "1")
+    local took = collectgarbage("count") - was
+    collectgarbage("restart")
+    --! It was 18 MB for the brackets, on a machine of one or two.
+    test("20,000 times " .. f2 .. " is an error, not all the memory", S.isErr(r) and r.e == S.E_DEPTH)
+  end
+end
+
+print()
+print("=== Files from elsewhere, and damaged ones ===")
+do
+  local sh = S.new()
+  eq("an inch mark in a CSV is a character", 6, S.fromCSV(sh, 'pipe 5",3\nelbow,4\n"a ""b""",5'))
+  eq("...and the rows after it are rows", 'pipe 5"|elbow|a "b"', raw(sh, "A1") .. "|" .. raw(sh, "A2") .. "|" .. raw(sh, "A3"))
+  local lost = S.deserialize("A1\t5\nA2\t+A1*2\n#width A 12")
+  eq("a worksheet without its first line keeps its formulas", 10, val(lost, "A2"))
+  eq("one saved by an editor with a byte mark too", 10, val(S.deserialize("\239\187\191TOSCALC2\nA1\t5\nA2\t+A1*2"), "A2"))
+  eq("a first line that is no cell is counted", 1, S.deserialize("milk").skipped)
+end
+
+print()
+print("=== A long label on paper ===")
+do
+  local P = require("calc.print")
+  local fmt = dofile("modules/printer/usr/lib/printerfmt.lua")
+  local sh = sheet({ A1 = "Quarterly report for 2026", A2 = "North side of the river", B2 = "5", A3 = '"Right aligned heading', D1 = "x" })
+  local ctx = S.evaluator(sh)
+  local page = P.pages(sh, ctx, 1, 1, 4, 3, { target = "file" })[1]
+  eq("goes on over the empty cells", "Quarterly report for 2026     x", page[1])
+  eq("...up to one that is not", "North sid         5", page[2])
+  eq("...and only from the left", "Right ali", page[3])
+  eq("...and stops at the range", "Quarterly report fo", P.pages(sh, ctx, 1, 1, 2, 1, { target = "file" })[1][1])
+  page = P.pages(sh, ctx, 1, 1, 3, 3, { target = "printer", measure = fmt.width, maxWidth = fmt.MAX_WIDTH })[1]
+  eq("in the printer's letters as well", "Quarterly report for 2026", page[1])
+  test("...cut where a cell is in the way", page[2]:find("^North side? ? +5$") ~= nil)
+end
+
+print()
+print("=== Text is counted in characters ===")
+do
+  local cells = { A1 = "'привет", B1 = "'über Öl" }
+  eq("@LENGTH", 6, evalOne("@LENGTH(A1)", cells))
+  eq("@LEFT, @MID and @RIGHT take whole letters", "при|ив|ет", evalOne('@LEFT(A1,3)&"|"&@MID(A1,2,2)&"|"&@RIGHT(A1,2)', cells))
+  eq("@FIND counts them", 4, evalOne('@FIND("е",A1,2)', cells))
+  test("...and finds nothing before the start", S.isErr(evalOne('@FIND("п",A1,1)', cells)))
+  eq("@REPEAT and joining", "ёё!", evalOne('@REPEAT("ё",2)&"!"'))
+  test("@PROPER does not take é for a space", evalOne('@PROPER("caFé noir")'):find("^Caf.. Noir$") ~= nil)
+  local sh = sheet({ A1 = "'Наименование", B1 = "12", A2 = "\\═", B2 = '"Цена', A3 = "^ж" })
+  local P = require("calc.print")
+  local ctx = S.evaluator(sh)
+  eq("a rule fills its column", ("═"):rep(9), (S.cellText(sh, ctx, 1, 2, 9)))
+  sh.colw[1] = 12
+  local page = P.pages(sh, ctx, 1, 1, 2, 3, { target = "file", header = "Отчёт||стр. #" })[1]
+  eq("columns line up in a printed file", "Наименование        12", page[3])
+  eq("...under any letters", ("═"):rep(12) .. "      Цена", page[4])
+  eq("...centred", "     ж", page[5])
+  eq("a header reaches the right edge", "Отчёт            стр. 1", page[1])
+  -- The capitals of other alphabets come from OpenComputers.
+  package.loaded["unicode"] = { upper = function(s) return "UP(" .. s .. ")" end, lower = function(s) return (s:gsub("Б", "б")) end }
+  local S2 = dofile("modules/calc/sheet.lua")
+  package.loaded["unicode"] = nil
+  eq("@UPPER asks for them", "UP(жук)", S2.evaluator((function() local s = S2.new(); S2.set(s, 1, 1, '@UPPER("жук")') return s end)()).get(1, 1))
+end
+
+print()
+print("=== A graph of numbers it cannot draw ===")
+do
+  local G = require("calc.graph")
+  local function graph(cells, g, w, h, mono)
+    local sh = sheet(cells); sh.graph = g
+    local rows, why
+    -- An endless loop, where there was one.
+    debug.sethook(function() error("still drawing", 0) end, "", 2e7)
+    local ok, err = pcall(function() rows, why = G.render(G.collect(sh, S.evaluator(sh)), w or 60, h or 14, mono) end)
+    debug.sethook()
+    return ok and rows, ok and why or err
+  end
+  for _, kind in ipairs({ "bar", "line" }) do
+    local rows, why = graph({ A1 = "1", A2 = "+10^400", A3 = "2" }, { type = kind, a = "A1..A3" })
+    test("an infinite value is left out of a " .. kind .. " graph (" .. tostring(type(rows) == "table" or why) .. ")",
+      type(rows) == "table" and rows[1]:find("2", 1, true))
+  end
+  local rows = graph({ A1 = "0.001", A2 = "0.005" }, { a = "A1..A2" })
+  test("the axis says 0.005, not 0.01 (" .. tostring(rows and rows[1]:sub(1, 8)) .. ")", rows and rows[1]:find("0.005|", 1, true))
+  local cells = {}
+  for r = 1, 40 do cells["A" .. r], cells["B" .. r], cells["C" .. r] = "5", "3", "1" end
+  local three = { a = "A1..A40", b = "B1..B40", c = "C1..C40" }
+  local r2, why = graph(cells, three, 80, 24)
+  test("bars drawn over their neighbours are not drawn (" .. tostring(why) .. ")", not r2 and tostring(why):find("too", 1, true))
+  test("...where there is room for them they are", type(graph(cells, three, 160, 49)) == "table")
+end
+
+print()
 print(string.format("Results: %d passed, %d failed", passed, failed))
 if failed > 0 then os.exit(1) end
 print("All tests passed.")

@@ -313,6 +313,18 @@ do
   at["d15c1111-bbbb"] = nil
   ok, f, why = pcall(acts.fields, b.S, run)
   test("with one there is nothing to pool, and it says so", ok and f == nil and has(why, "two disks"), why or f)
+
+  -- There was no way back but the command.
+  local apart, kernelJBOD = "jbod destroy {Folder@pools}", b.S.K.getJBOD
+  for line in assert(io.open(here .. "../../../tos/shell/panels/actions.lua", "rb")):read("a"):gmatch("apart|2|[^\n]*") do shipped = line end
+  test("a row takes a pool apart", has(shipped, apart), shipped)
+  b.S.K.getJBOD = function() return { loadConfig = function() return { pools = { { mount = "/mnt/pool", members = { "a", "b" } } } } end } end
+  ok, f, why = pcall(acts.fields, b.S, apart)
+  eq("...one that is there", "/mnt/pool", ok and f and f[1].value or tostring(why or f))
+  b.S.K.getJBOD = function() return nil end
+  ok, f, why = pcall(acts.fields, b.S, apart)
+  test("...and with none it says so", ok and f == nil and has(why, "no folder of several disks"), why or f)
+  b.S.K.getJBOD = kernelJBOD
   tos.bootAddr, b.S.F.mounts = boot, mounts
   for k, v in pairs(was) do component[k] = v end
 end
@@ -341,6 +353,13 @@ do
   test("the box can keep copies", v1 == "baseline" and f1.full == true, base[1])
   test("...and the other can put them back", v2 == "repair" and f2.restore == true, fix[1])
   test("the note does not promise it of a plain `srm repair`", not has(base[2], '"srm repair" puts'), base[2])
+end
+
+--! "Nobody can read the file without it": without a Tier 2 data card the vault
+--! only scrambles, and says so once it is done.
+for _, r in ipairs(actions().all(b.S)) do
+  local id, _, _, _, note = actions().read(r)
+  if id == "encrypt" then test("encrypting names what it takes to be worth it", has(note, "data card"), note) end
 end
 
 print("=== a long answer, and a program ===")

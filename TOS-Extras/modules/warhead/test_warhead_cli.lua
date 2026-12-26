@@ -74,6 +74,7 @@ local function makeFixture(opts)
       -- Every keypress first takes a picture of the screen it answers.
       fx.screens[#fx.screens + 1] = fx.text()
       local s = table.remove(queue, 1)
+      if type(s) == "function" then s(fx); s = { "nothing" } end   -- something else happens
       if s then return table.unpack(s) end
       return "interrupted"      -- the script ran out: get out, don't hang
     end,
@@ -81,7 +82,10 @@ local function makeFixture(opts)
   local fs = {
     home = function() return "/home/tester" end,
     exists = function(p) return fx.files[p] ~= nil end,
-    readFile = function(p) return fx.files[p] end,
+    readFile = function(p)
+      if opts.readError then return nil, opts.readError end
+      return fx.files[p]
+    end,
     writeFile = function(p, d)
       if opts.writeError then error(opts.writeError, 0) end
       if opts.writeRefused then return false, opts.writeRefused end
@@ -208,6 +212,10 @@ do
     out:find("holds", 1, true) ~= nil and out:find("NOT", 1, true) == nil)
   out = fx.run({ "shelter", "boy", "5", "dirt", "3" })
   test("shelter: 3 dirt at 5 blocks does not", out:find("will NOT hold", 1, true) ~= nil)
+  test("...109 would", out:find("109 blocks", 1, true) ~= nil)
+  out = fx.run({ "shelter", "boy", "110", "dirt", "3" })
+  test("...and where no number of blocks is enough, none is named",
+    out:find("cannot stop it", 1, true) and not out:find("stop it at", 1, true) and not out:find("stops it at", 1, true), out)
   out = fx.run({ "shelter", "boy", "5", "unobtainium" })
   test("an unknown material is named", out:find("Unknown material", 1, true) ~= nil)
 end
@@ -434,6 +442,111 @@ do
   local fx = makeFixture({ keys = keys, writeRefused = "access denied" })
   pcall(fx.run, {})
   test("a refused save says why, not \"false\"", firstWith(fx, "NOT saved: access denied") ~= nil)
+end
+
+print()
+print("=== What a person does and no test did ===")
+do
+  local fx = makeFixture({ files = { ["/home/tester/.warhead"] = "WARHEAD1\ndesign big\ttnt,tnt\n" } })
+  local out = fx.run({ "sim", "design", "big" })
+  test("a saved design is shown, and the whole help is not put under it",
+    has(out, 'Custom Nuke "big"') and not has(out, "warhead materials"))
+  test("nor under a name it does not know", not has(fx.run({ "sim", "nosuch" }), "warhead materials"))
+
+  for _, words in ipairs({ { "120", "concrete", "thick" }, { "120", "concrete", "2.5" }, { "120.5", "concrete" },
+      { "120", "concrete", "-4" }, { "-5", "concrete" } }) do
+    local ok, said = pcall(fx.run, { "shelter", "tsar", table.unpack(words) })
+    test("shelter tsar " .. table.concat(words, " ") .. ": told how, no error", ok and has(said, "Usage: warhead shelter"))
+  end
+  test("best tnt radius abc: said, not left out", has(fx.run({ "best", "tnt", "radius", "abc" }), "radius"
+    .. " needs a whole number"))
+  test("best tnt 50: the word it does not know is named", has(fx.run({ "best", "tnt", "50" }), '"50"'))
+  test("config reset of no such key is not \"Reset.\"", has(fx.run({ "config", "reset", "nosuch" }), "Unknown key"))
+  test("config set 1e30 is refused: no server has it, and drawing it takes for ever",
+    has(fx.run({ "config", "set", "tsarRadius", "1e30" }), "needs a"))
+end
+do
+  -- A letter of another alphabet. string.char takes a byte, and this one
+  -- closed the program with whatever was in the designer.
+  local cyr = key(16, 1081)
+  local fx = makeFixture({ keys = script({ cyr }, { ENTER }, { cyr }, { char("b") }, typed("thermo"), { ENTER },
+    { cyr }, { char("n") }, { char("g") }, { cyr }, typed("big"), { ENTER }, { CTRL_Q }, { CTRL_Q }) })
+  local ok, err = pcall(fx.run, {})
+  test("a Cyrillic key ends nothing, in any view", ok)
+  if not ok then print("    " .. tostring(err)) end
+  test("...the work goes on, and a name takes it", has(fx.files["/home/tester/.warhead"], "design " .. utf8.char(1081) .. "big\t"))
+end
+do
+  -- The key that asked for the scan is let go while its report is up.
+  local mike = { size = 8, slots = { { "hbm:man_explosive8" } } }
+  local fx = makeFixture({ inventory = fakeInventory({ [5] = mike }),
+    keys = script({ char("k") }, { { "key_up", "kbd", 107, 37 } }, { char("x") }, { CTRL_Q }) })
+  pcall(fx.run, {})
+  local n = 0
+  for _, s in ipairs(fx.screens) do if has(s, "As loaded. Any key") then n = n + 1 end end
+  test("a scanned bomb's report stays up until a key is pressed", n == 2)
+end
+do
+  -- ^B, something else on the screen, and back. A box that was not drawn
+  -- again left its keys to go to something nobody could see.
+  local function away(fx) for y = 1, #fx.rows do for x = 1, #fx.rows[y] do fx.rows[y][x] = "?" end end end
+  for _, case in ipairs({
+      { "a pick list", { { ENTER }, { ENTER } }, "ingredient for slot 1" },
+      { "a question", { { ENTER }, { char("b") }, typed("thermo"), { ENTER } }, "Fill the spare slots" },
+      { "a prompt", { { ENTER }, { char("g") }, typed("half a name") }, "half a name_" } }) do
+    local keys = script(table.unpack(case[2]))
+    keys[#keys + 1] = away; keys[#keys + 1] = { "tos_focus" }
+    local fx = makeFixture({ keys = keys })
+    local ok = pcall(fx.run, {})
+    local s = fx.screens[#keys + 1]
+    test("back from ^B, " .. case[1] .. " is drawn again", ok and has(s, case[3]) and not has(s, "??"))
+  end
+end
+do
+  -- Slots filled in by hand, and out.
+  local work = { { ENTER }, typed("tnt"), { ENTER } }
+  local function with(...) local k = {}; for _, w in ipairs(work) do k[#k + 1] = w end
+    for _, w in ipairs({ ... }) do k[#k + 1] = w end; return script(table.unpack(k)) end
+  local fx = makeFixture({ keys = with({ CTRL_Q }, { CTRL_Q }, { DOWN }, { CTRL_Q }, { CTRL_Q }) })
+  pcall(fx.run, {})
+  test("leaving with a design that is not saved says so first", firstWith(fx, "is not saved") ~= nil)
+  test("...a second time leaves, but only straight after (" .. #fx.screens .. " keys)", #fx.screens == 10)
+  fx = makeFixture({ keys = with({ char("g") }, typed("mine"), { ENTER }, { CTRL_Q }, { CTRL_Q }) })
+  pcall(fx.run, {})
+  test("...and a saved one goes at once", firstWith(fx, "is not saved") == nil)
+  fx = makeFixture({ files = { ["/home/tester/.warhead"] = "WARHEAD1\ndesign big\ttd_cake\n" },
+    keys = with({ char("l") }, { char("n") }, { CTRL_Q }) })
+  pcall(fx.run, {})
+  test("loading another asks before the one on the screen goes", firstWith(fx, "is not saved") ~= nil
+    and has(fx.screens[8], " 1 Gunpowder"))
+end
+do
+  -- Two of them open, on two seats or behind ^B, or the command beside the
+  -- screen: each has read the file once.
+  local function other(fx)
+    fx.files["/home/tester/.warhead"] = "WARHEAD1\ncfg tsarRadius 400\ndesign theirs\ttnt\n"
+  end
+  local fx = makeFixture({ keys = script({ ENTER }, { other }, { char("g") }, typed("mine"), { ENTER }, { CTRL_Q }, { CTRL_Q }) })
+  pcall(fx.run, {})
+  local text = fx.files["/home/tester/.warhead"] or ""
+  test("saving keeps what was saved from elsewhere meanwhile", has(text, "design theirs\t") and has(text, "design mine\t")
+    and has(text, "cfg tsarRadius 400"))
+  fx = makeFixture({ keys = script({ ENTER }, { other }, { char("g") }, typed("theirs"), { ENTER }, { char("n") }, { CTRL_Q }, { CTRL_Q }) })
+  pcall(fx.run, {})
+  test("...and one of theirs is not written over unasked", firstWith(fx, "called theirs already") ~= nil
+    and has(fx.files["/home/tester/.warhead"], "design theirs\ttnt\n"))
+
+  -- A disk that will not read is not an empty file.
+  fx = makeFixture({ files = { ["/home/tester/.warhead"] = "WARHEAD1\ndesign big\ttnt\n" }, readError = "i/o error" })
+  local out = fx.run({ "config", "set", "tsarRadius", "400" })
+  test("settings that cannot be read are not written over",
+    has(fx.files["/home/tester/.warhead"], "design big\t") and has(out, "Not saved"))
+
+  local keys = script({ DOWN }, { char("m") }, { char("x") }, { ENTER }, { CTRL_Q }, { CTRL_Q })
+  fx = makeFixture({ keys = keys, writeRefused = "access denied",
+    files = { ["/home/tester/.warhead"] = "WARHEAD1\nplace 1 2 base\n" } })
+  pcall(fx.run, {})
+  test("a place that could not be removed for good says so", firstWith(fx, "access denied") ~= nil)
 end
 
 do

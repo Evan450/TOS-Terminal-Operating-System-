@@ -322,6 +322,29 @@ do
   eq("anything else leaves the cursor where it is", 5, L.step(5, "enter"))
 end
 
+-- ── A game at the keys ─────────────────────────────────────────────
+-- A character is not always a byte: string.char raised on a Cyrillic key,
+-- and the game was gone.
+do
+  local was = { package.loaded.component, package.loaded.computer }
+  local shown, keys = {}, { { 1081, 16 }, { 0x4E2D, 0 }, { 13, 28 }, { 113, 16 } }
+  package.loaded.component = {
+    list = function() local n = 0; return function() n = n + 1; if n == 1 then return "g" end end end,
+    proxy = function() return { getResolution = function() return 80, 25 end, getDepth = function() return 8 end,
+      setForeground = function() end, setBackground = function() end, fill = function() end,
+      set = function(_, _, s) shown[#shown + 1] = s end } end,
+  }
+  package.loaded.computer = { uptime = function() return 5 end, beep = function() end,
+    pullSignal = function()
+      local k = table.remove(keys, 1) or error("it did not quit", 0)
+      return "key_down", "kb", k[1], k[2]
+    end }
+  local ok, err = pcall(dofile("modules/ttt/init.lua").commands.ttt, { "play" }, function() end)
+  test("a key of another alphabet does not end the game" .. (ok and "" or " (" .. tostring(err) .. ")"), ok and #keys == 0)
+  test("...and the next Enter plays", table.concat(shown):find(" \\   / ", 1, true) ~= nil)
+  package.loaded.component, package.loaded.computer = was[1], was[2]
+end
+
 print()
 print(string.format("Results: %d passed, %d failed", passed, failed))
 if failed > 0 then print("*** TESTS FAILED ***"); os.exit(1)

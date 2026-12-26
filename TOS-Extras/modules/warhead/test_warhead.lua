@@ -253,6 +253,10 @@ do
   local v2 = M.shelter(nil, e, mat, 10, 5)
   eq("5 blocks at 10 m do not (it needs 11)", true, v2.breached)
   eq("and the shelter says how many it needs", 11, v2.need)
+  -- Wool: the ray is through it with force left.
+  local v3 = M.shelter(nil, e, { nuke = 0.1, rad = 0.1 }, 10, 5)
+  eq("where the ray gets through, however many there are, it needs no number", nil, v3.need)
+  eq("...and it does not hold", true, v3.breached)
 end
 
 print()

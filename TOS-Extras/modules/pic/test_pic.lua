@@ -249,6 +249,57 @@ do
   local ticks = 0
   P.read(FIX.big, function() return {} end, function() end, function() ticks = ticks + 1 end)
   test("progress runs on rows nobody wanted, so a long unpack can yield", ticks == 64, ticks)
+  -- The stream comes in pieces, cut anywhere: here after every byte or seven.
+  local function pieces(png, n)
+    local out, stream = {}, {}
+    local pos = 9
+    while pos < #png do
+      local len = string.unpack(">I4", png, pos)
+      local name, body = png:sub(pos + 4, pos + 7), png:sub(pos + 8, pos + 7 + len)
+      if name == "IDAT" then stream[#stream + 1] = body
+      else
+        if name == "IEND" then
+          stream = table.concat(stream)
+          for i = 1, #stream, n do
+            local part = stream:sub(i, i + n - 1)
+            out[#out + 1] = string.pack(">I4", #part) .. "IDAT" .. part .. "\0\0\0\0"
+          end
+        end
+        out[#out + 1] = png:sub(pos, pos + 11 + len)
+      end
+      pos = pos + 12 + len
+    end
+    return png:sub(1, 8) .. table.concat(out)
+  end
+  local function sum(png)
+    local n = 0
+    local ok, why = P.read(png, nil, function(y, pixel)
+      for x = 1, 96 do local r, g, b = pixel(x); n = (n * 31 + r * 65536 + g * 256 + b) % 1000000007 end
+    end)
+    return ok and n or why
+  end
+  test("a PNG in pieces of one byte is the same picture", sum(pieces(FIX.big, 1)) == sum(FIX.big), sum(pieces(FIX.big, 1)))
+  test("...and of seven", sum(pieces(FIX.big, 7)) == sum(FIX.big), sum(pieces(FIX.big, 7)))
+
+  -- What unpacking holds beside the file: 270 KB of it, stored, in pieces.
+  local z = { "\120\1" }
+  for y = 1, 300 do
+    z[#z + 1] = (y == 300 and "\1" or "\0") .. string.pack("<I2I2", 901, 0xFFFF - 901) .. "\0" .. ("\90\120\200"):rep(300)
+  end
+  local plain = "\137PNG\r\n\26\n" .. string.pack(">I4", 13) .. "IHDR" .. string.pack(">I4I4", 300, 300)
+    .. "\8\2\0\0\0" .. "\0\0\0\0" .. string.pack(">I4", #table.concat(z)) .. "IDAT" .. table.concat(z) .. "\0\0\0\0"
+    .. "\0\0\0\0IEND\0\0\0\0"
+  z = nil
+  collectgarbage(); collectgarbage()
+  local before, held = collectgarbage("count"), 0
+  local whole, why = P.read(pieces(plain, 8192), nil, function(y)
+    if y % 100 == 0 then collectgarbage(); held = math.max(held, collectgarbage("count") - before - #plain / 1024) end
+  end)
+  test("a big one unpacks", whole, why)
+  --! It held the file twice and the window as a table: 812 KB here, and a
+  --! 2 MB machine could not show a PNG of 252 KB.
+  test("...in little more memory than the file", held < 200, math.floor(held) .. " KB")
+
   local fake = FIX.rgb8:sub(1, 16) .. string.char(0, 0, 0, 13) .. "IHDR"
     .. string.char(0, 4, 0, 0, 0, 4, 0, 0, 8, 2, 0, 0, 0) .. string.rep("\0", 4)
   test("an absurd size is refused", P.read(fake, nil, nil) == nil)
@@ -619,15 +670,18 @@ do
   out = m.run("pic", "a.png")
   test("...and pic for one to read", has(out, "full path, like /home/alice/a.png"), out)
   assert(m.fs.writeFile("/home/alice/a.pic", "the old one"))
-  m.disk.cap = m.disk.used() + 5
   out = m.run("pic", "convert", "/home/alice/a.png", "/home/alice/a.pic")
+  test("a file that is there is not written over", has(out, "Already exists: /home/alice/a.pic")
+    and m.raw("/home/alice/a.pic") == "the old one", out)
+  m.disk.cap = m.disk.used() + 5
+  out = m.run("pic", "convert", "/home/alice/a.png", "/home/alice/a.pic", "--force")
   test("a picture that does not fit says so", has(out, "Not saved: not enough room"), out)
   test("...and leaves the old one whole", m.raw("/home/alice/a.pic") == "the old one", #m.raw("/home/alice/a.pic"))
   -- A share whose answer was lost says 0 for its size, and is not full.
   m.disk.cap = 1024 * 1024
   m.disk.spaceTotal = setmetatable({}, { __call = function() return 0 end })
   m.disk.spaceUsed = m.disk.spaceTotal
-  out = m.run("pic", "convert", "/home/alice/a.png", "/home/alice/a.pic")
+  out = m.run("pic", "convert", "/home/alice/a.png", "/home/alice/a.pic", "--force")
   test("a disk that cannot say how big it is still takes a picture", has(out, "Wrote /home/alice/a.pic"), out)
 end
 
@@ -649,6 +703,60 @@ do
   local fx3 = machine({ keys = { key.QUIT } })
   pcall(fx3.run, { "http://x.example/a.png" })
   test("no internet card says so", has(fx3.screens[1], "no internet"))
+end
+
+do
+  -- The smallest screen, a folder, and names of any length and alphabet.
+  local m = dofile("build/rig.lua")("./").machine({ W = 50, H = 16 })
+  m.install("modules/pic")
+  -- A machine without room for a.png, from the converter's point of view.
+  local conv = m.raw("/usr/modules/pic/convert.lua")
+  assert(m.fs.writeFile("/usr/modules/pic/convert.lua", (conv:gsub("function M%.fromPNG%(data, opts%)\n",
+    '%0if #data > 1000 then error("not enough memory", 0) end\n', 1))))
+  assert(m.fs.makeDirectory("/root/p"))
+  local small = FIX.rgb8
+  local interlaced = small:sub(1, 28) .. "\1" .. small:sub(30)
+  assert(m.fs.writeFile("/root/p/a.png", small .. ("\0"):rep(1000)))
+  assert(m.fs.writeFile("/root/p/b, a rather long name of the base.png", small))
+  assert(m.fs.writeFile("/root/p/c.png", interlaced))
+  assert(m.fs.writeFile("/root/p/я, Привет из города у моря.png", small))
+  assert(m.fs.writeFile("/root/cut.pic", "OCIF\8"))
+  assert(m.fs.writeFile("/root/cut.png", small:sub(1, 12)))
+  local function look(...)
+    m.reset(); m.keys(...)
+    local shots = {}
+    m.onKey = function()
+      local rows = {}
+      for r in (m.screen.text() .. "\n"):gmatch("(.-)\n") do rows[#rows + 1] = r end
+      shots[#shots + 1] = rows
+    end
+    local out, err = m.run("pic", "/root/p")
+    m.onKey = nil
+    return shots, err or out
+  end
+  local shots, err = look("n", "n", "n", "^q")
+  local a, b, c, d = shots[1] or {}, shots[2] or {}, shots[3] or {}, shots[4] or {}
+  test("a picture too big for the memory says so", has(table.concat(a, " "), "needs more memory than this machine"), err)
+  test("...and the next one is a key away", has(b[16], "2/4"), err)
+  for i, r in ipairs({ a[16], b[16], c[16], d[16] }) do
+    test("50 columns: the bar says how to leave, picture " .. i, has(r or "", "^Q / F10 Quit"), r)
+  end
+  test("...beside a name that is cut to fit", has(b[16] or "", "b, a rat") and has(b[16] or "", "~  2/4"), b[16])
+  test("a reason longer than the screen is all there",
+    has(table.concat(c, " "):gsub("%s+", " "), "interlaced PNGs are not supported: save it without interlacing"), c[4])
+  test("a name in another alphabet is cut between letters", has(d[16] or "", "Привет") or has(d[16] or "", "я, При"), d[16])
+  test("...and is whole letters", utf8.len(d[16] or "\255"), d[16])
+
+  local out
+  out, err = m.run("pic", "info", "/root/cut.pic")
+  test("info on a .pic that stops early says so", has(out or "", "stops early"), err or out)
+  out, err = m.run("pic", "info", "/root/cut.png")
+  test("...and on such a PNG", has(out or "", "stops early"), err or out)
+  out = m.run("pic", "info", "/root/p")
+  test("...and on a folder", has(out, "is a folder"), out)
+  m.disk.open = setmetatable({}, { __call = function() return nil, "the drive is gone" end })
+  out = m.run("pic", "info", "/root/p/c.png")
+  test("a file that cannot be read says why", has(out, "the drive is gone"), out)
 end
 
 do

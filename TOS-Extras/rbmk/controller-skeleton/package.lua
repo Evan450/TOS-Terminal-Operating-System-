@@ -45,6 +45,12 @@
 -- taken for it), a pinned one is never replaced by another, and the
 -- service goes on looking for one that is missing. AZ-5 is pressed again
 -- when the core is over a limit with the rods still out a minute later.
+-- The panel says so when nothing is supervising the reactor or a SCRAM has
+-- fired, and a key of another alphabet no longer closes it.
+-- An AZ-5 redstone line that cannot work (a side there is none of, no
+-- redstone card) is said, and does not count as a way to shut down; a side
+-- can be given by its name. A network card that is swapped is used at once,
+-- by the service and by both displays.
 -- A damaged /etc/reactor-guard.cfg is named as the reason too, by
 -- `service start` and by `rbmk guard`. Ctrl+C leaves `rbmk skala`; it did
 -- nothing there, and twice it ended the session.

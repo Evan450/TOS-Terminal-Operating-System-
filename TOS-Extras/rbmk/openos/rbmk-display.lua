@@ -386,12 +386,16 @@ local function main()
   local port = tonumber(cfg.port) or DEFAULT_PORT
   local staleAfter = tonumber(cfg.staleAfter) or STALE_AFTER
 
-  local modems = {}
-  for addr in component.list("modem") do
-    local m = component.proxy(addr)
-    m.open(port); modems[#modems + 1] = m
+  --- Open (or close) the port on every network card there is now.
+  local function onCards(what)
+    local n = 0
+    for addr in component.list("modem") do
+      local ok, m = pcall(component.proxy, addr)
+      if ok and m then pcall(m[what], port); n = n + 1 end
+    end
+    return n
   end
-  if #modems == 0 then
+  if onCards("open") == 0 then
     io.stderr:write("rbmk-display: no modem; nothing to listen with\n")
     return 1
   end
@@ -426,6 +430,7 @@ local function main()
   event.listen("interrupted", onInterrupt)
 
   while running do
+    onCards("open")                      -- one can be swapped while this runs
     st.stale = (lastAt == nil) or ((computer.uptime() - lastAt) > staleAfter)
     if st.stale and lastAt then
       st.why = { string.format("no frame for %.0fs", computer.uptime() - lastAt) }
@@ -445,7 +450,7 @@ local function main()
 
   event.ignore("modem_message", onMessage)
   event.ignore("interrupted", onInterrupt)
-  for _, m in ipairs(modems) do pcall(m.close, port) end
+  onCards("close")
   return 0
 end
 

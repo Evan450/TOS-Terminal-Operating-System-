@@ -20,6 +20,19 @@ local root = M.login("root", 3)
 local bob = M.login("bob", 2)
 local out, code
 
+print("=== before it runs ===")
+--! A code was asked for twice, and only then came "is not running".
+do
+  local ipc = M.ipc.call
+  M.ipc.call = function() return nil, "not running" end
+  for _, line in ipairs({ "enroll bob", "sign-on", "code" }) do
+    out, code = root.run(line, { "apples-and", "apples-and", "apples-and" })
+    test(line .. ": it says so, and asks for nothing", code == 1 and root.asked == 0 and has(out, "service start foreman"),
+      root.asked .. " asked: " .. out)
+  end
+  M.ipc.call = ipc
+end
+
 print("=== the roster ===")
 out = bob.run("")
 test("nobody there yet, and it says what to do", has(out, "Nobody is on the roster"), out)

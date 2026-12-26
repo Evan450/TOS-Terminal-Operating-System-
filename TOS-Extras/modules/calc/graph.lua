@@ -25,7 +25,12 @@ G.MONO_BAR = { a = "#", b = "=", c = "%" }
 G.POINT = { a = "*", b = "o", c = "+" }
 
 --- The values of a range, in reading order (down a column, or across a
---- row). Text and blanks are nil in a data range, and text in X.
+--- row). Text and blanks are nil in a data range, and text in X. So is a number
+--- that is not finite, which has no place on a scale.
+local INF = math.huge
+local function plotted(v) return type(v) == "number" and v == v and v ~= INF and v ~= -INF and v or nil end
+--! A bar up to such a number was drawn for ever, until the machine stopped the
+--! program and the worksheet was gone.
 function G.values(sh, ctx, spec, asText)
   if not spec or spec == "" then return nil end
   local c1, r1, c2, r2
@@ -43,14 +48,14 @@ function G.values(sh, ctx, spec, asText)
       n = n + 1
       local v = ctx.get(c, r)
       if asText then out[n] = (v ~= nil and not S.isErr(v)) and S.toStr(v) or ""
-      else out[n] = type(v) == "number" and v or nil end
+      else out[n] = plotted(v) end
     end end
   else
     for c = c1, c2 do for r = r1, r2 do
       n = n + 1
       local v = ctx.get(c, r)
       if asText then out[n] = (v ~= nil and not S.isErr(v)) and S.toStr(v) or ""
-      else out[n] = type(v) == "number" and v or nil end
+      else out[n] = plotted(v) end
     end end
   end
   out.n = n
@@ -86,7 +91,7 @@ local function axisLabel(v)
   local s
   if math.abs(v) >= 1e6 then s = string.format("%.3g", v)
   elseif v == math.floor(v) then s = string.format("%d", v)
-  else s = string.format("%.2f", v) end
+  else s = string.format("%.3g", v) end      -- not %.2f: 0.005 read 0.01
   return s
 end
 
@@ -110,7 +115,7 @@ function G.render(d, w, h, mono)
   local top = 1
   for _, t in ipairs({ d.title1, d.title2 }) do
     if t and t ~= "" then
-      text(math.max(1, math.floor((w - #t) / 2) + 1), top, t:sub(1, w), "title")
+      text(math.max(1, (w - S.ulen(t)) // 2 + 1), top, S.usub(t, 1, w), "title")
       top = top + 1
     end
   end
@@ -149,6 +154,7 @@ function G.render(d, w, h, mono)
 
   local slot = math.floor(plotW / d.n)
   local k = #d.series
+  if d.type ~= "line" and slot < k then return nil, "too many points for bars: draw lines, or fewer of them" end
   if d.type == "line" then
     for _, s in ipairs(d.series) do
       local px, py
@@ -205,7 +211,7 @@ function G.render(d, w, h, mono)
   -- X labels, cut to their slot.
   if d.x then
     for i = 1, d.n do
-      local lab = (d.x[i] or ""):sub(1, math.max(1, slot - 1))
+      local lab = S.usub(d.x[i] or "", 1, math.max(1, slot - 1))
       text(plotX + (i - 1) * slot, bottom + 1, lab, "axis")
     end
   end
