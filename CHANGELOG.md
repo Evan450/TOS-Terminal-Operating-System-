@@ -23,8 +23,9 @@ SemVer: MAJOR.MINOR.PATCH. Codenames are tracked in `Codenames.txt`.
 
 The details follow, newest first.
 
-Everything since v1.5.0, in 384 rounds of work:
+Everything since v1.5.0, in 385 rounds of work:
 
+- [A mistyped passphrase cannot sign the pack](#a-mistyped-passphrase-cannot-sign-the-pack)
 - [TOS in your terminal](#tos-in-your-terminal)
 - [The add-on pack can be fetched again](#the-add-on-pack-can-be-fetched-again)
 - [An upgrade takes the newest copy, not the first one found](#an-upgrade-takes-the-newest-copy-not-the-first-one-found)
@@ -409,6 +410,10 @@ Everything since v1.5.0, in 384 rounds of work:
 - [A crash you can read from across the room](#a-crash-you-can-read-from-across-the-room)
 - [A failed write changes nothing](#a-failed-write-changes-nothing)
 - [Findable](#findable)
+
+### A mistyped passphrase cannot sign the pack
+
+Any passphrase makes a valid signing key, so a typing mistake signs as somebody else. That happened to the Optional Utilities pack published on the evening of 2026-12-31, for about an hour. TOS treats the key as part of a package's name, so an add-on installed from a floppy of that pack does not upgrade: take a fresh copy of the pack. `tos.py pack --sign` now refuses any key but the one TOS is released with, and so does publishing. To sign a pack of your own, add `--other-key`.
 
 ### TOS in your terminal
 

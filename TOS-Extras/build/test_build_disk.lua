@@ -372,19 +372,54 @@ test("--install copied a package file", true,
 -- scratch directory, never dist/: this proves the loader wiring, not a pack.
 do
   local OUT3 = root .. "/dist/.test-sign"
-  rmrf(OUT3)
+  local tree = OUT3 .. "-tree"
+  rmrf(OUT3); rmrf(tree)
+  local function mk(d)
+    if WINDOWS then os.execute('mkdir "' .. d:gsub("/", "\\") .. '" >nul 2>nul')
+    else os.execute('mkdir -p "' .. d .. '" 2>/dev/null') end
+  end
+  local function put(path, data)
+    local f = io.open(path, "wb"); if f then f:write(data); f:close() end
+  end
+  mk(OUT3); mk(tree .. "/TOS-Dev"); mk(tree .. "/TOS-Extras/modules/one")
   local env = WINDOWS
     and 'set "TOS_SIGNING_PASSPHRASE=throwaway test passphrase, not a real key" && set "TOS_SIGNING_NAME=testsuite" && '
     or  "TOS_SIGNING_PASSPHRASE='throwaway test passphrase, not a real key' TOS_SIGNING_NAME=testsuite "
-  local cmd = string.format('%slua "%s/build-disk.lua" "%s" "%s" --limit 0 --sign%s',
-    env, buildDir, root, OUT3, WINDOWS and " >nul 2>nul" or " >/dev/null 2>&1")
-  local ok = os.execute(cmd)
-  test("a --sign build with a throwaway key succeeds", true, ok == true or ok == 0)
+  local function sign(from, out, extra)
+    local ok = os.execute(string.format('%slua "%s/build-disk.lua" "%s" "%s" --limit 0 --sign%s >"%s/log" 2>&1',
+      env, buildDir, from, out, extra or "", tree))
+    return ok == true or ok == 0, readAll(tree .. "/log") or ""
+  end
+
+  -- Any passphrase derives a perfectly good key, so a mistyped one signed the
+  -- whole pack as a stranger and it was published (2026-12-31). The release
+  -- signer always refused that (release_sig.lua); the pack's did not.
+  put(OUT3 .. "/the-last-pack", "still here")
+  local okWrong, said = sign(root, OUT3)
+  test("--sign with a key that is not the release's is refused", false, okWrong)
+  test("...saying so, and how to mean it", true,
+    said:find("give a different key", 1, true) ~= nil and said:find("--other-key", 1, true) ~= nil)
+  test("...before the last pack is touched", "still here", readAll(OUT3 .. "/the-last-pack"))
+
+  local ok, log = sign(root, OUT3, " --other-key")
+  test("a --sign build with a throwaway key succeeds when told to", true, ok)
+  local key = log:match("Signing as (%x+)")
+
+  -- The passphrase to the real key cannot be in a test, so this tree pins the
+  -- throwaway one: the right key needs no flag.
+  put(tree .. "/TOS-Dev/bootstrap.lua", 'local RELEASE_KEY = "' .. tostring(key) .. '"\n')
+  put(tree .. "/TOS-Extras/modules/one/init.lua", "return function() end\n")
+  put(tree .. "/TOS-Extras/modules/one/package.lua", 'return {\n  name = "one", version = "1.0.0", kind = "command", '
+    .. 'category = "dev",\n  description = "x",\n  files = { "/usr/modules/one/init.lua" },\n'
+    .. '  commands = { one = "/usr/modules/one/init.lua" },\n}\n')
+  local okRight = sign(tree .. "/TOS-Extras", tree .. "/out")
+  test("the key bootstrap.lua pins signs without a flag", true,
+    okRight and exists(tree .. "/out/one/package.sig"))
   test("...and leaves a signature beside a package's manifest", true,
     exists(OUT3 .. "/mouse/package.sig"))
   test("...including the browser (web joined the pack unsigned-until-now)", true,
     exists(OUT3 .. "/web/package.sig"))
-  rmrf(OUT3)
+  rmrf(OUT3); rmrf(tree)
 end
 
 -- ── The DEFAULT build now needs more than one floppy ─────────

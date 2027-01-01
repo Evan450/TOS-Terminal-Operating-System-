@@ -33,7 +33,7 @@ or directly:
 ```
 lua build/build-disk.lua [<extras-root>] [<out-dir>]
                          [--install <dir>] [--limit <n>[K|M]|0] [--overhead <bytes>]
-                         [--sign]
+                         [--sign [--other-key]]
 ```
 
 ### `--sign` — publisher signatures
@@ -44,11 +44,14 @@ beside each `package.lua`. Recipients trust the key once with
 without a fresh judgement call. See MANUAL §7.8.
 
 ```bash
-TOS_SIGNING_PASSPHRASE='a long signing passphrase' TOS_SIGNING_NAME='Me' lua build/build-disk.lua --sign
+TOS_SIGNING_PASSPHRASE='a long signing passphrase' TOS_SIGNING_NAME='Me' lua build/build-disk.lua --sign --other-key
 ```
 
-Two things about that command line are deliberate:
+Three things about that command line are deliberate:
 
+- **`--other-key` is for a pack of your own.** Without it the builder signs only
+  with the key `bootstrap.lua` pins, and otherwise builds nothing: a mistyped
+  passphrase is a valid key too, and would sign the official pack as a stranger.
 - **The passphrase comes from the environment, never a flag.** Argv lands in
   shell history, which is a file, which is the one place a signing key must
   never be. The passphrase *is* the private key — the same passphrase always

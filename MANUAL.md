@@ -2054,8 +2054,12 @@ shell history.
 To sign a whole Optional Utilities disk at build time:
 
 ```bash
-TOS_SIGNING_PASSPHRASE='…' TOS_SIGNING_NAME='mylabel' lua build/build-disk.lua --sign
+TOS_SIGNING_PASSPHRASE='…' TOS_SIGNING_NAME='mylabel' lua build/build-disk.lua --sign --other-key
 ```
+
+`--other-key` says the pack is meant to have a key of its own. Without it the
+builder takes only the key TOS itself is released with, so a mistyped
+passphrase cannot sign the official pack as somebody else.
 
 **Under the hood**, for the curious: Ed25519 as specified by RFC 8032, in
 pure Lua, pinned to the RFC's own test vectors — so a manifest signed by any

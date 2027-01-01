@@ -42,6 +42,8 @@ python tos.py sign --all               every discovered source package
 
 **`pack --sign` is the one that publishes.** The other two sign the *source* manifests. That is what you want when you hand someone a package directory to `pkg install` directly, but those signatures never reach the pack and cannot. The disk builder rewrites every manifest as it assembles, adding the `hashes` block, so the shipped bytes differ from the source bytes, and a signature over the source verifies as **invalid** against the shipped copy. `--sign` therefore signs the assembled manifests itself and ignores anything signed in the source tree.
 
+`pack --sign` refuses a passphrase and label that do not give the release key, the one `bootstrap.lua` pins, and builds nothing. Any passphrase derives *a* key, so without that a typing mistake signs the whole pack as a stranger, and TOS will not upgrade a package to one signed by somebody else. `publish.ps1 -Utils` refuses such a pack too. For a pack of your own, under a key of your own, say so: `python tos.py pack --sign --other-key`.
+
 Signing writes `package.sig` beside each `package.lua`. `programs.cfg` advertises every `package.sig`, so signatures travel over `pkg fetch` as well as on a floppy. That matters: `pkgremote` downloads only what the index lists, so an unadvertised signature means a package that is signed on the disk and arrives **unsigned** over the network. With `pkg trust require on`, that is the difference between installing and being refused.
 
 ## Signing a release

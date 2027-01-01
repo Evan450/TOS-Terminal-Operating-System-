@@ -37,7 +37,7 @@
 -- ║  Usage:                                                     ║
 -- ║    lua build/build-disk.lua [<extras-root>] [<out>]         ║
 -- ║        [--install <dir>] [--limit <n>[K|M]|0]               ║
--- ║        [--overhead <bytes>]                                 ║
+-- ║        [--overhead <bytes>] [--sign [--other-key]]          ║
 -- ║    defaults: extras-root = ".." of this script              ║
 -- ║              out = <extras-root>/dist/optional-utilities    ║
 -- ║              limit = 512K, overhead = 512                   ║
@@ -221,7 +221,7 @@ local function parseLimit(s)
 end
 
 local positional, installDir = {}, nil
-local wantSign = false
+local wantSign, otherKey = false, false
 local LIMIT    = 512 * 1024   -- OC default floppy capacity
 local OVERHEAD = 512          -- ~OC per-file fileCost
 do
@@ -248,6 +248,9 @@ do
       i = i + 2
     elseif arg[i] == "--sign" then
       wantSign = true
+      i = i + 1
+    elseif arg[i] == "--other-key" then
+      otherKey = true
       i = i + 1
     else
       positional[#positional + 1] = arg[i]
@@ -419,6 +422,16 @@ end
 
 local signLabel
 
+-- The key bootstrap.lua pins: the one the release and its pack are signed with.
+-- The same two tree shapes as above, and only one copy of the key.
+local function releaseKey()
+  for _, base in ipairs({ extrasRoot .. "/../TOS-Dev", extrasRoot .. "/..",
+                          scriptDir .. "/../../TOS-Dev", scriptDir .. "/../.." }) do
+    local key = (readAll(base .. "/bootstrap.lua") or ""):match('local RELEASE_KEY = "(%x+)"')
+    if key then return key end
+  end
+end
+
 local function setupSigning()
   local pass = os.getenv("TOS_SIGNING_PASSPHRASE")
   if not pass or pass == "" then
@@ -477,6 +490,21 @@ local function setupSigning()
   signer, signSeed = ps, seed
   local pub = ed.publickey(seed)
   local pubHex = ps.binToHex(pub)
+  --! Refused, not warned past, as in release_sig.lua: a mistyped passphrase
+  --! derives a perfectly good key. One signed the whole pack on 2026-12-31 and
+  --! was published; the key is part of a package's name, so nothing installed
+  --! from that pack could upgrade. --other-key is for a pack of your own.
+  if not otherKey then
+    local pinned = releaseKey()
+    if pubHex ~= pinned then
+      io.write("error: that passphrase and label give a different key.\n")
+      io.write("       the release key is  " .. (pinned and pinned:sub(1, 16) .. "..." or "(no bootstrap.lua found)") .. "\n")
+      io.write("       this one is         " .. pubHex:sub(1, 16) .. "...\n")
+      io.write("       Nothing was built or signed. Type the passphrase again, or pass\n")
+      io.write("       --other-key if this pack is meant to have a key of its own.\n")
+      os.exit(1)
+    end
+  end
   io.write("Signing as " .. pubHex .. "\n")
   io.write("           " .. ps.fingerprint(pubHex) .. "\n")
   io.write("publisher  '" .. signLabel .. "' (salts the key -- changing it changes the key)\n")

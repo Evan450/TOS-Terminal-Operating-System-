@@ -248,6 +248,8 @@ def cmd_pack(args) -> int:
     need("lua", "install with:  winget install DEVCOM.Lua")
     env = passphrase_env() if args.sign else None
     build = ["lua", "build/build-disk.lua"] + (["--sign"] if args.sign else [])
+    if args.other_key:
+        build.append("--other-key")
     rc = run(build, cwd=extras, env=env)
     if rc != 0:
         return rc
@@ -448,6 +450,8 @@ def main() -> int:
 
     k = sub.add_parser("pack", help="build the add-on disks and repo index")
     k.add_argument("--sign", action="store_true", help="sign every manifest")
+    k.add_argument("--other-key", action="store_true",
+                   help="with --sign: a pack of your own, signed with a key that is not the release's")
     k.set_defaults(fn=cmd_pack)
 
     s = sub.add_parser("sign", help="sign package manifests in place")

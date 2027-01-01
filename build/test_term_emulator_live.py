@@ -31,9 +31,6 @@ import pytest
 
 HERE = Path(__file__).resolve().parent
 
-if os.name != "nt":
-    pytest.skip("needs a Windows console", allow_module_level=True)
-
 
 def _load(name: str, file: str):
     spec = importlib.util.spec_from_file_location(name, HERE / file)
@@ -47,8 +44,13 @@ te = _load("term_emulator", "term-emulator.py")
 conpty = _load("conpty", "conpty.py")
 hs = te.hs
 
-if not (hs.find_jar(None) and hs.find_java(None) and hs.find_javac(None)):
-    pytest.skip("needs Ocelot Desktop's jar, a Java and a JDK", allow_module_level=True)
+# Marks, not a skip at import: that leaves pytest nothing to collect, which it
+# calls exit 5 and run_tests.py calls a failure.
+pytestmark = [
+    pytest.mark.skipif(os.name != "nt", reason="needs a Windows console"),
+    pytest.mark.skipif(not (hs.find_jar(None) and hs.find_java(None) and hs.find_javac(None)),
+                       reason="needs Ocelot Desktop's jar, a Java and a JDK"),
+]
 
 ORANGE = (255, 176, 0)         # the emulator's own bar
 

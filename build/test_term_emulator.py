@@ -19,6 +19,7 @@ from __future__ import annotations
 import base64
 import importlib.util
 import json
+import os
 import re
 import subprocess
 import sys
@@ -395,3 +396,16 @@ def test_bad_options_are_refused(bad):
 
 def test_machine_json_is_plain(box):
     assert set(json.loads(box.config.read_text())) == {"identity", *te.HARDWARE}
+
+
+def test_the_live_tests_skip_without_failing(tmp_path):
+    # Skipping the whole file while it is imported leaves pytest nothing to
+    # collect: exit 5, which run_tests.py counts as a failure. GitHub's CI went
+    # red on that. An empty home hides Ocelot here; on Linux there is no
+    # Windows console to begin with.
+    env = {**os.environ, "USERPROFILE": str(tmp_path), "HOME": str(tmp_path)}
+    env.pop("OCELOT_EMULATOR", None)
+    done = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider",
+                           str(HERE / "test_term_emulator_live.py")],
+                          capture_output=True, text=True, encoding="utf-8", errors="replace", env=env)
+    assert done.returncode == 0 and "skipped" in done.stdout, done.stdout + done.stderr
