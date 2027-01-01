@@ -26,7 +26,7 @@ Every package here is signed. Add the publisher key once, and from then on
 `pkg` tells you whether what arrived is what was published:
 
 ```
-pkg trust add discover 07779c8db638d8c76b2d16f71e26b04ddd9d3b98fb8ae04909f905f650164391
+pkg trust add discover dcdafa5342333048be0ad519911a6bd1ecffefcffde73879a4e246fc20d7fd8b
 ```
 
 With the key added, an install of a package signed by it reports `trusted`.

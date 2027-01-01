@@ -1,8 +1,8 @@
 return {
-  ["key"] = "07779c8db638d8c76b2d16f71e26b04ddd9d3b98fb8ae04909f905f650164391",
-  ["signer"] = "discover",
+  ["sig"] = "eac05bbdaa363f426a18dd9ddc216d519bbf8868b0b7b59044ba090d3563e3623bd49aa024783fe016816f64b7f6f801a8266c0d9c3bba87798368bf253f9f0e",
   ["v"] = 1,
   ["covers"] = "package.lua",
-  ["sig"] = "c7aa09fb2f009421948d9c5440085db1de8df7b7907d879243e559b3cbdede81292fd4d9a4c056afb08e26b02c9d16ced02bf0cf935a5559cc711129a84ac908",
+  ["key"] = "dcdafa5342333048be0ad519911a6bd1ecffefcffde73879a4e246fc20d7fd8b",
+  ["signer"] = "discover",
   ["alg"] = "ed25519"
 }
