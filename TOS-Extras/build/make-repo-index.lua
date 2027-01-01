@@ -30,8 +30,13 @@
 -- advertise a file the installer would then reject -- one source of
 -- truth, not two that agree until they don't.
 --
+--! It also has to stay SMALL. A machine reads somebody else's index under a
+--! budget and refuses all of it past that, every package at once. So this
+--! writes only what a machine uses before it has the package, and will not
+--! write an index the machines already out there refuse (MACHINE_LIMIT).
+--
 --   lua build/make-repo-index.lua [<extras-root>] [<out-file>]
---   lua build/make-repo-index.lua --check     exit 1 if stale (CI)
+--   lua build/make-repo-index.lua --check     exit 1 if stale (CI), 2 if too big
 
 local function scriptDir()
   local s = arg and arg[0] or ""
@@ -105,6 +110,11 @@ for _, name in ipairs(names) do
   -- against. A hash key is the ABSOLUTE install path (/usr/modules/x.lua)
   -- and the disk mirrors it under the package dir, so the repo-relative
   -- source path is simply <name> .. <key>.
+  --! Every destination is "/". OPPM's map says where each file goes, and for
+  --! these packages that is the signed package.lua's to say: pkg.install takes
+  --! the index's word only for a package that has no manifest, and here each
+  --! has one. Writing the install path beside all 192 files cost 3,400 of the
+  --! machine's 65,536.
   local files = { [name .. "/package.lua"] = "/" }
   local n = 1
 
@@ -133,7 +143,7 @@ for _, name in ipairs(names) do
   end
   if type(manifest.hashes) == "table" then
     for target in pairs(manifest.hashes) do
-      files[name .. target] = target
+      files[name .. target] = "/"
       n = n + 1
     end
   end
@@ -161,13 +171,13 @@ for _, name in ipairs(names) do
   -- `key`, whose signature the package carries: with it a machine that reads
   -- several repos can tell an old copy from another publisher's package of the
   -- same name (pkgremote.behind). It is verified after the download.
+  -- No author: it is the same on every package here, and the manifest has it.
   index[name] = {
     key         = key,
     version     = manifest.version or meta.version,
     description = manifest.description or meta.description,
     category    = manifest.category or meta.category,
     kind        = manifest.kind or meta.kind,
-    author      = manifest.author,
     requires    = bareNames(manifest.requires or meta.requires),
     recommends  = bareNames(manifest.recommends or meta.recommends),
     files       = files,
@@ -236,6 +246,35 @@ do
   end
 end
 
+-- ── Will a machine read it? ───────────────────────────────────────
+--! What a TOS already out there spends on one index (pkgremote's
+--! MAX_INDEX_COST since 2026-09-11). Written down here and not read from the
+--! kernel, because raising it there does nothing for a machine that has not
+--! updated yet, and reading the index is how it would. On 2026-12-31 a pack
+--! was published whose index cost 68,584: every machine refused the whole
+--! repo, and nothing had looked between signing it and pushing it. --check
+--! looks too, so publish.ps1 stops. (test_repo_index.lua)
+local MACHINE_LIMIT = 64 * 1024
+local function readUnder(limit)
+  local ok, t = pcall(serialize.decode, body, { maxBytes = 128 * 1024,
+    maxCost = limit, maxKeys = 1024 })
+  return ok and type(t) == "table"
+end
+local cost = 1
+do
+  local hi = 8 * 1024 * 1024
+  while cost < hi do
+    local mid = (cost + hi) // 2
+    if readUnder(mid) then hi = mid else cost = mid + 1 end
+  end
+end
+if not readUnder(MACHINE_LIMIT) then
+  io.stderr:write(string.format("error: a machine would refuse this index: it costs %d to read and TOS stops at %d.\n"
+    .. "       %d packages, %d files, %d bytes. Nothing was written. Take something out of it.\n",
+    cost, MACHINE_LIMIT, #names, fileCount, #body))
+  os.exit(2)
+end
+
 if checkOnly then
   local current = readAll(OUT)
   if current ~= body then
@@ -259,4 +298,5 @@ os.remove(OUT)
 local okR = os.rename(tmp, OUT)
 if not okR then io.stderr:write("error: could not finalize " .. OUT .. "\n"); os.exit(2) end
 
-print(string.format("Wrote %s: %d packages, %d files.", OUT, #names, fileCount))
+print(string.format("Wrote %s: %d packages, %d files; %d of the %d a machine will spend reading it.",
+  OUT, #names, fileCount, cost, MACHINE_LIMIT))

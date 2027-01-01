@@ -23,8 +23,10 @@ SemVer: MAJOR.MINOR.PATCH. Codenames are tracked in `Codenames.txt`.
 
 The details follow, newest first.
 
-Everything since v1.5.0, in 382 rounds of work:
+Everything since v1.5.0, in 384 rounds of work:
 
+- [TOS in your terminal](#tos-in-your-terminal)
+- [The add-on pack can be fetched again](#the-add-on-pack-can-be-fetched-again)
 - [An upgrade takes the newest copy, not the first one found](#an-upgrade-takes-the-newest-copy-not-the-first-one-found)
 - [A package that conflicts is refused before anything is done](#a-package-that-conflicts-is-refused-before-anything-is-done)
 - [An upgrade under a running service](#an-upgrade-under-a-running-service)
@@ -407,6 +409,14 @@ Everything since v1.5.0, in 382 rounds of work:
 - [A crash you can read from across the room](#a-crash-you-can-read-from-across-the-room)
 - [A failed write changes nothing](#a-failed-write-changes-nothing)
 - [Findable](#findable)
+
+### TOS in your terminal
+
+`python tos.py emu` runs TOS in the terminal you type it in, on an emulated OpenComputers machine that keeps its disk from one run to the next. Trying TOS without Minecraft used to mean Ocelot Desktop's window; this takes the machine out of Ocelot's jar and leaves the window shut. TOS fills the terminal and follows it when you resize, and keys, pastes, the mouse and beeps work. Ctrl+] opens a menu for the power button, floppies and a text copy of the screen. Windows only for now. `tos.py emu --help` lists the rest.
+
+### The add-on pack can be fetched again
+
+The Optional Utilities pack published on 2026-12-31 could not be used over the network. A machine reads a repo's index under a limit, so that no repo can fill its memory, and with 28 packages the index had grown about 5% past it. TOS refused all of it: `pkg fetch`, `pkg search` and the package picker found nothing, and said "returned an index that is not a table". The index is smaller now, and no TOS needs an update to read it. It no longer repeats where each file goes or who the author is, which a package's own signed manifest says anyway. Building the pack stops when its index would be too big for the machines already out there, and so does publishing it. Packs on floppies were never affected.
 
 ### An upgrade takes the newest copy, not the first one found
 

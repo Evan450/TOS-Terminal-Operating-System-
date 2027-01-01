@@ -498,45 +498,10 @@ do
     --! files no longer differ fails too, so the signing that empties the
     --! reason also empties the list.
     local PENDING_RESIGN = {
-      -- The operator re-signed the pack on 2026-11-21 and published it as
-      -- optional-utilities 270a808: tape 2.3.3, cluster-master 1.2.0,
-      -- cluster-manager 1.4.0, cluster-storage 1.1.0, web 1.1.0 and webproxy
-      -- 1.0.0 are now what programs.cfg serves. Name a package here when a
-      -- fix to it lands ahead of the next signing.
-      web = "1.2.1 reads a KNOWN proxy's cache, and its links work",
-      webproxy = "1.0.2 sends a kept page whole",
-      logwall = "1.0.0 is new",
-      mouse = "1.1.1 has a mousetest one can read in one colour, and put behind the shell",
-      helper = "1.0.0 is new",
-      foreman = "1.0.0 is new",
-      ["rc-pilot"] = "1.3.1 leaves pilot mode at Ctrl+C, and stops when a held key is let go",
-      ["rbmk-control"] = "1.1.0 adds reactor-guard, tries a failed SCRAM again, "
-        .. "and Ctrl+C leaves its panel",
-      tetris = "1.1.3 does not crash on Ctrl+C or a damaged score file",
-      snake = "1.0.2 is not ended by a key it does not know, and keeps its result up",
-      ttt = "1.0.2 is not ended by a key it does not know",
-      write = "1.1.3 keeps the document when a save fails, and takes a plain name",
-      calc = "2.0.3 exports the real numbers, never costs the old file, opens a plain "
-        .. "name where you are, and copies to the cell pointed at",
-      warhead = "1.0.4 names no number of blocks where none would hold, and a key it does not know closes nothing",
-      printer = "1.0.2 finds a real printer's methods, takes a plain name, and is not "
-        .. "set aside in the middle of a job",
-      tape = "2.3.4 writes over nothing unasked, takes a plain name, and moves a big file in pieces",
-      ["tape-authenticator"] = "1.0.4 leaves a tape alone that holds something else",
-      stock = "1.0.4 keeps what another monitor set, and shows a list that got shorter",
-      blockfs = "1.2.3 has one record per open file, and a power cut costs no other file",
-      pic = "1.0.2 converts to the path you give, or a plain name",
-      mail = "1.0.2 keeps a full mailbox, replies reach the writer, Ctrl+C leaves it, and "
-        .. "its tab has a menu",
-      intercom = "1.0.3 has a menu, and shows a worse alarm at once",
-      selftest = "1.0.2 takes the newline term.read answers with",
-      ["cluster-master"] = "1.3.1 reads its state back at any size, jobs end, and a "
-        .. "program can forget its own",
-      ["cluster-manager"] = "1.5.0 sends a result until the Master has it",
-      ["cluster-storage"] = "1.2.0 reads its index back at any size",
-      ["ai-exec"] = "1.2.0 can ask a reactor-guard for a rod level, and knows a person "
-        .. "the Foreman vouches for",
-      ["ai-uplink"] = "1.0.1 drops a number that is not one",
+      -- Empty: the operator signed the pack on 2026-12-31 and published it
+      -- (optional-utilities d59b8ba6), all 28 packages that were named here
+      -- included. When a fix to one lands ahead of the next signing, name it:
+      --   mail = "1.0.3 does such and such",
     }
 
     if nShipped == 0 then

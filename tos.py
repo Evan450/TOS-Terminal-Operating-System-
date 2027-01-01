@@ -14,6 +14,8 @@ from the right place, and tells you what it ran.
     python tos.py sign <dir>|--all    sign package manifests
     python tos.py key                 print the public key you sign as
     python tos.py check               the drift-sensitive checks, quickly
+    python tos.py emu [opts]          run TOS in this terminal, on an emulated
+                                      machine that keeps its disk (--help)
     python tos.py selftest [opts]     build, then run the boot battery on a
                                       headless OpenComputers machine
     python tos.py floorcheck [opts]   build, then boot at every memory size the
@@ -367,6 +369,15 @@ def cmd_selftest(args) -> int:
     return run(cmd, cwd=DEV)
 
 
+def cmd_emu(rest: list[str]) -> int:
+    """TOS in this terminal. Every option is term-emulator.py's own.
+
+    It does not build first, unlike selftest: what it boots is the person's
+    machine, which only changes when they ask (--update).
+    """
+    return subprocess.run([sys.executable, str(DEV / "build" / "term-emulator.py"), *rest]).returncode
+
+
 def cmd_floorcheck(args) -> int:
     """Build the release, then check the README's memory claims on it.
 
@@ -467,6 +478,10 @@ def main() -> int:
     e.add_argument("--keep", action="store_true", help="keep the machine's directory")
     e.set_defaults(fn=cmd_selftest)
 
+    # Listed here, run above: argparse will not hand a subcommand's options on
+    # untouched (REMAINDER refuses one that comes first).
+    sub.add_parser("emu", help="run TOS in this terminal (emu --help)")
+
     f = sub.add_parser("floorcheck", help="build, then check the README's memory floors")
     f.add_argument("--no-build", action="store_true", help="test TOS-Release as it is")
     f.add_argument("--only", help="sizes in KB, comma-separated (e.g. 768,1024)")
@@ -481,6 +496,8 @@ def main() -> int:
     u.add_argument("rest", nargs="*", help="passed through to publish.ps1")
     u.set_defaults(fn=cmd_publish)
 
+    if sys.argv[1:2] == ["emu"]:
+        return cmd_emu(sys.argv[2:])
     args = p.parse_args()
     try:
         return args.fn(args)

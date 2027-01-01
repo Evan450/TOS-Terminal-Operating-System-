@@ -58,7 +58,8 @@ import totoro.ocelot.brain.workspace.Workspace;
 /**
  * Boots TOS on a headless OpenComputers machine. Driven by
  * headless-selftest.py (the boot battery) and headless-session.py (a
- * scripted session at the keyboard); see their docstrings.
+ * scripted session at the keyboard); see their docstrings. TerminalTOS.java
+ * builds the same machine through prepare() and puts it in a terminal.
  *
  * WHY THIS WORKS. Ocelot Desktop is a window around Ocelot Brain, which is
  * OpenComputers' machine with Minecraft taken out: the same machine.lua, the
@@ -80,6 +81,13 @@ import totoro.ocelot.brain.workspace.Workspace;
  *                   384, 512, 768 or 1024 (the six OpenComputers sizes; at
  *                   most two). Default 1024,1024 for t3 and 192 for t1
  *   --boot-tier N   the boot drive's tier, 1-3 (default 3: 4 MB; 2 is 2 MB)
+ *   --apu N         t3's processor, 2 (default) or 3. Its graphics are of its
+ *                   own tier: 2 draws 80x25 in 16 colours, 3 (a creative
+ *                   item in the game) 160x50 in 256
+ *   --identity TEXT every part of the first computer gets an address made
+ *                   from TEXT instead of a random one, so a machine that is
+ *                   switched on again is the same machine: TOS knows its
+ *                   own disk, and other machines know its network card
  *   --disk-address U  the second disk's address, so an OS that mounts by
  *                   address (OpenOS: /mnt/<first 3>) puts it somewhere known
  *   --disk2 DIR     a third disk (--disk2-address U, --disk2-tier N: 1-3, default 2)
@@ -550,6 +558,22 @@ public class HeadlessTOS {
   static boolean line;
   static String rawDriveAddress;
   static EEPROM mainEeprom;
+  static String identity;   // --identity
+  static String apuTier = "2";   // --apu
+
+  /** The address for one part of the first computer: fixed by --identity,
+   *  random without it. */
+  static String addressOf(String part) {
+    return identity == null ? UUID.randomUUID().toString()
+        : UUID.nameUUIDFromBytes((identity + ":" + part).getBytes(StandardCharsets.UTF_8)).toString();
+  }
+
+  /** E with its address fixed by --identity. Before E is put anywhere: a
+   *  network gives a part with no address a random one as it joins. */
+  static <E extends totoro.ocelot.brain.entity.traits.Environment> E named(String part, E e) {
+    if (identity != null) e.node().address_$eq(addressOf(part));
+    return e;
+  }
 
   /**
    * A floppy labelled `name` over host directory `dir`, at an address fixed
@@ -617,24 +641,24 @@ public class HeadlessTOS {
     // T3 boot disk, a T2 test disk, a T3 data card, a T3 screen. t1 keeps
     // the T3 case and boot disk (a T1 disk cannot hold TOS) and puts T1
     // parts in it. No modem; no internet card unless asked for.
-    Case pc = ws.add(new Case(Tier.Three()));
+    Case pc = ws.add(named("computer", new Case(Tier.Three())));
 
-    String bootAddr = UUID.randomUUID().toString();
+    String bootAddr = addressOf("boot");
     HDDManaged bootHdd = new HDDManaged(tier(bootTier));
     bootHdd.address_$eq(Option.apply(bootAddr));
     bootHdd.customRealPath_$eq(Option.apply(bootDir));
     // Locked is what makes OC hand back a read-only filesystem, as for a loot disk.
     if (readOnlyBoot) bootHdd.setLocked("headless");
 
-    EEPROM eeprom = new EEPROM();
+    EEPROM eeprom = named("eeprom", new EEPROM());
     eeprom.codeBytes_$eq(Option.apply(bios));
     eeprom.label_$eq("Lua BIOS");
     // The EEPROM's data is the boot address, as the BIOS leaves it.
     eeprom.volatileData_$eq(bootAddr.getBytes(StandardCharsets.UTF_8));
 
-    if (!t1) pc.inventory().apply(0).put(new DataCard.Tier3());
+    if (!t1) pc.inventory().apply(0).put(named("data", new DataCard.Tier3()));
     pcCase = pc;
-    if (internet) pc.inventory().apply(2).put(new InternetCard());
+    if (internet) pc.inventory().apply(2).put(named("internet", new InternetCard()));
     for (int i = 0; i < sticks.length; i++) pc.inventory().apply(3 + i).put(new Memory(stick(sticks[i])));
     pc.inventory().apply(5).put(bootHdd);
     if (diskDir != null) {
@@ -659,20 +683,20 @@ public class HeadlessTOS {
       System.out.println("[headless] raw drive " + rawDriveAddress);
     }
     if (t1) {
-      pc.inventory().apply(1).put(new GraphicsCard(Tier.One()));
+      pc.inventory().apply(1).put(named("gpu", new GraphicsCard(Tier.One())));
       CPU cpu1 = new CPU(Tier.One());
       applyArch(cpu1);
       pc.inventory().apply(8).put(cpu1);
     } else {
-      APU apu1 = new APU(Tier.Two());
+      APU apu1 = named("gpu", new APU(tier(apuTier)));
       applyArch(apu1);
       pc.inventory().apply(8).put(apu1);
     }
     pc.inventory().apply(9).put(eeprom);
     mainEeprom = eeprom;
 
-    screen = ws.add(new Screen(t1 ? Tier.One() : Tier.Three()));
-    Keyboard keyboard = ws.add(new Keyboard());
+    screen = ws.add(named("screen", new Screen(t1 ? Tier.One() : Tier.Three())));
+    Keyboard keyboard = ws.add(named("keyboard", new Keyboard()));
     pc.connect(screen);
     screen.connect(keyboard);
     screens.add(screen);
@@ -680,9 +704,9 @@ public class HeadlessTOS {
     // no data card, so slot 0), screen and keyboard. TOS pairs GPUs with
     // screens at boot and runs a login on each.
     if (seats == 2) {
-      pc.inventory().apply(t1 ? 0 : 1).put(new GraphicsCard(t1 ? Tier.One() : Tier.Three()));
-      Screen second = ws.add(new Screen(t1 ? Tier.One() : Tier.Three()));
-      Keyboard keyboard2 = ws.add(new Keyboard());
+      pc.inventory().apply(t1 ? 0 : 1).put(named("gpu2", new GraphicsCard(t1 ? Tier.One() : Tier.Three())));
+      Screen second = ws.add(named("screen2", new Screen(t1 ? Tier.One() : Tier.Three())));
+      Keyboard keyboard2 = ws.add(named("keyboard2", new Keyboard()));
       pc.connect(second);
       second.connect(keyboard2);
       screens.add(second);
@@ -691,7 +715,7 @@ public class HeadlessTOS {
     // A disk drive beside the case, as in the world: the floppies are swapped
     // through it by the script's `eject` / `insert NAME` steps.
     if (!floppySpecs.isEmpty()) {
-      floppyDrive = ws.add(new FloppyDiskDrive());
+      floppyDrive = ws.add(named("drive", new FloppyDiskDrive()));
       pc.connect(floppyDrive);
       for (String spec : floppySpecs) {
         int eq = spec.indexOf('=');
@@ -1314,12 +1338,15 @@ public class HeadlessTOS {
     }
   }
 
-  public static void main(String[] args) throws Exception {
+  /** Read the options, start Ocelot Brain and build the machine they ask for,
+   *  switched off. Returns the work directory. */
+  static Path prepare(String[] args) throws Exception {
     String boot = opt(args, "--boot", null), disk = opt(args, "--disk", null);
     String biosFile = opt(args, "--bios", null), workDir = opt(args, "--work", null);
     if (boot == null || biosFile == null || workDir == null) {
       System.err.println("usage: HeadlessTOS --boot DIR --bios FILE --work DIR [--disk DIR]"
           + " [--timeout SECS] [--config FILE] [--profile t3|t1] [--ram KB[,KB]] [--boot-tier N]"
+          + " [--apu 2|3] [--identity TEXT]"
           + " [--disk-address UUID] [--internet] [--tape] [--seats 1|2] [--peer-boot DIR]"
           + " [--floppy NAME=DIR]... [--floppy-in NAME]"
           + " [--script FILE] [--trace]");
@@ -1330,7 +1357,8 @@ public class HeadlessTOS {
     Path diskDir = disk != null ? Paths.get(disk).toAbsolutePath() : null;
     byte[] bios = Files.readAllBytes(Paths.get(biosFile));
     Path work = Paths.get(workDir).toAbsolutePath();
-    double timeout = Double.parseDouble(opt(args, "--timeout", "240"));
+    identity = opt(args, "--identity", null);
+    apuTier = opt(args, "--apu", "2");
     String config = opt(args, "--config", null);
     String profile = opt(args, "--profile", "t3");
     if (!profile.equals("t3") && !profile.equals("t1")) {
@@ -1360,9 +1388,6 @@ public class HeadlessTOS {
       System.err.println("--seats is 1 or 2");
       System.exit(64);
     }
-    String script = opt(args, "--script", null);
-    if (flag(args, "--trace-ticks")) traceEvery = 1;
-    if (flag(args, "--trace") || flag(args, "--trace-ticks")) tracePath = work.resolve("frames.txt");
 
     Files.createDirectories(work.resolve("libs"));
     Files.createDirectories(work.resolve("ws"));
@@ -1371,11 +1396,20 @@ public class HeadlessTOS {
     Ocelot.initialize();
 
     ws = new Workspace(work.resolve("ws"));
-    EventBus.subscribe(new BeepLog());
     build(profile, bootDir, diskDir, bios, flag(args, "--internet"), opt(args, "--ram", null),
         opt(args, "--boot-tier", "3"), opt(args, "--disk-address", null),
         opts(args, "--floppy"), opt(args, "--floppy-in", null), seats,
         opts(args, "--peer-boot"));
+    return work;
+  }
+
+  public static void main(String[] args) throws Exception {
+    Path work = prepare(args);
+    double timeout = Double.parseDouble(opt(args, "--timeout", "240"));
+    String script = opt(args, "--script", null);
+    if (flag(args, "--trace-ticks")) traceEvery = 1;
+    if (flag(args, "--trace") || flag(args, "--trace-ticks")) tracePath = work.resolve("frames.txt");
+    EventBus.subscribe(new BeepLog());
     System.out.println("[headless] power on: " + (machine.start() ? "ok" : "refused"));
     for (Machine peer : peers) System.out.println("[headless] peer power on: " + (peer.start() ? "ok" : "refused"));
 

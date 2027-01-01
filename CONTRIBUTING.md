@@ -82,12 +82,13 @@ One clone gives you everything: the OS in `tos/`, and the add-on source in `TOS-
 
 ### Testing on a real machine
 
-The suite runs against fakes. Two tools boot TOS on a real OpenComputers machine instead: Ocelot Brain, the machine inside Ocelot Desktop's jar, with no window.
+The suite runs against fakes. Three tools boot TOS on a real OpenComputers machine instead: Ocelot Brain, the machine inside Ocelot Desktop's jar, with no window.
 
+- `python tos.py emu` is TOS in your terminal, to use by hand. It keeps its disk between runs (in `~/.tos-emu`), or `--fresh` gives you a new one each time; `--update` brings it up to the release you last built. Windows only for now.
 - `python tos.py selftest` builds, boots a fresh machine and runs the boot self-test battery. Exit 0 means every check passed.
 - `python build/headless-session.py SCRIPT` types at the keyboard and reads the screen back. A script is lines like `firstboot`, `type ls\n`, `wait 30 root@` and `snap after-ls`; `--help` lists them all.
 
-Both need Ocelot Desktop's jar and a JDK (version 9 or later).
+All three need Ocelot Desktop's jar and a JDK (version 9 or later).
 
 To try your change in the game instead, install it over the network onto a bare OpenOS machine with an internet card, pointing the bootstrap at your branch:
 

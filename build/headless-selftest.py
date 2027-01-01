@@ -54,6 +54,8 @@ DEV = HERE.parent
 ROOT = DEV.parent
 RELEASE = ROOT / "TOS-Release"
 RUNNER = HERE / "HeadlessTOS.java"
+# Compiled with it: the same machine in a terminal (term-emulator.py).
+SOURCES = [RUNNER, HERE / "TerminalTOS.java"]
 # TOS-Extras is a sibling of TOS-Dev in the monorepo and nested inside it on
 # the published dev branch; tos.py and run_tests.py follow the same rule.
 _EXTRAS = ROOT / "TOS-Extras" if (ROOT / "TOS-Extras").is_dir() else DEV / "TOS-Extras"
@@ -139,21 +141,22 @@ def find_javac(explicit: str | None) -> str | None:
 
 
 def compile_runner(javac: str, jar: Path, cache_root: Path | None = None) -> Path:
-    """Compile HeadlessTOS.java once per (source, jar) and reuse it.
+    """Compile SOURCES once per (sources, jar) and reuse the classes.
 
     --release 8, so the classes run on the Java 8 Ocelot itself prefers. The
     cache lives in the system temp directory, never in the tree.
     """
-    key = hashlib.sha256(RUNNER.read_bytes() + jar.name.encode()
+    key = hashlib.sha256(b"".join(p.read_bytes() for p in SOURCES) + jar.name.encode()
                          + str(jar.stat().st_size).encode()).hexdigest()[:16]
     out = (cache_root or Path(tempfile.gettempdir()) / "tos-headless") / key
-    if (out / "HeadlessTOS.class").is_file():
+    made = [out / f"{p.stem}.class" for p in SOURCES]
+    if all(c.is_file() for c in made):
         return out
     out.mkdir(parents=True, exist_ok=True)
-    cmd = [javac, "--release", "8", "-nowarn", "-cp", str(jar), "-d", str(out), str(RUNNER)]
+    cmd = [javac, "--release", "8", "-nowarn", "-cp", str(jar), "-d", str(out), *map(str, SOURCES)]
     done = subprocess.run(cmd, capture_output=True, text=True, errors="replace")
-    if done.returncode != 0 or not (out / "HeadlessTOS.class").is_file():
-        raise RuntimeError("could not compile HeadlessTOS.java:\n" + done.stdout + done.stderr)
+    if done.returncode != 0 or not all(c.is_file() for c in made):
+        raise RuntimeError("could not compile the headless runner:\n" + done.stdout + done.stderr)
     return out
 
 

@@ -27,6 +27,75 @@ end
 print("=== Optional Utilities remote index ===")
 print()
 
+-- ── A machine has to be willing to read it ─────────────────────────
+--! What a TOS already out there spends on one index before it gives up
+--! (pkgremote's MAX_INDEX_COST since 2026-09-11). Written down here and not
+--! read from the kernel: raising it there does nothing for a machine that
+--! has not updated yet. On 2026-12-31 a pack went out with an index that
+--! cost 68,584, and every machine answered "returned an index that is not a
+--! table" to `pkg fetch`, `pkg search` and the picker.
+local MACHINE_LIMIT = 64 * 1024
+local function asAMachine(serialize, src)
+  local ok, t = pcall(serialize.decode, src, { maxBytes = 128 * 1024,
+    maxCost = MACHINE_LIMIT, maxKeys = 1024 })
+  return ok and type(t) == "table" and t or nil
+end
+
+-- The generator refuses to write one that is too big, on a pack made up here:
+-- the real one cannot be over the limit and published at the same time.
+do
+  local WINDOWS = package.config:sub(1, 1) == "\\"
+  local X = root .. "/dist/.test-index"
+  local P = X .. "/dist/optional-utilities"
+  local function rmrf()
+    if WINDOWS then os.execute('rmdir /s /q "' .. X:gsub("/", "\\") .. '" >nul 2>nul')
+    else os.execute('rm -rf "' .. X .. '"') end
+  end
+  local function put(path, body)
+    local dir = path:match("^(.*)/")
+    if WINDOWS then os.execute('mkdir "' .. dir:gsub("/", "\\") .. '" >nul 2>nul')
+    else os.execute('mkdir -p "' .. dir .. '"') end
+    local fh = assert(io.open(path, "wb")); fh:write(body); fh:close()
+  end
+  -- n packages of 20 files each.
+  local function pack(n)
+    local set = {}
+    for i = 1, n do
+      local name, hashes = "made-up-" .. i, {}
+      for f = 1, 20 do hashes[f] = ('["/usr/lib/%s/part-%02d.lua"]="00"'):format(name, f) end
+      set[i] = ('["%s"]={disk=1}'):format(name)
+      put(P .. "/disk1/" .. name .. "/package.lua", ('{name="%s",version="1.0.0",description="made up",hashes={%s}}')
+        :format(name, table.concat(hashes, ",")))
+    end
+    put(P .. "/disk1/optutil-set.lua", "{packages={" .. table.concat(set, ",") .. "}}")
+  end
+  local lp = root .. "/../TOS-Dev/tos/?.lua;" .. root .. "/../tos/?.lua;;"
+  local function generate()
+    local cmd = (WINDOWS and 'set "LUA_PATH=%s" && ' or "LUA_PATH='%s' "):format(lp)
+      .. 'lua "' .. root .. '/build/make-repo-index.lua" "' .. X .. '"'
+      .. (WINDOWS and " >nul 2>nul" or " >/dev/null 2>&1")
+    local ok, _, code = os.execute(cmd)
+    return ok == true or ok == 0, code
+  end
+  rmrf()
+  pack(2)
+  local small, code = generate()
+  if code == 127 or code == 9009 then
+    print("  SKIP: lua not on PATH for the size check")
+  else
+    local before = readAll(P .. "/programs.cfg")
+    test("an index a machine will read is written", small and before ~= nil)
+    pack(60)
+    test("one that costs more than a machine spends on it is refused", not generate())
+    test("...and the last good index is still there", before ~= nil and readAll(P .. "/programs.cfg") == before)
+  end
+  rmrf()
+  -- On a clone with no pack, dist/ was made for this. Plain rmdir: it takes
+  -- an empty directory and nothing else.
+  os.execute(WINDOWS and 'rmdir "' .. (root .. "/dist"):gsub("/", "\\") .. '" >nul 2>nul'
+    or 'rmdir "' .. root .. '/dist" 2>/dev/null')
+end
+
 local idxSrc = readAll(DIST .. "/programs.cfg")
 if not idxSrc then
   print("  SKIP: no built pack (run: lua build/build-disk.lua && lua build/make-repo-index.lua)")
@@ -56,6 +125,13 @@ if type(index) ~= "table" then
   print("Results: " .. passed .. " passed, " .. (failed + 1) .. " failed")
   print("*** TESTS FAILED ***")
   os.exit(1)
+end
+
+do
+  local all, read = 0, 0
+  for _ in pairs(index) do all = all + 1 end
+  for _ in pairs(asAMachine(serialize, idxSrc) or {}) do read = read + 1 end
+  test(("a machine already out there reads all of it (%d of %d packages)"):format(read, all), read == all)
 end
 
 local setSrc = readAll(DIST .. "/disk1/optutil-set.lua")

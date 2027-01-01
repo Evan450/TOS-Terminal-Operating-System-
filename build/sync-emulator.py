@@ -150,6 +150,34 @@ def mirror(src: Path, dst: Path, dry: bool, log: list[str], prune: bool = True) 
                         p.unlink()
 
 
+def sync_boot(release: Path, boot: Path, dry: bool) -> list[str]:
+    """Bring the TOS on `boot` up to `release`, leaving the operator's state.
+
+    Returns the report, a line for each thing that changed; empty when it was
+    current. term-emulator.py --update is the other user of this.
+    """
+    changes: list[str] = []
+    for rel in MIRROR_DIRS:
+        sub: list[str] = []
+        mirror(release / rel, boot / rel, dry, sub, prune=True)
+        if sub:
+            changes.append(f"  {rel}/  (mirrored)")
+            changes += [f"    {line}" for line in sub]
+    for rel in COPY_DIRS:
+        sub = []
+        mirror(release / rel, boot / rel, dry, sub, prune=False)
+        if sub:
+            changes.append(f"  {rel}/  (copied, nothing pruned)")
+            changes += [f"    {line}" for line in sub]
+    for name in MIRROR_FILES:
+        s, d = release / name, boot / name
+        if s.is_file() and not (d.is_file() and filecmp.cmp(s, d, shallow=False)):
+            changes.append(f"  {name}  ({'update' if d.exists() else 'add'})")
+            if not dry:
+                shutil.copy2(s, d)
+    return changes
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -183,26 +211,7 @@ def main() -> int:
         return 1
     print()
 
-    changes: list[str] = []
-    for rel in MIRROR_DIRS:
-        sub: list[str] = []
-        mirror(RELEASE / rel, boot / rel, args.dry_run, sub, prune=True)
-        if sub:
-            changes.append(f"  {rel}/  (mirrored)")
-            changes += [f"    {line}" for line in sub]
-    for rel in COPY_DIRS:
-        sub = []
-        mirror(RELEASE / rel, boot / rel, args.dry_run, sub, prune=False)
-        if sub:
-            changes.append(f"  {rel}/  (copied, nothing pruned)")
-            changes += [f"    {line}" for line in sub]
-    for name in MIRROR_FILES:
-        s, d = RELEASE / name, boot / name
-        if s.is_file() and not (d.is_file() and filecmp.cmp(s, d, shallow=False)):
-            changes.append(f"  {name}  ({'update' if d.exists() else 'add'})")
-            if not args.dry_run:
-                shutil.copy2(s, d)
-
+    changes = sync_boot(RELEASE, boot, args.dry_run)
     if changes:
         print("boot disk:")
         print("\n".join(changes))
