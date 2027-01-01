@@ -1,18 +1,24 @@
-local l,m="computer","tablet"local p=require(l)
-local n=require("kernel.serialize")local j={}local o="/etc/tos.cfg"
-local k={device=l,hostname="tos",compactUI=false,screenRes="auto",screenColsPerBlock=10,screenRowsPerBlock=4,powerProfile="balanced",lowBatWarn=15,critBatWarn=5,showBattery=false,autoLockout=true,maxAttempts=5,sessionTimeout=0,guestAccess=false,accountAdmins=false,encryptComms=true,listenPort=42,internet=true,internetMaxKB=64,internetTimeout=15,headless=false,rackSlot=0,autoServices=true,verbose=false,timezone=0}local i={}
-function j.init(a)j._fs=a;for f,g in pairs(k)do i[f]=g end;local b=n.loadFile(a,o)if b then for f,g in
-pairs(b)do i[f]=g end end
+local m,n="computer","tablet"local p=require(m)
+local o=require("kernel.serialize")local i={}local k="/etc/tos.cfg"
+local l={device=m,hostname="tos",compactUI=false,screenRes="auto",screenColsPerBlock=10,screenRowsPerBlock=4,powerProfile="balanced",lowBatWarn=15,critBatWarn=5,showBattery=false,autoLockout=true,maxAttempts=5,sessionTimeout=0,guestAccess=false,accountAdmins=false,encryptComms=true,listenPort=42,internet=true,internetMaxKB=64,internetTimeout=15,headless=false,rackSlot=0,autoServices=true,timeSlices=true,verbose=false,timezone=0}local j={}
+function i.init(a)i._fs=a;for g,h in pairs(l)do j[g]=h end;local b,d=o.loadFile(a,k)
+if
+b~=nil and type(b)~="table"then b,d=nil,"it is not a table"end
+i.damaged=not b and d and tostring(d)or nil;if b then for g,h in pairs(b)do j[g]=h end end
 local c=require("component")
-local function e()local f=c.list(m)()if f then return m end
-local g=c.list("gpu")()~=nil;local h=c.list("screen")()~=nil;local q=
+local function f()local g=c.list(n)()if g then return n end
+local h=c.list("gpu")()~=nil;local q=c.list("screen")()~=nil;local r=
 c.list("keyboard")()~=nil
-if not g and not h and not q then return"server"end;return l end;local d=e()i.device=d;if d==m then i.showBattery=true;if
-b==nil or b.powerProfile==nil then i.powerProfile="save"end elseif d=="server"then
-i.headless=true end
-return true end;function j.save()return n.saveFile(j._fs,o,i)end;function j.get(a)if i[a]~=nil then return
-i[a]end;return k[a]end
-function j.set(a,b)i[a]=b end
-function j.getAll()local a={}for b,c in pairs(i)do a[b]=c end;return a end;function j.isTablet()return i.device==m end;function j.isHeadless()
-return i.headless==true end
-function j.deviceType()return i.device or l end;function j.reset(a)i[a]=k[a]end;j.DEFAULTS=k;return j
+if not h and not q and not r then return"server"end;return m end;local e=f()j.device=e;if e==n then j.showBattery=true;if
+b==nil or b.powerProfile==nil then j.powerProfile="save"end elseif e=="server"then
+j.headless=true end
+return true end
+function i.save()local a=i._fs
+if
+i.damaged and a and a.setAside and a.exists(k)then local d,e=a.setAside(k)
+if not d then return false,k..
+" cannot be read and could not be kept: "..tostring(e)end end;local b,c=o.saveFile(a,k,j)if b then i.damaged=nil end;return b,c end
+function i.get(a)if j[a]~=nil then return j[a]end;return l[a]end;function i.set(a,b)j[a]=b end
+function i.getAll()local a={}for b,c in pairs(j)do a[b]=c end;return a end;function i.isTablet()return j.device==n end;function i.isHeadless()
+return j.headless==true end
+function i.deviceType()return j.device or m end;function i.reset(a)j[a]=l[a]end;i.DEFAULTS=l;return i

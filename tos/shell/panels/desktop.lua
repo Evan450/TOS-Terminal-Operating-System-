@@ -1,133 +1,159 @@
-local w,x="logout","settings"local s=require("shell.panels.ui")
-local B=require("shell.panels.tabs")local r={}local D=24
-local E={{id="files",label="Files",glyph="≡",kind="tab",hint="File browser and command prompt"},{id="monitor",label="Monitor",glyph="▒",cmd="monitor",hint="Live processes, services, memory"},{id="chat",label="Chat",glyph="»",cmd="chat",hint="Network chat"},{id="mail",label="Mail",glyph="@",cmd="mail",hint="Mesh email inbox"},{id=x,label="Settings",glyph="§",kind=x,hint="Theme, status bar, desktop, system"},{id="tapemenu",label="Tape Menu",glyph="▓",cmd="tape-menu",hint="Personal command menu from your identity tape"},{id="help",label="Help",glyph="?",cmd="help",hint="Command reference"},{id="tutorial",label="Tutorial",glyph="¶",cmd="tutorial",hint="Replay the welcome walkthrough"},{id=w,label="Log Out",glyph="«",kind=w,hint="End this session"}}
-function r.buildApps(a)a=a or{}
-local g=a.entry or function()return nil end;local h=a.needMet or function()return true end
-local i=a.needs or{}local j=a.userTier or 0
-local c=a.translate or function(l,k)return k end;local b={}local f={}
-for l,k in ipairs(E)do local m=true
-if a.home and k.kind=="tab"then m=false end;if m and k.cmd then f[k.cmd]=true;local n=g(k.cmd)if n and(n.tier or 0)>j then
-m=false end
-if m and not h(i[k.cmd])then m=false end end;if m then
-b[#b+1]={id=k.id,kind=k.kind,cmd=k.cmd,glyph=k.glyph,label=c(
-"desktop."..k.id,k.label),hint=c("desktop."..k.id..".hint",k.hint)}end end
-for l,k in ipairs(a.personal or{})do if l>12 then break end
-b[#b+1]={id="my:"..k.label,label=tostring(k.label):sub(1,12),glyph="◆",cmd=k.run,personal=true,hint=c("desktop.my.hint","From your ~/.launcher.cfg menu")}end;local d={}
-for k in pairs(a.pkgCommands or{})do if
-type(k)=="string"and not f[k]then d[#d+1]=k end end;table.sort(d)local e=0
-for l,k in ipairs(d)do
-if l<=D then
-b[#b+1]={id="pkg:"..k,label=k:sub(1,12),glyph="•",cmd=k,pkg=true,hint=c("desktop.pkg.hint","Installed package command")}else e=e+1 end end;return b,e end
-function r.resolveApp(a,b)local c=a and a[b]if not c then return{type="none"}end;if
-c.kind=="tab"then return{type="tab"}end
-if c.kind==x then return{type=x}end;if c.kind==w then return{type=w}end
-if c.cmd then return{type="cmd",cmd=c.cmd}end;return{type="none"}end;local y=nil
-local function F()if y==nil then local a,b=pcall(require,"kernel.ustr")
-y=(a and b)or false end;return y or nil end;local function C(a,b)local c=F()if c and c.fit then return c.fit(a,b)end;return
+local A,B,E,v="desktop","logout","settings","shell.panels.home"
+local C=require("shell.panels.desktiles")local u=require("shell.panels.ui")
+local D=require("shell.panels.tabs")local s={buildApps=C.buildApps}
+function s.resolveApp(a,b)local c=a and a[b]if not c then
+return{type="none"}end;if c.kind=="tab"then return{type="tab"}end;if
+c.kind==E then return{type=E}end;if c.kind==B then return{type=B}end;if c.cmd then return
+{type="cmd",cmd=c.cmd,asks=c.shortcut}end;return{type="none"}end;local x=nil
+local function F()if x==nil then local a,b=pcall(require,"kernel.ustr")
+x=(a and b)or false end;return x or nil end;local function y(a,b)local c=F()if c and c.fit then return c.fit(a,b)end;return
 tostring(a or""):sub(1,b)end
-local function G(a)local b={userTier=
-a.userTier or 0}
-local h,c=pcall(require,"shell.panels.commands")
-if h and c then b.entry=c.entry;b.needMet=c.needMet;b.needs=c.NEEDS end;local i,e=pcall(require,"kernel.i18n")
-if i and e and e.t then b.translate=e.t end;b.personal={}
-pcall(function()local o=(a.who=="root")and"/root"or
-("/home/".. (a.who or""))
-local n=o.."/.launcher.cfg"if
-not(a.F and a.F.exists and a.F.exists(n))then return end
-local k=a.F.readFile and a.F.readFile(n)if not k or#k==0 or#k>8192 then return end
-local p,l=pcall(require,"kernel.serialize")local q,m=pcall(require,"shell.launcher")if not
-(
-p and l and l.decode and q and m and m.normalizeMenu)then return end
-local I,J=pcall(l.decode,k,{maxBytes=8192})if not I then return end;local K=m.normalizeMenu(J)
-for M,L in ipairs(K.items or{})do if
-L.run then
-b.personal[#b.personal+1]={label=L.label,run=L.run}end end end)b.pkgCommands={}local j,f=pcall(require,"shell.panels.helpers")local g,d=false,
-nil
-if not(j and f.mayHavePackages)or
-f.mayHavePackages()then g,d=pcall(require,"kernel.pkg")end
-if g and d and d.commands then local l,k=pcall(d.commands)if
-l and type(k)=="table"then b.pkgCommands=k end end;return b end
-function r.refresh(c,a,b)local d=G(c)d.home=b and b.home or false
-local e,f=r.buildApps(d)a.apps=e;a.dropped=f;if not a.sel or a.sel>#e then a.sel=1 end end
-function r.open(a,b)b=b or{}local f,c=pcall(require,"shell.panels.home")
-if f and c and
-c.enabled(a)then local g=c.tab(a)
+local function t(b,a,...)
+local d,c=pcall(require,"kernel.i18n")if d and c and c.t then return c.t(b,a,...)end
+return
+select("#",...)>0 and string.format(a,...)or a end;function s.shape(a,b)local c=s.field(a,b)return
+not c.list and{c.g.cols,c.g.rows}or nil end
+function s.place(b,a)
+local c=s.shape(b,a)local d=c and c[1]*100+c[2]or 0;if not a.base or
+a.placedOn==d then return end;a.placedOn=d;a.carry=nil;local e=a.apps and
+a.apps[a.sel or 1]local f,g=false,nil;if a.cfg then
+f,g=pcall(require,"shell.panels.deskmodel")end
+if f then
+a.apps,a.hidden=g.arrange(a.cfg,a.base,c)else a.apps,a.hidden=a.base,nil;for h,i in ipairs(a.apps)do i.at=h end end;package.loaded["shell.panels.deskmodel"]=nil;a.sel=math.max(1,math.min(
+a.sel or 1,#a.apps))if e then
+s.select(a,e.id)end end;function s.select(a,b)
+for c,d in ipairs(a.apps)do if d.id==b then a.sel=c;return true end end end
+function s.refresh(a,b,c)local d;b.base,b.dropped,b.cfg,d=C.gather(a,c and
+c.home)b.placedOn=nil;s.place(a,b)if d and
+a._deskWhy~=d then a._deskWhy=d
+a.lastOut={"Your Desktop is as shipped. "..
+d..".  desktop reset starts over",(a.T or{}).warning}end end
+function s.open(a,b)b=b or{}local f,c=pcall(require,v)
+if f and c and c.enabled(a)then
+local g=c.tab(a)
 if g then
-if not b.background then for h,i in ipairs(a.tabs)do
-if i==g then a.activeTab=h;break end end;c.setView(a,"tiles",g)end;c.refresh(a,g)return g end end;local e=B.find(a,"desktop")local d
-if e then d=a.tabs[e]if not b.background then
-a.activeTab=e end else local g=a.activeTab
-d=B.create(a,"desktop","Desktop",{sel=1})if b.background then a.activeTab=g end end;r.refresh(a,d)return d end;local function z(a)
+if not b.background then
+for h,i in ipairs(a.tabs)do if i==g then a.activeTab=h;break end end;c.setView(a,"tiles",g)end;c.refresh(a,g)return g end end;local e=D.find(a,A)local d
+if e then d=a.tabs[e]
+if not b.background then a.activeTab=e end else local g=a.activeTab;d=D.create(a,A,"Desktop",{sel=1})if b.background then
+a.activeTab=g end end;s.refresh(a,d)return d end;local function z(a)
 for b,c in ipairs(a.tabs)do if c.type=="shell"then return b end end;return 1 end
-local function t(a)return
+local function G(a)return
 (a.tier or 1)<2 or a.W<46 or a.H<14 end
-local function u(a)local b={x=2,y=4,w=a.W-2,h=math.max(3,a.H-5-2)}local c=(
+local function H(a)local b={x=2,y=4,w=a.W-2,h=math.max(3,a.H-5-2)}local c=(
 a.W>=120)and 18 or 14
-local d=(a.H>=40)and 5 or 4;return s.tileGrid(b,{tileW=c,tileH=d})end
-local function v(a,b)if t(a)then return math.max(1,a.H-6)end;return u(a).perPage end
-function r.drawHeader(a,b)local g,c,e=a.D,a.T,a.W;local h=
+local d=(a.H>=40)and 5 or 4;return u.tileGrid(b,{tileW=c,tileH=d})end
+function s.field(a,b)
+if b.type~=A then return require(v).field(a)end
+if G(a)then return{list=true,top=4,per=math.max(1,a.H-6),cols=1}end;local c=H(a)return{g=c,per=c.perPage,cols=c.cols}end
+function s.page(a,b)local c,d=a.apps or{},a.sel or 1;local g=a.carry and a.carry.to or
+c[d]and c[d].at or d
+local i=math.max(g,
+#c>0 and c[#c].at or#c,1)
+local h=math.floor((math.max(1,g)-1)/b)+1;local e,f=(h-1)*b,0;for j,k in ipairs(c)do local l=k.at or j
+if l>e and l<=e+b then f=f+1 end end;return h,math.ceil(i/b),e,f end;function s.atPlace(a,b)
+for c,d in ipairs(a.apps or{})do if(d.at or c)==b then return c end end end
+function s.step(c,a,b,d)
+local g,e=c.apps or{},c.sel or 1;local l=#g;local function h(r)return g[r].at or r end
+if a==199 then return 1 elseif a==207 then return
+math.max(1,l)elseif a==203 then return math.max(1,e-1)elseif a==205 then return
+math.max(1,math.min(l,e+1))end;local i=(a==200 or a==201)and-1 or
+(a==208 or a==209)and 1
+if not i then return nil end;if not g[e]then return e end
+local j=(a==201 or a==209)and d or b;local m=h(e)local p,q=math.floor((m-1)/j),m+i*j;local k,n,o;local f=e+i
+while g[f]do local r=math.floor((
+h(f)-1)/j)
+if r~=p then if k and r~=n then break end
+local K=j==b and math.abs((
+h(f)-1)%b- (m-1)%b)or math.abs(
+h(f)-q)if not k or K<o then k,n,o=f,r,K end end;f=f+i end
+return k or a==201 and 1 or a==209 and l or e end
+function s.drawHeader(a,b)local g,c,e=a.D,a.T,a.W;local h=
 (a.SC and a.SC.get and a.SC.get("hostname"))or"tos"local f="--:--"
 local i,d=pcall(os.date,"*t")
 if i and d then f=string.format("%02d:%02d",d.hour,d.min)end
-s.drawRail(g,c,2,e,{{label="⌂ ".. (a.who or"?").."@"..h},{text=f,at=
+u.drawRail(g,c,2,e,{{label="⌂ ".. (a.who or"?").."@"..h},{text=f,at=
 e-8}},{labelFg=c.title or c.fg})end
-local function H(b,a)local g,c,e,h=b.D,b.T,b.W,b.H;local i=a.apps or{}local j=v(b,a)
-local k=math.max(1,math.ceil(#i/j))
-local n=math.floor(((a.sel or 1)-1)/j)+1;local o,l=pcall(require,"kernel.i18n")
-local m=(o and l and l.t)or function(K,J,...)return
-
-select("#",...)>0 and string.format(J,...)or J end;local f=i[a.sel]
-local d=f and
-((f.label or"").." — ".. (f.hint or""))or""
+function s.drawOne(d,e,c,a,b,f)local h,g,l=d.D,d.T,d.W
+if not e.list then return
+u.drawTile(h,g,u.tileRect(e.g,c),{glyph=a.glyph,label=a.label,selected=b,dim=a.pkg,carried=f})end;local i=e.top+c-1
+local j=b and(g.sel_fg or g.bg)or g.fg
+local k=b and(g.sel_bg or g.highlight)or g.bg;h.fill(1,i,l,1," ",j,k)
+h.set(2,i,
+f and"↑↓ "or c<=9 and"["..c.."] "or"    ",b and j or(g.dim or g.fg),k)
+h.set(6,i,a.glyph or"•",b and j or(g.title or g.fg),k)
+h.set(8,i,y(tostring(a.label),l-9),j,k)end
+function s.drawField(a,c,b)if c.carry then return
+require("shell.panels.deskedit").drawField(a,c,b)end
+local d=c.apps or{}
+if#d==0 then
+a.D.set(3,(b.top or b.g.oy)+1,y(t("desktop.none","Every tile is hidden. F3 has them, and 'desktop show all'."),
+a.W-3),a.T.dim or a.T.fg,a.T.bg)end;local f,f,e=s.page(c,b.per)for g,h in ipairs(d)do local i=(h.at or g)-e
+if i>=1 and
+i<=b.per then s.drawOne(a,b,i,h,g==c.sel)end end end
+local I={[61]="menu",[221]="menu",[64]="move",[65]="new",[66]="hide"}function s.verbFor(a)return I[a]end;s.menuOn="tiles"
+function s.keyNames()
+return
+{{t("desk.key.tile","F3 Tile"),"menu"},{t("desk.key.move","F6 Move"),"move"},{t("desk.key.new","F7 New"),"new"},{t("desk.key.hide","F8 Hide"),"hide"}}end
+local function J(b,a)local h,i,e,j=b.D,b.T,b.W,b.H;local f=a.apps or{}
+local l,k=s.page(a,s.field(b,a).per)if a.carry then u.drawRail(h,i,j-1,e,{})
+u.statusRow(b,{},{},require("shell.panels.deskedit").legend(b,a):sub(2))return end
+local g=f[a.sel]
+local d=g and
+((g.label or"").." — ".. (g.hint or""))or""
 if a.dropped and a.dropped>0 then d=d..
-m("desktop.more","   (+%d more via the prompt)",a.dropped)end
-local p=(d~="")and{{label=C(d,e-8)}}or{}s.drawRail(g,c,h-1,e,p)
-local q=m("desktop.keys","Enter Open · Arrows Move · 1-9 Quick · F2 Tabs · ^Q Shell"):gsub("%^Q",(require("shell.keys").quitHint(b.who)))local I=(k>1)and(n.."/"..k)or nil
-s.drawRampBar(g,c,h,e,q,I,
-c.statusbar_fg or c.bar_fg,c.statusbar_bg or c.bar_bg)end
-function r.draw(a,b)local d,c,e,j=a.D,a.T,a.W,a.H;if not b.apps then r.refresh(a,b)end;local h=
-b.apps or{}d.fill(1,2,e,j-1," ",c.fg,c.bg)
-r.drawHeader(a,b)local f=v(a,b)local g=b.sel or 1
-local i=math.floor((g-1)/f)*f
-if t(a)then
-for k=1,f do local q=i+k;local p=h[q]if not p then break end;local l=3+k;local m=(q==g)local n=m and
-(c.sel_fg or c.bg)or c.fg;local o=m and
-(c.sel_bg or c.highlight)or c.bg
-d.fill(1,l,e,1," ",n,o)
-local I=(k<=9)and("["..k.."] ")or"    "d.set(2,l,I,m and n or c.dim,o)
-d.set(6,l,p.glyph or"•",m and n or(
-c.title or c.fg),o)
-d.set(8,l,C(tostring(p.label),e-9),n,o)end else local k=u(a)
-for l=1,k.perPage do local n=i+l;local m=h[n]if not m then break end;local o=s.tileRect(k,l)if o then
-s.drawTile(d,c,o,{glyph=m.glyph,label=m.label,selected=(
-n==g),dim=m.pkg})end end end;H(a,b)end
-local function A(a,c,d,b)local e=r.resolveApp(c.apps,d)
+t("desktop.more","   (+%d more via the prompt)",a.dropped)end;if a.flash then d=a.flash end
+local m=(d~="")and{{label=y(d,e-8)}}or{}u.drawRail(h,i,j-1,e,m)
+local c={t("desk.key.open","Enter Open")}for o,n in ipairs(s.keyNames())do c[#c+1]=n[1]end;c[#c+1]=
+"F9 "..t("desk.key.menus","Menus")c[#c+1]="F2 "..
+t("desk.key.tabs","Tabs")
+c[#c+1]="1-9 "..t("desk.key.quick","Quick")
+c[#c+1]=require("shell.keys").quitHint(b.who).." Shell"
+u.statusRow(b,{k>1 and l.."/"..k or#f..
+(#f==1 and" tile"or" tiles")},c)end
+function s.draw(a,b)local d,c,e,f=a.D,a.T,a.W,a.H;if not b.apps then s.refresh(a,b)end
+s.place(a,b)d.fill(1,2,e,f-1," ",c.fg,c.bg)s.drawHeader(a,b)
+s.drawField(a,b,s.field(a,b))J(a,b)end
+local function w(a,c,d,b)local e=s.resolveApp(c.apps,d)
 if e.type=="tab"then a.activeTab=z(a)return 3 elseif
-e.type==x then local g,f=pcall(require,"shell.panels.settingsapp")if g and f then
+e.type==E then local g,f=pcall(require,"shell.panels.settingsapp")if g and f then
 f.open(a)else
-a.lastOut={"Settings unavailable: "..tostring(f),a.T.error}end;return 3 elseif e.type==w then
+a.lastOut={"Settings unavailable: "..tostring(f),a.T.error}end;return 3 elseif e.type==B and not
+require("shell.panels.dialogs").mayLeave(a)then return 3 elseif e.type==B then
 local g,f=pcall(require,"shell.panels.helpers")if g and f and f.logout then f.logout(a)else if a._sudo and a.sudoDrop then
 pcall(a.sudoDrop)end
 a.E.push("tos_logout",a.displayIdx)end
-return 3,"exit"elseif e.type=="cmd"then a.activeTab=z(a)
-if b and b.exec then b.exec(e.cmd)end;return 3 end;return 0 end
-function r.handleKey(b,a,d,c,e)local g=a.apps or{}
-if#g==0 then r.refresh(b,a)g=a.apps end;local f=a.sel or 1;local h=v(b,a)local i=t(b)and 1 or u(b).cols
-if c==28 or d==
-32 then return A(b,a,f,e)elseif
-require("shell.keys").isQuit(d,c,true,b.who)then b.activeTab=z(b)return 3 elseif d==114 or d==82 then r.refresh(b,a)return 3 elseif c==203 then if f>1 then
-a.sel=f-1;return 3 end elseif c==205 then if f<#g then a.sel=f+1;return 3 end elseif c==200 then if f-i>=1 then a.sel=
-f-i;return 3 end elseif c==208 then
-if f+i<=#g then a.sel=f+i;return 3 end elseif c==201 then a.sel=math.max(1,f-h)return 3 elseif c==209 then
-a.sel=math.min(#g,f+h)return 3 elseif c==199 then a.sel=1;return 3 elseif c==207 then a.sel=#g;return 3 elseif d and d>=49 and d<=57 then local k=math.floor(
-(f-1)/h)*h;local j=k+ (d-48)if g[j]then a.sel=j;return
-A(b,a,j,e)end end;return 0 end
-function r.handleClick(b,a,c,d)local h=a.apps or{}local f=v(b,a)local g=math.floor(((a.sel or 1)-1)/
-f)*f;local e=nil;if t(b)then
-local i=c.y-3;if i>=1 and i<=f then e=g+i end else local i=s.tileHit(u(b),c.x,c.y)if i then
-e=g+i end end;if not e or
-not h[e]then return 0 end;a.sel=e;if c.button==1 then return 3 end;return
-A(b,a,e,d)end
-function r.handleScroll(c,a,b)local e=a.apps or{}
-local f=(b.dir or 0)>0 and-1 or 1
-local d=math.max(1,math.min(#e,(a.sel or 1)+f))if d==a.sel then return 0 end;a.sel=d;return 3 end;return r
+return 3,"exit"elseif e.type=="cmd"then local f=e.cmd;if e.asks and f:find("{",1,true)then
+f=require(v).fill(a,c.apps[d].label,f)if not f then return 3 end end
+a.activeTab=z(a)if b and b.exec then b.exec(f)end;return 3 end;return 0 end;s.activate=w
+function s.handleKey(b,a,c,d,e)
+if not a.apps or#a.apps==0 then s.refresh(b,a)end;s.place(b,a)local g=s.field(b,a)
+if d==28 or c==32 then
+return w(b,a,a.sel or 1,e)elseif require("shell.keys").isQuit(c,d,true,b.who)then
+b.activeTab=z(b)return 3 elseif c==114 or c==82 then s.refresh(b,a)return 3 elseif c and c>=49 and c<=57 then
+local j,j,i=s.page(a,g.per)local f=s.atPlace(a,i+c-48)
+if f then a.sel=f;return w(b,a,f,e)end;return 0 elseif s.verbFor(d)then
+return require(v).act(b,s.verbFor(d),e,a)end;local h=s.step(a,d,g.cols,g.per)
+if not h or h==a.sel then return 0 end;a.sel=h;return 3 end
+function s.slotAt(a,c,b)if not a.list then return u.tileHit(a.g,c,b)end
+local d=b-a.top+1;return d>=1 and d<=a.per and d or nil end
+function s.handleClick(a,b,c,d)local g=s.placeAt(a,b,c)if not g then return 0 end
+local e=s.atPlace(b,g)if c.button==1 then if e then b.sel=e end
+return require(v).act(a,e and"menu"or"empty:"..g,{exec=
+d and d.exec,ev=c},b)end
+if not e then return 0 end;local f,h=b.apps[e],a._tap;b.sel=e;a._tap=f.id
+if h==f.id then a._noDrop=true end;if a._noDrop then a._tap=nil;return s.openTile(a,b,e,d)end;a._drag={kind="tile",id=f.id,place=
+f.at or e}return 3 end
+function s.placeAt(c,a,b)local d=s.field(c,a)local e=s.slotAt(d,b.x,b.y)
+local g,g,f=s.page(a,d.per)return e and f+e or nil end
+function s.drag(a,b,c)if not b.carry then local d=s.placeAt(a,b,c)if not d or d==a._drag.place then
+return 0 end end;return
+require(v).act(a,"drag",{ev=c},b)end
+function s.release(b,a,c,d)
+if a.carry then return require(v).act(b,"drop",{ev=c},a)end;local f=s.placeAt(b,a,c)local e=f and s.atPlace(a,f)if not e or
+a.apps[e].id~=b._drag.id then return 0 end;return
+s.openTile(b,a,e,d)end;function s.openTile(b,a,c,d)if a.type==A then return w(b,a,c,d)end;return
+require(v).activate(b,a,c,d)end
+function s.handleScroll(c,a,b)
+local d=s.step(a,(
+b.dir or 0)>0 and 203 or 205,1,1)if d== (a.sel or 1)then return 0 end;a.sel=d;return 3 end;return s

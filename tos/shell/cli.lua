@@ -1,138 +1,185 @@
-local h,i,g="bar_bg","bar_fg","warning"local k=require("computer")local j={}
-local function l(a)
-local b={}b.K,b.E,b.P,b.F=a.K,a.E,a.P,a.F;b.D,b.U,b.SC,b.NM=a.D,a.U,a.SC,a.NM
+local j,k,h="bar_bg","bar_fg","warning"local i=require("computer")local l={}
+local function m(a,c,b)
+a.W,a.H=c,b;a.MENU_ROW,a.RAIL_ROW,a.LIST_TOP=1,2,3
+a.SUM_ROW,a.OUT_ROW,a.CMD_ROW,a.STAT_ROW=b,b,b,b;a.LIST_H=math.max(1,b-4)end
+local function n(a)local b={}b.K,b.E,b.P,b.F=a.K,a.E,a.P,a.F;b.D,b.U,b.SC,b.NM=a.D,a.U,a.SC,a.NM
 b.st=a.st
 b.displayIdx=a.displayIdx or
-(a.K and a.K.getDisplayIdx and a.K.getDisplayIdx())or nil;b.W,b.H=a.W,a.H;b.T=b.D.getTheme()b.tier=b.D.getGpuTier()b.cwd=
-a.cwd or"/"b.who=a.who or"root"b.userTier=0;if b.U and b.st then
-local c=b.U.getSession(b.st)
-if c then b.userTier=c.tier or 0;b.who=c.user or b.who end end
-b.MENU_ROW,b.RAIL_ROW,b.LIST_TOP=1,2,3;b.SUM_ROW,b.OUT_ROW,b.CMD_ROW,b.STAT_ROW=b.H,b.H,b.H,b.H
-b.LIST_H=math.max(1,b.H-4)b.padW=string.rep(" ",b.W)b.cmdline,b.cmdCursor="",1
+(a.K and a.K.getDisplayIdx and a.K.getDisplayIdx())or nil;m(b,a.W,a.H)b.T=b.D.getTheme()b.tier=b.D.getGpuTier()b.cwd=
+a.cwd or"/"b.who=a.who or"root"
+b.prompt=a.login and a.login.prompt;b.userTier=0
+if b.U and b.st then local c=b.U.getSession(b.st)if c then
+b.userTier=c.tier or 0;b.who=c.user or b.who end end;b.padW=string.rep(" ",b.W)b.cmdline,b.cmdCursor="",1
 b.cmdHistory,b.cmdHistIdx={},0;b.lastOut=nil;b.clipboard=nil
 b.browser={path=b.cwd,sel=1,scroll=0,files={}}b.tabs={{type="shell",label="CLI"}}b.activeTab=1
 b.KEYS=require("shell.panels.keymap")b.isCLI=true;return b end
-function j.run(a)local c=l(a)local b,u,J=c.D,c.F,c.K;local e,m=c.W,c.H
-local n=require("shell.panels.helpers")local f=3
-local function w()if f<=m-2 then return end;local K=b.getGpu and b.getGpu()
-if K then local L=pcall(K.copy,1,4,e,
-m-5,0,-1)if L then
-pcall(K.fill,1,m-2,e,1," ")f=m-2;return end end;b.fill(1,3,e,m-4," ",b.c("fg"),b.c("bg"))f=3 end;local o=nil;local function C(K,L)if not o then return end;o[#o+1]={K,L}
-if#o>m then table.remove(o,1)end end;local y
-local function d(K,L)local N=(K==nil)and""or
-tostring(K)local M={}
-for O in
-(N:gsub("\r\n","\n").."\n"):gmatch("([^\n]*)\n")do for Q,P in ipairs(n.wrapLine(O,e))do M[#M+1]=P end end;for P,O in ipairs(M)do w()b.fill(1,f,e,1," ",b.c("fg"),b.c("bg"))
-if O~=
-""then b.set(1,f,O,L or b.c("fg"),b.c("bg"))end;f=f+1 end end
-y=function()if not o then return end;for L,K in ipairs(o)do d(K[1],K[2])end end
-local function D()b.fill(1,1,e,1," ",b.c(i),b.c(h))
-b.set(2,1,(" TOS CLI  ·  "..c.who..
+function l.run(a)local b=n(a)local c,y,T=b.D,b.F,b.K;local e,o=b.W,b.H
+local g=require("shell.panels.helpers")local f=3
+local function z()if f<=o-2 then return end;local C=c.getGpu and c.getGpu()
+if C then local K=pcall(C.copy,1,4,e,
+o-5,0,-1)if K then
+pcall(C.fill,1,o-2,e,1," ")f=o-2;return end end;c.fill(1,3,e,o-4," ",c.c("fg"),c.c("bg"))f=3 end;local p=nil;local function L(C,K)if not p then return end;p[#p+1]={C,K}
+if#p>o then table.remove(p,1)end end;local F
+local function d(C,K)local W=(C==nil)and""or
+tostring(C)local U={}local V=0
+for X in g.linesOf(W)do V=V+#X+1;if V<=#W and
+X:byte(-1)==13 then X=X:sub(1,-2)end;for Z,Y in
+ipairs(g.wrapLine(X,e))do U[#U+1]=Y end end;for Y,X in ipairs(U)do z()c.fill(1,f,e,1," ",c.c("fg"),c.c("bg"))
+if X~=
+""then c.set(1,f,X,K or c.c("fg"),c.c("bg"))end;f=f+1 end end
+F=function()if not p then return end;for K,C in ipairs(p)do d(C[1],C[2])end end
+local function M()c.fill(1,1,e,1," ",c.c(k),c.c(j))
+c.set(2,1,(" TOS CLI  ·  "..b.who..
 "  ·  type 'tui' for the full interface"):sub(1,
-e-2),b.c(i),b.c(h))b.fill(1,m,e,1," ",b.c(i),b.c(h))
-b.set(2,m,(" [tui] TUI   [help] Commands   [exit] Log out"):sub(1,
-e-2),b.c(i),b.c(h))end;local function p()b.clear(b.c("bg"))D()f=3 end;local x
-local function z()if
-coroutine.isyieldable and coroutine.isyieldable()then
-return coroutine.yield()end;return k.pullSignal(0.25)end
-local function E(K)K=tostring(K or"")local L={}local M=K:match("\n([^\n]*)$")if not M then
-return L,K end;for N in K:sub(1,#K-#M):gmatch("([^\n]*)\n")do
-L[#L+1]=N end;return L,M end
-local function q(L,K,M)local S;S,L=E(L)for U,T in ipairs(S)do d(T)end;M=M or 256;local N,O="",1
-local P=#c.cmdHistory+1;local Q=math.min(f,m-1)
-local function R()w()Q=math.min(f,m-1)local W=K and
-string.rep("*",#N)or N;local U=L..W;local T=0
-if#U>=e then T=#U-e+1 end;b.fill(1,Q,e,1," ",b.c("fg"),b.c("bg"))
-b.set(1,Q,U:sub(T+1,T+e),b.c("fg"),b.c("bg"))local V=#L+O-T;if V>=1 and V<=e then local X=W:sub(O,O)if X==""then X=" "end
-b.set(V,Q,X,b.c("bg"),b.c("highlight"))end end;R()
-while true do local V,W,U,T=z()
-if V=="key_down"then
-if T==28 then
-b.fill(1,Q,e,1," ",b.c("fg"),b.c("bg"))
-b.set(1,Q,(L.. (K and string.rep("*",#N)or N)):sub(1,e),b.c("dim"),b.c("bg"))f=Q+1;return N elseif
-T==1 or require("shell.quitkey").is(U,T,true)then if K then return nil end;N,O="",1 elseif T==14 then if O>1 then N=N:sub(1,O-2)..N:sub(O)O=
-O-1 end elseif T==211 then if O<=#N then
-N=N:sub(1,O-1)..N:sub(O+1)end elseif T==203 then O=math.max(1,O-1)elseif T==205 then
-O=math.min(#N+1,O+1)elseif T==199 then O=1 elseif T==207 then O=#N+1 elseif T==200 and not K then if P>1 then P=P-1
-N=c.cmdHistory[P]or""O=#N+1 end elseif T==208 and not K then if P<=#c.cmdHistory then P=P+1;N=
-c.cmdHistory[P]or""O=#N+1 end elseif
-T==15 and not K then local Y=require("shell.panels.commands")
-local X=n.completeCmdline(N,Y.commandNames(),function(Z)return
-u.list(Z)end)if X and X~=N then N=X;O=#N+1 end elseif
-U and U>=32 and U<127 and#N<M then
-N=N:sub(1,O-1)..string.char(U)..N:sub(O)O=O+1 end;R()elseif V=="tos_focus"then p()if x then x()end;R()elseif V=="interrupted"then return nil end end end;local F=require("shell.panels.commands")
-local G=require("shell.panels.executor")
-local A=require("shell.progenv").builder(c)
-local function r(L,K)if K and K~="output"then
-d("── "..tostring(K).." ──",b.c("dim"))end
-for N,M in ipairs(L or{})do if type(M)=="table"then
-d(M[1],M[2])else d(tostring(M))end end end;local v
-v={rp=function(K)return n.resolvePath(c,K)end,canRead=function(K,L)
-return n.canRead(c,K,L)end,canWrite=function(K,L)return n.canWrite(c,K,L)end,canAccess=function(K,L,M)return
-n.canAccess(c,K,L,M)end,rootOnly=function(K)return n.rootOnly(c,K)end,adminOnly=function(K)return
-n.adminOnly(c,K)end,makeProgramEnv=A,refreshBrowser=function()return n.refreshBrowser(c)end,loadFiles=function(K)return
-n.loadFiles(c,K)end,tabs=c.tabs,pullSignal=z,openViewTab=function(K,L)r(K,L)end,openLiveTab=function(K,L,M)local O,N=pcall(L)if O and type(N)==
-"table"then r(N,K)end
-d(
-"(Once: a live view needs the full interface, 'tui'. Run it again to".." refresh.)",b.c("dim"))end,openEditTab=function(K)
-d(
-"The editor needs the full interface. Type 'tui' then 'edit "..tostring(K).."'.",b.c(g))end,createTab=function()
-d("Tabs need the full interface — type 'tui'.",b.c(g))return nil end,promptInput=function(K,L,M)return q(tostring(K or"> "),M and true or
-false,L)end,alert=function(K)
-d(tostring(K),b.c(g))return true end,confirm=function(K)
-local L=q(tostring(K).." [y/N]: ",false,4)
-return L~=nil and L:lower():sub(1,1)=="y"end,confirmTyped=function(K,L)if K then
-d(tostring(K),b.c(g))end
-local M=q('Type "'..tostring(L)..'" to confirm: ',false,32)return M==L end,dialog=function(K)
-K=K or{}
-if K.title then d(tostring(K.title),b.c("title"))end;for O,N in ipairs(K.lines or{})do d(tostring(N))end;if
-K.text then d(tostring(K.text))end;if K.message then for N in(
-tostring(K.message).."\n"):gmatch("(.-)\n")do
-d(N)end end
-local L=K.buttons
-if type(L)=="table"and#L>0 then for O,P in ipairs(L)do
-d("  "..O..". "..tostring(P))end
-local N=tonumber(q("Choice: ",false,4)or"")return(N and L[N])and N or#L end
-local M=q((K.prompt or"OK?").." [y/N]: ",false,4)return
-(M~=nil and M:lower():sub(1,1)=="y")and 1 or 2 end,drawAll=function()
-p()y()end,drawOutRow=function(K,L)if K then d(K,L)end end}local B=F.build(c,v)v.C=B
-local H=G.build(c,{rp=v.rp,makeProgramEnv=A,C=B,showOutput=function(K,L)r(K,nil)end,liveLine=function(K,L)d(K,L)C(K,L)end,repaint=function()
-p()end,inputRow=function()w()local K=f;f=f+1;return K end})local s=nil
-local I={tui=function()s="tui"end,exit=function()s="logout"end,cls=function()p()end,clear=function()p()end}p()d("TOS CLI",b.c("title"))
-d("Every command the full interface has, loaded as you use them.",b.c("dim"))
-d("'help' lists them · 'tui' returns to the full interface · 'exit' logs out",b.c("dim"))local t=a.autoCLI
-if t and t.haveKB and t.needKB then
-d(string.format(
-"Started at the command line: this machine has %d KB of memory ".."and the full interface needs %d KB.",t.haveKB,t.needKB),b.c(g))
-d("'tui' opens it anyway · 'bootsettings ui panels' makes it the default",b.c("dim"))end
-do local M,K=pcall(require,"kernel.bootcfg")
-local L=
-M and type(K)=="table"and K.belowFloor and K.belowFloor()
-if L then
-d(string.format("This machine has %d KB of memory and TOS needs at least %d KB "..
-"(one Tier 3.5 stick), so most commands will not load. Add memory.",L,K.FLOOR_KB),b.c("error"))end end
-if a.tuiFailed then local u=a.F
-if u and u.exists and
-not u.exists("/tos/shell/panels.lua")then
-d("This is a minimal install, so the full interface is not on this disk.",b.c(g))else
-d("The full interface could not start: "..tostring(a.tuiFailed),b.c("error"))
-d("This is the command line instead · 'tui' tries again",b.c("dim"))end end;d("")
-x=function()
-if c.outLines then r(c.outLines,nil)c.outLines=nil end
-if c.lastOut then
-if type(c.lastOut)=="table"then
-d(c.lastOut[1],c.lastOut[2])else d(tostring(c.lastOut))end;c.lastOut=nil end end
-while true do local L=(c._sudo and"[sudo] "or"")..
-c.who..":"..c.cwd.."$ "local K=q(L,false)if K==
-nil then K=""end;K=K:match("^%s*(.-)%s*$")
-if K~=""then c.cmdHistory[
-#c.cmdHistory+1]=K;c.lastOut=nil;c.outLines=nil
-local M=I[K]
-if M then M()else o={}local N,O=pcall(H,K)o=nil
-if not N then
-d("Error: "..tostring(O),b.c("error"))else if c.outLines then r(c.outLines,nil)c.outLines=nil end
+e-2),c.c(k),c.c(j))c.fill(1,o,e,1," ",c.c(k),c.c(j))
+c.set(2,o,(" [tui] TUI   [help] Commands   [exit] Log out"):sub(1,
+e-2),c.c(k),c.c(j))end
+local function G()local C=c.getGpu and c.getGpu()
+if C and C.getResolution then
+local V,K,U=pcall(C.getResolution)if
+V and tonumber(K)and tonumber(U)and K>0 and U>0 then return K,U end end;return e,o end
+local function q()e,o=G()m(b,e,o)c.clear(c.c("bg"))M()f=3 end;local A,B
+local function H()
+if coroutine.isyieldable and coroutine.isyieldable()then
+local C=package.loaded["kernel.process"]if C and C.promptWait then return C.promptWait()end;return
+coroutine.yield()end;return i.pullSignal(0.25)end
+local function N(C)C=tostring(C or"")local K={}local U=C:match("\n([^\n]*)$")if not U then
+return K,C end;for V in C:sub(1,#C-#U):gmatch("([^\n]*)\n")do
+K[#K+1]=V end;return K,U end
+local I={cells=string.len,slice=string.sub,cellOf=function(K,C)return C end,prevCol=function(K,C)return math.max(1,C-1)end,nextCol=function(C,K)return math.min(
+#C+1,K+1)end}
+local function r(C)if not C:find("[\128-\255]")then return I end
+local K,U=pcall(require,"shell.panels.textcol")return K and U or I end
+local function s(K,C,U,V,W)local ad;ad,K=N(K)for af,ae in ipairs(ad)do d(ae)end;U=U or math.huge
+local X,Y="",1;local Z=#b.cmdHistory+1;local _=math.min(f,o-1)
+local function aa()z()
+_=math.min(f,o-1)local aj=C and string.rep("*",#X)or X
+local ae=K..aj;local af=r(ae)local ag=af.cellOf(ae,#K+Y)
+local ah=g.cmdScroll(af.cells(ae),ag,e)c.fill(1,_,e,1," ",c.c("fg"),c.c("bg"))
+c.set(1,_,af.slice(ae,ah+1,
+ah+e),c.c("fg"),c.c("bg"))local ai=ag-ah
+if ai>=1 and ai<=e then local ak=af.slice(ae,ag,ag)
+if ak==""then ak=" "end;c.set(ai,_,ak,c.c("bg"),c.c("highlight"))end end;local function ab()f=_
+d(K.. (C and string.rep("*",#X)or X),c.c("dim"))end;local function ac(ae)if#X+#ae>U then
+ae=ae:sub(1,math.max(0,U-#X))end
+X=X:sub(1,Y-1)..ae..X:sub(Y)Y=Y+#ae end;aa()
+while true do
+local ag,ah,af,ae=H()if W and W()then ab()return nil end
+if not ag and V then f=_;if V()then aa()end elseif
+ag=="key_down"then
+if ae==28 then ab()return X elseif ae==1 or
+require("shell.quitkey").is(af,ae,true)then if C then return nil end;X,Y="",1 elseif ae==14 then
+local ai=r(X).prevCol(X,Y)X,Y=X:sub(1,ai-1)..X:sub(Y),ai elseif ae==211 then X=X:sub(1,Y-1)..
+X:sub(r(X).nextCol(X,Y))elseif ae==203 then Y=r(X).prevCol(X,Y)elseif
+ae==205 then Y=r(X).nextCol(X,Y)elseif ae==199 then Y=1 elseif ae==207 then Y=#X+1 elseif ae==200 and not C then if
+Z>1 then Z=Z-1;X=b.cmdHistory[Z]or""Y=#X+1 end elseif ae==
+208 and not C then if Z<=#b.cmdHistory then Z=Z+1
+X=b.cmdHistory[Z]or""Y=#X+1 end elseif ae==15 and not C then
+local aj,ai=g.completeCmdlineIn(b,X)if#ai>1 then ab()
+d(#ai.." matches: "..table.concat(ai,"  "),c.c("dim"))end;if aj~=X then X=aj;Y=#X+1 end elseif
+af and af>=32 and af<127 then ac(string.char(af))elseif
+af and af>159 and not C then local ai=r("\255").typed;ac(ai and ai(af)or"")end;aa()elseif ag=="clipboard"and type(af)=="string"then
+local ai=af:gsub("[\r\n]+$","")
+ai=C and ai:gsub("[^\32-\126]","")or ai:gsub("[\r\n]+"," ")ac(ai)aa()elseif ag=="tos_focus"then if c.invalidate then c.invalidate()end
+q()if A then A()end;aa()elseif ag=="tos_monitor"and V and B then f=_;B()aa()elseif ag==
+"screen_resized"then local ai=_G._TOS and _G._TOS.kernel;local aj,ak=G()
 if
-c.lastOut then
-if type(c.lastOut)=="table"then
-d(c.lastOut[1],c.lastOut[2])else d(tostring(c.lastOut))end;c.lastOut=nil end;if c._exitTo=="tui"then s="tui"end;c._exitTo=nil end end end;if s then if c.sudoDrop then pcall(c.sudoDrop)end
-b.clear(b.c("bg"))return s end end end;return j
+(aj~=e or ak~=o)and not
+(ai and ai.isForeground and not ai.isForeground())then q()aa()end elseif ag=="tos_interrupt"then ab()return nil end end end;local O=require("shell.panels.commands")
+local P=require("shell.panels.executor")
+local J=require("shell.progenv").builder(b)
+local function u(K,C)if C and C~="output"then
+d("── "..tostring(C).." ──",c.c("dim"))end
+for V,U in ipairs(K or{})do if type(U)=="table"then
+d(U[1],U[2])else d(tostring(U))end end end;local v
+v={rp=function(C)return g.resolvePath(b,C)end,canRead=function(C,K)
+return g.canRead(b,C,K)end,canWrite=function(C,K)return g.canWrite(b,C,K)end,canAccess=function(C,K,U)return
+g.canAccess(b,C,K,U)end,rootOnly=function(C)return g.rootOnly(b,C)end,adminOnly=function(C)return
+g.adminOnly(b,C)end,makeProgramEnv=J,refreshBrowser=function()return g.refreshBrowser(b)end,loadFiles=function(C)return
+g.loadFiles(b,C)end,tabs=b.tabs,pullSignal=H,openViewTab=function(C,K)u(C,K)end,openLiveTab=function(C,K,U)local W,V=pcall(K)if W and type(V)==
+"table"then u(V,C)end
+d(
+"(Once: a live view needs the full interface, 'tui'. Run it again to".." refresh.)",c.c("dim"))end,openEditTab=function(C)if
+g.noPanels(d,"The editor",c.c(h))then return end
+d("The editor needs the full interface. Type 'tui', then:  edit "..g.quoteWord(C),c.c(h))end,createTab=function()
+d("Tabs need the full interface — type 'tui'.",c.c(h))return nil end,promptInput=function(C,K,U)return s(tostring(C or"> "),U and true or
+false,K)end,alert=function(C)
+d(tostring(C),c.c(h))return true end,confirm=function(C)
+local K=s(tostring(C).." [y/N]: ",false,4)
+return K~=nil and K:lower():sub(1,1)=="y"end,confirmTyped=function(C,K)if C then
+d(tostring(C),c.c(h))end
+local U=s('Type "'..tostring(K)..'" to confirm: ',false,32)return U==K end,dialog=function(C)
+C=C or{}
+if C.title then d(tostring(C.title),c.c("title"))end;for W,V in ipairs(C.lines or{})do d(tostring(V))end;if
+C.text then d(tostring(C.text))end;if C.message then for V in(
+tostring(C.message).."\n"):gmatch("(.-)\n")do
+d(V)end end
+local K=C.buttons
+if type(K)=="table"and#K>0 then for X,Y in ipairs(K)do
+d("  "..X..". "..tostring(Y))end
+local W=s("Choice".. (
+C.default and" ["..C.default.."]"or"")..": ",false,4,
+nil,C.closeIf)if W==""and C.default then return C.default end
+local V=tonumber(W or"")
+return(V and K[V])and V or C.escIndex or#K end
+local U=s((C.prompt or"OK?").." [y/N]: ",false,4)return
+(U~=nil and U:lower():sub(1,1)=="y")and 1 or 2 end,drawAll=function()
+q()F()end,drawOutRow=function(C,K)if C then d(C,K)end end}
+local function D()return package.loaded["kernel.notify"]end;b._noticeSeen=D()and D().highWater()or 0
+local function Q()
+local V=i.uptime()
+if V- (b._lastNotice or 0)<1 then return false end;b._lastNotice=V;local K,U=D(),_G._TOS and _G._TOS.kernel
+if not K or
+(U and
+U.isForeground and not U.isForeground())then return false end;K.sweep()
+local C=K.nextToShow(K.pending(b._noticeSeen),b._noticeShownAt)if not C then return false end;b._noticeSeen=C.seq;local function W()
+return K.result(C.id)~=nil end
+local X=v.dialog({title="*** "..C.title.." ***",buttons=C.buttons,message=C.message.."\nFrom: "..
+C.from,closeIf=W})if W()then d("(Answered at another seat.)",c.c("dim"))else
+K.settle(C.id,X)end;b._noticeShownAt=i.uptime()
+return true end;local E=O.build(b,v)v.C=E
+local R=P.build(b,{rp=v.rp,makeProgramEnv=J,C=E,showOutput=function(C,K)u(C,nil)end,liveLine=function(C,K)d(C,K)L(C,K)end,repaint=function()
+q()end,inputRow=function()z()local C=f;f=f+1;return C end})local t=nil
+local S={tui=function()t="tui"end,exit=function()t="logout"end,logout=function()t="logout"end,cls=function()q()end,clear=function()
+q()end}q()d("TOS CLI",c.c("title"))
+d("Every command the full interface has, loaded as you use them.",c.c("dim"))
+d("'help' lists them · 'tui' returns to the full interface · 'exit' logs out",c.c("dim"))local w=a.autoCLI
+if w and w.haveKB and w.needKB then
+d(string.format(
+"Started at the command line: this machine has %d KB of memory ".."and the full interface needs %d KB.",w.haveKB,w.needKB),c.c(h))
+d("'tui' opens it anyway · 'bootsettings ui panels' makes it the default",c.c("dim"))end
+do local U,C=pcall(require,"kernel.bootcfg")
+local K=
+U and type(C)=="table"and C.belowFloor and C.belowFloor()
+if K then
+d(string.format("This machine has %d KB of memory and TOS needs at least %d KB "..
+"(one Tier 3.5 stick), so most commands will not load. Add memory.",K,C.FLOOR_KB),c.c("error"))end end
+if a.tuiFailed then local y=a.F
+if y and y.exists and
+not y.exists("/tos/shell/panels.lua")then
+d("This is a minimal install, so the full interface is not on this disk.",c.c(h))else d(tostring(a.tuiFailed),c.c("error"))
+d("This is the command line instead · 'tui' tries again",c.c("dim"))end end;d("")B=function()E.ps({},d)end
+A=function()if b.outLines then
+u(b.outLines,nil)b.outLines=nil end
+if b.lastOut then if
+type(b.lastOut)=="table"then d(b.lastOut[1],b.lastOut[2])else
+d(tostring(b.lastOut))end;b.lastOut=nil end end;local x=a.login or{}
+for K,C in ipairs(x.notes or{})do d(C,c.c(h))end;x.notes=nil
+while true do
+local K=g.promptText(b,b.SC and b.SC.get("hostname")or"tos",(
+b._sudo and"[sudo] "or"")..
+b.who..":"..b.cwd.."$ ")local C=x.startup and table.remove(x.startup,1)b.notTyped=
+C and true or nil;if C then d(K..C,c.c("dim"))else
+C=s(K,false,nil,Q)end;if C==nil then C=""end
+C=C:match("^%s*(.-)%s*$")
+if C~=""then b.cmdHistory[#b.cmdHistory+1]=C;b.lastOut=nil;b.outLines=
+nil;local U=S[C]
+if U then U()else p={}local V,W=pcall(R,C)p=nil
+if not V then
+d("Error: "..tostring(W),c.c("error"))else if b.outLines then u(b.outLines,nil)b.outLines=nil end
+if
+b.lastOut then
+if type(b.lastOut)=="table"then
+d(b.lastOut[1],b.lastOut[2])else d(tostring(b.lastOut))end;b.lastOut=nil end;if b._exitTo=="tui"then t="tui"end;b._exitTo=nil end end end
+if t then if b.sudoDrop then pcall(b.sudoDrop)end;if b.commandsEnd then
+pcall(b.commandsEnd)end;x.cwd=b.cwd;c.clear(c.c("bg"))return t end end end;return l

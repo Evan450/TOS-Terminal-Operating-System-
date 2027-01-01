@@ -1,10 +1,11 @@
-local b={}
-function b.init(a)a=a or{}if b._initCounts then if a.procSleep and b.setProcSleep then
-b.setProcSleep(a.procSleep)end
-return b._initCounts[1],b._initCounts[2]end
-local e={["sides"]="compat.sides",["colors"]="compat.colors",["keyboard"]="compat.keyboard",["text"]="compat.text",["serialization"]="compat.serialization",["buffer"]="compat.buffer",["term"]="compat.term",["filesystem"]="compat.filesystem",["event"]="compat.event",["shell"]="compat.shell_api",["io"]="compat.io",["internet"]="compat.internet",["robot"]="compat.robot",["process"]="compat.process",["note"]="compat.note"}local c=0;local d=0
-for f,g in pairs(e)do local h,i=pcall(require,g)if h then package.loaded[f]=i;c=
-c+1 else d=d+1 end end
+local c={}
+local d={["sides"]="compat.sides",["colors"]="compat.colors",["keyboard"]="compat.keyboard",["text"]="compat.text",["serialization"]="compat.serialization",["buffer"]="compat.buffer",["term"]="compat.term",["filesystem"]="compat.filesystem",["event"]="compat.event",["shell"]="compat.shell_api",["io"]="compat.io",["internet"]="compat.internet",["robot"]="compat.robot",["process"]="compat.process",["note"]="compat.note"}
+function c.init(a)a=a or{}if c._initCounts then if a.procSleep and c.setProcSleep then
+c.setProcSleep(a.procSleep)end
+return c._initCounts[1],c._initCounts[2]end;local b=0
+local e=0
+for f,g in pairs(d)do local h,i=pcall(require,g)if h then package.loaded[f]=i;b=b+1 else
+e=e+1 end end
 if package.loaded["io"]then _G.io=package.loaded["io"]end
 do local f=require("component")
 if not f.isAvailable then f.isAvailable=function(i)
@@ -31,7 +32,7 @@ _G.os.sleep=function(h)h=tonumber(h)or 0;if h<=0 then
 if g then g(0)else f.pullSignal(0)end;return end
 if g then g(h)else local i=f.uptime()+h;while
 f.uptime()<i do local j=i-f.uptime()
-f.pullSignal(math.min(j,0.5))end end end;function b.setProcSleep(h)g=h end end
+f.pullSignal(math.min(j,0.5))end end end;function c.setProcSleep(h)g=h end end
 if not _G.os.getenv then
 local g={HOME="/home",SHELL="/tos/shell/init.lua",TERM="tos",PATH="/usr/bin:/bin"}local h,f=pcall(require,"kernel.env")
 _G.os.getenv=function(i)if h and f.read then
@@ -49,8 +50,8 @@ tostring(require("computer").uptime()*1e6).."_"..
 "/tmp/tos_tmp_"..n
 if g and g.exists then if not g.exists(m)then
 pcall(g.writeFile,m,"")return m end else return m end end
-error("os.tmpname: could not allocate unique tmp file")end end;b._initCounts={c,d}return c,d end;function b.has(a)return package.loaded[a]~=nil end
-function b.list()
-local a={}
-local c={"sides","colors","keyboard","text","serialization","buffer","term","filesystem","event","shell","io"}for e,d in ipairs(c)do
-a[#a+1]={name=d,loaded=package.loaded[d]~=nil}end;return a end;return b
+error("os.tmpname: could not allocate unique tmp file")end end;c._initCounts={b,e}return b,e end;function c.has(a)return package.loaded[a]~=nil end
+function c.list()
+local a={}for b in pairs(d)do
+a[#a+1]={name=b,loaded=package.loaded[b]~=nil}end
+table.sort(a,function(e,f)return e.name<f.name end)return a end;return c

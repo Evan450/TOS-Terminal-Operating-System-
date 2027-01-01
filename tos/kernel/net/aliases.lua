@@ -50,11 +50,17 @@ for c,b in pairs(q)do a[#a+1]={alias=b.alias,address=b.address}end
 table.sort(a,function(c,d)
 return c.alias:lower()<d.alias:lower()end)return a end
 function r.resolve(a)if type(a)~=t or a==""then return nil,"empty"end
-local c=r.addressOf(a)if c then return c end;if
-a:match("^%x%x%x%x%x%x%x%x%-%x%x%x%x%-%x%x%x%x%-%x%x%x%x%-%x%x%x%x%x%x%x%x%x%x%x%x$")then return a end;local b={}for d in pairs(s)do if
-d:sub(1,#a)==a then b[#b+1]=d end end;if#b==1 then return
+local d=r.addressOf(a)if d then return d end;if
+a:match("^%x%x%x%x%x%x%x%x%-%x%x%x%x%-%x%x%x%x%-%x%x%x%x%-%x%x%x%x%x%x%x%x%x%x%x%x$")then return a end;local b={}for e in pairs(s)do if
+e:sub(1,#a)==a then b[#b+1]=e end end;if#b==1 then return
 b[1]end
-if#b>1 then return nil,"ambiguous prefix matches multiple aliases"end
+if#b>1 then return nil,"ambiguous prefix matches multiple aliases"end;local c=package.loaded["kernel.net.trust"]
+if type(c)=="table"and
+c.listPeers and a:match("^%x%x%x%x[%x%-]*$")then for f,e in
+ipairs(c.listPeers())do
+if e.address:sub(1,#a)==a then b[#b+1]=e.address end end;if#b==1 then return b[1]end;if
+#b>1 then
+return nil,"more than one known peer begins with '"..a.."'"end end
 return nil,"no alias and no known peer matches '"..a.."'"end
 function r.format(a)if type(a)~=t then return"?"end;local b=a:sub(1,8).."..."
 local c=r.aliasOf(a)if c then return c.." ("..b..")"end;return b end;return r

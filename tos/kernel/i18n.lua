@@ -1,36 +1,38 @@
-local s="string"local q={}local r,t,B,w;local z="/usr/lang"local A=64*1024;local C=64;local D=512;local E=2048
-local u=nil;local x=nil;local v=nil;local y={}function q.validCode(a)
+local s="string"local q={}local r,u,B,w;local z="/usr/lang"local A=64*1024;local C=64;local D=512;local E=2048
+local t=nil;local x=nil;local v=nil;local y={}function q.validCode(a)
 return type(a)==s and#a>=2 and#a<=8 and
 a:match("^%l%l[%l%d_%-]*$")~=nil end;local function F(a)return
 z.."/"..a..".lang"end
-function q.init(a)a=a or{}r=a.fs;t=a.log;B=a.serialize or
-require("kernel.serialize")w=a.config;local b=w and w.get and
-w.get("language")
-if
-type(b)==s and b~=""and b~="en"then local c,d=q.setLanguage(b)if not c and t then
-t.warn("i18n","System language '"..tostring(b).."' not applied: "..
-tostring(d))end end end
-function q.loadCatalog(a)
-if not q.validCode(a)then return nil,"invalid language code"end;if not r then return nil,"i18n not initialized"end;local c=F(a)if not
-r.exists(c)then return nil,"no catalog at "..c end
-local e=r.readFile(c)if not e then return nil,"cannot read "..c end
-if#e>A then return nil,"catalog too large (>"..A..
-" bytes)"end;local g,b=pcall(B.decode,e,{maxBytes=A})
-if
-not g or type(b)~="table"then return nil,"corrupt catalog (parse failed)"end
-if type(b.strings)~="table"then return nil,"corrupt catalog (no strings table)"end;local f,d={},0
-for i,j in pairs(b.strings)do if
-type(i)==s and type(j)==s and#i>0 and#i<=C and#j<=D then f[i]=j;d=d+1
-if d>=E then break end end end
-local h=(type(b.meta)=="table")and b.meta or{}return{meta=h,strings=f,count=d}end
+function q.init(a)a=a or{}r=a.fs;u=a.log;B=a.serialize or
+require("kernel.serialize")w=a.config;q.useSystem()end
+function q.useSystem()local a=w and w.get and w.get("language")if
+type(a)~=s or a==""then a="en"end
+if a==q.language()then return end;local b,c=q.setLanguage(a)
+if not b then q.setLanguage("en")if u then
+u.warn("i18n",
+"System language '"..tostring(a).."' not applied: "..tostring(c))end end end
+function q.loadCatalog(a,b)
+if not q.validCode(a)then return nil,"invalid language code"end;if not r then return nil,"i18n not initialized"end;local d=F(
+b and a.."/"..b or a)if not r.exists(d)then return nil,
+"no catalog at "..d end;local f=r.readFile(d)if not f then return nil,
+"cannot read "..d end;if#f>A then return nil,
+"catalog too large (>"..A.." bytes)"end
+local h,c=pcall(B.decode,f,{maxBytes=A})
+if not h or type(c)~="table"then return nil,"corrupt catalog (parse failed)"end
+if type(c.strings)~="table"then return nil,"corrupt catalog (no strings table)"end;local g,e={},0
+for j,k in pairs(c.strings)do if
+type(j)==s and type(k)==s and#j>0 and#j<=C and#k<=D then g[j]=k;e=e+1
+if e>=E then break end end end
+local i=(type(c.meta)=="table")and c.meta or{}return{meta=i,strings=g,count=e}end
 function q.setLanguage(a)
-if a==nil or a==""or a=="en"then u,x,v=nil,nil,nil;return true end;local b,c=q.loadCatalog(a)if not b then return false,c end
-u,x,v=a,b.strings,b.meta;if t then
-t.info("i18n","Language set: "..
-a.." ("..tostring(b.count).." strings)")end;return true end;function q.language()return u or"en"end
-function q.languageName()
-if not u then return"English"end;return
-(v and type(v.name)==s and v.name)or u end
+if a==nil or a==""or a=="en"then t,x,v=nil,nil,nil;return true end;local b,c=q.loadCatalog(a)if not b then return false,c end
+t,x,v=a,b.strings,b.meta;if u then
+u.info("i18n","Language set: "..
+a.." ("..tostring(b.count).." strings)")end;return true end;function q.part(a)local b=t and q.loadCatalog(t,a)
+return b and b.strings or{}end
+function q.language()return t or"en"end
+function q.languageName()if not t then return"English"end;return
+(v and type(v.name)==s and v.name)or t end
 function q.available()
 local a={{code="en",name="English (built-in)"}}
 if not r or not r.exists or not r.exists(z)then return a end;local d,b=pcall(r.list,z)if not d or not b then return a end;local c={}

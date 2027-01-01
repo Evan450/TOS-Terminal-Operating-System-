@@ -30,9 +30,11 @@ function e.saveGroups(b,c,d,a)a=a or e.GROUPS_PATH;if not(b and c)then
 return false,"fs/serialize unavailable"end
 return c.saveFile(b,a,e.normalizeGroups(d))end
 function e.wrapLine(b,a)local c={}a=math.max(1,a or 1)
-for d in
-(tostring(b or"").."\n"):gmatch("(.-)\n")do if d==""then c[#c+1]=""else
-while#d>0 do c[#c+1]=d:sub(1,a)d=d:sub(a+1)end end end;return c end
+local d,i=pcall(require,"shell.panels.textcol")
+for j in
+(tostring(b or"").."\n"):gmatch("(.-)\n")do if j==""then c[#c+1]=""else
+while#j>0 do
+local k=d and i.colOf(j,a+1)or a+1;c[#c+1]=j:sub(1,k-1)j=j:sub(k)end end end;return c end
 function e.resolveTarget(c,a,b,d)if not a or a==""then return nil end;b=b or 0;if d then local j,i=pcall(d,a)
 if j and
 type(i)==g then for l,k in ipairs(c or{})do if
@@ -42,96 +44,96 @@ c or{})do
 if(i.level or 0)>=b then if i.address and
 i.address:sub(1,#a)==a then return i.address end;if i.hostname and
 i.hostname==a then return i.address end end end;return nil end
-function e.run(a,b)local i=a.getDisplay()local p=a.getEvent()local j=a.getNet()
+function e.run(a,b)local i=a.getDisplay()local q=a.getEvent()local j=a.getNet()
 if not j then
 if i then
-local L,M=i.getSize()local J=i.getTheme()i.clear(J.bg)
-i.set(2,2,"Chat unavailable: no network module",J.error,J.bg)i.set(2,4,"Press any key to return.",J.dim,J.bg)local K=
-f.uptime()+10
-while f.uptime()<K do
-local N=f.pullSignal(K-f.uptime())if N=="key_down"or not N then break end end end;return end;local q=j.getProtocol()local k=j.getTrust()local n,y=i.getSize()
-local c=i.getTheme()local r=j.getHostname()or"local"local t=1;local z=2;local E=y-1;local s=y
-local A=E-z+1;local B=128;local m={}local l=""local u=nil
-local function C(J)local K=math.floor(J/3600)local L=math.floor(
-(J%3600)/60)local M=math.floor(J%60)return
-string.format("%02d:%02d:%02d",K,L,M)end;local function d(J,K)m[#m+1]={text=J,color=K or c.fg,time=f.uptime()}
-if#m>B then
-local L={}for M=#m-B+1,#m do L[#L+1]=m[M]end;m=L end end;local function F()local J=0
-for L,K in
-ipairs(k.listPeers())do if K.level>=k.LEVEL.TRUSTED then J=J+1 end end;return J end
-local function G()
-i.fill(1,t,n,1," ",c.menubar_fg,c.menubar_bg)local K=" TOS Chat - "..r.." "
-local J=" peers:"..F().."  /help  "..require(h).hint()..
-"=Exit "i.set(1,t,K,c.menubar_fg,c.menubar_bg)
-i.set(n-#J+1,t,J,c.dim,c.menubar_bg)end
-local function D()local K=# (C(0).." ")local L=math.max(1,n-K)local J={}
-for O,N in ipairs(m)do local P=
-C(N.time).." "for Q,R in ipairs(e.wrapLine(N.text,L))do
-J[#J+1]={prefix=
-(Q==1)and P or string.rep(" ",K),text=R,color=N.color}end end;local M=math.max(1,#J-A+1)
-for N=0,A-1 do local O=z+N;local P=M+N
-i.fill(1,O,n,1," ",c.fg,c.bg)
-if P>=1 and P<=#J then local Q=J[P]i.set(1,O,Q.prefix,c.dim,c.bg)i.set(
-#Q.prefix+1,O,Q.text,Q.color,c.bg)end end end
-local function o()i.fill(1,s,n,1," ",c.fg,c.bg)
-i.set(1,s,"> ",c.highlight,c.bg)local K=n-3;local J=l;if#J>K then J=J:sub(#J-K+1)end
-i.set(3,s,J,c.fg,c.bg)local L=3+math.min(#l,K)if L<=n then
-i.set(L,s,"_",c.highlight,c.bg)end end;local function v()i.clear(c.bg)G()D()o()end
-local function H(K,J)local N=
-(k.getLevel and k.getLevel(J))or 0
-if N<k.LEVEL.TRUSTED then return end;local L=K.payload or{}
-local O=type(L.text)==g and L.text or""local M=k.getPeer(J)
-local P=(M and M.hostname)or J:sub(1,8)d("["..P.."] "..O,c.border)D()o()if
+local O,P=i.getSize()local K=i.getTheme()i.clear(K.bg)
+i.set(2,2,"Chat unavailable: no network module",K.error,K.bg)i.set(2,4,"Press any key to return.",K.dim,K.bg)
+local L=package.loaded["kernel.process"]local N=L and L.nextInput or f.pullSignal
+local M=f.uptime()+10;while f.uptime()<M do local Q=N(M-f.uptime())if
+Q=="key_down"or not Q then break end end end;return end;local r=j.getProtocol()local k=j.getTrust()
+local p=require("shell.panels.textcol")local n,z=i.getSize()local c=i.getTheme()
+local s=j.getHostname()or"local"local u=1;local A=2;local F=z-1;local t=z;local B=F-A+1;local C=128;local m={}local l=""local v=nil
+local function D(K)
+local L=math.floor(K/3600)local M=math.floor((K%3600)/60)
+local N=math.floor(K%60)return string.format("%02d:%02d:%02d",L,M,N)end;local function d(K,L)m[#m+1]={text=K,color=L or c.fg,time=f.uptime()}
+if#m>C then
+local M={}for N=#m-C+1,#m do M[#M+1]=m[N]end;m=M end end;local function G()local K=0
+for M,L in
+ipairs(k.listPeers())do if L.level>=k.LEVEL.TRUSTED then K=K+1 end end;return K end
+local function H()
+i.fill(1,u,n,1," ",c.menubar_fg,c.menubar_bg)local L=" TOS Chat - "..s.." "
+local K=" peers:"..G().."  /help  "..require(h).hint()..
+"=Exit "i.set(1,u,L,c.menubar_fg,c.menubar_bg)
+i.set(n-#K+1,u,K,c.dim,c.menubar_bg)end
+local function E()local L=# (D(0).." ")local M=math.max(1,n-L)local K={}
+for P,O in ipairs(m)do local Q=
+D(O.time).." "for R,S in ipairs(e.wrapLine(O.text,M))do
+K[#K+1]={prefix=
+(R==1)and Q or string.rep(" ",L),text=S,color=O.color}end end;local N=math.max(1,#K-B+1)
+for O=0,B-1 do local P=A+O;local Q=N+O
+i.fill(1,P,n,1," ",c.fg,c.bg)
+if Q>=1 and Q<=#K then local R=K[Q]i.set(1,P,R.prefix,c.dim,c.bg)i.set(
+#R.prefix+1,P,R.text,R.color,c.bg)end end end
+local function o()i.fill(1,t,n,1," ",c.fg,c.bg)
+i.set(1,t,"> ",c.highlight,c.bg)local L,K=n-3,p.cells(l)
+i.set(3,t,p.slice(l,K-L+1,K),c.fg,c.bg)
+i.set(3+math.min(K,L),t,"_",c.highlight,c.bg)end;local function w()i.clear(c.bg)H()E()o()end
+local function I(L,K)local O=
+(k.getLevel and k.getLevel(K))or 0
+if O<k.LEVEL.TRUSTED then return end;local M=L.payload or{}
+local P=type(M.text)==g and M.text or""local N=k.getPeer(K)
+local Q=(N and N.hostname)or K:sub(1,8)d("["..Q.."] "..P,c.border)E()o()if
 _G._TOS and _G._TOS.audio then _G._TOS.audio.chat()end
-local Q=q.makePacket(q.TYPE.MSG_ACK,{ref=K.seq},{to=J})j.send(J,Q)end;if p then u=j.on(q.TYPE.MSG,H)end
+local R=r.makePacket(r.TYPE.MSG_ACK,{ref=L.seq},{to=K})j.send(K,R)end;if q then v=j.on(r.TYPE.MSG,I)end
 d("Chat started. Send messages to TRUSTED peers.",c.title)
 d("  peer:message   to one peer (addr prefix or hostname)",c.dim)
 d("  message        broadcast to all trusted peers",c.dim)
-d("  /who  /mail peer text  /clear  /help   "..require(h).hint().."=exit",c.dim)d("",c.dim)local I=k.listPeers()local w=0
-for K,J in ipairs(I)do
+d("  /who  /mail peer text  /clear  /help   "..require(h).hint().."=exit",c.dim)d("",c.dim)local J=k.listPeers()local x=0
+for L,K in ipairs(J)do
 if
-J.level>=k.LEVEL.TRUSTED then w=w+1;local L=J.hostname or"?"local M=J.address:sub(1,8)d("  "..M..
-"  "..L,c.highlight)end end
-if w==0 then d("  (no trusted peers)",c.warning)end;v()local x=true
-while x do local K,M,J,L;if p and p.pull then K,M,J,L=p.pull(0.2)else
-K,M,J,L=f.pullSignal(0.2)end
-if K=="key_down"then
+K.level>=k.LEVEL.TRUSTED then x=x+1;local M=K.hostname or"?"local N=K.address:sub(1,8)d("  "..N..
+"  "..M,c.highlight)end end
+if x==0 then d("  (no trusted peers)",c.warning)end;w()local y=true
+while y do local L,N,K,M;if q and q.pull then L,N,K,M=q.pull(0.2)else
+L,N,K,M=f.pullSignal(0.2)end
+if L=="key_down"then
 if
-require(h).is(J,L,true)then x=false elseif L==28 then
-if l~=""then local N=e.parseInput(l)
-if N.kind=="command"then
-local O,P=N.name,N.arg or""
-if O=="quit"or O=="exit"then x=false elseif O=="clear"then m={}elseif O=="help"or O=="?"then
+require(h).is(K,M,true)then y=false elseif M==28 then
+if l~=""then local O=e.parseInput(l)
+if O.kind=="command"then
+local P,Q=O.name,O.arg or""
+if P=="quit"or P=="exit"then y=false elseif P=="clear"then m={}elseif P=="help"or P=="?"then
 d("Commands:",c.title)
 d("  peer:msg          send to one peer (addr-prefix or hostname)",c.dim)
 d("  msg               broadcast to all trusted peers",c.dim)d("  /who              list trusted peers",c.dim)
 d("  /mail peer text   send a store-and-forward mesh mail",c.dim)
-d("  /clear  /help  "..require(h).hint().." exit",c.dim)elseif O=="who"then local Q=0
-for M,R in ipairs(k.listPeers())do if R.level>=k.LEVEL.TRUSTED then Q=Q+1
+d("  /clear  /help  "..require(h).hint().." exit",c.dim)elseif P=="who"then local R=0
+for N,S in ipairs(k.listPeers())do if S.level>=k.LEVEL.TRUSTED then R=R+1
 d("  "..
-R.address:sub(1,8).."  ".. (R.hostname or"?"),c.highlight)end end
-if Q==0 then d("  (no trusted peers)",c.warning)end elseif O=="mail"then local Q,S=P:match("^(%S+)%s+(.+)$")
-local T=Q and
-e.resolveTarget(k.listPeers(),Q,k.LEVEL.TRUSTED,
-j and j.aliases and j.aliases.resolve)local U,R=pcall(require,"mail")
-if not Q or not S then
-d("Usage: /mail <peer> <message>",c.warning)elseif not T then
-d("Unknown peer: "..tostring(Q),c.error)elseif
-not(U and type(R)=="table"and R.send)then
+S.address:sub(1,8).."  ".. (S.hostname or"?"),c.highlight)end end
+if R==0 then d("  (no trusted peers)",c.warning)end elseif P=="mail"then local R,T=Q:match("^(%S+)%s+(.+)$")
+local U=R and
+e.resolveTarget(k.listPeers(),R,k.LEVEL.TRUSTED,
+j and j.aliases and j.aliases.resolve)local V,S=pcall(require,"mail")
+if not R or not T then
+d("Usage: /mail <peer> <message>",c.warning)elseif not U then
+d("Unknown peer: "..tostring(R),c.error)elseif
+not(V and type(S)=="table"and S.send)then
 d("Mail add-on not installed (pkg install mail).",c.error)else
-local W,V=R.send({to=T,fromUser=r,subject="(via chat)",body=S})
-if W then
-d("Mail queued to "..Q.. (V and""or" (plaintext)"),c.title)else d("Mail failed: "..tostring(V),c.error)end end else
-d("Unknown command: /"..O.."  (try /help)",c.warning)end elseif N.kind=="directed"then
-local O=e.resolveTarget(k.listPeers(),N.target,k.LEVEL.TRUSTED,j and j.aliases and
+local X,W=S.send({to=U,fromUser=s,subject="(via chat)",body=T})
+if X then
+d("Mail queued to "..R.. (W and""or" (plaintext)"),c.title)else d("Mail failed: "..tostring(W),c.error)end end else
+d("Unknown command: /"..P.."  (try /help)",c.warning)end elseif O.kind=="directed"then
+local P=e.resolveTarget(k.listPeers(),O.target,k.LEVEL.TRUSTED,j and j.aliases and
 j.aliases.resolve)
-if O then local P,Q=j.sendMessage(O,N.text)
-if P then
-d("["..r.."] "..N.text,c.title)else d("Send failed: "..tostring(Q),c.error)end else d("Unknown peer: "..N.target,c.error)end elseif N.kind=="broadcast"then local O=0;for M,P in ipairs(k.listPeers())do
+if P then local Q,R=j.sendMessage(P,O.text)
+if Q then
+d("["..s.."] "..O.text,c.title)else d("Send failed: "..tostring(R),c.error)end else d("Unknown peer: "..O.target,c.error)end elseif O.kind=="broadcast"then local P=0;for N,Q in ipairs(k.listPeers())do
 if
-P.level>=k.LEVEL.TRUSTED then j.sendMessage(P.address,N.text)O=O+1 end end;if O>0 then d("["..
-r.."] "..N.text,c.title)else
-d("No trusted peers to send to.",c.warning)end end;l=""v()end;o()elseif L==14 then if#l>0 then l=l:sub(1,-2)o()end elseif J and J>=32 and J<127 then l=l..
-string.char(J)o()end elseif K=="clipboard"then local N=J
-if type(N)==g then l=l..N:gsub("\n","")o()end elseif K=="tos_focus"then v()end end;if u and j.off then j.off(q.TYPE.MSG,u)end
+Q.level>=k.LEVEL.TRUSTED then j.sendMessage(Q.address,O.text)P=P+1 end end;if P>0 then d("["..
+s.."] "..O.text,c.title)else
+d("No trusted peers to send to.",c.warning)end end;l=""w()end;o()elseif M==14 then l=l:sub(1,p.prevCol(l,#l+1)-1)o()elseif
+p.typed(K)then l=l..p.typed(K)o()end elseif L=="clipboard"then local O=K
+if type(O)==g then l=l..O:gsub("\n","")o()end elseif L=="tos_focus"then w()end end;if v and j.off then j.off(r.TYPE.MSG,v)end
 d("Chat ended.",c.dim)end;return e

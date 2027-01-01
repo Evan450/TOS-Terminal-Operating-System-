@@ -1,5 +1,5 @@
 local c={}
-local d={PATH="/usr/bin:/bin:/tos/shell",HOME="/",SHELL="/tos/shell/init.lua",TERM="tos",TOS_VERSION=_G._TOS and _G._TOS.version or"1.5.0"}
+local d={PATH="/usr/bin:/bin",HOME="/",SHELL="/tos/shell/init.lua",TERM="tos",TOS_VERSION=_G._TOS and _G._TOS.version or"1.5.0"}
 function c.get(a)if a and a.env then return a.env end;return d end;function c.read(a,b)
 if a and a.env and a.env[b]~=nil then return a.env[b]end;return d[b]end
 function c.write(a,b,e)

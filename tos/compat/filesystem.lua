@@ -33,7 +33,7 @@ local function g()local o,n=pcall(h.proxy,a)if o and n then return n end;return 
 local m={address=c,mountPoint=b,type="filesystem",spaceTotal=function()local n=g()return n and n.spaceTotal()or 0 end,spaceUsed=function()
 local n=g()return n and n.spaceUsed()or 0 end,getLabel=function()
 local n=g()return n and n.getLabel()or""end,isReadOnly=function()
-local n=g()return n and n.isReadOnly()or true end}
+local n=g()return not n or n.isReadOnly()==true end}
 return
 setmetatable(m,{__index=function(n,n)return l end,__newindex=function(n,n,n)
 error("safe filesystem proxy is read-only",2)end,__metatable=false})end

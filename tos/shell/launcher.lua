@@ -63,11 +63,13 @@ return nil,"log length implausible"end;a.seek(k)e=g(4)if#e<4 then return nil,o e
 local f=i(e,1)if f==0 then return nil,s end
 if f>d or f>x then return nil,"menu length implausible"end;local l=g(f)if#l<f then return nil,"menu region truncated"end;return
 m.decodeTapeMenuBlob(l,b,c)end
-local function q()local a=require("computer")return a.pullSignal(1)end
+local function q()local a=package.loaded["kernel.process"]if a and a.nextInput then return
+a.nextInput()end;return
+require("computer").pullSignal(1)end
 function m.run(a)a=a or{}local b=a.display;if not b or not b.getSize then return end
 local g=a.runLine;local h=m.normalizeMenu(a.profile)
 if a.title then h.title=a.title end;local c={h}local d=1;local function e()return b.getTheme()end
-local function i(l,y)local z=e()
+local function i(l,y)::again::local z=e()
 local A,B=b.getSize()b.clear(z.bg)
 b.fill(1,1,A,1," ",z.bar_fg or z.fg,z.bar_bg or z.bg)
 b.set(1,1," "..tostring(l):sub(1,A-2),z.bar_fg or z.fg,z.bar_bg or z.bg)local C=3
@@ -78,7 +80,8 @@ b.set(2,C,tostring(F):sub(1,A-3),G,z.bg)C=C+1 end;b.fill(1,B,A,1,"░",z.dim or 
 z.fg,z.bg)if A>6 then
 b.set(A-2,B,"░▒▓",z.dim or z.fg,z.bg)end
 b.set(5,B," Press any key to return. ",z.dim or z.fg,z.bg)
-while true do local D=q()if D=="key_down"or D=="touch"then return end end end
+while true do local D=q()if D=="key_down"or D=="touch"then return end;if
+D=="tos_focus"then goto again end end end
 local function j()local l=e()local y,z=b.getSize()local C=c[#c]b.clear(l.bg)local A={}for G,F in ipairs(c)do A[#A+
 1]=F.title end
 local D=" "..table.concat(A," / ")

@@ -4,10 +4,10 @@
 
 ---
 
-This is the comprehensive reference for operating a TOS machine. It is meant to
+This is the reference for operating a TOS machine. It is meant to
 sit beside you (not inside the OS) the way the *MS-DOS User's Guide and
 Reference* once did — read a chapter when you want depth, or jump to a section
-a `help` command pointed you at.
+a man page pointed you at.
 
 **`help` vs. this Manual.** Inside TOS, `help` (and `help <command>`) gets you
 moving fast and shows only what's installed on *your* machine. This Manual is
@@ -19,38 +19,38 @@ a `man` page — and yes, "man" is short for "manual".)
 
 Like the old *MS-DOS User's Guide and Reference*, this Manual is two books bound as one:
 
-- **Book One — The Operator's Guide.** Tutorial chapters that teach TOS by
-  doing: booting and logging in, navigating the filesystem, managing files,
-  configuring the system, writing Lua scripts, and setting up hardware.
-- **Book Two — The Reference.** Look-up material: a complete **alphabetical
-  command reference** — every command, built-in or installed, with its syntax,
-  options, examples, and error messages — plus the security model, the
+- **Book One — The Operator's Guide.** Tutorial and background chapters:
+  installing and booting, logging in, the shell and the filesystem, packages,
+  networking, configuring the system, writing Lua scripts, and setting up
+  hardware.
+- **Book Two — The Reference.** Look-up material: an **alphabetical
+  command reference** — every built-in command and the main add-on ones, with
+  their syntax, options, examples, and error messages — plus the security model, the
   configuration files, recovery procedures, and appendices.
 
 **New to TOS? Read these, in this order,** and leave the rest until you need it:
 
 | To | Read |
 |---|---|
+| Check your machine can run it | [§1.1](#11-what-you-need) |
 | Install it | [§1.2](#12-installing-tos) |
 | Get through the first boot | [§3.2](#32-first-boot) |
 | Find your way around the screen | [§4.1](#41-layout--keys) |
-| Find the command for a job | [Chapter 6](#6-commands-at-a-glance) |
+| Find the command for a job | `actions` ([§4.5](#45-actions-what-can-be-done-in-words)), or [Chapter 6](#6-commands-at-a-glance) |
 | Add programs | [§7.1](#71-using-pkg) and [§7.2](#72-the-optional-utilities-disk) |
-| Fix something that went wrong | [Chapter 17](#17-recovery--troubleshooting) |
+| Fix something that went wrong | [§1.2.2](#122-if-it-goes-wrong) (during the install) or [Chapter 17](#17-recovery--troubleshooting) |
 
 [Chapter 2](#2-booting) explains how a machine starts. You will not need it until you want to
-change that.
+change how the machine starts, or a boot stops to ask you something.
 
 There are three depths of help, shallowest to deepest:
 
 1. **`help`** — a one-line, install-aware reminder of what each command does.
 2. **`man <topic>`** — a focused manual page (synopsis, options, examples) for a
    single command or concept, read inside TOS.
-3. **This Manual** — the long-form explanation and the exhaustive reference.
+3. **This Manual** — the long-form explanation and the full reference.
 
-Page/section numbers are stable (`Chapter.Section`), so a `(Manual 6.3)` flag in
-`help` — or a `MANUAL.md (Chapter 7)` line in a man page — always points to the
-same place.
+A man page's `MANUAL.md (Chapter 7)` or `MANUAL.md (Section 4.3)` line names the chapter or section of this Manual to read.
 
 ---
 
@@ -84,6 +84,7 @@ same place.
   - [4.2 The command line](#42-the-command-line)
   - [4.3 The editor](#43-the-editor)
   - [4.4 The tiles view & the Settings app](#44-the-tiles-view--the-settings-app)
+  - [4.5 Actions: what can be done, in words](#45-actions-what-can-be-done-in-words)
 - [5. Files & the Filesystem](#5-files--the-filesystem)
   - [5.1 Layout & permissions](#51-layout--permissions)
   - [5.2 Trash, vault & keychain](#52-trash-vault--keychain)
@@ -154,8 +155,7 @@ same place.
 
 # BOOK ONE — THE OPERATOR'S GUIDE
 
-*Tutorial chapters. Work through them in order the first time; each builds on the
-last.*
+*Tutorial and background chapters. For a first install, follow the reading order under [How this Manual is organized](#how-this-manual-is-organized); the rest is here when you need it.*
 
 # Part I — Getting Started
 
@@ -164,34 +164,48 @@ last.*
 TOS is a Norton-Commander-inspired operating system for OpenComputers
 (Minecraft). Its defining traits:
 
-- **Security-first, always on.** A password is required on *every* boot path -
-  pulling RAM sticks or using the emergency shell does not bypass login. A
-  capability **sandbox** confines user programs, and **securefs** mediates every
-  user-level filesystem operation against per-user ACLs.
-- **Zero-trust networking.** Every machine starts as `UNKNOWN`; elevated trust
-  requires a deliberate local admin action. Sensitive traffic between `TRUSTED`
-  peers is encrypted and MAC-authenticated with replay protection.
-- **Modular, configurable kernel.** Boot is a spectrum from "nothing" to
-  "everything" ([Chapter 2](#2-booting)). Optional subsystems load by profile + available RAM.
+- **Security on by default.** Every account needs its password on every boot path: pulling RAM sticks or using the emergency shell does not bypass login. The exceptions:
+  - The Open security level, which you choose, adds a password-free guest login ([§1.2.1](#121-what-the-installer-asks)).
+  - Until root's password is set, the first boot opens a session that can do nothing but set it ([§3.2](#32-first-boot)). If TOS's own shell fails to load in that window, the emergency shell accepts root's initial password `root` and can read every file.
+  - The first boot comes back whenever `/etc/users.dat` is lost, so login does not protect a machine from someone who can take its drive out.
+
+  A capability **sandbox** confines user programs, and **securefs** checks every user-level filesystem operation against per-user permissions ([§5.1](#51-layout--permissions), [Chapter 15](#15-the-security-model-in-one-place)).
+- **Zero-trust networking.** Every other machine starts as `UNKNOWN` to yours ([§8.1](#81-trust-tiers)); elevated trust requires a deliberate local admin action. With encryption on (the installer's default), remote commands, file transfers, messages and trust changes between `TRUSTED` peers are encrypted and carry a tamper check, with replay protection.
+- **Modular, configurable kernel.** Boot is a spectrum from a bare shell to
+  every subsystem ([Chapter 2](#2-booting)). Optional subsystems load according
+  to the boot profile and the free memory.
 - **Multi-seat.** Each GPU+Screen pair is an independent shell session with its
   own login and foreground. It works best when operators take **turns**, not
   when they work at the same instant — one computer has one CPU, and
   simultaneous users share it (see the note below).
+- **Cards can be swapped while it runs.** A network or data card is used as soon
+  as it is in, and `net scan` says so when there is none. Taking out a graphics
+  card or a screen ends the session on that seat, and its keyboard types
+  nowhere; put it back and the seat starts at the login. The other seats carry
+  on, and a machine with no seat left waits for one. Two things to know: a
+  different network card is a new address, so the machines that trusted the old
+  one have to trust it again, and a machine that started with no network card at
+  all uses one from the next reboot on. A disk that is taken out is not written
+  to anywhere else: saving a file of it says `nothing is mounted at /mnt/NAME`,
+  and works again once the disk is back.
 
 > **Multi-seat is sequential-friendly, not simultaneous-friendly.** OpenComputers
 > gives a computer a single CPU: one Lua execution stream and one per-tick call
 > budget shared by every seat. So two operators working at the same moment each
-> run slower, and a heavy command on one seat (`cp`, `find`, `pkg install`,
-> `drive defrag`) briefly slows the others. TOS softens this — long commands
-> cooperatively yield so a busy seat *slows* rather than *freezes* the rest, and
+> run slower, and a heavy command on one seat (`cp`, `find`, `pkg install`)
+> slows the others while it runs. TOS softens this — those commands
+> cooperatively yield, so a busy seat *slows* rather than *freezes* the rest
+> (`drive defrag` and `drive check --repair`, from the blockfs add-on,
+> deliberately do not, and hold the other seats until they finish), so do
+> programs, which TOS gives time slices as it loads them, and
 > the System Monitor (Ctrl+T) runs as a per-seat tab rather than pausing the
 > whole box — but the shared-CPU ceiling is a limit of the mod, not something an
-> OS can remove. **Prefer sequential operator use; for truly concurrent work,
+> OS can remove. **Prefer sequential operator use; for concurrent work,
 > give each person their own computer.** A higher-tier CPU raises the shared
 > budget but never makes it per-seat.
 
-**Tiers of hardware** matter. TOS auto-detects GPU tier (1 monochrome / 2
-sixteen-color / 3 full RGB), RAM tier, and the data-card tier (which decides
+**Tiers of hardware.** TOS auto-detects GPU tier (1 monochrome / 2
+sixteen-color / 3 256-color), RAM tier, and the data-card tier (which decides
 whether you get hardware SHA-256/AES or a software fallback). See the **System
 Configuration screen** ([§2.2](#22-the-system-configuration-screen-post)) for what your machine has.
 
@@ -199,21 +213,24 @@ Configuration screen** ([§2.2](#22-the-system-configuration-screen-post)) for w
 
 | | |
 |---|---|
-| **Memory** | At least 1 MB (one Tier 3.5 stick), or 1.25 MB with a network card or linked card, whose network stack and services take about 170 KB more. On a machine that size TOS starts at the command line; installing add-ons needs 1.25 MB, because the package manager does not load in 1 MB; the full panels interface needs 1.5 MB (two Tier 3 sticks). Below 1 MB it does not reach a usable shell. |
-| **Drive** | About 1.5 MB free. A Tier 2 drive (2 MB) holds TOS on its own, with about 550 KB left after first boot: room for add-ons and for `srm baseline --full` (about 145 KB). A smaller drive takes the minimal profile (§1.2). Installing from OpenOS onto the same drive needs a Tier 3 drive (4 MB), because OpenOS stays there until the install finishes. TOS does not fit on a floppy. |
+| **Memory** | At least 1 MB (one Tier 3.5 stick). With a network card or linked card, 1.25 MB (a Tier 3.5 and a Tier 1.5 stick), because the network stack and its services take about 170 KB more. Below that, TOS does not reach a usable shell. Below 1.25 MB it cannot install add-ons, because the package manager needs 1.25 MB. Below 1.5 MB it starts at the command line; the full panels interface needs 1.5 MB (two Tier 3 sticks). |
+| **Drive** | About 1.8 MB free. A Tier 2 drive (2 MB) holds TOS on its own, with about 400 KB left after first boot: room for add-ons and for `srm baseline --full` (about 150 KB; [§9.3](#93-srm--system-repair--maintenance)). A smaller drive takes the minimal system ([§1.2](#12-installing-tos)). Installing the full system from OpenOS onto the same drive needs a Tier 3 drive (4 MB), because OpenOS stays there until the install finishes. TOS does not fit on a writable floppy; the read-only TOS loot disk carries it, though ([§1.2](#12-installing-tos)). |
 | **CPU** | Any tier, on the Lua 5.3 or 5.4 architecture. A new CPU is 5.3; to switch one, hold it and sneak + right-click until it names the architecture you want. Lua 5.4 is offered only on OpenComputers 1.8.0 or later, and only where the server has turned it on (`enableLua54` is off by default), so 5.3 is the one to expect. On a 5.2 CPU the installer, the BIOS and TOS all stop and say so. |
-| **To install from** | OpenOS, plus an Internet Card or a TOS install disk. |
+| **To install from** | OpenOS installed on a hard drive (its own floppy is read-only), plus an Internet Card or a TOS install disk; or a TOS loot disk and an empty hard drive of Tier 2 or larger (no OpenOS needed). |
 
 ### 1.2 Installing TOS
 
-There are two ways in, and both end at the same installer:
+There are three ways in. The first two end at the same installer; the loot disk copies itself instead:
 
 | Route | You need |
 |---|---|
-| **Over the network** (most people) | OpenOS and an Internet Card |
+| **Over the network** (most people) | OpenOS on a hard drive with about 1.8 MB free, and an Internet Card |
 | **From an install disk** | OpenOS, and a hard drive another TOS machine prepared |
+| **From a TOS loot disk** | The disk (from the Irradiated Circuits mod), and an empty hard drive of Tier 2 or larger |
 
-**Over the network.** On the OpenOS machine, type this one line:
+Before you start, move into `/home` any files of your own on the drive TOS will go onto. After the copy the installer offers to move or delete everything else outside `/home`, `/mnt` and `/tmp` that is not TOS's (*The old system*, [§1.2.1](#121-what-the-installer-asks)).
+
+**Over the network.** The release is downloaded onto the drive OpenOS runs from (or `/tmp`, if that has more room) before anything is installed, so that drive needs about 1.8 MB free. Two layouts work: OpenOS on a Tier 3 drive, with TOS installed onto that same drive; or OpenOS on one drive with 1.8 MB free and TOS going onto a second drive. On the OpenOS machine, type this one line:
 
 ```
 wget -f https://raw.githubusercontent.com/Evan450/TOS-Terminal-Operating-System-/main/bootstrap.lua /bootstrap.lua && /bootstrap.lua
@@ -225,141 +242,183 @@ wget -f https://raw.githubusercontent.com/Evan450/TOS-Terminal-Operating-System-
 > `bootstrap.lua` answers "command not found".
 
 `bootstrap.lua` downloads the release into a scratch folder, wherever there is
-most room (`/tmp`, `/home` or `/`; it needs about 1.5 MB), checks every file
-against the digests the release lists, and then starts the installer as if the
-folder were an install disk. It refuses an incomplete or mismatched download
-rather than install part of TOS. `bootstrap.lua <owner>/<repo> [branch]`
-installs from a fork instead, and `bootstrap.lua --help` prints this usage in
-the game, so you do not need to look anything up first. The installer then
-asks which drive TOS goes on ([§1.2.1](#121-what-the-installer-asks)).
+most room (`/tmp`, `/home` or `/`), and checks the publisher's signature on the
+release and every file against the digests it lists. It refuses an incomplete
+or mismatched download rather than install part of TOS, and is still there to
+run again. Once the download checks out, it deletes itself and starts the
+installer ([§1.2.1](#121-what-the-installer-asks)) as if the folder were an
+install disk, so to try again after a cancel or a failure, type the `wget` line
+again.
+
+To install from a fork, end the line with `/bootstrap.lua <owner>/<repo> [branch]`
+instead. A fork, or any branch but `main`, is not refused for lacking the
+publisher's signature: bootstrap warns and carries on, and nothing vouches for
+it but its owner. `/bootstrap.lua --help` prints this usage in the game and exits.
 
 **From an install disk.** On a machine already running TOS, as root, put a
-spare hard drive in and run `deploy /mnt/<drive>`, which writes the whole system
-onto it. Move that drive to the OpenOS machine and run
-`/mnt/<drive>/install.lua`. (A release built from the source with
-`python tos.py build`, copied onto a drive, works the same way.)
+spare hard drive (Tier 2, 2 MB, or larger) in and run `deploy /mnt/<drive>`,
+which writes the whole system onto it. Move that drive to the OpenOS machine
+and run `/mnt/<drive>/install.lua`. (A release built from the source with
+`python tos.py build`, copied onto a drive, works the same way.) A disk made by
+`deploy` from an installed TOS normally carries no TOS BIOS (the installer does
+not put one on the drive), so the installer's BIOS step does not appear and the machine keeps the
+BIOS it has, which boots TOS too.
 
-**On a small drive.** `install.lua --profile minimal` installs the command line
-and the core of TOS, about 520 KB, with no panels. A 1 MB drive holds it with
-OpenOS still on the drive during the install, and has about 430 KB left once
-TOS is running. If no drive can hold the full system the installer offers this
-anyway. `verify` checks the files that were installed, not the ones that were
-left out.
+**From a TOS loot disk.** The Irradiated Circuits mod puts a TOS floppy in dungeon chests (plain OpenComputers has none); it carries the TOS release the mod was built with, which may be older than the current one. It boots TOS by itself, with no OpenOS, but it is read-only: TOS cannot save anything to it, not even root's password, so nobody can log in while it runs from the disk alone. With a writable hard drive bigger than the disk's contents (about 1.8 MB, so Tier 2 or larger) in the machine, it offers a choice at boot:
+
+- **1** copies the whole disk onto the hard drive, which needs that much free space plus 8 KB, then asks whether to make the hard drive the boot drive and reboots. **Y** does; any other key, or 30 seconds with no answer, leaves the boot drive as it is, and the machine then boots the loot disk again unless you take it out first. This is not the installer of [§1.2.1](#121-what-the-installer-asks): nothing else is asked, the defaults apply, and every file on the hard drive at the same path as one on the disk, `/init.lua` included, is overwritten with no backup, so use an empty drive. Change the settings afterwards as §1.2.1 describes; the Optional Utilities key is left untrusted, which `pkg trust` changes ([§7.8](#78-signed-packages-and-the-publisher-trust-store)).
+- **2** carries on from the disk, read-only, to a first-boot prompt that cannot be completed.
+- **3**, listed only when the disk's TOS release has it, runs from the disk while saving changes to the hard drive ([§5.5](#55-a-copy-on-write-root)).
+
+With no key pressed for 60 seconds it carries on as with **2**.
+
+**On a small drive.** `install.lua --profile minimal` installs the *minimal system*: the command line and the core of TOS, about 530 KB, with no panels. (It is not the `minimal` boot profile of [§2.1](#21-the-boot-spectrum-etcbootcfg).) From an install disk, a 1 MB drive holds it with OpenOS still on the drive during the install, and has about 490 KB left once TOS is running, if you delete OpenOS's files at *The old system* (the default, moving them into `/openos`, keeps them on the drive). If no drive can hold the full system the installer offers the minimal one anyway. Over the network, though, the whole release is downloaded first, which needs about 1.8 MB on OpenOS's drive, and `--profile` cannot be passed; on a machine whose only drive is 1 MB, use an install disk. On the minimal system, `verify` (the check of every system file) checks only the files that were installed. It has no `pkg` and no `vault`: the program that installs add-ons and the one that encrypts files are part of the full system. Nor has it an editor, or any other full-screen program, or `srm`: change a file with `echo` and `>` or `>>`, or on another machine.
 
 #### 1.2.1 What the installer asks
 
 | Step | What happens |
 |---|---|
 | **Hardware** | It lists memory, GPU, drive, network and crypto (a data card, or software). Below 1 MB of memory, or 1.25 MB with a network card or linked card, it warns that TOS's commands will not load; below 1.5 MB, that TOS will start at the command line. |
-| **Which drive** | The installer lists every writable drive (not the scratch `/tmp`, a read-only drive, or the install disk itself) with its size, its free space and whether it holds TOS or another system, and asks which one. Pressing Enter takes the boot drive. A drive that is too small is shown greyed with what TOS needs, and cannot be picked. If the boot drive is too small, the first drive with room becomes the default instead of the install ending. With a single drive that fits, nothing is asked. |
-| **Existing install** | If the drive already has TOS accounts, you must type `FORCE-WIPE` to go on. Users, configuration and the system files are replaced; `/home` and `/tmp` are kept. The old `/init.lua` is kept as `/init.lua.pre-tos`. |
-| **Space** | It adds up what TOS needs on the chosen drive and compares it with what is free, before anything is written. If no drive has room, nothing is copied and the install ends. |
-| **Copy** | Every file is copied and then checked. If any fails, the BIOS is not flashed later, so nothing is left half-bootable; run the installer again. |
-| **Clean install** | Offered when OpenOS's `/bin`, `/boot` and `/lib` are still on the drive. Saying yes removes them at the very end, so OpenOS will no longer boot from this drive. Your files and configuration stay. Enter means no, and you can still do it later with `reclaim` ([§7.6](#76-reclaiming-space-after-installing-over-openos)). |
+| **Language** | Asked when the release has more than one; a stock release has English and Russian. |
+| **Which drive** | The installer lists every writable drive (not the scratch `/tmp`, a read-only drive, or the install disk itself) with its size, its free space and whether it holds TOS or another system, and asks which one; 0 cancels. Pressing Enter takes the default, which is the boot drive. A drive that is too small is shown greyed with what TOS needs, and cannot be picked. If the boot drive is too small, the first drive with room becomes the default instead of the install ending. With a single drive that fits, nothing is asked. It then says that the drive's `/init.lua` will be replaced (another system's is kept as `/init.lua.pre-tos`) and asks you to continue. |
+| **Existing install** | If the drive already has TOS accounts, you must type `FORCE-WIPE` to go on. The system files are replaced, and the questions offer the settings the drive has now. Accounts and passwords (`/etc/users.dat`), boot settings (`/etc/boot.cfg`), network trust, `/home` and `/tmp` are kept, so the first boot does not ask for a new root password. Remote commands are switched off again, since the install puts back the file that keeps them off ([§8.6](#86-tools)). |
+| **Space** | It adds up what TOS needs on the chosen drive and compares it with what is free, before anything is written. If no drive has room for the full system, it offers the minimal one ([§1.2](#12-installing-tos)); if none has room for that either, nothing is copied and the install ends. |
+| **Copy** | Every file is copied and then checked. If any fails, the BIOS is not flashed later, and the installer asks whether to go on to the questions anyway (Enter means yes). `/init.lua` is the first file copied, so on the boot drive a failed copy has already replaced it: answer no at "Reboot now?" and run the installer again ([§1.2.2](#122-if-it-goes-wrong)). |
+| **The old system** | Asked when the drive had no TOS on it. It counts every file still on the drive outside `/home`, `/mnt` and `/tmp` that TOS did not replace — another system's, such as OpenOS, but also any of your own kept elsewhere — and offers to leave them where they are, move them into `/openos` (the default), or delete them. Move anything of yours into `/home` before you install. The move or delete happens at the very end and takes the saved `/init.lua.pre-tos` with the rest, so afterwards OpenOS no longer boots from this drive. |
+| **Clean install** | Offered instead of the old-system question when there is no old system to count but any of OpenOS's `/bin`, `/boot` or `/lib` is still on the drive. Saying yes removes them at the very end, so OpenOS will no longer boot from this drive. Your files and configuration stay. Enter means no, and you can still do it later with `reclaim` ([§7.6](#76-reclaiming-space-after-installing-over-openos)). |
 | **Device type** | Computer, Tablet or Server (below). |
 | **Hostname** | The machine's name on the network. The default is `tos-` and four random hex digits. |
 | **Security level** | Standard, Relaxed or Open (below). |
-| **Network** | Only with a network card: whether to encrypt traffic (default yes) and which port to listen on (default 42). |
+| **Accounts** | Who may add, remove, lock and promote user accounts: root only (the default), or root and admins, who manage ordinary accounts only and never make an admin or root. Password resets are separate: either way, an admin can reset the password of any account that does not outrank them ([§3.3](#33-passwords-lockout--backoff)). |
+| **Publisher key** | Whether to trust the key the Optional Utilities ([§7.2](#72-the-optional-utilities-disk)) are signed with (default yes). Yes makes them install as trusted; `pkg trust` undoes it ([§7.8](#78-signed-packages-and-the-publisher-trust-store)). On a re-install where a trust store already exists, yes only prints the `pkg trust add` line to run. |
+| **Network** | Only with a network card or linked card: whether to encrypt traffic (default yes) and which port to listen on (default 42). |
 | **Battery** | Only for a tablet: the low and critical battery warnings (15% and 5%). |
-| **Verbose boot** | Whether boot shows its debug messages (default no). |
-| **Summary** | Everything you chose. Yes saves it to `/etc/tos.cfg`. |
-| **BIOS** | It shows the TOS BIOS's size and SHA-256. Type `flash` to write it to the EEPROM; anything else skips it. |
+| **Verbose boot** | Whether boot records its debug messages in the log (default no); yes also adds a 1.5-second pause at the end of boot. What reaches the screen during boot is set separately, by `verbosity` in `/etc/boot.cfg` ([§2.1](#21-the-boot-spectrum-etcbootcfg)). |
+| **Summary** | Your main choices (not the accounts, the publisher key or the port). Yes saves them to `/etc/tos.cfg`; no stops the installer there, with the files already copied. |
+| **BIOS** | It shows the TOS BIOS's size and the start of its SHA-256. Type `flash` to write it to the EEPROM; anything else skips it, and the machine keeps the BIOS it has, which boots TOS too. The TOS BIOS adds the boot-drive approval ([§2.4](#24-fallback-boot--one-time-boot-security)), its own self-test codes ([Appendix C](#appendix-c--error-codes)) and booting from a raw TBFS drive. Asked only when the release carries a BIOS, which a download does and a disk made by `deploy` normally does not; skipped, with a warning, when the BIOS is too big for the EEPROM. |
 | **Boot drive** | Only when TOS went onto a drive other than the one this machine boots from, which would otherwise start OpenOS again. Yes sets the boot drive to the TOS drive (the EEPROM's boot address, which the stock BIOS and the TOS BIOS both honour; no flash is needed). No leaves it as it is and prints the one line that switches it later. |
-| **Reboot** | TOS starts. The first boot asks you to set root's password, then offers a short tour. |
+| **Reboot** | It asks "Reboot now?" (default yes), and TOS starts. On a new install the first boot asks you to set root's password ([§3.2](#32-first-boot)), then offers a short tour. |
 
-Ctrl+C or Ctrl+D at any of these questions stops the installer there with "Cancelled.": nothing after that point is done.
+An answer that is not one of those listed is asked for again. Ctrl+C or Ctrl+D at any of these questions stops the installer there with "Cancelled.": nothing after that point is done. The one exception is the typed `flash` confirmation: there it only skips the flash, and the installer carries on to the end. Cancelling after the copy, or answering no at the Summary, leaves TOS's files in place but not configured, and on the boot drive `/init.lua` is already TOS's: run the installer again before you reboot. If you have already rebooted, see *The copy failed* in [§1.2.2](#122-if-it-goes-wrong).
 
-**Device type.**
+**Device type.** TOS also works out what it is running on at every boot: a machine with a tablet component is a tablet, and one with no GPU, screen or keyboard is a server. Battery monitoring and power saving follow that, whatever you answer here. Only Server changes how the machine runs; Tablet only adds the battery questions.
 
 - **Computer** — a machine with a screen and keyboard.
-- **Tablet** — turns on battery monitoring and power saving, and asks for the battery warnings.
-- **Server** — boots *headless*: no login screen, reached over the network, with services started automatically. It warns if there is no network card, since a headless server without one cannot be reached at all.
+- **Tablet** — asks for the battery warnings, which a real tablet then uses.
+- **Server** — boots *headless*, even with a screen attached: no login screen, and nothing on the screen after the boot lines. It warns if there is no network card, since a headless server without one cannot be reached at all. With no login screen, the first-boot step that sets root's password does not run either. First Boot Setup opens when a GPU, a screen or a keyboard is attached while the server runs and all three are then present; if all three are still attached from the install, take one out and put it back. It asks you to set root's password. While you are there, trust the machines that will reach it ([§8.1](#81-trust-tiers)) and start remote commands with `service start 20-rshd` ([§8.6](#86-tools)); they are off until then. To make it boot to a login screen again, change `["headless"] = true` to `false` in `/etc/tos.cfg`.
 
-**Security level.** This is the most important question.
+**Security level.** This decides whether wrong passwords lock accounts and whether there is a guest login with no password. Every named account needs its password at every level.
 
-- **Standard** (the default) — a password is needed to log in, and an account is locked after 5 wrong ones. Root is never locked, so you cannot lock yourself out of recovery; its wrong passwords are slowed down instead.
+- **Standard** (the default) — a password is needed to log in, and an account is locked after 5 wrong ones in a row. Wrong passwords never lock the `root` account, so they cannot lock you out of recovery; root's wrong passwords are slowed down instead.
 - **Relaxed** — a password is needed, but nothing is locked.
-- **Open** — also allows a guest login with no password.
+- **Open** — like Relaxed (nothing is locked), and also allows a guest login with no password: press F2 at the login screen. A guest can read most system files ([§3.1](#31-tiers)).
 
-You can change all of these later: `bootsettings`, `config` and [Chapter 3](#3-logging-in-users--tiers).
+Installing over a TOS that is already set up, or running `install.lua --configure`, offers what that TOS is set to now as the default of each question, so Enter changes nothing, and leaves every setting that is not asked about as it is. If `/etc/tos.cfg` cannot be read, it is kept as `/etc/tos.cfg.bad`.
+
+To change these later: `hostname <name>` (admin) renames the machine, `users manage` changes who manages accounts ([§3.3](#33-passwords-lockout--backoff)), and `pkg trust` changes the publisher key ([§7.8](#78-signed-packages-and-the-publisher-trust-store)). The rest is stored in `/etc/tos.cfg`: an admin can see it with `config` and change it with `edit /etc/tos.cfg`, and the change applies on the next boot. Each setting there is a line such as `["listenPort"] = 42,`. The security level is three of them: Standard is `autoLockout = true`, `maxAttempts = 5` and `guestAccess = false`; Relaxed is `autoLockout = false`, `maxAttempts = 999` and `guestAccess = false`; Open is Relaxed with `guestAccess = true`. Encryption is `encryptComms` (`true` or `false`) and the port is `listenPort`. How the machine boots is a separate file, changed with `bootsettings` ([Chapter 2](#2-booting)).
 
 #### 1.2.2 If it goes wrong
 
-- **"Not enough space."** If the machine has another drive with room, the installer offers it. Otherwise use a Tier 3 drive, or install onto an empty Tier 2 drive from an install disk.
-- **The copy failed.** The BIOS was not flashed and the old system still boots. Run the installer again; partly copied files do no harm.
-- **The download was refused.** If a release was published in the last few minutes, the host may still be serving old copies: wait five minutes and try again. If it keeps happening, install from a disk.
-- **You want OpenOS back.** If you did not choose the clean install, rename `/init.lua.pre-tos` to `/init.lua`.
+- **"Not enough space."** If the machine has another drive with room, the installer offers it, and if no drive can hold the full system it offers the minimal one. Otherwise use a Tier 3 drive, or install onto an empty Tier 2 drive from an install disk.
+- **The copy failed.** The BIOS was not flashed, but on the boot drive `/init.lua` has already been replaced, so the old system no longer boots. Answer no at "Reboot now?" (Enter means yes) and run the installer again; over the network that means typing the `wget` line again, whatever the installer's own message says about an install disk. Partly copied files do no harm, but the second run counts the drive as holding TOS, so it does not ask *The old system* again: OpenOS's other files stay where they are, among TOS's. To give up instead, rename `/init.lua.pre-tos` back to `/init.lua`. If the machine has already rebooted, OpenOS no longer starts from that drive: boot an OpenOS floppy and do the rename from there. Inserting the floppy is not enough, because the BIOS tries the drive first. With system files missing, the recovery menu usually opens by itself; choose **Boot another disk** there ([Chapter 17](#17-recovery--troubleshooting)), or press R at the POST screen to reach it. If the screen instead says "B: boot another disk instead", press B.
+- **The download was refused.** If a release was published in the last few minutes, the host may still be serving old copies: wait five minutes and try again. If it says the release cannot be trusted, the message gives the reason. The usual one is "the release has no signature": releases are signed by hand, so try again later. `/bootstrap.lua --allow-unsigned` installs it anyway, and then nothing vouches for what the machine runs. If it keeps happening, install from a disk.
+- **You want OpenOS back.** It depends on your answer to *The old system*. If you left the files where they were and did not choose the clean install, boot an OpenOS floppy (as in *The copy failed*, above) and, on this drive, replace `/init.lua` with `/init.lua.pre-tos`. If you moved them (the default), OpenOS's files are in `/openos` (its old loader as `/openos/init.lua.pre-tos`), but some of them came from `/etc` and `/usr`, which TOS uses too, so there is no one-step way to put them back: take anything you need from `/openos`, then install OpenOS again from its floppy. If you deleted them or chose the clean install, install OpenOS again from its floppy.
 
 ## 2. Booting
 
-Boot is two buckets: **B1**, the EEPROM BIOS (tiny, ~4 KiB), and **B2**, the
-main `init.lua` + kernel. B1 finds the boot disk, runs power-on self-tests, and
-hands off to B2.
+A TOS boot has two stages. The BIOS on the EEPROM (about 4 KB) finds the boot disk, runs its power-on self-tests and hands off to `/init.lua`, which shows the System Configuration screen and starts the kernel. [§2.5](#25-what-happens-during-boot-in-order) lists the steps in order.
+
+What this chapter says about the BIOS — the boot-drive approval, the self-test codes, raw TBFS drives — is about the TOS BIOS, which the installer offers to flash ([§1.2.1](#121-what-the-installer-asks)). The stock OpenComputers BIOS boots TOS too, without them.
+
+**The POST line.** The BIOS uses one line of the screen. It gets a dot for each thing that is done (the screen, the processor, the memory, a disk to boot, `/init.lua` read and compiled, the kernel on the disk), so a machine that stops part way shows how far it came:
+
+```
+POST......OK  Lua 5.3  2048K  Booting TOS-HDD
+```
+
+After the dots it names the Lua version, the memory installed and the disk it is booting (its label, or the start of its address), and one short beep says the same without a screen. Usually the whole test takes under half a second, too quick to watch, and then the line ends up as `POST: OK  Lua 5.3 ...` without the dots. A failure ends the line with `FAILED` instead, names the fault underneath, and beeps its code ([Appendix C](#appendix-c--error-codes)). `Low power: this machine may stop` under the line means the computer holds less than a tenth of the energy it can, so it may go out before it is up: look at its power supply.
+
+**Another boot disk, without a failure.** Hold **d** while the machine starts (type `reboot`, then keep the key down) and the BIOS passes over the disk it would have booted and asks about the next one ([§2.4](#24-fallback-boot--one-time-boot-security)). This works for any disk in the machine, OpenOS's included.
 
 ### 2.1 The boot spectrum (`/etc/boot.cfg`)
 
-TOS reads `/etc/boot.cfg` very early. A missing or corrupt file is safe — it
-falls back to the `normal` profile. Two independent dials:
+TOS reads `/etc/boot.cfg` very early. A missing or corrupt file does not stop
+the boot: TOS uses the defaults, starting with the `normal` profile. The file has two main dials, `profile` and `verbosity`, set separately, plus `ui` and `repair`; the rest of its settings follow the list.
 
 - **`profile`** — *what loads*:
-  - `minimal` — bare shell; every optional subsystem skipped (a tight box's
-    everyday profile).
-  - `normal` — the default; optional subsystems load if RAM allows (TOS's
-    classic behavior).
-  - `full` — load every available subsystem (RAM permitting).
-  - `diagnostic` — `full` + the integrity check + a verbose boot log.
+  - `minimal` — bare shell: every optional subsystem is skipped, and commands
+    that add-ons provide do not run (`pkg` itself still works).
+  - `normal` — the default; optional subsystems load if RAM allows.
+  - `full` — load every optional subsystem except disk pooling (`jbod`,
+    below), whatever the free memory.
+  - `diagnostic` — `full` with a verbose boot log.
   - `safe` — **Safe Mode**: kernel + shell only. No rc.d services, no cron
-    jobs, no package commands, no net, no themes — nothing third-party runs.
+    jobs, no commands or programs from add-ons, no net, no themes. A program
+    you copied in yourself, rather than installed with a package, still runs
+    if you start it.
     The `pkg` admin verbs (list/info/install/uninstall/enable/disable) still
-    work, so this is the boot for "I installed something and now the machine
-    misbehaves": boot safe, remove the culprit, set the profile back, reboot.
+    work, and so do `service disable` and `service enable`, so this is the boot
+    for "I installed something and now the machine misbehaves": boot safe,
+    remove the culprit, set the profile back, reboot.
     Safe Mode boots loud on purpose (a SAFE MODE banner + text log). You can
     also press **S** at the POST screen for a **one-time** safe boot that
-    touches no config at all ([§2.3](#23-boot-settings-press-del--one-time-safe-mode-press-s)).
-- **`verbosity`** ("the muter") — *what the boot LOG says*, never *what TOS
-  does*: `silent` (no boot-log lines), `splash` (logo + bar), `text` (per-stage
-  lines, the default), `verbose` (every line stamped with `[NNNNms]`
-  ms-since-boot timings). For operators who prefer a clean startup screen over
-  scrolling debug text. Note: verbosity governs only the boot log — it does
-  **not** hide the System Configuration screen; that is `showConfig`'s job (see
-  2.2), so a `silent` boot can still reach Boot Settings.
-- **`ui`** — the startup *interface* for every seat: `panels` (the full TUI)
-  or `cli` (boot straight to the command line — the lightest possible
-  startup, and no loss of capability: the CLI runs the same commands and loads
-  them as you use them. `tui` opens the panels interface on demand, so it is a
-  default and never a lockout). Left unset it is **auto**: the panels on a
+    touches no config at all ([§2.3](#23-boot-settings-press-del-one-time-safe-mode-press-s-and-recovery-press-r)).
+- **`verbosity`** — *what the boot LOG says*: `silent`
+  (no boot-log lines), `splash` (logo + bar), `text` (per-stage lines),
+  `verbose` (debug lines too, every line stamped with `[NNNNms]` ms-since-boot
+  timings). Left unset, it follows the profile: `splash` for `minimal`,
+  `verbose` for `diagnostic`, `text` for the rest. Verbosity governs only the
+  boot log, except that a `verbose` boot always shows the System Configuration
+  screen ([§2.2](#22-the-system-configuration-screen-post)); a quieter one
+  does not hide it, so with `showConfig` on a `silent` boot can still reach
+  Boot Settings.
+- **`ui`** — the startup *interface* for every seat: `panels` (the full-screen
+  interface of [§4.1](#41-layout--keys): one tab with the tiles and the files
+  as two views; written to `boot.cfg` as `home`),
+  `split` (the panels with the shell and the Desktop as separate tabs) or
+  `cli` (straight to the command line). The CLI runs the same commands,
+  loading them as you use them, and `tui` opens the panels from it, so `cli`
+  is a default and never a lockout. Left unset it is **auto**: the panels on a
   machine with 1.5 MB (1536 KB) of memory or more, the CLI below that, because
   below it the panels load and then run out of memory on the first command.
   The CLI says when it started for that reason. Set `panels` to insist on them
   anyway (`bootsettings ui panels`), or `ramGate` to `always`.
 - **`repair`** — **one-shot self-repair**: set it (Boot Settings → "Self-repair
   next boot", or `bootsettings repair on`) and the next boot runs a repair pass
-  right after the filesystem comes up, then clears the flag — even a crashing
-  repair can't loop. It **fixes** what is mechanically safe (finishes
-  interrupted atomic writes, removes orphaned temp files, clears stale
+  right after the filesystem comes up, clearing the flag first, so even a
+  crashing repair can't loop. It **fixes** what is mechanically safe (finishes
+  interrupted atomic writes, removes stale temp files, clears stale
   `/var/run` state, trims oversized logs, rewrites a corrupt `boot.cfg`) and
   only **reports** what isn't (a corrupt `users.dat` or missing critical file
-  is a warning — the wrong auto-fix there could lock every operator out).
+  is a warning — the wrong auto-fix there could lock every operator out). The
+  boot itself is less careful with a `users.dat` it cannot read: see
+  [§3.2](#32-first-boot).
 
 `advanced` per-feature toggles (`net`/`swap`/`power`/`theme`/`compat`/`audio`/
-`integrityCheck`/`jbod`/`services`/`cron`/`packages`) override the profile when
+`jbod`/`services`/`cron`/`packages`) override the profile when
 you want one thing on or off without leaving your profile — e.g. Safe Mode plus
 `net on` for a remote-rescue session. (`jbod` — disk pooling, [§5.3](#53-disk-pooling-jbod-opt-in) — is
 the one feature that stays *off* in every profile; it loads only via this
-toggle.)
+toggle.) An `integrityCheck` toggle is accepted too, but no boot stage reads it
+yet: the check of every system file is the `verify` command.
 
 **Telling TOS what it has.** Detection is trusted where it's reliable (GPU,
-screen, modem — no overrides offered, on purpose) and overridable where it
+screen, network card — no overrides offered) and overridable where it
 isn't: `cpuTier` and `dataTier` pin/correct tiers the heuristics can misjudge,
 and `ramGate` decides the optional boot stages — `auto` measures free RAM
 (default), `always` loads the extras anyway, `never` makes TOS behave like a
 low-memory box. Its row in the editor names the memory sticks installed
-("RAM for extras [2x T3.5]"). `showConfig` toggles the POST screen.
+("RAM for extras [2x T3.5]"). (`auto`, `always` and `never` are the words
+`bootsettings` and the editor use; in the file itself `ramGate` is absent,
+`true` or `false`.) `showConfig` turns the POST screen on or off
+(`bootsettings showconfig off`); with it off, and the boot not `verbose`, the boot-time keys go too
+([§2.2](#22-the-system-configuration-screen-post)).
 
 ### 2.2 The System Configuration screen (POST)
 
-Each boot with `showConfig` on (the default) briefly shows a TOS-ified
-BIOS-style screen: your installed hardware, **with tiers** — Processor
+Each boot with `showConfig` on (the default), and every `verbose` boot, shows
+a TOS-ified BIOS-style screen for three seconds (any key other than DEL, S or
+R skips ahead): your installed hardware, **with tiers** — Processor
 (architecture + tier, detected, estimated from RAM, or operator-confirmed),
 Memory, Graphics (GPU tier/depth/resolution), Crypto (the data card's
 capability tier — `detected`, operator-confirmed `*`, or `tier ? - set in boot
@@ -367,11 +426,19 @@ settings` when it can't be probed), Network, Storage (each drive's tier),
 EEPROM, and attached Peripherals. It is grouped **System** (what's *in* the
 computer) / **Storage** (drives) / **Peripherals** (external blocks).
 
-This screen — and the **DEL → Boot Settings** entry point on it — is gated by
-`showConfig` alone, independent of verbosity. A `silent` boot still shows it
-(so you can always recover settings); to suppress it as well, turn `showConfig`
-off. If TOS can't read your data card's tier (some OC builds/emulators report a
-bare `data` proxy), set it manually with `dataTier` ([§2.3](#23-boot-settings-press-del--one-time-safe-mode-press-s)), exactly like the CPU
+This screen — and the **DEL → Boot Settings** entry point on it — follows
+`showConfig`, except that a `verbose` boot (the `diagnostic` profile's
+default) always shows it; silencing the boot log never hides it. With
+`showConfig` off and the verbosity below `verbose` there is no POST screen, and
+so no DEL, S or R at boot. The recovery menu then opens by itself only when a
+system file is missing ([Chapter 17](#17-recovery--troubleshooting)). So if
+something you install breaks boot, log in as an admin if you can, run
+`bootsettings profile safe` and reboot; if you cannot get that far, put the drive in another computer
+and delete `/etc/boot.cfg` on it, and the default settings, this screen
+included, come back. Leave `showConfig` on unless you have another way in.
+
+If TOS can't read your data card's tier (some OC builds/emulators do not
+report it), set it manually with `dataTier` ([§2.3](#23-boot-settings-press-del-one-time-safe-mode-press-s-and-recovery-press-r)), like the CPU
 tier — the POST line then shows your confirmed tier with a `*`.
 
 ### 2.3 Boot Settings (press DEL), one-time Safe Mode (press S) and Recovery (press R)
@@ -379,95 +446,108 @@ tier — the POST line then shows your confirmed tier with a `*`.
 While the POST screen shows `DEL Boot Settings, S Safe Mode (once), R
 Recovery...`:
 
-- **Delete** opens the visual editor: arrow keys to select, Left/Right (or
+- **DEL** opens the visual editor: Up/Down to select, Left/Right (or
   Space) to change a value, **S** to save, **R** to save and reboot, **A** to
   reveal the advanced overrides, **H** to view hardware, **Q** to cancel.
+  Inside the editor S and R save; they do not start Safe Mode or Recovery.
 - **R** opens the recovery menu ([Chapter 17](#17-recovery--troubleshooting)).
-- **S** boots **Safe Mode for this session only** — services, cron, packages,
-  net, and themes stay off, but `/etc/boot.cfg` is untouched and the next boot
-  is completely normal. This is the fastest way to a trustworthy shell after
-  installing something that breaks boot: no config edit required first.
+- **S** boots **Safe Mode for this session only** — services, cron, add-on
+  commands, net, and themes stay off, but `/etc/boot.cfg` is untouched and the
+  next boot is completely normal. Use it when something you installed breaks
+  boot: nothing needs editing first.
 
-Missed the window? Run `bootsettings` from the shell — it's a CLI editor
+Missed the window? Run `bootsettings` from the shell (admin) — it's a CLI editor
 (`bootsettings show`, `bootsettings profile safe`, `bootsettings verbosity
 verbose`, `bootsettings ui cli`, `bootsettings repair on`, `bootsettings
 cputier 2`, `bootsettings datatier 3`, `bootsettings ramgate never`,
-`bootsettings net off`, `bootsettings reset`). Both write `/etc/boot.cfg`;
-changes apply on the next boot.
+`bootsettings net off`, `bootsettings showconfig off`, `bootsettings reset`).
+The visual editor and `bootsettings` both write `/etc/boot.cfg`; changes apply
+on the next boot.
 
 ### 2.4 Fallback boot & one-time boot (security)
 
-If the recorded boot drive is gone or has changed, the BIOS does **not** silently
-adopt a new disk (that was a floppy-bootkit lever). It prompts: **Y** updates the
+With the TOS BIOS flashed, if the recorded boot drive is gone or has changed,
+the BIOS does **not** silently adopt a new disk (otherwise a planted floppy could take over the boot). It prompts: **Y** updates the
 EEPROM permanently, **Shift+Enter** boots once without touching the EEPROM (a
-"one-time boot" — shown on the splash, and it suppresses the floppy→HDD migration
-offer), any other key or the 30s timeout halts. The same prompt guards **raw
+"one-time boot" — shown on the splash, and it skips the boot-time offer to copy
+TOS from a floppy or loot disk onto a hard drive, [§1.2](#12-installing-tos)). Any other key, or 30 seconds with no key, cancels the boot: the screen
+says "Boot cancelled", and the next key restarts the machine, back at this prompt.
+With more than one disk that boots, **d** passes over the one named and asks about
+the next, round to the first again. The question always shows the start of the
+disk's address beside its label, because a label is whatever its owner typed. The same prompt guards **raw
 TBFS boot drives** ([§5.4](#54-unmanaged-raw-drives--tbfs)): the BIOS scans managed filesystems first, then
 raw drives, and a discovered boot volume of either kind needs this approval.
+The stock BIOS has no such prompt.
 
 ### 2.5 What happens during boot, in order
 
 1. **The BIOS** (on the EEPROM) finds the boot disk — a normal drive, or a raw
    TBFS drive, whose boot region it reads directly — and loads `/init.lua`.
    It boots any disk with a valid `/init.lua`, OpenOS included; its check that
-   the TOS kernel is present (`K4`) applies only when that `/init.lua` is TOS's.
-2. **`/init.lua`** locates the boot filesystem, builds `require`, brings up the
-   GPU for boot messages, and (when the profile asks) checks every system file
-   against the manifest.
+   the TOS kernel is present (`K4`, [Appendix C](#appendix-c--error-codes)) applies only when that `/init.lua` is TOS's.
+2. **`/init.lua`** locates the boot filesystem, brings up the
+   GPU for boot messages, looks over the hardware (`Hardware....`, a dot for
+   each kind; a line each with timings on a `verbose` boot), shows the System
+   Configuration screen ([§2.2](#22-the-system-configuration-screen-post)),
+   and checks that the critical system files are present. (`verify` checks
+   every file.)
 3. **The kernel** starts its core modules (log, hardware layer, filesystem,
-   configuration, events, processes, display), then power monitoring on a
-   tablet, security (crypto, users, `securefs`), the theme manager, the network
-   stack, startup services (`/etc/rc.d/`) and cron. What loads depends on the
-   boot profile and the memory free ([§2.1](#21-the-boot-spectrum-etcbootcfg)).
-4. **Login** — the full login screen, or minimal authentication when memory is
-   very short.
-5. **Your theme** is applied, then the **first-boot tour** runs if you have not
-   seen it.
+   configuration, events, processes, display), then power management (battery
+   monitoring on a tablet), security (crypto, users, `securefs`), the theme
+   manager, the network stack, startup services (`/etc/rc.d/`) and cron. What
+   loads depends on the boot profile and the memory free ([§2.1](#21-the-boot-spectrum-etcbootcfg)).
+4. **Login** — the full login screen, or, when less than 32 KB of memory is
+   free after boot or the login screen fails to load, a low-memory prompt that
+   takes only root's password ([§3.3](#33-passwords-lockout--backoff)). The **first-boot tour** runs here, once per
+   account, if you have not seen it.
+5. **Your theme** is applied.
 6. **The shell** — the panels interface, or the command line (`ui = "cli"`, or
    automatically on a machine under 1.5 MB). Both run the same commands.
+
+A headless server stops after step 3: it runs its services, with no login and
+no shell, until a screen, a GPU and a keyboard are attached while it runs
+([§1.2.1](#121-what-the-installer-asks)).
 
 ## 3. Logging In, Users & Tiers
 
 ### 3.1 Tiers
 
+Every account has one of four tiers, which decides what it may do. (These are not the hardware tiers of [Chapter 1](#1-what-tos-is) or the network trust tiers of [§8.1](#81-trust-tiers).) Each tier can also do everything the tiers above it in the table can.
+
 | Tier  | Name  | Can do |
 |-------|-------|--------|
-| 0 | GUEST | read `/public`, no writes |
+| 0 | GUEST | read `/public` ([§5.1](#51-layout--permissions)) and most system files; read/write `/tmp` |
 | 1 | USER  | own home + `/public` + `/tmp` read/write |
-| 2 | ADMIN | manage users, system config, mounts, packages |
-| 3 | ROOT  | full system access (single rescue account) |
+| 2 | ADMIN | system config, mounts, packages; resetting the password of any account that does not outrank them; managing ordinary accounts only if root allows it ([§3.3](#33-passwords-lockout--backoff)) |
+| 3 | ROOT  | full system access; the `root` account is the rescue account |
 
 ### 3.2 First boot
 
-There is nothing to log in to yet: the first boot opens root's session by itself
-and asks you to set root's password before anything else. Until you do, that
-session sits at GUEST tier with a *password-change-only* token, so the default
-password `root` can't be used to do anything else. If that step doesn't finish,
-the login screen takes `root` / `root` and asks again. A role-aware tutorial
-then walks you through the basics.
+There is nothing to log in to yet: the first boot opens root's session by itself and shows First Boot Setup, a box with **New password** and **Confirm** fields, where you set root's password (6 to 64 characters) before anything else. Until you do, root's password is `root`, and a session opened with it is held at GUEST tier and shows only First Boot Setup. The one exception is the emergency shell, which TOS starts only if its own shell fails to load: it accepts `root` and can read every file. If the step doesn't finish, the next boot asks again.
+
+Once the password is set, a tour walks you through the basics and leaves you at the shell; it runs once per account, and you can skip it. On later boots the login screen asks for a username (at first the only account is `root`), then a password, each followed by Enter.
+
+Write the password down: root is the rescue account. If a password you are sure of is refused, it is probably the backoff in [§3.3](#33-passwords-lockout--backoff), which refuses even the right password for a while: wait five minutes before deciding it is forgotten. If it really is forgotten, another account at ROOT tier can set a new one with `passwd root` (make one in advance with `useradd <name>`, then `usermod <name> root`). Root's keychain ([§5.2](#52-trash-vault--keychain)) still opens only with the old password afterwards, so what is in it is out of reach. Without such an account, the only way back is the one below.
+
+**If `/etc/users.dat` is lost.** When that file is missing or cannot be read at boot, TOS starts over as if this were the first boot: only root, with the password `root` (and, at the Open security level, the guest account), and the prompt above. Every other account is gone too, though home folders stay; their keychains, like root's, are then out of reach. So a first-boot prompt on a machine that already had accounts means the file was lost or damaged. A file that cannot be read is kept as `/etc/users.dat.bad` (`.bad2` and so on when there is one already), because a machine short of memory cannot read a good one either: log in as root, put it back with `cp /etc/users.dat.bad /etc/users.dat`, and `reboot`. Whoever is at the screen then sets root's password, so set it at once. This is also the way back from a forgotten root password when no other account has ROOT tier, for someone with the drive in hand: put the drive in another computer, delete `/etc/users.dat` on it, and boot TOS again.
+
+Once the machine is set up the way you want it, take a baseline with `srm baseline --full` ([§9.3](#93-srm--system-repair--maintenance)). The recovery menu's check and restore ([Chapter 17](#17-recovery--troubleshooting)) compare against it, and nothing takes one for you.
 
 ### 3.3 Passwords, lockout & backoff
 
-Passwords are salted and stretched (SHA-256 via the data card, or a software
-KDF). The user DB (`/etc/users.dat`) is admin-readable only and stores no
-plaintext. After repeated failures an account auto-locks (except the `root`
-rescue account); an **exponential login backoff** applies to *every* account, so
-even `root` can't be brute-forced quickly: after three wrong passwords each
-attempt waits 5 seconds, doubling up to 5 minutes. The wait is real time, the
-count survives a reboot, and rebooting never shortens a wait. `sudo`'s
-elevation password gets the same backoff, per account. Login never reveals
-whether a username exists or is locked — wrong credentials always get the same
-generic error.
+A password is 6 to 64 characters: letters, digits, spaces and the ordinary symbols, but no accented letters. Passwords are salted and stretched by a key-derivation function that runs in software, the same on every machine, with or without a data card. The user DB (`/etc/users.dat`) is admin-readable only and stores no plaintext.
 
-Commands: `passwd` (change your own; an admin can reset another account's with
-`passwd <user>`); (admin) `users`; and (root) `useradd`, `userdel`,
-`usermod <user> lock|unlock|admin|user|root`.
+- **Lockout** (Standard security level only): five wrong passwords in a row lock an account, except the `root` rescue account, until it is unlocked with `usermod <user> unlock`.
+- **Backoff** (every account, `root` included, so even `root` can't be brute-forced quickly): after three wrong passwords, each further attempt must wait 5 seconds after the last failure, doubling up to 5 minutes. The wait is real time, the count survives a reboot, and rebooting never shortens a wait. **During a wait, even the right password is refused** with the usual error; the refused attempt does not add to the count. `sudo`'s elevation password gets the same backoff, per account.
+- **The login screen's pause:** after each failure the screen also pauses, for 2, 5, 15, then 60 seconds, and shows the longer pauses as "wait 5s" and so on. From the seventh wrong password in a row the backoff is longer than the pause shown, so if the right password is refused then, wait five minutes and try once more.
+- **The low-memory prompt** (root only, when memory is short; [§2.5](#25-what-happens-during-boot-in-order)) adds rules of its own: 5 tries, with waits of 2, 4, 8 and 16 seconds between them, then the machine reboots and the prompt stays locked for a while, usually a minute or more. The backoff above applies here too, so after three wrong passwords even the right one is refused until its wait is over. Other accounts cannot log in until more memory is free.
+- **Messages:** a wrong password never reveals whether a username exists or is locked — it always gets the same generic error. Only the right password on a locked account is told that the account is locked.
 
-**Who manages accounts is the operator's choice.** It is root only unless the
-installer was told otherwise, or root runs `users manage admins`. Then an admin
-may add, remove, lock and unlock ordinary accounts too, but never touches
-another admin or root, and never makes one: that stays root's. `users manage`
-says which it is, and `users manage root` takes it back.
+Commands: `passwd` (change your own); (admin) `passwd <user>` and `users`; and `useradd`, `userdel` and `usermod <user> lock|unlock|admin|user|root`, which are root's unless root lets admins manage ordinary accounts (below).
+
+**Who manages accounts is the operator's choice.** It is root only unless the installer was told otherwise, or root runs `users manage admins`. Then an admin may add, remove, lock and unlock ordinary accounts too. Doing any of that to an admin or root, and making any account an admin or root, stays root's. `users manage` says which it is, and `users manage root` takes it back.
+
+Password resets are not part of that choice. Under either setting, any admin can reset the password of any account that does not outrank them, another admin's included.
 
 ---
 
@@ -475,8 +555,10 @@ says which it is, and `users manage root` takes it back.
 
 ## 4. The Shell
 
-TOS has **two interfaces and one command set**. The **panels** TUI is the
-default; the **CLI** is a plain scrolling prompt. They dispatch through the same
+TOS has **two interfaces and one command set**: the **panels** TUI and the
+**CLI**, a plain scrolling prompt. Which one a seat starts in is the `ui` boot
+setting ([§2.1](#21-the-boot-spectrum-etcbootcfg)); left unset, it is the panels
+on a machine with 1.5 MB of memory or more and the CLI below that. They dispatch through the same
 command registry, so every command works in both — including pipes, redirects,
 quoting, `sudo`, and commands added by installed packages. The exceptions are
 the full-screen apps (`monitor`, `settings`, `desktop`, `chat`, `edit`): typed
@@ -490,23 +572,24 @@ Move between them whenever you like:
 | From | To the CLI | To the TUI |
 |---|---|---|
 | a prompt or command line | `cli` | `tui` |
-| the quit menu (**F10** or **Ctrl+Q**) | `[4] CLI Mode` | — |
-| at boot, for every seat | Boot Settings → Interface → `cli` | → `home` (or `split`) |
+| the quit prompt (**F10**, in the panels) | `[4] CLI Mode` | — |
+| at boot, for every seat (admin) | `bootsettings ui cli` | `bootsettings ui panels` (or `split`) |
 
 The CLI loads command groups **as you use them**, so a session that only touches
-files never parses the admin or extras command files at all. That makes it the
-lightest way to run TOS, which is why it is also what a seat falls back to if the
-panels interface cannot load.
+files never parses the admin or extras command files at all. That keeps its
+memory use low, which is why it is also what a seat falls back to if the panels
+interface cannot load.
 
-**What the CLI genuinely cannot do** is the handful of things that *are* the
+**What the CLI cannot do** is the handful of things that *are* the
 panels interface rather than commands: the tabbed viewer and editor, the Desktop,
 and live-refreshing tabs. Ask for one at the prompt and it will say so and tell
-you what to type instead (`watch` covers live refresh; `tui` then `edit` covers
-the editor). Everything else is the same program.
+you what to type instead (a live view runs once, and `tui` then the command
+gives the live one; `tui` then `edit` covers the editor). Everything else is
+the same program.
 
-> Below the CLI there is one more layer you will hopefully never see: the
-> **emergency terminal**, which the kernel runs when no shell could start, after a
-> root password. It has the recovery basics — `ls`, `cat`, `mem`, `df`, `log`,
+> Below the CLI there is one more layer: the **emergency shell**, which the
+> kernel runs when no shell could start, after a root password
+> ([Chapter 17](#17-recovery--troubleshooting)). It has the recovery basics — `ls`, `cat`, `mem`, `df`, `log`,
 > `verify`, `srm status|scan|repair`, `reboot`, `shutdown` — and depends on nothing
 > the other two need: `df` asks the disks directly, `log` falls back to the file
 > on disk, and `srm` says so if it cannot load. See [§9.3](#93-srm--system-repair--maintenance).
@@ -515,7 +598,9 @@ the editor). Everything else is the same program.
 
 Panels opens on **Home**: one tab with two views. The tile grid and the file
 list are two ways of looking at the same tab, and **F2 flips between them**.
-The bottom four rows — summary rail, output, command prompt, status bar — are
+The menu bar runs across the top ([§4.1.3](#413-the-menu-bar-is-yours)); the bottom four rows are the
+summary rail (a one-line summary of the view), the output area (where a
+command's results land), the command prompt and the status bar, and they are
 identical in both, so the prompt is never somewhere else and a command's output
 lands where the last one did. The status bar carries a `View:` widget saying
 which half you are looking at.
@@ -523,36 +608,66 @@ which half you are looking at.
 | Key | Action | Key | Action |
 |-----|--------|-----|--------|
 | F1  | Help | F2 | **Flip the view: tiles / files** |
-| F3  | View file | F5 | Copy |
-| F6  | Move/rename | F7 | Mkdir |
-| F8  | Delete | F10 | Quit |
+| F3  | View file | F4 | Close the current tab (an unsaved edit asks `[y]Close [n]Cancel`, and y discards it) |
+| F5  | Copy | F6 | Move/rename |
+| F7  | Mkdir | F8 | Delete |
+| F3, F6, F7, F8 on the tiles | Tile menu, move, new shortcut, hide ([§4.4](#44-the-tiles-view--the-settings-app)) | | |
+| F9  | Open the menu bar | F10 | Quit prompt |
 | Tab | Next tab (on an empty command line) | PgUp/PgDn | Page the tiles / the list |
 | Alt+1-9 | Quick-launch a tile on this page | Ctrl+P / Ctrl+N | Command history |
 | Shift+arrows | Select text | Ctrl+Insert | Copy the selection |
 | Shift+Insert / ^V | Paste | Shift+Delete / ^X | Cut |
 | Ctrl+T | System Monitor | Ctrl+C | Interrupt foreground |
 
-F2 is the `view` action in `/tos/shell/keys.lua`, so it is rebindable like any
-other — see [§4.1.2](#412-one-set-of-shortcuts-and-theyre-yours). Every legend
+From any other tab F2 goes to Home and leaves that tab open; Tab on an empty
+line there comes back to it.
+
+F2 is the `view` action, so it is rebindable — see [§4.1.2](#412-one-set-of-shortcuts-and-theyre-yours). Every legend
 that names it reads the live binding, so a rebind re-labels the screen too.
 
+In key names, `^` means Ctrl: `^V` is Ctrl+V.
+
 **Anything printable goes to the prompt.** That is what a CLI-first machine
-owes you, and it is why two bindings moved when Home merged: quick-launch is
-`Alt+1-9` (a bare `1` types a `1`), and command history is `Ctrl+P` / `Ctrl+N`
-(the arrows drive the selection in whichever view is up, with no focus mode to
-learn). Tab still completes when there is something on the line to complete;
-on an empty line it moves to the next tab.
+owes you, and it is why quick-launch is `Alt+1-9` (a bare `1` types a `1`) and
+command history is `Ctrl+P` / `Ctrl+N` (the arrows drive the selection in
+whichever view is up). Tab completes when there is something on the line to
+complete; on an empty line it moves to the next tab, and a program
+backgrounded with `^B` (below) is one of those tabs.
 
 The file-operation keys — F3, F5, F6, F7, F8 — act on the file list, so they
 are live only in the files view. F8 will not delete something you cannot see.
+Over the tiles, four of them arrange the tiles instead ([§4.4](#44-the-tiles-view--the-settings-app)).
+The arrows select a file or folder, Enter opens a folder (or `..` to go up),
+and Backspace on an empty command line goes up a level; then:
 
-**F10 / Ctrl+Q** opens the quit prompt: `[1] Reboot · [2] Shut down ·
-[3] Log out · [4] CLI Mode · [Ctrl+Q] Cancel`. CLI Mode hands this seat to the
-command line without ending your session — `tui` brings the panels back.
+- **F3** views the selected file.
+- **F5** marks the selected item for copying. Go to the folder you want and
+  press **F5** again to paste a copy there; it asks before overwriting, and
+  Ctrl+Q at the prompt drops the mark.
+- **F6** moves the selected file (not a folder) to a path you type; move or
+  rename a folder with `mv` at the prompt.
+- **F7** makes a folder, asking for its name.
+- **F8** asks, then moves the selected item to your trash
+  ([§5.2](#52-trash-vault--keychain)). Under `/tos`, `/etc`, `/var` and `/usr`
+  it is deleted for good, and so is anything a guest deletes, who has no trash. The dialog
+  says which it will be.
+
+**F10** opens the quit prompt from any tab: `[1]Reboot [2]Shut down
+[3]Log out [4]CLI Mode [^Q]Cancel`. All four close your tabs. If an editor tab
+has changes that are not saved, a box names the file and asks first: **Stay**
+goes back, where Ctrl+S in the tab saves it, and **Leave** drops the changes.
+A program you left open with `^B` is named the same way, and ends when you leave.
+The commands `reboot`, `shutdown`, `logout` and `cli` ask the same.
+Reboot and Shut down can be
+refused: below ADMIN, while other operators are logged in. CLI Mode hands this
+seat to the command line without ending your session — `tui` brings the panels
+back. At the command prompt itself, Ctrl+Q clears the line and drops any file
+marked with F5.
 
 The CLI's own keys are the ordinary line-editing ones: **↑/↓** history,
 **←/→ Home/End** to move within the line, **Tab** to complete a command name or
-path, **Ctrl+Q** to clear the line.
+path, **Ctrl+Q** to clear the line. The CLI has no quit prompt; `exit` logs
+out.
 
 #### 4.1.1 Esc belongs to Minecraft, not to TOS
 
@@ -565,51 +680,46 @@ Everything in TOS follows one convention instead:
 
 | To do this | Press |
 |---|---|
-| Quit a full-screen program | **Q** — or **Ctrl+Q** where Q would be typed (the editor, `write`, `calc`) |
+| Close a full-screen program or tab | **Ctrl+Q** (view tabs and the package picker also take plain **Q**; the editor asks to save first) |
 | Cancel a prompt or a dialog | **Ctrl+Q** |
-| Quit, anywhere, always | **F10** |
+| Reach Reboot, Shut down, Log out or the CLI | **F10**, in the panels |
 
 Esc is still *accepted* wherever it does no harm, in case a future
 OpenComputers build or an emulator delivers it — but nothing in TOS requires it,
 and no help text will tell you to press it. If you find one that does, it's a
-bug: `usr/lib/tests/test_no_esc_exit.lua` exists to catch exactly that.
+bug.
 
 #### 4.1.2 One set of shortcuts, and they're yours
 
-Every program TOS ships reads the **same** keybind table, so the combination
-that closes one closes all of them:
+TOS's own programs read **one** keybind table for closing, switching the view
+and the clipboard, so the combination that closes one closes all of them:
 
 | Action | Default | Means |
 |---|---|---|
-| `quit` | **^Q**, F10 | Close the current program, prompt or dialog |
-| `help` | **F1** | Show the program's help |
-| `save` | **^S** | Save |
-| `find` | **/** | Filter or search within a list |
-| `refresh` | **^R** | Re-read and redraw |
+| `quit` | **^Q**, F10, Esc | Close the current program, prompt or dialog (in the panels F10 opens the quit prompt instead; Esc is accepted but never reaches TOS under Minecraft, [§4.1.1](#411-esc-belongs-to-minecraft-not-to-tos)) |
 | `view` | **F2** | Switch the view (on Home: tiles ⇄ files) |
 | `copy` | **Ctrl+Insert** | Copy the selection |
 | `cut` | **Shift+Delete**, ^X | Cut the selection |
 | `paste` | **Shift+Insert**, ^V | Paste the clipboard |
 
-`view` arrived with the merged Home
-surface, and it is here rather than hard-wired into the shell for the reason
-this table exists at all: "flip to the other view" is something an operator
-will want to rebind, and one rebind should re-label every screen that mentions
-it. It does.
+The table also has `help` (F1), `save` (^S), `find` (/) and `refresh` (^R), but
+no program reads those four yet: help is F1, the editor saves on ^S and finds on
+^F, the package picker filters on `/` and the Monitor refreshes on `r`, all
+fixed, so rebinding those four changes nothing. F10's quit prompt in the panels
+is fixed too: taking F10 off `quit` does not remove it. A rebind of `view`
+re-labels every legend that names it.
 
 ```bash
 keys list                # the table, and which entries you've changed
 keys set view F12        # give the view flip a different key
-keys set quit F4         # rebind one
-keys set find ^F
+keys set quit ^W         # rebind one
 keys reset quit          # back to the default
 keys reset               # all of them
 ```
 
 **Copy is `Ctrl+Insert`, not `Ctrl+C`, and that is not a style choice.** The
-kernel takes `Ctrl+C` to interrupt whatever is running and *blanks the signal* —
-it never reaches a program at all, which is why the editor's old
-"Ctrl+C = copy line" help line had never once worked. DOS and Norton Commander
+kernel takes `Ctrl+C` to interrupt whatever is running and *blanks the key* —
+no program ever sees it as a keystroke. DOS and Norton Commander
 landed on `Ctrl+Insert` / `Shift+Insert` / `Shift+Delete` for exactly the same
 reason, a decade before `^C`/`^X`/`^V` existed. `^X` and `^V` are free, so they
 work too. `keys set copy ^C` is refused with the reason.
@@ -618,20 +728,32 @@ Add **`--system`** to change them for every user (`/etc/keys.cfg`, admin);
 without it they're yours alone in `~/.keys.cfg`. Keys are written the way you'd
 say them — `^Q`, `Ctrl+S`, `F10`, `/` — never scancodes.
 
-A rebind **replaces** rather than adds, so `keys set quit F4` means *only* F4;
+A rebind **replaces** rather than adds, so `keys set quit ^W` means *only* ^W;
 otherwise you could never take a binding away. Give several to keep several:
-`keys set quit ^Q F10 F4`.
+`keys set quit ^Q F10 ^W`.
 
 **Three chords belong to the kernel** and can't be rebound, because it consumes
 them before any program sees them — accepting a rebind would write a setting
 that silently does nothing:
 
+| Chord | What it does |
+|---|---|
 | `^B` | background the current program — it waits as a chip in the top bar; Tab on an empty line (or a click on the chip, with the `mouse` add-on) brings it back, right-click closes it |
 | `^T` | switch tasks / open the Monitor |
-| `^C` | interrupt the foreground program |
+| `^C` | interrupt the foreground program; twice in a row stops it |
 
-Some programs keep an older key alongside the standard — `ttt` and `snake` still
-quit on plain **Q** — because taking away muscle memory buys nothing. What
+One `^C` only tells the program: it arrives as the signal `interrupted`, the name
+OpenOS has for it, and a program that knows it can put things away and leave
+(`calc`, `write` and `pic` treat it as `^Q`). A second one
+within a second and a half stops the program wherever it is waiting, and you are
+back at the prompt with `^C` printed. At the prompt itself `^C` clears the line.
+Some programs catch that and go on, as one does that starts its own work again
+whenever it fails: two more within five seconds end it whatever it catches, and
+two more after that end the shell it runs in, which logs you out. So do two of
+them in a shell that no longer answers.
+
+Some programs keep an older key alongside the standard — the `ttt` and `snake`
+add-ons still quit on plain **Q** — because taking away muscle memory buys nothing. What
 changed is which one they *advertise*, and their footers read the live binding,
 so they can't tell you a key that isn't bound any more.
 
@@ -641,8 +763,31 @@ programs feel like one system.
 
 #### 4.1.3 The menu bar is yours
 
+The bar shows what belongs to the tab in front, and then the general menus.
+Home has **File** and **View** over the file list and **Desktop** over the
+tiles; the editor and a text in a tab have **File**, **Edit** and **Search**.
+Other tabs bring their own, an add-on's too. Where the row is too short for all
+of it, Tools, Settings and System give way, in that order; they are on Home.
+
+**F9** opens the bar and closes it again. The arrows choose and Enter does it. A
+letter goes to the entry that begins with it, and does it when it is the only
+one (Log Out, Reboot, Shut Down and CLI Mode wait for Enter). With the mouse
+driver, click.
+
+Beside an entry are the command that does the same, on a screen of 80 columns or
+more, and its key. The last row of the screen says it too, with the name of the
+file or tile that is lit. An entry that cannot be used now is grey, or in
+brackets on a one-colour screen, and the last row says why: no file is selected,
+nothing to undo, only an administrator can.
+
+The bottom row of a tab says what matters there: in the editor, the line and
+column, whether the text is saved, and its size. Then come the keys, which can be
+clicked. From 100 columns on, the widgets you picked for Home's status bar are at
+its right end.
+
 The bar across the top is a **default, not a fixture**. `menu show` prints it as
-it currently stands; everything else edits it.
+it currently stands, `menu list` (or plain `menu`) lists your edits, and the
+rest edit it. (The Tetris example needs the `tetris` add-on.)
 
 ```bash
 menu show                        # the bar as it is right now
@@ -659,7 +804,8 @@ menu reset                       # back to the built-in bar
 Add **`--system`** to any of those and the change lands in `/etc/menu.cfg` — the
 machine's bar, seen by every user, admin-only. Without it, changes are yours
 alone in `~/.menu.cfg`. A user edit is applied *after* the system one, so you can
-hide something the machine added.
+hide something the machine added. An entry you add or move stays on the bar over
+both views, whichever menu it is in.
 
 **It is an edit list, not a replacement bar,** and that is deliberate: a saved
 copy of the whole bar goes stale the moment TOS gains a command. Your edits ride
@@ -693,19 +839,25 @@ Dialogs were originally reserved for dangerous or important *actions* —
 can reach**: `kernel.notify`. A background service, an add-on's network
 handler, a sandboxed package command — none of them can draw (another process
 may own the screen), so they *post* a notice and the shell that owns the
-display raises the box on its next idle tick. The Intercom rides this: an
-announcement at `alert` or above becomes a dialog on every listening machine
+display raises the box on its next idle tick. The Intercom add-on rides this:
+by default an announcement at `alert` or above becomes a dialog on every
+listening machine, and each machine can change that level
 ([§8.5](#85-the-intercom-announcement-system-add-on)). A package asks for the `notify` capability to do the same.
 
 **The rate limits are what make that safe.** A modal any program can raise is
 a way to lock you out of your own computer — by accident, from a service stuck
-in a retry loop, as much as on purpose. So the facility enforces a floor
-nobody can opt out of: at least 10s between notices from the same source, at
+in a retry loop, as much as on purpose. So the facility enforces these limits
+for every program: at least 10s between notices from the same source, at
 least 3s of quiet after *any* dialog is dismissed (you always get your keyboard
-back), at most 8 waiting, and a 2-minute expiry so a notice raised while nobody
-was looking can't ambush someone later. A refused notice is still written to
+back), and at most 8 waiting. A notice not shown within 2 minutes is dropped,
+so one raised while nobody was looking can't ambush someone later; a program
+can ask for longer, up to an hour. A refused notice is still written to
 the log — it just doesn't get to interrupt. Programs layer their own policy on
 top of this floor, never underneath it.
+
+At the **command line** there is no box to draw, so a notice is a question: its
+text, who sent it, and its buttons by number, above the prompt. What you were
+typing is put back once you have answered.
 
 On a multi-seat machine every seat raises each notice once, and the first
 operator to answer settles it for everybody.
@@ -715,8 +867,8 @@ operator to answer settles it for everybody.
 #### 4.1.5 Selecting text, and the clipboard
 
 **Hold Shift and use the arrows.** It works at the command prompt, in the
-editor, and — a line at a time — in any view buffer, which is where a command's
-output goes. With the mouse add-on installed, click and drag does the same
+editor, and — a line at a time — in any view buffer (a tab that shows a
+command's output or a file you are viewing). With the mouse add-on installed, click and drag does the same
 thing. An arrow *without* Shift always drops the selection, so a selection
 never outlives what you can see.
 
@@ -728,15 +880,16 @@ never outlives what you can see.
 
 With **nothing** selected, copy and cut take the whole line. At the
 prompt with nothing selected *and* nothing typed, copy takes the **path of the
-file under the cursor**, which is the short answer to "how do I get this path
+file under the cursor** in the files view, which is the short answer to "how do I get this path
 onto the command line".
 
-**One clipboard.** Text copied in the editor pastes at the prompt; a run of
+**One clipboard.** Text copied in the editor pastes at the prompt, into Chat
+and into the search of Actions, and so does what you copied outside the game; a run of
 output copied from a view buffer pastes into a file you are editing. It is
 **per seat** — two people at two screens do not read each other's copies — and
-it is **cleared at logout**, because a seat is a screen the next person walks
-up to and what you copied is sometimes a password on its way to a prompt.
-Switching to the CLI with `cli` is not a logout and keeps it.
+it is **cleared when you log out**, because a seat is a screen the next person
+walks up to and what you copied is sometimes a password on its way to a
+prompt. Switching to the CLI with `cli` is not a logout and keeps it.
 
 It is bounded (512 lines / 16 KB) because it is RAM on a machine that considers
 192 KB of free memory a good day. When a copy hits the cap it says so rather
@@ -752,91 +905,202 @@ clip set some text       # put text on it from a script
 clip clear
 ```
 
-**`F5` and `F6` in the file list are a different clipboard.** They mark and copy
+**`F5` in the file list is a different clipboard.** It marks and copies
 *files*. Two verbs that share an English word; keeping them apart is deliberate,
 because one "paste" that means two things depending on invisible state is worse
 than two names.
 
 ### 4.2 The command line
 
-Supports pipes (`cmd1 | cmd2`), redirect (`> file`), append (`>> file`), input
-(`cat < file`, `grep word < file`), command
-history (up/down), and per-process environment variables (`env`, `export KEY=VAL`).
+The command line supports pipes (`cmd1 | cmd2`), redirect (`> file`), append
+(`>> file`), input (`cat < file`, `grep word < file`), command history
+(Ctrl+P / Ctrl+N in the panels, ↑/↓ at the CLI), and per-process environment
+variables (`env`, `export KEY=VAL`).
+A file name with a space in it goes in quotes: `echo hi > "my file.txt"`. Only a
+command's output goes into the file or down the pipe. What went wrong is shown
+to you instead, and a command that failed outright leaves the file as it was.
 `a && b` runs `b` only if `a` succeeded, and `a || b` only if it failed,
 left to right as in other shells: `mkdir /tmp/x && cd /tmp/x || echo no`. A
 command *failed* if it printed an error or was refused (what `why` explains).
 In a chain, a full-screen program runs to its end before the next command, and
-all the output is shown when the chain ends. There is no `;` and no `$?`;
-quoted, `&&` and `||` are just text.
-Unqualified program names resolve only against system bin dirs (`/bin`,
-`/usr/bin`, `/tos/shell`) and *safe* `PATH` entries — a disk under `/mnt` can't
-shadow a system binary.
+all the output is shown when the chain ends. Ctrl+C on a program stops the rest
+of its line too: nothing after it runs, and a file its output was going to stays
+as it was. There is no `;` and no `$?`;
+inside quotes, `&&` and `||` are plain text. Inside `"` a `$NAME` is still looked
+up, inside `'` nothing is, and a character after a backslash is itself, except
+inside `'`: `\$`, `\|`, `\"`. File names take no wildcards:
+`rm *.log` looks for a file with that very name (`find` does take a pattern).
+Unqualified program names resolve only against the system bin dirs (`/bin` and
+`/usr/bin`), so a disk under `/mnt` can't shadow a system binary.
+`export PATH=...` is for programs that read it: it does not change where the
+shell looks. A file from anywhere else runs with `run` (ADMIN).
 
 ### 4.3 The editor
 
-`edit <file>` — **ADMIN** — opens an editor tab with undo, find/replace, clipboard,
-Lua syntax coloring. Ctrl+S save, Ctrl+Q close, Ctrl+F find, Ctrl+H replace, Ctrl+Z
-undo.
+`edit <file>` — **ADMIN** ([§3.1](#31-tiers)) — opens an editor tab with undo,
+find/replace, clipboard and Lua syntax coloring. It is part of the panels: at
+the CLI, type `tui` first. Ctrl+S saves, Ctrl+Q closes (with unsaved changes it
+asks `Save? [y]es [n]o [c]ancel`), Ctrl+F finds, F3 goes to the next one and
+then round to the first, Ctrl+H replaces, Ctrl+G goes to a line, Ctrl+Z undoes
+one run of typing, paste or other change at a time, and Tab inserts two spaces.
+F9 has all of it as menus, and **File → Run** for a saved `.lua` file. F2 goes to
+Home and leaves the text open.
+
+Below ADMIN, `edit` is refused; select a file in the files view and choose
+**View → Edit File** in the menu bar (F9), which opens it for anyone and saves
+wherever they may write. A new file starts with a redirect
+(`echo some text > ~/notes.txt`, `>>` to add a line), or in the `write`
+add-on if it is installed ([§11.2](#112-write--the-word-processor-add-on)).
 
 ### 4.4 The tiles view & the Settings app
 
 The **tiles view** of Home (F2, or `desktop`, or System → Desktop) is a tile
-home screen: the built-in apps (Monitor, Chat, Mail, Settings, Help, Tutorial,
-Log Out, and Tape Menu when a tape drive is present) plus one tile per command
-an installed package provides, and your personal `~/.launcher.cfg` entries.
+home screen: the built-in apps (Monitor, Settings, Help, Tutorial, Log Out and
+[Actions](#45-actions-what-can-be-done-in-words); Chat with a network; Mail with
+the mail add-on and a network; Tape Menu with a tape drive; Chat, Mail and Tape
+Menu are hidden from guests), the shortcuts you make, your personal
+`~/.launcher.cfg` entries, and one tile per command an installed package provides.
 Opening a tile runs the command through the normal executor — same tier gates,
 same output, and the output lands on the same rows it would have if you had
 typed it, without the tiles moving under your hand.
 
 There is no *Files* tile: F2 is the way to the file list, and the legend two
 rows under the grid says so. Arrows + Enter move and open, `Alt+1-9`
-quick-launches by the numbers on the current page, PgUp/PgDn page. With the
+quick-launches the tile at that place of the page (left to right, top
+to bottom, empty places counted), PgUp/PgDn page. With the
 mouse add-on you can click a tile, click the `‹ ›` markers on the band rail to
 page, or click the `F2` legend itself. On a Tier-1 mono screen the grid becomes
 a numbered list — the same model, degraded presentation, with the band rail
 saying which page you are on.
 
-More tiles than fit on a page are **paginated, not dropped**: the band rail
-above the grid reads `‹ page 1/2 › · 27 tiles · 15 shown · PgDn next page`, so
-the cap is never silent.
+**Arrange it.** Every tile can go to any place, with empty places between them:
+
+| Key | On the tiles |
+|---|---|
+| F3 | The menu of the selected tile |
+| F6 | Carry it: the arrows, `1`-`9` or PgDn choose the place, Enter puts it there, the quit key leaves it where it was. Onto another tile, the two change places |
+| F7 | Make a shortcut. What stands at the prompt goes into it |
+| F8 | Hide the tile, or delete it when it is a shortcut |
+
+The **Desktop** menu (F9) has all of it, with *Name and Sign*, *From Last
+Command*, *Hidden Tiles*, which brings a tile back, and *Reset Desktop*. With
+the mouse add-on, drag a tile to its place, and right-click a tile or an empty
+place for its menu.
+
+A tile nobody placed takes the first empty place, so a package you install shows
+up without moving the others, and one you remove leaves its place empty. On
+another size of screen the tiles keep their order and close up; on the one they
+were arranged on they are where you put them.
+
+**Shortcuts.** A shortcut is a name, a command line and a sign, and one tile then
+replaces the typing. A word in braces is asked for when you open it: `edit
+{File}` asks for *File*, `ping {Host}` for *Host*. An answer is one word of the
+command, whatever is in it. A brace that asks for nothing is `\{`. *Make Shortcut* in the file list's File menu, or
+in a file's own menu, makes one that opens that file or goes to that folder. A
+shortcut runs as if you had typed it, with your rights and no others.
+
+At either prompt, `desktop` does the same: `desktop add Edit edit {File}`,
+`desktop move Edit 7`, `desktop hide Tutorial`, `desktop list`. The full list is
+in [Chapter 14](#14-command-reference-alphabetical) and `man desktop`.
+
+It is kept in `~/.desktop.cfg`. An admin's `desktop default` makes their own
+layout the one everybody starts with who has not arranged theirs
+(`/etc/desktop.cfg`).
+
+More tiles than fit on a page are **paginated**: the band rail above the grid
+reads `‹ page 1/2 › · 27 tiles · 15 shown · PgDn next page`. Package tiles
+past 24 are left off with a "(+N more via the prompt)" note, except the ones you
+gave a place; your own `~/.launcher.cfg` entries past 12 are left off without one.
 
 What login lands on is per-user: the `landing` profile field, which now picks a
 *view* rather than a surface (`tiles` or `files`; the older `desktop` and
 `shell` spellings still work and mean the same two things). Unset, root gets
-files and everyone else tiles. Change it in **Settings → Home**.
+files and everyone else tiles, if at least 300 KB of memory is free at login
+(files otherwise). Change it on the Settings app's **Home** page.
 
-**Prefer separate tabs?** Boot Settings → Interface has a `split` setting: a
-Shell tab and a Desktop tab, with F2 cycling between them. `home` is the
-default, and everything above describes it.
+**Prefer separate tabs?** `bootsettings ui split` (admin) gives a Shell tab and
+a Desktop tab, with F2 cycling between them. The single Home tab is what
+`panels` gives, and everything above describes it.
 
-The **Settings app** (`settings`, or Settings → Settings App) is four pages of
+The **Settings app** (`settings`, or Settings → Settings App) is five pages of
 forms: **Appearance** (theme preset with live preview, then "Save as my
-theme"), **Status Bar** (widget checkboxes, saved immediately), **Home**
-(the landing choice), **System** (buttons for `bootsettings`, `users`,
+theme"), **Status Bar** (widget checkboxes, saved immediately in
+`~/.statusbar.cfg`; a guest's last until they log out, and an admin can give
+theirs to everybody who has picked none), **Home** (the landing choice),
+**Language**, **System** (buttons for `bootsettings`, `users`,
 `doctor`, `about`; admin buttons hidden below ADMIN tier). Tab switches page,
-Left/Right changes a value, Enter applies.
+Left/Right changes a value, Enter applies. The menus (F9) go to a page by name
+and try, save or forget a theme; the bottom row says when what you see has not
+been saved.
+
+### 4.5 Actions: what can be done, in words
+
+**Actions** (the tile, Help → *Find an Action*, or `actions`) is a list of
+everyday jobs by subject: accounts, files, disks, backups, the network, sharing,
+services and timed jobs, add-ons, your own settings and the machine. It is for
+when you know what you want and not what it is called. It has only what your
+account may do and this machine can, as `help` does.
+
+Type to search it, `trash` or `password` for example; Left and Right go from
+subject to subject, and Enter does the row that is lit. A box asks for what the
+command needs, and offers what there is to choose from: the accounts, the disks
+that are mounted, the services, the machines that were heard, the files in the
+trash. Left and Right choose, or a letter does. The box shows the command line it
+makes, so the next time you can type it, and *Do It* runs that line as if you
+had typed it, with the same tier checks. The box never asks for a password:
+`passwd`, `useradd` and `vault` ask for theirs themselves.
+
+A short answer stands under the list. A long one, or a program, opens a tab of
+its own. *Put on the Desktop* in the tab's menu (F9) makes a tile that opens that
+one box, such as `actions open lock`.
+
+At the command line `actions` prints the list with what to type, and
+`actions disk` only what is about disks.
 
 ## 5. Files & the Filesystem
 
 ### 5.1 Layout & permissions
 
-`securefs` enforces per-user ACLs on every user-level op:
+`securefs` checks every user-level file operation against these rules (tiers
+as in [§3.1](#31-tiers)):
 
 - `/public` — everyone reads; USER+ writes.
 - `/home/<user>` — owner (or admin) only.
 - `/root` — root only.
 - `/tmp` — everyone read/write.
-- `/tos`, `/etc`, `/var`, `/usr` — system; readable by users, writable by ADMIN+
-  (and a protected core that even admins can't overwrite via securefs).
+- `/var/mail/<user>` — that user reads it, admins read and write it, nobody
+  else.
+- `/tos`, `/etc`, `/var`, `/usr` — the system. Readable by every account,
+  except the secrets and logs that only admins may read (such as
+  `/etc/users.dat`, `/etc/trust.dat`, `/var/log` and `/var/crash`). Writing
+  there is blocked by the protected core, below, except for the few files
+  admins have to change (such as `/etc/tos.cfg`, `/etc/hostname` and
+  `/var/log`; `/etc/users.dat` gets past the guard too, but only root may
+  write it).
+- Everywhere else, `/mnt` included — USER+ reads, ADMIN+ writes. So a USER
+  cannot write to a mounted disk, and a guest cannot even read one.
 
-Paths are normalized first (`..`, `.`, backslashes, NUL bytes all handled -
-tainted paths fail closed), so ACL checks can't be tricked.
+In short, a guest reads `/public`, which is its home folder and where it starts,
+and the system files, and can keep files only in `/tmp`. The more specific rule
+wins: `/var/mail/<user>` is private although `/var` is readable. Permissions go
+by these paths, not by file: there is no `chmod` or `chown`. To share a file
+with other accounts, put it in `/public`.
 
-**The protected core, and getting past it.** That last guard is
-defence-in-depth against a *tampered admin session*, not an ACL — it sits
-above the permission model and refuses regardless of tier. That made some
-ordinary operator work impossible: creating a file in `/etc`, clearing
-OpenOS's man pages out of `/usr/man`, tidying an install.
+Paths are normalized first (`..`, `.`, backslashes, NUL bytes all handled; a
+path that cannot be made safe is refused), so `..` and similar tricks do not get
+round the checks.
+
+**The protected core, and getting past it.** The system trees (`/tos`, `/etc`,
+`/var`, `/usr`, `/bin`, `/lib`) and the boot files (`/init.lua`, `/bios.lua`,
+`/install.lua`) refuse writes and deletes for every tier, root included, apart
+from the exempt files above; and `/home`, `/root` and `/public` themselves
+cannot be removed. A refused operation ends in `E-402 ERR_PATH_PROTECTED`
+(`why E-402` explains it). This
+guard is defence-in-depth against a *tampered admin session*, not an ACL — it sits
+above the permission model and refuses regardless of tier. With it on, some
+ordinary operator work cannot be done: creating a file in `/etc`, clearing
+OpenOS's man pages out of `/usr/man`, tidying an install. An admin who needs
+that asks root.
 
 Root can stand it down for their own session:
 
@@ -846,7 +1110,7 @@ protect off                    # stand the guards down (root only)
 protect on                     # put them back
 ```
 
-Admin cannot arm it — that would defeat the point — and it is per-session,
+An admin cannot stand it down — that would defeat the point — and it is per-session,
 so it dies at logout and can't be left on for whoever sits down next. Every
 path allowed through it is written to the kernel log with the path, because
 trusting the operator is not the same as keeping no record.
@@ -857,9 +1121,28 @@ makes it boot.
 ### 5.2 Trash, vault & keychain
 
 - **Trash:** `rm` moves files to per-user trash (use `--hard` to skip it);
-  `trash` lists/empties/restores (`trash restore <name>` undeletes).
-- **`vault`** — passphrase-based encryption of files, tapes, or in place.
-- **`keychain`** — a per-user passphrase stash, unlocked with your login password.
+  `trash` lists/empties/restores (`trash restore <name>` undeletes). The trash
+  holds at most 4 MB and 256 entries per user (`trashMaxMB` and
+  `trashMaxItems` in `/etc/tos.cfg` change that). When something new does not
+  fit, the oldest entries are deleted for good until it does, and the kernel
+  log records each one. A folder counts for everything in it. A file or folder
+  over the size cap by itself is refused, and `rm` points you to `--hard`. Files under `/tos`, `/etc`, `/var` and `/usr`
+  skip the trash and are deleted outright, and a guest has no trash, so `rm` is
+  permanent for them.
+- **`vault`** — passphrase-based encryption of files, tapes (with the tape
+  add-on), or in place: `vault encrypt <src> <dst>` and `vault decrypt <src>
+  <dst>`, or `encrypt-in-place` / `decrypt-in-place <file>`; `vault info <file>`
+  shows how a file was encrypted (Chapter 14 has the rest). A forgotten
+  passphrase cannot be recovered. Real encryption needs a Tier 2 or 3 data card. Without
+  one, `vault` falls back to a simple XOR cipher that hides the contents from a
+  casual look but not from anyone determined, and says so when it has.
+- **`keychain`** — a per-user passphrase stash, unlocked with your login
+  password: `keychain unlock`, then `keychain set <name>`, `get <name>`,
+  `list` and `lock` (Chapter 14). It needs a Tier 2 or 3 data card; without one it refuses to store
+  anything. The first unlock makes the stash, and what you type becomes its
+  key, so it asks twice: use your login password, which a later `passwd` keeps
+  in step. To start again, delete `~/.keychain.vault` (everything stored in it
+  is lost).
 
 ### 5.3 Disk pooling (JBOD, opt-in)
 
@@ -868,13 +1151,19 @@ Of Disks") pools them into a single mount: capacity is the sum, a read searches
 every member, and a write lands on whichever member already holds the file (or
 the emptiest one). It is a union mount — not striping or parity — so losing one
 member loses only *that* member's files, leaving the rest of the pool readable.
-securefs still applies per-user ACLs to the mount.
+securefs treats the mount like any other path outside the listed ones: USER
+reads, ADMIN writes ([§5.1](#51-layout--permissions)).
 
 JBOD is **off by default** (it reshapes the mount tree, so it's a deliberate
 choice). Turn it on with `bootsettings jbod on` and reboot, then manage pools
 with the `jbod` command (`jbod create /mnt/pool <disk> <disk>`, `jbod list`,
-`jbod destroy /mnt/pool`). Pools persist in `/etc/jbod.cfg` and re-mount each
-boot. See `man jbod`.
+`jbod destroy /mnt/pool`). A disk goes by the name `df` shows for it
+(`/mnt/disk_5e55`, or `disk_5e55` alone), its label, or the start of its
+address. `jbod create` refuses the boot disk, the disk an overlay writes to
+([§5.5](#55-a-copy-on-write-root)), and any mount point outside `/mnt/`. Pools
+persist in `/etc/jbod.cfg` and re-mount each boot. When a disk of the pool stops
+answering, a listing shows what the others hold and says it may not be all of
+it. See `man jbod`.
 
 ### 5.4 Unmanaged (raw) drives — TBFS
 
@@ -885,16 +1174,20 @@ drive is a raw `drive` component — `readSector`/`writeSector` and nothing else
 no files, no directories, and (per the OC config) a simulated spinning-platter
 seek penalty. It's the "build your own filesystem" disk.
 
-TOS always **sees** unmanaged drives — `lsdev`, `hw`, and the System
-Configuration screen show them as *Raw Drive* so they're never invisible — and
-the base `drive` command inspects them (`drive list`, `drive info <addr>`,
-`drive read <addr> <sector>`). To actually *store files* on one you install the
-**`blockfs`** package (`pkg install blockfs`), which lays **TBFS** — a real
-hierarchical filesystem — onto the bare sectors:
+TOS always **sees** unmanaged drives — `hw` and the System Configuration screen
+show them as *Raw Drive*, and `lsdev` as a `drive` — so they're never
+invisible, and the base `drive` command inspects them (`drive list`,
+`drive info <addr>`) at USER tier. Everything else needs ADMIN and the
+**`blockfs`** add-on from the Optional Utilities disk (`pkg install blockfs`,
+[§7.2](#72-the-optional-utilities-disk)), which lays **TBFS** — a real
+hierarchical filesystem — onto the bare sectors: `drive read <addr> <sector>`
+and the commands below.
 
-- `drive format <addr> [label]` — lay down a fresh TBFS (destroys all data).
+- `drive format <addr> [label]` — lay down a fresh TBFS (destroys all data;
+  it asks you to confirm first).
 - `drive mount <addr> [path]` — mount it at `/mnt/<label>`; from then on it
   behaves like any managed disk (browse, `cp`, securefs ACLs — all unmodified).
+  If the volume was not unmounted cleanly, or the drive is locked, it says so.
 - `drive unmount <addr>` — unmount it and mark the volume clean (`umount
   <path>` does the same).
 - **Format, `check --repair` and `defrag` need the volume out of the mount
@@ -903,16 +1196,24 @@ hierarchical filesystem — onto the bare sectors:
   have to do that yourself: each of them **unmounts the volume, does the
   work, and remounts it at the same path**. It only *asks* first when
   something would actually be disturbed — an open file handle, or a process
-  whose working directory is inside the mount — and it names what. The
-  remount happens even if the work fails, so a drive is never left detached.
+  whose working directory is inside the mount — and it names what; it also
+  asks when the driver cannot report open handles. The remount is tried even
+  if the work fails, and if the remount itself fails it says the drive is
+  detached.
   A read-only `check` needs none of this and leaves the mount alone (it also
   doesn't report the dirty flag a mounted volume is guaranteed to have).
+- **The drive TOS is running from** cannot be taken out, so those three refuse
+  it. Start the machine from another disk and do it there.
+- With one raw drive in the machine `<addr>` can be left out. With two, TOS
+  asks which one you mean.
 - `drive check <addr> [--repair]` — fsck: verify the block map and, with
   `--repair`, rebuild the free counts from what the files actually reference.
 - `drive defrag <addr> [--if-over N]` — compact each file's blocks into
   contiguous runs so the simulated head stops seeking. No flag defragments
-  now (manual); `--if-over 30` only acts when fragmentation reaches 30% (drop
-  that in a `cron` job for automatic upkeep). `drive info` reports the current
+  now (manual); `--if-over 30` only acts when fragmentation reaches 30%. For
+  automatic upkeep an admin can have it run at each login:
+  `profile startup add "drive defrag <addr> --if-over 30"`. (A `cron` job is a
+  Lua script and cannot run it.) `drive info` reports the current
   fragmentation, and `drive mount` warns when it's high.
 
 TBFS scales a single file into the megabytes (direct + single- and
@@ -920,20 +1221,25 @@ double-indirect block pointers) and allocates layout-aware to keep files
 contiguous; fragmentation only creeps in as a full disk is churned, which is
 what `defrag` is for.
 
-**Installing TOS *onto* a raw drive.** `deploy drive <addr>` (root) formats the
-drive as a **bootable** TBFS volume, copies the whole OS onto it, and writes a
+**Installing TOS *onto* a raw drive.** `deploy drive <addr>` (root) says what
+the drive holds now and asks you to confirm, then **erases** it and formats it
+as a **bootable** TBFS volume, copies the whole OS onto it, and writes a
 self-contained stage-2 boot blob into a reserved boot region (the blob embeds
 the TBFS driver, so the disk can read itself before any package loads). Because
 TBFS lives in the `blockfs` package, `deploy drive` checks for it first and, if
-it's missing, stops loudly and tells you to `pkg install blockfs` — it never
-half-writes a disk.
+it's missing, stops before touching the drive and tells you to
+`pkg install blockfs`. It also checks that the OS will fit. A drive that is
+mounted is refused: the one TOS runs from always, another one until you
+`drive unmount` it. If a copy fails
+part-way it reports `Wrote N files, M failed`; run it again.
 
 **Booting from a raw drive.** The TOS BIOS understands TBFS boot volumes
 natively: at power-on it tries the stored boot address first (managed disk *or*
 raw drive), then scans managed filesystems, then raw drives. A discovered TBFS
 drive gets the same security prompt as any changed boot disk — `Y` commits it
 to the EEPROM, `Shift+Enter` boots it once, anything else halts. If the box
-still runs an older EEPROM, reflash with `flash /bios.lua` first. A `deploy
+still runs an older EEPROM, reflash it first with `flash <file>` and a release's
+`bios.lua` (an installed TOS has no `/bios.lua` of its own). A `deploy
 drive` volume is also a complete, mountable TOS disk you can reach with
 `drive mount` at any time.
 
@@ -942,9 +1248,13 @@ drive` volume is also a complete, mountable TOS disk you can reach with
 With an overlay, `/` comes from two disks. Reads come from the second disk if it
 has the file and from the real root if it does not, and every write lands on the
 second disk, so the real root is not touched. `overlay on <disk>` sets it up and
-takes effect at the next boot. It is root's, and it gives you three things:
+takes effect at the next boot: name the disk as `df` shows it, by its label, or
+by the start of its address. It must be writable, and cannot be the root itself or the temporary
+`/tmp` disk; nothing on it is erased. `overlay off` ends it from the next boot
+and leaves the layer's files on the disk. `overlay` is root only, and it gives
+you three things:
 
-- **Run from a read-only disk.** A loot disk cannot hold a password. Boot from it
+- **Run from a read-only disk.** A loot disk ([§1.2](#12-installing-tos)) cannot hold a password. Boot from it
   with a hard drive in the machine and choose *Run from here, saving to the hard
   drive*. You are asked at each boot, because a read-only disk has nowhere to
   remember the answer.
@@ -953,10 +1263,12 @@ takes effect at the next boot. It is root's, and it gives you three things:
   the other half: whatever they did is gone at the next boot.
 - **Try something, then keep it or don't.** Install what you like, read `overlay
   changes`, then `overlay merge` to write it all to the real root or `overlay
-  drop` to forget it.
+  drop` to forget it (at the next boot). A merge empties the layer, and what is
+  written after it lands there again.
 
 The second disk can replace any file on the system, the kernel included, so once
-it holds the overlay it is no longer mounted, and `mount` refuses it. If it is
+it holds the overlay it is no longer mounted, and `mount` refuses it;
+`overlay changes` lists what is on it. If it is
 missing at boot the machine runs on the real root, every write is permanent, and
 `doctor` reports that as an error. That is also the way back from an overlay that
 broke something: take the disk out and boot. See `man overlay`.
@@ -965,32 +1277,53 @@ broke something: take the disk out and boot. See `man overlay`.
 
 `help` shows the lean, install-aware list; this chapter is a quick **catalog by
 category** so you can find the right command by what you're trying to do. For the
-exhaustive per-command entry — syntax, every flag, examples, and error messages -
-see the **alphabetical Command Reference in Book Two ([Chapter 14](#14-command-reference-alphabetical))**. Commands are
-tier-gated and hidden from `help` if their hardware/package isn't present.
+exhaustive per-command entry — syntax, every flag, examples, and error messages —
+see the **alphabetical Command Reference in Book Two ([Chapter 14](#14-command-reference-alphabetical))**. The
+catalog is a guide, not the full list. Bare names are built in; add-ons are
+marked. Many commands need more than a guest account ([§3.1](#31-tiers)): `help`
+lists only what your account may run and what this machine's hardware and
+packages support, and Chapter 14 marks the commands that need ADMIN or root.
+A guest also cannot run the commands that change files, such as `cp`,
+`mkdir` and `rm`. In TOS, `actions` finds a command by what it does
+([§4.5](#45-actions-what-can-be-done-in-words)).
 
 ### 6.1 Files & navigation
 `ls` `cd` `pwd` `mkdir` `rm` `cp` `mv` `cat` `more` `touch` `df` `du`
-`find` `grep` `head` `tail` `wc` `tree` `programs` `trash` `vault` `keychain`
+`find` `grep` `head` `tail` `wc` `tree` `programs` (installed programs) `trash`
+`vault` (encrypt files) `keychain` (stored passphrases) `compress` `decompress`
+`disk` (removable disks) `drive` (raw drives, [§5.4](#54-unmanaged-raw-drives--tbfs))
+`write` (add-on word processor) `edit` (the editor, ADMIN, [§4.3](#43-the-editor))
 
 ### 6.2 Saying things
 `echo` (polite, above the command line) `notify` (a dialog box in the
 operator's face, every seat — see [§4.1.4](#414-two-ways-to-say-something))
 
 ### 6.3 System & session
-`desktop` `settings` `mem` `hw` `ps` `monitor` (= `top`, live) `watch` `kill`
-`fg` `bg` `about` `uptime` `date` (= `time`) `whoami` `passwd` `logout` `reboot`
-`shutdown` `srm` `doctor` (= `diag`) `log` `verify` `menu`
+`desktop` `settings` `actions` `mem` (memory) `hw` (hardware tiers) `ps` `logout` (or
+`exit` at the CLI) `monitor`
+(= `top`, live) `watch` (a self-updating tab for a command) `kill` `fg` `bg`
+`about` `uptime` `date` (= `time`) `whoami` `passwd` `reboot`
+`shutdown` `srm` (repair and maintenance) `doctor` (= `diag`, runtime health)
+`log` (kernel log) `verify` (check system files) `menu`
+`cli` `tui` `keys` `clip` `history` `cls` `env` `export` / `set` `sudo` (run
+one command with more rights) `lsdev` (list devices) `screendump` (save the
+screen to a text file) `crash` (crash reports) `helper` (add-on: what you
+usually do now, at one key)
 
 (`srm` is the front door over `doctor` and `verify`, and the only command that
 reports a POST fault the BIOS caught — see [§9.3](#93-srm--system-repair--maintenance).)
 
 ### 6.4 Administration
 `users` `useradd` `userdel` `usermod` `mount` `umount` `jbod` `overlay` `flash`
-`lua` `run` `edit` `bootsettings` `service` `cron` `deploy` `backup` `kiosk`
+`lua` `run` `edit` `bootsettings` `service` (start and stop services) `cron`
+`deploy` `backup` `kiosk` `protect` (lift the protected core, [§5.1](#51-layout--permissions))
+`reclaim` (remove leftover OpenOS files) `strip` (remove a feature group)
+`netfs` (remote shares). Root only: `lua`, `flash`, `overlay`, `deploy`,
+`protect`, `reclaim`, `strip`, and by default `useradd`, `userdel` and
+`usermod` ([§3.3](#33-passwords-lockout--backoff)).
 
 (`jbod` — disk pooling — appears only after you enable it with `bootsettings
-jbod on`; see Chapter 5 and `man jbod`.)
+jbod on` and reboot; see Chapter 5 and `man jbod`.)
 
 ### 6.5 Packages (see Chapter 7)
 `pkg` (`list`/`search`/`info`/`install`/`uninstall`/`enable`/`disable`/`commands`/
@@ -998,12 +1331,14 @@ jbod on`; see Chapter 5 and `man jbod`.)
 `pkg repo`, `pkg remote`, `pkg fetch` ([§7.9](#79-remote-repositories-internet-card)) and `internet` for card status.
 
 ### 6.6 Network (see Chapter 8)
-`net` (incl. `net servers`) `ping` `hostname` `config` `chat` `mail` (add-on)
-`intercom` (add-on) `rsh` `scp` `screen`
+`net` (incl. `net servers`) `ping` `hostname` `config` (show `/etc/tos.cfg`)
+`chat` `mail` (add-on) `intercom` (add-on) `rsh` (= `ssh`; runs Lua on a
+trusted peer, not a shell) `scp` (= `share`, file copy) `screen` (seats and
+resolution)
 
 ### 6.7 Customization & resilience
-`theme` (= `colors`) `lang` `optimize` (incl. `optimize power`) `swap` `battery`
-`audio` `profile` `tutorial`
+`theme` (= `colors`) `lang` `optimize` (incl. `optimize power`) `swap` (disk
+swap) `battery` `audio` `profile` (your own settings) `tutorial`
 `alias` / `unalias` (per-user command shorthand)
 
 ### 6.8 Working out what a name means
@@ -1014,8 +1349,8 @@ and a program on the search path. `which` says which one wins. `open` asks the
 same of a file: which program suits it, by a fixed ranking ([§7.3](#73-writing-a-package), `handles`).
 
 ### 6.9 Peripherals (see Chapter 11)
-`redstone` (= `rs`) `robot` `inventory` (= `inv`) `component` `tape`
-`printer` (add-on) `write` (add-on)
+`redstone` (= `rs`) `robot` `inventory` (= `inv`) `component` `tape` (add-on)
+`printer` (add-on)
 
 ---
 
@@ -1047,8 +1382,11 @@ from a disk or over the network.
   and run `pkg install` (the picker is part of TOS, not of the disk). Name args
   limit the export; omit to include every add-on. Targets
   removable media only (system paths are refused).
-- `pkg uninstall <name>`.
-- `pkg enable <name>` / `pkg disable <name>` — switch an installed package
+- `pkg uninstall <name>...` — stops its service, if it has one, and removes its
+  files. Refused while another installed package requires it. Settings you
+  edited (`/etc/<name>.cfg`) are not deleted: they become `<name>.cfg.old`,
+  and it says so.
+- `pkg enable <name>...` / `pkg disable <name>...` — switch an installed package
   on or off without removing it. Disabling stops its commands and its
   service, and keeps the service off at boot; its files stay where they are.
   Enabling brings the commands back but leaves the service off: `service
@@ -1056,16 +1394,16 @@ from a disk or over the network.
 
 Installing/uninstalling/enabling requires an **admin** session. Package writes are
 confined to `/usr` and `/var/pkg`; a `kind="service"` package may additionally
-install exactly one `/etc/rc.d/<f>.lua` and one `/etc/<name>.cfg` — nothing else
-under `/etc`, and never `/tos` or `/init.lua`.
+install its service files, `/etc/rc.d/<f>.lua`, and their settings,
+`/etc/<name>.cfg` — nothing else under `/etc`, and never `/tos` or `/init.lua`.
 
 ### 7.2 The Optional Utilities disk
 
 The bundled add-ons ship on the **Optional Utilities** disk, a pick-and-choose
 set modeled on the MS-DOS Supplemental Utilities Disk: games (`tetris`, `snake`,
-`ttt`), `calc`, `write`, `pic`, `tape` and `tape-authenticator`, `rc-pilot`, `stock`,
+`ttt`), `calc`, `write`, `pic`, `helper`, `tape` and `tape-authenticator`, `rc-pilot`, `stock`,
 the `mouse` and `printer` drivers, `blockfs`, `mail`, `intercom`, the `web`
-browser and its `webproxy`, `warhead`, `rbmk-control`, the cluster packages and their operator agent (`ai-exec`, `ai-uplink`), and `selftest`.
+browser and its `webproxy`, the `logwall` display, `warhead`, `rbmk-control`, the cluster packages with their operator agent (`ai-exec`, `ai-uplink`) and their `foreman`, and `selftest`.
 Building it is one command,
 `TOS-Extras/build/build-disk.cmd` (Windows) or `build-disk.sh` (POSIX), which
 auto-discovers every add-on with a `package.lua`. Add
@@ -1169,6 +1507,18 @@ paths, and keeps the earliest if you say no. `--yes` keeps the earliest
 without asking, `--dry-run` shows the tie without asking, and the install
 prints which copy went in (`tie: lib from /mnt/a/lib (your choice)`).
 
+A dependency that is already installed stays as it is when it will do. When it
+is too old for the package you asked for, and there is a newer copy that suits
+that package *and* everything installed that uses it, `pkg install` offers to
+upgrade it: a box names the library, both versions and who else uses it, and
+nothing happens unless you agree. `--yes` agrees beforehand and `--dry-run`
+shows it (`upgrades lib 1.0.0 -> 2.0.0, which mail also uses`). The upgrade
+goes through every check `pkg upgrade` makes, the publisher's included, and it
+is part of the install: if anything after it fails, the old version goes back
+as it was, settings and all. That takes room for both versions while it runs.
+The picker asks too. A package that did not go in is listed with its reason
+when the picker closes.
+
 An option `pkg install`, `pkg upgrade` or `pkg fetch` does not know is refused
 and nothing is done, with the list of options it does know. A misspelt
 `--dry-run` must not install anything.
@@ -1213,11 +1563,15 @@ Installing it also lights up **mouse support in the panels shell** — the shell
 auto-detects the driver (like DOS programs probing for MOUSE.COM):
 
 - Click a **menu** to toggle it open/closed; click an item to run it.
+- Click a **tile** to open it, drag it to move it, right-click it (or an empty
+  place) for its menu. On a screen block touched in the world, which sends no
+  release, the first touch selects and the second opens, until TOS has seen that
+  it is one; from then on one touch opens.
 - Click a **tab** to switch to it; right-click closes a closable tab
   (an editor with unsaved changes is surfaced instead of closed).
-- Click a **file row** to select it; click it again to open it
-  (directories navigate, files get the context menu). Right-click opens
-  the context menu directly.
+- Click a **file row** to select it; click it again to open it (a folder is
+  entered, a file is shown). Right-click has everything that can be done
+  with it.
 - The **scroll wheel** moves the file-list selection and scrolls
   viewer/editor tabs; clicking in the editor places the cursor.
 - In *Settings → Status Bar*, click a checkbox to toggle that widget.
@@ -1268,6 +1622,17 @@ function(args, o) ... end } }`. It runs in a sandbox built from the *allowlisted
 capabilities (the `legacy` cap — raw os/io — can never be requested by a
 manifest). Declare `hashes = { ["/usr/.../init.lua"] = "<64hex>" }` to get
 integrity verification at install and run.
+
+A file name in `args` is as the operator typed it, and the `fs` functions count
+from the top of the disk. `fs.resolve(name)` gives the full path of a name typed
+in the folder the shell is in, and of one starting with `~`.
+
+A program that uses the whole screen says `fullscreen = true` in its manifest. It
+is then a tab of its own, and `^B` puts it behind the shell. There it runs at half
+speed for 30 seconds and then stops until it is looked at again (`background =
+"always"` never stops, `"freeze"` stops at once), and nothing it draws reaches the
+screen. When it is in front again it gets the signal `tos_focus`, and draws
+everything anew.
 
 A package that ships a service can give its own program a way to reach it:
 `ipc:<name>` lets the program call that one service endpoint with `ipc.call`. The
@@ -1337,11 +1702,12 @@ Three optional fields describe relationships to other packages:
 `[+]` and counts them so you see the real install set first. An entry may
 carry a version constraint (`"lib >=1.2"`, or `version = "^1.2"` / `"~1.2.3"`
 in the table form); a copy that meets it is preferred over one that does not,
-and the whole install is worked out before anything is written. If a
-constraint cannot be met — the installed copy is the wrong version, no copy
-anywhere is right, two packages in the set need incompatible versions, or the
-package going in would break one already installed — the install is refused,
-naming who needs what. `recommends` is
+and the whole install is worked out before anything is written. An installed
+copy that is too old can be upgraded on the way ([§7.2.2](#722-installing-from-a-script)).
+If a constraint cannot be met — no copy anywhere suits everybody who needs it,
+two packages in the set need incompatible versions, or the package going in
+would break one already installed — the install is refused, naming who needs
+what. `recommends` is
 a suggestion: the picker shows it, adds it only when the operator presses
 **R**, and shows the reverse view (`Wanted by`) on the recommended package, so
 a driver wanted by four add-ons makes its own case. A missing recommendation
@@ -1415,7 +1781,7 @@ both fields, and `--force` goes past them.
 ```
 pkg outdated                  what has a newer version on a disk or a repo you added
 pkg upgrade <name> [<name>…]  replace those
-pkg upgrade --all --yes       replace everything with a newer version
+pkg upgrade --all             replace everything with a newer version; it asks first (--yes: it does not)
 pkg upgrade <name> --dry-run  print the plan, change nothing
 pkg audit <name> on           (root) find out what a package really needs
 pkg compact <name>            one archive instead of a file each
@@ -1424,8 +1790,9 @@ pkg expand <name>             back to loose files
 ```
 
 An upgrade is not "install over the top". TOS verifies the candidate first
-(hashes, signature, licence, conflicts) so a failed check never leaves you with
-the old version already deleted; remembers whether the package was enabled and
+(signature, licence, conflicts, every file against its hash, and that it all
+fits on the disk) so a failed check never leaves you with the old version
+already deleted; remembers whether the package was enabled and
 whether its service was set to start at boot; removes the old version's files
 **including any the new version no longer ships** — an install-over would
 strand those forever, owned by nothing; installs the new one; then puts your
@@ -1440,10 +1807,14 @@ would break an installed package's `requires` (`app` needs `lib <2.0` and
 `lib` would go to 2.1), or if the new version needs something that is not
 installed or is installed at the wrong version. Only problems the upgrade
 would *introduce* count: one the installed version already had does not
-hold the upgrade back. `--force` goes past it.
+hold the upgrade back. `--force` goes past it. When you upgrade several at
+once, one that has to wait for another's new version goes in after it,
+whatever order you name them in.
 
 A **downgrade** — the disk in the drive being older than what's installed —
 needs `--force`, because that is far more often a mistake than an intention.
+
+**A repo can fall behind.** A signature says who made a copy. It cannot say that a newer one exists, so a mirror that stopped updating goes on looking right. When two of the repos you added list the same package and one has an older version, `pkg outdated` and `pkg fetch` say so: `repo 'mirror' is behind: it has calc 1.0.0, and 'main' has 1.2.0`. The upgrade comes from the repo with the newest copy by the same publisher, and if what that repo sends is not what it listed, from the next one. This is worked out from what the repos' indexes say, and only from those already downloaded: nothing extra is fetched for it, and an index can be wrong. `pkg repo remove` drops a repo that stays behind.
 
 **An upgrade keeps its publisher.** A package is its name *and* the key that
 signs it, so a package installed signed by a key only upgrades to a copy
@@ -1453,8 +1824,16 @@ on, and however much newer it claims to be. An unsigned package may upgrade to
 a signed one. If a publisher really has changed keys, check the new
 fingerprint with them over a channel that is not the disk, then use `--force`.
 
-Services keep their enabled/disabled state across an upgrade but keep running
-the old code until restarted: `service stop <svc>` then `service start <svc>`.
+**An upgrade keeps your settings.** A package's settings file is
+`/etc/<name>.cfg`. If you have edited it, the upgrade leaves it as it is and
+says "kept your /etc/<name>.cfg". When the new version ships different defaults,
+they go beside it as `/etc/<name>.cfg.new`, for you to compare; TOS never reads
+that file. A settings file you never touched is replaced by the new default.
+
+**An upgrade leaves services running.** A service that runs goes on with the old
+version, and so do the package's own commands, until you restart it. The upgrade
+names each one and what to type: `service restart <svc>`. A service keeps its
+enabled/disabled state.
 
 ### 7.5 Finding packages
 
@@ -1519,7 +1898,10 @@ useful.
 (`compat` lists which are loaded). `thread` and `uuid` are not provided. The
 compatibility is best-effort: a program that reaches for raw components or the
 global environment runs into the sandbox, and `filesystem.get()` returns a
-description of a disk rather than the disk itself.
+description of a disk rather than the disk itself. `shell.execute("prog a b")`
+runs one program with its arguments; a pipe, a redirect or a second command in
+the line is refused, and so is a program that would be found by its bare name
+under `/home`, `/mnt`, `/tmp` or `/public`: give its full path.
 
 `pkg` reads four manifest forms, so a loot disk or an OPPM repo installs like
 anything else:
@@ -1694,7 +2076,7 @@ pkg repo list                                     What this machine will fetch f
 pkg repo remove oc                                Stop trusting it
 pkg repo forget <number|url|all>                  Drop repos learned from packages
 pkg remote                                        What the repos offer
-pkg fetch <name> [--allow-unverified]             Download it and install it
+pkg fetch <name> [--yes] [--allow-unverified]     Download it and install it
 internet                                          Card status (is it even usable?)
 ```
 
@@ -1712,6 +2094,8 @@ internet                                          Card status (is it even usable
 
 Compare a fingerprint with the publisher somewhere that is not the repo it came from: a key that arrives with the package it signs proves nothing. `pkg trust discovered` sets the floor. `tofu` (trust on first use, the default) works as above. `trusted` takes only what is signed by a key already trusted here, and never asks. `off` reads configured repos only. A trust store that will not read counts as `off`. A requirement that pins a `key` ([§7.3](#73-writing-a-package)) gets exactly that publisher's copy, from wherever it is found. The refusals carry E-606 (`why E-606`).
 
+**When several repos you added have it,** the first in `pkg repo list` answers, unless its version will not do for what needs it. If the index of another one has been downloaded this session (`pkg outdated`, `pkg remote` and `pkg search` do that) and lists a newer copy by the same publisher, the fetch takes that one and says which repo is behind ([§7.4](#74-updating-packages)). "The same publisher" needs an index that says who signed each package, as the Optional Utilities index does, and it is checked against the signature before anything is installed.
+
 **A fetch is a download followed by an ordinary install.** `pkg` downloads the
 index and the package's files into a staging directory under `/var/pkg/remote`,
 laid out exactly like a repo on a floppy, and then runs the *same* install path
@@ -1725,11 +2109,15 @@ successful or not.
 the configured repos too (and, under the floor above, from the repos they name), each through that same door and with the same
 `--allow-…` flags you gave, and installed first. Everything is downloaded and
 every requirement checked before anything is installed, so if one requirement
-is in no configured repo — or a repo has it only in a version that does not meet
-the requirement — the fetch is refused and nothing is installed. Something
-already installed in a good enough version is left alone; one that is too old
-is reported with the `pkg upgrade` to run. Optional requirements are not
-fetched.
+is in no configured repo — or every repo has it only in a version that does not
+meet the requirement — the fetch is refused and nothing is installed. So it is
+when two packages in the set want different versions of a third, or one would
+break something installed. Something already installed in a good enough version
+is left alone. One that is too old is upgraded as part of the fetch, after
+asking, exactly as `pkg install` does it ([§7.2.2](#722-installing-from-a-script)):
+from a repo you added, signed by the same publisher, suiting everything that
+uses it, and undone with the rest if a later step fails. Optional requirements
+are not fetched.
 
 **Most repos ship no hashes**, and a package TOS cannot check is unchecked
 executable code from a stranger. `pkg fetch` refuses it until you say
@@ -1772,7 +2160,11 @@ internet cards (nothing TOS can change), or an admin here ran `internet off`.
 | TRUSTED | + encrypted messaging, file transfer, remote exec |
 
 Elevation requires a deliberate local admin action: `net trust <addr> [full]`,
-`net block <addr>`, `net revoke <addr>`. Inspect with `net peers` / `net`.
+`net block <addr>`, `net revoke <addr>`. Inspect with `net peers` / `net status`.
+
+A peer you have not trusted is listed by its address alone, so raise it by its
+number: `net scan`, then `net trust 1 full`, on both machines. To call it by a
+name, give it one: `net alias add bravo 1`.
 
 ### 8.2 The wire
 
@@ -1830,10 +2222,14 @@ opted into explicitly and are labelled PLAINTEXT wherever they appear.
 
 **A peer you have never heard** is reached the same way, with its full address,
 which `net status` shows. On each machine, `net trust <the other's address>
-full`; then `net pair start` on one and the `net pair` line it prints on the
-other. The pairing crosses the relays between you, and none of them can forge
-it or learn the secret it makes, because both halves are keyed by the code.
-After that, mail and anything else sealed reaches it through the mesh.
+full`; then `net pair start <the other's address>` on one and the `net pair`
+line it prints on the other. Over the mesh the window must name that peer: a
+relay can't check who an envelope is from, so a window open to anyone, whose
+code every peer pairing in it holds, would let one of them pair in another's
+name. A window for one peer prints a code one character longer, refuses every
+other address, and its code is known to the two of you alone, so no relay can
+forge the pairing or learn the secret it makes. After that, mail and anything
+else sealed reaches it through the mesh.
 
 **A reinstalled peer has a new key.** Two TRUSTED peers derive their shared secret from each other's identity keys. Reinstalling a machine keeps its address (the network card) but makes a new key, so it derives a new secret while you still hold the old one, and nothing sealed gets through. TOS does not accept the new key by itself, because anything that can speak as that address could offer a key of its own. Instead the log records the change and `net peers` marks the peer. Once you know why the key changed, `net trust rekey <peer>` (admin) derives a new secret from the new key.
 
@@ -1893,7 +2289,9 @@ Start position, what it says, end position, how urgently. From that one line
 the Intercom knows where to seek, when to stop, what to broadcast, and how
 hard to interrupt people. Positions are tape byte offsets; `[0001]` and `[1]`
 both parse, and one typo'd line is reported by number instead of taking the
-whole catalog down.
+whole catalog down. `intercom cue add evac 11 "Evacuate the facility." 20
+critical` writes such a line for you and `intercom cue rm evac` takes it out
+again (admin); the rest of the file stays as it is.
 
 Positions written by hand are easy to get wrong, so check them before you
 trust them:
@@ -1915,7 +2313,8 @@ whatever they were doing.
 **The cooldown is why that's safe.** A failing reactor can announce itself
 every few seconds, and a modal per announcement would make the computer
 unusable at exactly the moment you need to type on it. After one popup, no
-further popup appears for `cooldown` seconds (default 60). Nothing is dropped
+further popup appears for `cooldown` seconds (default 60), unless it is for
+something more severe: `critical` still comes up right after a `warn`. Nothing is dropped
 — only the *interruption* is suppressed; every announcement still reaches
 chat and `intercom log`.
 
@@ -1934,8 +2333,7 @@ intercom log 20              What this box has heard
 
 ### 8.6 Tools
 `chat` (TUI chat with trusted peers), `rsh <peer> <lua>` (remote Lua — sandboxed,
-TRUSTED + challenge-verified only, and with no CPU or memory limit, which
-OpenComputers does not offer), `scp <addr>:<path> <local>`
+TRUSTED + challenge-verified only, and ended after 2 seconds of computing), `scp <addr>:<path> <local>`
 (file transfer, `/public` only by default). Remote exec is **off** until the
 `rshd` service starts. `service start 20-rshd` turns it on for every boot
 after; `service disable 20-rshd` turns it off again for good.
@@ -1947,8 +2345,8 @@ after; `service disable 20-rshd` turns it off again for good.
 peer's new key, admin), `net request <peer>` / `net requests` (ask a peer's
 admin for trust / view pending requests), `net send <peer> <msg>` (chat message),
 `net alias add/rm/list/show` (name a peer — add/rm admin, list/show anyone), and
-`net pair start/status/close/<peer> <code>` (out-of-band shared-secret pairing
-window, admin). `<peer>` accepts an alias, a full address, an address prefix, or
+`net pair start [peer]/status/close/<peer> <code>` (out-of-band shared-secret
+pairing window, admin; name the peer to pair over the mesh). `<peer>` accepts an alias, a full address, an address prefix, or
 a `net scan` result index. *See also:* [Chapter 14](#14-command-reference-alphabetical), `man net`.
 
 ## 9. Power & Resilience
@@ -1963,11 +2361,12 @@ the chunk unloaded. You'll see it in the kernel log, on the login screen, and in
 
 ### 9.2 Corruption prevention
 
-The critical state files (`users.dat`, `trust.dat`, `tos.cfg`, the cron DB,
+The critical state files (`users.dat`, `trust.dat`, `tos.cfg`, `cron.dat`,
 `critical.bak`) are written **atomically** (temp file, then replace), so a power
-cut mid-save can't truncate them. Interrupted writes are repaired at boot. On a
-tablet, a **critical battery** is converted into a clean shutdown (set
-`critBatShutdown = false` in `/etc/tos.cfg` to opt out).
+cut mid-save can't truncate them. Interrupted writes are repaired at boot: all of
+`/etc` every time, and home directories, `/var/lib` and `/var/pkg` when the power
+was cut. On a tablet, a **critical battery** is converted into a clean shutdown
+(set `critBatShutdown = false` in `/etc/tos.cfg` to opt out).
 
 ### 9.3 SRM — System Repair & Maintenance
 
@@ -1996,7 +2395,7 @@ piece of storage that survives a machine whose disk is the problem.
 | `I5` | 5 | `/init.lua` could not be opened |
 | `I6` | 6 | `/init.lua` would not compile |
 
-When the fault is the disk itself (`K4`, `I5`, `I6`), the screen also offers **d: other disk**. Any key reboots as before, onto the same disk. **d** reboots and passes that disk over once. Any other bootable disk is then offered through the usual "Boot drive changed" question: **Y** saves it, **Shift+Enter** boots it once. A machine whose only disk is the broken one is offered that disk again rather than stopping at `D2`.
+When the fault is the disk itself (`K4`, `I5`, `I6`), the screen also offers **d: other disk**. Any key reboots as before, onto the same disk. **d** reboots and passes that disk over once. Any other bootable disk is then offered through the usual "Boot drive changed" question: **Y** saves it, **Shift+Enter** boots it once. A machine whose only disk is the broken one is offered that disk again rather than stopping at `D2`. The parked code is about the disk you leave, and **d** clears it: `srm` on the other disk has nothing to report.
 
 *SRM Advanced* is the `srm` command. It has a disk and room to work, so it
 covers everything the 4 KiB EEPROM has no space for. On the first successful
@@ -2059,9 +2458,9 @@ release. It is built to be unable to make things worse:
 Without `--apply` it only says what it would fetch. `--apply` needs root.
 `--ref=<tag>` picks a different release tag.
 
-`status`, `scan`, `health`, `verify` and `full` are open to any logged-in user;
-`baseline`, `repair` and `restore` need ADMIN, and `repair --online --apply`
-needs root. See `man srm`.
+`status`, `scan`, `health` and `full` are open to any logged-in user (`full`
+then leaves out the file check); `verify`, `baseline`, `repair` and `restore`
+need ADMIN, and `repair --online --apply` needs root. See `man srm`.
 
 Some repairs only work at boot, before the files they fix are read — that's
 what `bootsettings repair on` schedules (it runs once and clears its own flag,
@@ -2125,7 +2524,7 @@ theme list                     the themes
 theme show                     the one in use
 theme preview <name>           try one
 theme set <name>               use one
-theme color <key> <0xRRGGBB>   change one colour
+theme color <key> <0xRRGGBB>   change one colour (admin)
 theme keys                     the colours you can change
 theme reset                    drop your colour changes, keep the theme
 theme clear                    forget your saved theme
@@ -2133,7 +2532,7 @@ theme clear                    forget your saved theme
 
 `colors` is the same command. Your choice is saved in `~/.theme.cfg` and comes
 back when you log in. A Tier 1 GPU is monochrome, so themes are off there. A
-Tier 2 GPU snaps them to its 16 colours, and Tier 3 shows them exactly. The
+Tier 2 GPU snaps them to its 16 colours, and Tier 3 to the nearest of its 256. The
 PaneUI app for OpenOS carries the same nine themes.
 
 A profile can also name a preset (`profile set theme <name>`); it applies at
@@ -2149,8 +2548,8 @@ The keys `theme color` can override (`theme keys` lists them too): `bg`, `fg`,
 decimal.
 
 > **Themes are shared by every seat.** The last person to log in, or to run
-> `theme set`, decides the colours every seat sees. Per-seat themes are not
-> supported yet.
+> `theme set`, decides the colours every seat sees; somebody who has saved no
+> theme gets the default. Per-seat themes are not supported yet.
 
 ### 10.1 Screen resolution
 
@@ -2169,7 +2568,7 @@ over the same physical blocks means bigger, readable text. The policy is set by
   `screenRowsPerBlock`.
 - **`max`** — use the hardware maximum.
 - **`<W>x<H>`** — an explicit resolution (e.g. `80x25`), clamped to the max with
-  a warning if it didn't fit.
+  a warning if it didn't fit. The smallest is 50x16, a Tier 1 screen.
 
 `screen res` (no value) shows the current/maximum/block sizes and the active
 policy; `screen res <value>` (admin) applies it live and saves it. Programs can
@@ -2194,10 +2593,15 @@ Every string in converted surfaces keeps its English built in, so a
 missing key, an absent catalog, or a corrupt file always falls back to
 English — partial translations are valid by design.
 
+The list of Actions ([§4.5](#45-actions-what-can-be-done-in-words)) has many
+words and is seldom open, so they are in `/usr/lang/<code>/actions.lang`, which
+is read when the list is. `lang dump` leaves them out; `ru/actions.lang` is the
+one to start from.
+
 - `lang` — current language + installed catalogs
 - `lang <code>` / `lang en` — set for yourself (live, saved to your profile)
 - `lang system <code>` — machine default (admin; applies from boot, so the
-  login screen is translated too)
+  login screen is translated too), and what anybody gets who has not chosen
 - `lang dump [path]` — write a translator template of every translatable
   key seen this session (visit the screens you care about first)
 
@@ -2242,7 +2646,8 @@ printer clear              empty the printer's buffer
 ```
 
 Flags for `file` / `preview`: `--title=T` `--copies=N` `--center`
-`--color=0xRRGGBB` `--no-wrap` `--dry-run` `--force`.
+`--color=0xRRGGBB` `--no-wrap` `--dry-run` `--force`. `scan` takes `--force`
+too, to write over a file that is there.
 
 Two things worth knowing before you print anything long:
 
@@ -2280,7 +2685,7 @@ whether the breaks were measured by a real printer or estimated.
 | Key | Does |
 |---|---|
 | `F1` | help, including the dot-command list |
-| `F2` / `^S` | save |
+| `F2` / `^S` | save; after a save that failed, save under another name |
 | `F3` | print (asks first, with the cost) |
 | `F4` | set the title |
 | `F5` | page view — see the sheets as they will print |
@@ -2309,11 +2714,15 @@ line is kept as ordinary text — a document does not fail to open over a typo.
 ## 12. Services & Scheduling
 
 - **rc.d:** `/etc/rc.d/` startup scripts with `start`/`stop`. `service [list |
-  start | stop | enable | disable] <name>`. `start` runs a service now and at
-  every boot after. `stop` holds until the next boot: the supervisor restarts a
+  start | stop | restart | enable | disable] <name>`. `start` runs a service now
+  and at every boot after. `restart` stops it and starts it from its file as it
+  is now, which is how it takes up edited settings. `stop` holds until the next boot: the supervisor restarts a
   service that crashed, never one you stopped. `disable` stops it and keeps it
   off at boot (it writes `/etc/rc.d/<name>.disabled`); `enable` removes that
-  marker so it starts at the next boot, without starting it now. The default
+  marker so it starts at the next boot, without starting it now. A service
+  belongs to the machine, not to whoever started it: it keeps running when they
+  log out. One that cannot do its job returns `false` and a reason from its
+  `start`; `service start` prints the reason and it stays stopped. The default
   set: discovery, chat relay, file share, network filesystem, remote shell
   daemon (the last off until started).
   Kernel-tier (`_kernel_`) services come from a hardcoded allowlist; everything
@@ -2379,10 +2788,13 @@ your arguments. Edit scripts with the built-in editor (`edit /home/me/backup.lua
 What a script can `require`:
 
 - The **compat APIs** (`filesystem`, `term`, `event`, `serialization`,
-  `keyboard`, `io`, `text`, `colors`, `sides`, `shell`, `buffer`, `internet`,
-  `robot`, `process`, `note`, `component`, `computer`) — these are the
+  `keyboard`, `io`, `text`, `colors`, `sides`, `shell`, `buffer`, `unicode`,
+  `robot`, `process`, `note`) — these are the
   OpenOS-style names, backed by TOS's sandbox. This is the portable way to write
   tools that also run under OpenOS.
+  - `component`, `computer` and `internet` are refused to a script that `run`
+    starts. They need a capability, so the tool has to be a package that names
+    it ([§13.3](#133-packaging-a-script-as-a-command)).
   - `robot` needs the `peripheral.robot` capability; without it every call
     answers `nil, "no robot component"`. `robot.level()` always returns 0: the
     experience upgrade is a separate component type, and this capability does
@@ -2402,26 +2814,36 @@ verification. The minimal shape:
 ```lua
 -- package.lua
 return {
-  name = "backup", version = "1.0.0", kind = "command",
-  files = { "/usr/modules/backup/init.lua" },
-  commands = { backup = "/usr/modules/backup/init.lua" },
-  capabilities = { "fs.read", "fs.write" },
+  name = "homebackup", version = "1.0.0", kind = "command",
+  files = { "/usr/modules/homebackup/init.lua" },
+  commands = { homebackup = "/usr/modules/homebackup/init.lua" },
+  capabilities = { "compat.io", "fs.read", "fs.write" },
 }
 ```
 
 ```lua
--- /usr/modules/backup/init.lua
-return { commands = { backup = function(args, opts) ... end } }
+-- /usr/modules/homebackup/init.lua
+return { commands = { homebackup = function(args, o)
+  local fs = require("filesystem")
+  print("backing up " .. (args[1] or "/home/me"))
+end } }
 ```
 
-Install with `pkg install`, then `backup` works like any built-in. Full details,
+Lay the two files out on a disk as `homebackup/package.lua` and
+`homebackup/usr/modules/homebackup/init.lua`, then `pkg install
+/mnt/<disk>/homebackup --allow-unverified` (a package of your own has no hashes
+or signature yet), and `homebackup` works like any built-in. The words after the
+name arrive in `args`; `print(text)` and `o(text, colour)` both write to the
+shell. `compat.io` is what lets a package use the OpenOS names (`filesystem`,
+`term`, `io`...). Pick a name no built-in has (`which <name>` tells you): the
+built-in always wins, and `pkg install` says so when it happens. Full details,
 the capability allowlist, and hashing are in [Chapter 7](#7-packages) (and `man packages`).
 
 ### 13.4 Scheduling scripts
 
 To run a script automatically:
 
-- **At boot** — drop it in `/etc/rc.d/` as a service ([Chapter 12](#12-services--scheduling)); kernel-tier
+- **At boot** — after `protect off`, drop it in `/etc/rc.d/` as a service ([Chapter 12](#12-services--scheduling)); kernel-tier
   names need the allowlist, everything else runs sandboxed.
 - **On a timer** — `cron add backup 300 /home/me/backup.lua` ([Chapter 12](#12-services--scheduling)).
 
@@ -2457,9 +2879,18 @@ hardware summary. No flags. The
 same build appears in the first line of every boot's kernel log and of
 `/var/selftest.log`. *See also:* `hw`.
 
+**actions** — `actions [<word...>|list [<word...>]|open <name>]`
+A list of everyday jobs in words, each with the command that does it, and a box
+that asks for what it needs ([§4.5](#45-actions-what-can-be-done-in-words)). With
+words, only the rows that have them all. `actions list` prints it, as `actions`
+itself does at the command line; the first column is the name for `actions open`,
+which goes straight to one box and can be the command of a shortcut or a menu
+item. *See also:* `help`, `desktop`, `man actions`.
+
 **alias** — `alias [<name> [command...]]`
 Per-user command shorthand. With no argument, lists your aliases; `alias <name>`
-shows one; `alias <name> <command...>` defines one. Aliases are saved in your
+shows one; `alias <name> <command...>` or `alias <name>="<command...>"` defines one.
+Aliases are saved in your
 profile (`~/.profile.cfg`), take effect on the next command rather than the next
 login, and are personal — nobody else's shell sees them. An alias carries **no
 privilege**: the expansion is dispatched through the same tier checks as if you
@@ -2481,8 +2912,10 @@ argument, shows the current on/off state and volume. Setting persists to
 **backup** — `backup [snapshot <src> <dest.bak>|inspect <file.bak>|restore <file.bak> [destRoot] [--force]]` **(admin)**
 Snapshot a directory tree into a self-contained backup file, inspect one without
 restoring, or restore it (optionally to a different destination; `--force`
-overwrites). Companion to `trash` (single-file undelete) — `backup` is for
-whole-tree snapshots. Empty files are kept like any other. A file the snapshot
+overwrites). `snapshot` replaces an older backup of the same name, and no other
+file. Companion to `trash` (single-file undelete) — `backup` is for
+whole-tree snapshots. Empty files are kept like any other; the trash
+(`.trash`) is not copied. A file the snapshot
 cannot read is left out rather than stored empty, and a file the restore cannot
 write or whose contents fail their hash is not restored; either way the command
 says **INCOMPLETE** and names each file and why. *See also:* `trash`, `deploy`.
@@ -2491,14 +2924,17 @@ says **INCOMPLETE** and names each file and why. *See also:* `trash`, `deploy`.
 Show stored/maximum energy and the current charge level. Used by the power
 subsystem to warn and clean-shutdown on critical battery ([Chapter 9](#9-power--resilience)).
 
-**bg** — `bg [job]` **(admin)**
-Resume a stopped job in the background. *See also:* `fg`, `ps`, `kill`.
+**bg** — `bg <script.lua> [args...]` **(admin)**
+Run a Lua script in the background, with what it prints in a tab of its own, so
+it needs the full interface. The tab goes when you log out and the script does
+not: `kill` stops it, and [a service](#12-services--scheduling) is the better home for
+something that should always run. *See also:* `run`, `ps`, `kill`.
 
 **bootsettings** — `bootsettings [show | <setting> <value> | reset]` **(admin)**
 Edit `/etc/boot.cfg` from the shell (the visual editor is **Delete** during
 POST). Settings: `profile` (minimal/normal/full/diagnostic/**safe** — Safe
 Mode), `verbosity`, `ui` (panels/cli startup interface), `repair` (on = run
-self-repair once next boot), `show` (POST screen), `cputier`/`datatier`
+self-repair once next boot), `showconfig` (POST screen), `cputier`/`datatier`
 (hardware overrides), `ramgate` (auto/always/never — load the optional
 stages by measured free RAM, always, or never; the older `plenty`/`tight`
 still work), plus one on/off/auto toggle per optional
@@ -2526,7 +2962,10 @@ broadcast, `/help` for commands, `/mail` to bridge into mesh mail — which
 needs the `mail` add-on installed, and says so if it isn't;
 Announcements from the `intercom` add-on appear here too, marked `***`;
 **PgUp/PgDn** scroll history; **Ctrl+Q closes the tab**, which also stops
-the background listening — no invisible chat presence. Chat is part of the
+the background listening — no invisible chat presence. The menus (F9) have all
+of it: **To** lists the machines and groups that can hear you and puts the one
+you choose in front of what you type. The bottom row says who hears it, and how
+many messages came in below while you read further up. Chat is part of the
 base image and rides the same mesh transport mail does. *See also:* `net`,
 `mail`, `man networking`.
 
@@ -2559,22 +2998,29 @@ ROOT, since raw method calls bypass the capability system and can drive
 hardware directly. `eeprom.set`/`setData`/`makeReadonly` are denied outright —
 use `flash`. *See also:* `hw`, `hostname`, `flash`.
 
-**compress** — `compress <file> [out] [-k]` **(tier: data card)**
+**compress** — `compress <file> [out] [-k] [-f]` **(tier: data card)**
 Deflate a file into a self-describing `.tcz` container using the data card
 (works on every card tier). Replaces the source unless `-k`/`--keep` is given;
-with no `out`, writes `<file>.tcz`. Tiny/incompressible files are stored
-verbatim. *Errors:* `Compression needs a data card`, `Not a file`. *See also:*
-`decompress`, `man compress`, `optimize`.
+with no `out`, writes `<file>.tcz`. A file that already has that name is left
+alone unless you add `-f`. Tiny/incompressible files are stored verbatim.
+*Errors:* `Compression needs a data card`, `Not a file`, `Already exists`.
+*See also:* `decompress`, `man compress`, `optimize`.
 
 **config** — `config` **(admin)**
 Dump every key in `/etc/tos.cfg`, the machine's settings (hostname, thresholds,
 `swapMaxKB`, `critBatShutdown`, …). Takes no arguments — read-only, no
-`get`/`set` subcommands. How the machine boots is `bootsettings`
+`get`/`set` subcommands. When the file has a mistake in it that stops it being
+read, TOS runs on default settings and logs an error; the next command that saves
+a setting keeps the damaged file as `/etc/tos.cfg.bad`. How the machine boots is `bootsettings`
 (`/etc/boot.cfg`); your own settings are `profile`. *See also:* [Chapter 16](#16-configuration-files).
 
-**cp** — `cp [-r] <src> <dst>`
-Copy a file or directory (recursively). *Errors:* `no such file`,
-`destination exists` (for non-overwrite cases). *See also:* `mv`.
+**cp** — `cp [-f] <src…> <dst>`
+Copy a file or folder (a folder with everything in it; `-r` is accepted and
+changes nothing). Several names are copied into the last one, which must be a
+folder that exists. A file that is already there is left alone and the command
+says so; `-f` replaces it, and keeps the old one until the new one is complete.
+A copy that does not fit is taken away again. *Errors:* `no such file`,
+`already exists`, `no such directory`. *See also:* `mv`.
 
 **crash** — `crash [<name>]` **(admin)**
 List the crash post-mortems in `/var/crash`, or print one. TOS writes a report
@@ -2589,8 +3035,12 @@ message names where (`crash /mnt/<disk>/var/crash/<name>` reads it). *See also:*
 **cron** — `cron [list | add <name> <seconds> <script> | rm <id>]` **(admin)**
 Manage persistent scheduled tasks ([Chapter 12](#12-services--scheduling)). The script is Lua source or the
 full path of a `.lua` file; a shell line is refused when you add it. The interval
-is whole seconds, and jobs are checked every 10 seconds. *Example:*
-`cron add backup 300 /home/me/backup.lua`.
+is whole seconds, and jobs are checked every 10 seconds. The seconds are counted
+from the start of the machine, so after a reboot each job waits one interval
+before its first run. A job that cannot be saved is not added. An entry in
+`/etc/cron.dat` that is not a job (one edited by hand, say) is left out while the
+others run; `cron list` and the log say which and why, and `cron rm <id>` removes
+it. *Example:* `cron add backup 300 /home/me/backup.lua`.
 
 ### D
 
@@ -2604,12 +3054,13 @@ timezone offset (-23..23) applied to the *displayed* time only — there is no
 settable real-time clock to adjust. *Example:* `date tz -5`. *See also:* `time`
 (alias).
 
-**decompress** — `decompress <file.tcz> [out] [-k]`
+**decompress** — `decompress <file.tcz> [out] [-k] [-f]`
 Restore a `.tcz` file made by `compress`. A "stored" container needs no data
 card; a truly compressed one needs the card to inflate. Replaces the source
-unless `-k`/`--keep`; with no `out`, strips the `.tcz` suffix. *Errors:*
-`Not a .tcz container`, `data card required to decompress`. *See also:*
-`compress`, `man compress`.
+unless `-k`/`--keep`; with no `out`, strips the `.tcz` suffix. A file that
+already has that name is left alone unless you add `-f`. *Errors:*
+`Not a .tcz container`, `data card required to decompress`, `Already exists`.
+*See also:* `compress`, `man compress`.
 
 **deploy** — `deploy <mount>` | `deploy drive <addr>` **(root)**
 Write the whole-OS system image to a target disk per the manifest (an install
@@ -2619,11 +3070,24 @@ fails loudly if it's absent) — see [§5.4](#54-unmanaged-raw-drives--tbfs). Fo
 pick-and-choose disk of your installed extras — use `pkg make-disk <mount>`.
 *See also:* `drive`, `verify`, `pkg`, `man packages`.
 
-**desktop** — `desktop`
-Open (or focus) the **Desktop** tab (full interface only; the CLI says so) — the tile home screen of built-in apps and
+**desktop** — `desktop [list | open <name> [answers] | add <name> <command...> | last [name] | set <name> <command...> | rm <name> | move <name> <place> | hide <name> | show <name>|all | rename <name> [new] | sign <name> [sign] | reset [all] [-y] | default [clear]]`
+Alone, open (or focus) the **Desktop** (full interface only; the CLI says so) — the tile home screen of built-in apps and
 installed package commands. Re-opening re-scans installed packages. Tiles honor
-command tiers and hardware gates. Your personal `~/.launcher.cfg` entries appear
-here as tiles too. *See also:* `settings`, `tape-menu`, [§4.4](#44-the-tiles-view--the-settings-app).
+command tiers and hardware gates.
+
+The rest works at either prompt. `list` prints every tile with its place and what
+it runs. `add` makes a shortcut (quote a command with `|`, `>` or `&&` in it),
+`last` one of the last command, `set` and `rm` change and delete one. `open` runs a
+tile, and the words after the name answer what the shortcut asks. `move` takes a
+place from `list`; `hide`, `show`, `rename` and `sign` are for any tile, and
+without the last word `rename` and `sign` give a tile its own back. A name needs no
+quotes, its beginning will do when only one tile begins so, and a place works as a
+name. `reset` brings back the layout it came with and keeps your shortcuts, `reset all`
+takes them too; both ask unless you add `-y`. `default` (admin) makes your layout
+the one everybody starts with, `default clear` takes it away.
+*Errors:* `There is no tile …`, `A place is a number from 1 to 240`, `Only a
+shortcut can be deleted`, `A guest has no folder to keep it in`. *See also:*
+`open`, `menu`, `settings`, `man desktop`, [§4.4](#44-the-tiles-view--the-settings-app).
 
 **device** — folded into `hostname`: `hostname` with no argument shows
 the device type + hostname; `hostname <name>` sets the name.
@@ -2639,10 +3103,12 @@ one before you take it out. Installing from a disk is `pkg install`, pooling
 disks is `jbod`, and free space per mount is `df`. *See also:* `drive` (raw
 drives), `pkg`.
 
-**doctor** — `doctor` (alias `diag`)
+**doctor** — `doctor [section]` (alias `diag`)
 The **runtime health** check: hardware tiers, memory headroom, power state, disks,
 services, security posture, recent log warnings, and unsafe-shutdown repairs. The
-first stop when something seems off. (This checks live state, *not* file
+first stop when something seems off. A section name runs only that one:
+`memory`, `power`, `disks`, `peripherals`, `services`, `users`, `log`, `notices`,
+`security` or `trash`. (This checks live state, *not* file
 integrity — for that, run `verify`.) *See also:* `verify`, `log`, `man memory`.
 
 **drive** — `drive [list | info <addr> | format <addr> [label] | mount <addr> [path] | check <addr> [--repair] | defrag <addr> [--if-over N] | read <addr> <sector>]` **(format/mount/check/defrag: admin)**
@@ -2667,7 +3133,7 @@ Print the arguments, separated by spaces.
 Open the built-in text editor (undo, find/replace, clipboard, Lua syntax
 coloring); creates the file if missing. Keys: Ctrl+S save, Ctrl+Q close, Ctrl+F
 find, Ctrl+H replace, Ctrl+Z undo, Ctrl+G go-to-line, Ctrl+Insert copy,
-Shift+Delete/^X cut, Shift+Insert/^V paste (`^C` is the kernel interrupt and
+Shift+Delete/^X cut, Shift+Insert/^V paste (`^C` is the kernel's interrupt and
 never reaches the editor — [§4.3](#43-the-editor)).
 *See also:* `man edit`, [§4.3](#43-the-editor).
 
@@ -2680,11 +3146,13 @@ stays as typed. A variable you want at every login belongs in your profile:
 
 ### F
 
-**fg** — `fg [job]` **(admin)**
-Bring a background/stopped job to the foreground. *See also:* `bg`, `ps`.
+**fg** — `fg <pid>` **(admin)**
+Bring a background process to the front, by the number `ps` shows. *See also:*
+`bg`, `ps`.
 
 **find** — `find [path] <name-pattern>`
-Search for files by name under a path. A pattern with `*` or `?` is a
+Search for files by name under a path, or on every disk without one (`find .
+*.txt` for the current folder). A pattern with `*` or `?` is a
 wildcard over the whole name (`find /etc *.cfg`, or `-name` as elsewhere); a
 plain word finds every name containing it. *See also:* `grep`, `tree`.
 
@@ -2713,8 +3181,12 @@ The install-aware command list, or one-line help for a single command. The
 shallowest of the three help depths (`help` → `man` → this Manual). *See also:*
 `man`.
 
-**history** — `history`
-List the commands typed at this seat, oldest first.
+**helper** — `helper [N | add N | no N | never N | again [N] | why N | forget [N] | score | on | off]` **(add-on)**
+Offers up to nine of the lines you usually run at this hour, in this folder, after what you just did, each with its reason; `helper 2` runs the second. In the full interface it opens as a tab: a digit runs a line, typing looks for another, Tab takes one to the prompt, F7 makes a Desktop tile of it, Del leaves one out. It learns from what you pick. Off until you say `helper on`; what it remembers is in `~/.helper.log`, without lines that could hold a password or set a variable, and without anything that deletes or stops something.
+*See also:* `history`, `alias`, `menu`, `tape-menu`.
+
+**history** — `history [n]`
+List the commands typed at this seat, oldest first, or only the last `n`.
 
 **hostname** — `hostname [name]` **(admin to set)**
 With no argument, shows the device type + hostname; `hostname <name>` sets the
@@ -2728,7 +3200,7 @@ screen). *See also:* `doctor`, `component`.
 
 ### I
 
-**intercom** — `intercom [status | cues | say "…" | play <cue> | test <cue> | log [N] | set <k> <v>]` **(add-on; tier: modem)**
+**intercom** — `intercom [status | cues | cue add/rm … | say "…" | play <cue> | test <cue> | log [N] | set <k> <v>]` **(add-on; tier: modem)**
 The facility announcement system ([§8.5](#85-the-intercom-announcement-system-add-on)). A Computronics tape holds the
 recorded voice; `/etc/intercom.cues` tells the Intercom what is on it and
 where, one line per announcement — `fuel-low  [0001] "Warning: Reactor fuel
@@ -2736,7 +3208,8 @@ low." [0005]  warn`. `intercom play <cue>` seeks the tape, plays it, stops at
 the end position, and broadcasts those same words to every machine willing to
 hear them; `intercom test <cue>` plays it locally and tells nobody, which is
 how you check the positions really bracket the recording. `intercom say
-"<text>"` announces text with no tape at all. Severity (`info` `notice` `warn`
+"<text>"` announces text with no tape at all. Both take `--severity <level>` and
+`--to <machine>`, to tell only one. Severity (`info` `notice` `warn`
 `alert` `critical`) decides whether a receiver just logs it or gets a message
 box; a **cooldown** (default 60s) means an alarm storm can't lock an operator
 out of their own keyboard. With no subcommand, opens the Intercom tab.
@@ -2771,7 +3244,8 @@ module isn't loaded. *Errors:* `JBOD is disabled`, `ambiguous address prefix`,
 
 **keychain** — `keychain [status | unlock | lock | list | set <name> | get <name> | remove <name>]`
 Your own store of passphrases, locked with your login password. `unlock` asks
-for that password; `set` asks for the passphrase to store, without echoing it,
+for that password (twice the first time, which makes it); `set` asks for the
+passphrase to store, without echoing it,
 so neither lands in your command history. `get` prints a stored passphrase on
 the screen. No package can read it yet: `rc` (rc-pilot) asks for its secret instead.
 
@@ -2779,8 +3253,9 @@ the screen. No package can read it yet: `rc` (rc-pilot) asks for its secret inst
 Show TOS's standard keyboard shortcuts, rebind one, or put one (or all) back to
 the default. *See also:* Appendix A.
 
-**kill** — `kill <job>` **(admin)**
-Terminate a job by id. Killing the shell you are typing in ends your session:
+**kill** — `kill [-t] <pid>` **(admin)**
+End a process, by the number `ps` shows. `-t` ends what it started as well, and
+what those started. Killing the shell you are typing in ends your session:
 the screen goes back to the login within a second. A process that has already
 ended answers `No such process`, as `ps` would suggest. *See also:* `ps`, `fg`,
 `bg`.
@@ -2789,7 +3264,11 @@ ended answers `No such process`, as `ps` would suggest. *See also:* `ps`, `fg`,
 Explain kiosk mode: the locked, guest-facing menu (an allow-list, read-only)
 that runs when someone logs in as an account named `kiosk`. No such account
 ships, so make it first with `useradd kiosk`, then log out and log in as it.
-Its allow-list and menu live in `/etc/kiosk.cfg`. A file that cannot be understood
+Its allow-list and menu live in `/etc/kiosk.cfg`. The list may name an installed
+add-on's command, and `start = "stock"` in the file runs one when the kiosk
+opens and again whenever nobody has typed for a while, for a machine whose job
+is one program. A listed command still needs the kiosk account to have its tier.
+Output longer than the screen is read with **PgDn** and **PgUp**. A file that cannot be understood
 allows nothing and shows *This kiosk is out of order*, with the reason in the
 log. To reset it at every boot as well, see [§5.5](#55-a-copy-on-write-root).
 
@@ -2802,7 +3281,9 @@ machine default via `lang system` (admin). *See also:* [§10.2](#102-language-pa
 `profile`.
 
 **log** — `log [N | denied [N] | clear]` **(admin)**
-Show the last N log lines (kernel + services), or clear the log. `log denied`
+Show the last N log lines (kernel + services). `log clear` starts a new log that
+opens with who cleared it; the old lines stay in `/var/log/kernel.log.1` until
+the next clear, or until the log fills up. `log denied`
 shows only the refusals: a program the sandbox refused a module, a capability
 or a component, and a path securefs refused, each with its time. *See also:*
 `doctor`.
@@ -2811,8 +3292,8 @@ or a component, and a path securefs refused, each with its time. *See also:*
 End the current session and return to the login screen. *See also:* `whoami`,
 `passwd`.
 
-**ls** — `ls [-l|-a] [dir]` (also `dir`)
-List a directory. Names starting with a dot are hidden, and the count says how
+**ls** — `ls [-l|-a] [path...]` (also `dir`)
+List a directory, or show one file's size. Names starting with a dot are hidden, and the count says how
 many; `-a` includes them. `-l` adds when each entry last changed. Flags
 combine (`ls -la`). Names are shown whole: the column widens to the longest,
 and only a name too long for the screen is cut, ending in `~`. *Error:* `no
@@ -2841,8 +3322,8 @@ refreshes live while the tab is in front; the tab label shows an unread badge
 (`Mail(2)`); **Ctrl+Q closes the tab**. The subcommands are the line/scripting
 form; `mail ui` opens the full-screen TUI in the CLI shell. Recipients are a
 peer addr-prefix, hostname, `user@peer`, or `*` for all trusted peers.
-Mail that names no user goes to the machine: an admin finds it in their own
-inbox, and a `*` bulletin shows in everyone's.
+Mail that names no user, or one with no account there, goes to the machine: an
+admin finds it in their own inbox. A `*` bulletin shows in everyone's.
 
 **Mail is an ADD-ON.** The *mesh transport* it rides is part of the base OS
 (see `man networking`), but mailboxes are not: install the package from the
@@ -2866,7 +3347,7 @@ help depth, between `help` and this Manual. *Error:* `no manual entry for <topic
 The memory report: RAM used/total with a usage bar, the RAM tier, swap usage, and
 a warning near the ~16 KB danger zone ([Chapter 9](#9-power--resilience), `man memory`). `--boot` shows
 how much memory each boot stage used, when the boot was profiled: add
-`memprofile = true` to `/etc/boot.cfg` and reboot (it slows the boot a little, so
+`memprofile = true` to `/etc/boot.cfg` (as root, after `protect off`) and reboot (it slows the boot a little, so
 it is off by default; the same table goes to the log). *See also:* `hw`,
 `monitor`, `doctor`, `optimize`.
 
@@ -2880,34 +3361,60 @@ can write.
 Create each directory (parents as needed). *Error:* `already exists`, which `-p` turns into a quiet success.
 
 **monitor** — `monitor` (alias `top`; also **Ctrl+T**)
-Opens the live System Monitor as a **full-screen app tab** (at the CLI, which has
-no tabs, it prints the process list and says to use `tui`): every process (kernel
-and user, each given a plain description), the rc.d services (admin+), and
-memory/uptime vitals, auto-refreshing in place. Because it's a tab it never
-truncates, scrolls like any view, is per-seat, and you can switch to/from it
-freely. It is fully interactive: **Enter** switches to a process (or
-starts/stops a selected service), **K** kills, **T** suspends/resumes (TSR),
-**R** refreshes now, **Ctrl+Q** closes. Rows you lack the privilege to act on
-are dimmed (root acts on anything; admin on this seat's processes; everyone
-else on their own). **Ctrl+T** opens the same tab from anywhere in the panels
-shell; on the CLI shell Ctrl+T falls back to the compact switcher dialog.
-*See also:* `ps`, `watch`, `service`.
+Opens the live System Monitor as a **full-screen app tab**: what runs on this seat
+and in the background, as a tree (a program on another seat is in `ps -t`, for root
+too). Each process hangs from the one that started it, so a shell has its
+tabs, its programs and its background tasks under it. Admins also see what the
+kernel runs by itself: the services, the scheduled jobs, the network, and the
+timers and listeners that nothing else owns (one that a process or a service set
+is told about in that row's details). `*` marks what is in front on this seat, and
+*now* is the share of the CPU since the last look, two seconds ago.
+
+| Key | Does |
+|-----|------|
+| Up, Down, PgUp, PgDn, Home, End | move |
+| Left, Right | close and open a branch; a closed one has a `+` and says how many it holds |
+| Enter | go to a process or a tab, start or stop a service |
+| K | kill; when others are under it, it asks: **Y** all of them, **O** only it |
+| T | mark a process resident (TSR), or take the mark off |
+| D | more about the selected row, or less |
+| R | look again now |
+| Ctrl+Q | close |
+
+With the mouse add-on, a click selects a row, a second one does what Enter does,
+and a click on the lines left of a name closes or opens that branch.
+
+A few lines at the bottom tell about the selected row (on a small screen one, until
+you press **D**): what it is doing or waiting for, who started it and when, its
+command line, the timers it holds and what it listens for, and for admins what it
+may use. Long groups start closed, and more than four processes of the same kind
+under one parent are one line until you open it. Rows you may not act on are
+dimmed (root acts on anything; admin on this seat's processes; everyone else on
+their own). A program's own coroutines are not listed, because TOS cannot see them.
+
+**Ctrl+T** opens the tab from anywhere in the panels, and at the CLI, which has no
+tabs, the same tree on the whole screen; typing `monitor` there prints it once.
+*See also:* `ps`, `kill`, `watch`, `service`.
 
 **more** — `more <file>`
 Page through a file one screen at a time. *See also:* `cat`, `head`.
 
-**mount** — `mount [<address> <path>]` **(admin to mount)**
-Show mounts, or mount a filesystem component at a path. *See also:* `umount`,
-`df`.
+**mount** — `mount [<disk> <path>]` **(admin to mount)**
+Show mounts, or mount a filesystem component at a path. The disk goes by the
+start of its address, its label, or the name `df` shows for it, also after it was
+unmounted. *See also:* `umount`, `df`.
 
-**mv** — `mv <src> <dst>`
-Move or rename a file/directory. *Errors:* `no such file`, `destination exists`.
-*See also:* `cp`.
+**mv** — `mv [-f] <src…> <dst>`
+Move or rename a file or folder, or move several into a folder. An existing file
+is replaced only with `-f`, as for `cp`. Between two disks the original is
+removed once the whole copy has arrived. *Errors:* `no such file`,
+`already exists`, `no such directory`. *See also:* `cp`.
 
 ### N
 
-**net** — `net [scan|peers|trust <addr> [full]|block <addr>|revoke <addr>|send <addr> <msg>]` **(tier: modem; trust: admin)**
-The zero-trust networking front end ([Chapter 8](#8-networking-zero-trust)). With no argument, shows status.
+**net** — `net [status|scan|peers|trust <addr> [full]|block <addr>|revoke <addr>|send <addr> <msg>]` **(tier: modem; trust: admin)**
+The zero-trust networking front end ([Chapter 8](#8-networking-zero-trust)). With no argument, lists everything it does;
+`net status` shows this machine's address, port and peer counts.
 *Example:* `net trust 3f8a1c2d full`. *See also:* `man net`, `ping`, `chat`.
 
 **netfs** — `netfs [status | exports | mount <host> <share> <mount> | umount <mount>]` **(admin)**
@@ -2927,8 +3434,8 @@ With no argument, reports what's pending and the current limits. *See also:*
 
 ### O
 
-**open** — `open <file>` · `open with <file> [program]` · `open set .<ext> <program> [--system]` · `open unset .<ext>` · `open list` · `open hints on|off`
-Run a file in the program that suits it. Packages declare what they open
+**open** — `open <file|folder>` · `open with <file> [program]` · `open set .<ext> <program> [--system]` · `open unset .<ext>` · `open list` · `open hints on|off`
+Go to a folder and show it, or run a file in the program that suits it. Packages declare what they open
 (`handles`, [§7.3](#73-writing-a-package)), and TOS picks by a fixed ranking, never by install order:
 
 1. your choice (`open set`, kept in `~/.open.cfg`);
@@ -2943,11 +3450,12 @@ Run a file in the program that suits it. Packages declare what they open
 So a package that merely *can* open `.txt` does not take text files from the
 editor. `open with` shows the ranking and why. The file browser's Enter menu
 offers the same programs, and when `edit` opens a file another program suits
-better, its status line says so and Ctrl+O hands the file over. *See also:*
+better, its status line says so and Ctrl+O hands the file over. `edit` needs
+ADMIN, so for anybody else a text file is shown instead. *See also:*
 `which`, `edit`, `man open`.
 
-**optimize** — `optimize [show | power <off|balanced|save> | buffer <on|off|auto> | swap …]` **(set: admin)**
-Show or toggle TOS's three optimizations. `optimize show` reports each one's state
+**optimize** — `optimize [show | power <off|balanced|save> | buffer <on|off|auto> | slices <on|off> | swap …]` **(set: admin)**
+Show or toggle TOS's four optimizations. `optimize show` reports each one's state
 and the display buffer's session hit rate (cell-draws skipped).
 
 **power** is the conservation profile — see `optimize power` below. **buffer** is
@@ -2955,7 +3463,10 @@ the runtime **dirty-cell display buffer**: it remembers what every screen cell
 holds and skips the GPU write when a redraw would change nothing — a large saving
 for live views like `monitor` and `watch`, in both time and energy. `auto`
 (default) enables it only with memory headroom; `on` forces it whenever it fits;
-`off` always draws directly. **swap** is the disk-swap "slow RAM" feature and has
+`off` always draws directly. **slices** gives the other seats a turn every 50 ms
+while a program computes, and lets Ctrl+C end one that never waits
+([Chapter 15](#15-the-security-model-in-one-place)); `off` lets a program run undisturbed until it
+waits by itself, for programs started from then on. **swap** is the disk-swap "slow RAM" feature and has
 its own top-level command; `optimize swap …` and `swap …` run the same code.
 *See also:* `swap`, `mem`, `monitor`, [§9.4](#94-disk-swap-slow-ram).
 
@@ -2972,8 +3483,9 @@ the active profile, and what each lever does. The profiles set two knobs:
 
 `blank <secs>` and `idle <secs>` tune one knob without switching profile
 (`blank off` disables blanking; the minimum is 10 s so it cannot blank while you
-read). A named profile resets both. Changes apply immediately on every seat and
-persist in `/etc/tos.cfg` (`powerProfile`); tablets default to `save`.
+read), and the profile is then called `custom`. A named profile resets both.
+Changes apply immediately on every seat and persist in `/etc/tos.cfg`
+(`powerProfile`, `screenBlankSec`, `powerIdleSec`); tablets default to `save`.
 
 *What this actually saves, and why these levers.* OpenComputers bills energy for
 four things TOS can influence: a computer costs an order of magnitude less per
@@ -3025,7 +3537,13 @@ also:* `man pkg`, `man packages`.
 YOUR settings, kept in `~/.profile.cfg`: `set` takes `name`, `theme`, `cwd`
 (where you start) and `prompt`; `env` sets or clears an environment variable;
 `startup` lists, adds or clears commands run when you log in; `reset` goes back
-to the defaults. Changes apply at your next login. This is not the BOOT profile
+to the defaults. Changes apply at your next login. In a prompt, `$user`, `$host`
+and `$cwd` stand for your name, the machine's and the folder you are in:
+`profile set prompt "$user in $cwd> "`. Startup commands run in order, once per
+login (16 at most), at the command line or in the panels, whichever you land in;
+Safe Mode leaves them out, so a bad one cannot lock you out. A profile file with
+a mistake in it is not used; the next change you save keeps it as
+`~/.profile.cfg.bad`. This is not the BOOT profile
 (minimal/normal/full/diagnostic/safe), which `bootsettings profile` sets for the
 whole machine. *See also:* `bootsettings`, `config`, `theme`.
 
@@ -3038,20 +3556,30 @@ The protected-path guards stop even root from writing under `/tos`, `/etc`,
 session. `protect off` stands them down for this session only; `protect on`
 puts them back.
 
-**ps** — `ps [-v]`
+**ps** — `ps [-t] [-v] [pid]`
 A one-shot snapshot of processes — ids, owner, and state (`-v` adds capabilities,
-admin+). For a live, interactive view use **`monitor`** (Ctrl+T) or **`watch
-ps`**. *See also:* `monitor`, `watch`, `kill`, `fg`, `bg`.
+admin+). `ps -t` prints the tree that `monitor` shows, `ps -t -v` with every branch
+open, and `ps 5` tells about process 5. For a live, interactive view use
+**`monitor`** (Ctrl+T) or **`watch ps`**. *See also:* `monitor`, `watch`, `kill`, `fg`, `bg`.
 
 **pwd** — `pwd`
 Print the working directory. *See also:* `cd`.
 
 ### R
 
-**rbmk** — `rbmk <survey | status | limits | scram | skala | wall>`
+**rbmk** — `rbmk <survey | status | limits | scram | skala | wall | guard [on | off]>`
 Supervise an RBMK reactor console. Needs the `rbmk-control` add-on from the
 Optional Utilities pack: it is a service, so installing it takes root. Run `rbmk
-survey` before starting the service.
+survey` before starting the service. Anybody at the machine may `rbmk scram`.
+
+`rbmk guard` is about the add-on's second service, `reactor-guard`, which is off
+until you start it. It lets a cluster's operator agent ([Appendix B](#appendix-b--cluster-advanced-add-on))
+ask for a control-rod level inside limits you write in `/etc/reactor-guard.cfg`
+on the reactor's own machine. The command shows those limits, the level that
+stands and what was refused; `off` and `on` **(admin)** switch the agent off and
+on at this reactor, and off lasts across a restart. A level only stands while
+the Master renews it: when it stops, for whatever reason, and after any restart
+of the reactor's machine, the rods go back in by themselves.
 
 **reboot** — `reboot` **(alone on the machine, or admin)**
 Cleanly restart the machine (writes the clean-shutdown marker first, so the next
@@ -3080,11 +3608,13 @@ Drive an attached robot (move, turn, interact). *See also:* `inventory`,
 **rsh** — `rsh <peer> <lua>` **(admin; tier: modem; TRUSTED peer)**
 Run a chunk of Lua on a TRUSTED remote machine, in a sandbox whose `print` comes
 back to you: `rsh two print(1+2)` answers `3`, and `rsh two print("hi")` keeps its
-quotes ([Chapter 8](#8-networking-zero-trust)). OpenComputers gives the sandbox no
-CPU or memory limit, so a runaway command stops the other machine. It is Lua,
+quotes ([Chapter 8](#8-networking-zero-trust)). A command that is still going after
+2 seconds, or that uses up the other machine's memory, is ended there, and you are
+told; the other machine waits for it meanwhile. At most 5 KB
+of output comes back; more is cut, and the last line says so. It is Lua,
 not a shell line: `rsh two ls` is a syntax error there. `<peer>` is an alias from
-`net alias`, a full address, or a prefix that matches one aliased address, as
-everywhere in `net`. Code with `|`, `<` or `>` in it goes in single quotes as a
+`net alias`, a full address, or its first four letters or more when only one
+machine you know begins with them, as everywhere in `net`. Code with `|`, `<` or `>` in it goes in single quotes as a
 whole: `rsh two 'print(6 | 1)'`. *See also:* `scp`, `ssh`, `net`.
 
 **run** — `run <file> [args...]` **(admin)**
@@ -3096,7 +3626,8 @@ Execute a Lua script file in the session sandbox with `...` set to the arguments
 
 **scp** — `scp <peer>:<path> <local>` **(admin; needs a modem and a TRUSTED peer)**
 Copy a file from a TRUSTED peer's `/public` ([Chapter 8](#8-networking-zero-trust)); `<peer>` is named as for
-`rsh`. It only downloads: nothing on the far side accepts an upload. *See also:*
+`rsh`. A file may be up to 6 KB; for a larger one mount the folder with `netfs`.
+It only downloads: nothing on the far side accepts an upload. *See also:*
 `rsh`, `share`, `net`.
 
 **screen** — `screen [list | next | <index> | res [auto|max|WxH]]`
@@ -3111,8 +3642,9 @@ Capture exactly what's on this seat's screen to a text file (default
 report. Reads the display buffer when active, else the GPU directly. *See also:*
 `crash`, `log`.
 
-**service** — `service [list|start|stop|enable|disable] <name>` **(user to list; admin to change)**
-Manage `/etc/rc.d/` services ([Chapter 12](#12-services--scheduling)). `stop`
+**service** — `service [list|start|stop|restart|enable|disable] <name>` **(user to list; admin to change)**
+Manage `/etc/rc.d/` services ([Chapter 12](#12-services--scheduling)). `restart`
+is a stop and a start, for new settings or a new version. `stop`
 lasts until the next boot; `disable` also keeps it off at boot, and `enable`
 undoes that. *See also:* `cron`.
 
@@ -3129,7 +3661,7 @@ Another name for `scp`, and the same admin-only download. *See also:* `scp`,
 Cleanly power off (writes the clean-shutdown marker). *See also:* `reboot`,
 [Chapter 9](#9-power--resilience).
 
-**srm** — `srm [status | scan | health | verify | full | baseline [--full] | repair [--restore | --online [--apply]] | restore [...]]` **(baseline/repair/restore: admin)**
+**srm** — `srm [status | scan | health | verify | full | baseline [--full] | repair [--restore | --online [--apply]] | restore [...]]` **(verify/baseline/repair/restore: admin)**
 System Repair & Maintenance: one front door over `doctor`, `verify`, the
 boot-time repair pass and backups. With no argument it reports what it knows,
 including a fault the BIOS parked in the EEPROM. *See also:* `man srm`,
@@ -3245,17 +3777,21 @@ Remove one of your aliases. *See also:* `alias`.
 Show how long the machine has been running.
 
 **useradd** — `useradd <name>` **(root; admins if `users manage admins`)**
-Create a user account at the USER tier. It asks for the password twice; raise
-the tier afterwards with `usermod <name> admin`. *See also:* `users`,
+Create a user account at the USER tier. A name is 2 to 20 letters, digits, `_`
+or `-`. It asks for the password twice; raise the tier afterwards with
+`usermod <name> admin`. If `/home/<name>` is already there, left by a deleted
+account, the new account owns what is in it, and it says so. *See also:* `users`,
 `userdel`, `usermod`.
 
 **userdel** — `userdel <name>` **(root; admins if `users manage admins`)**
-Delete a user account. An admin may delete ordinary accounts only. *See also:*
-`users`, `useradd`.
+Delete a user account. Their home folder stays: `rm -r /home/<name>` removes it.
+An admin may delete ordinary accounts only. *See also:* `users`, `useradd`.
 
 **usermod** — `usermod <name> lock | unlock | user | admin | root` **(root; admins if `users manage admins`)**
 Modify a user (tier, lock state). An admin may lock and unlock ordinary
-accounts, and never promotes anyone. *See also:* `users`, `passwd`.
+accounts, and never promotes anyone. The last account that can act as root is
+never locked, demoted or deleted, nor is the last administrator. *See also:*
+`users`, `passwd`.
 
 **users** — `users [manage [root | admins]]` **(admin; changing it: root)**
 List user accounts and their tiers ([Chapter 3](#3-logging-in-users--tiers)). `users manage` says who
@@ -3268,14 +3804,15 @@ manages accounts; root changes it with `users manage root` or `admins`.
 Passphrase encryption for files and tapes. Leave the passphrase off (or give
 `-`) and it is asked for without being shown; encrypting asks twice. A
 passphrase typed on the command line also works, but it stays in this seat's
-command history. *See also:* `man vault`, `keychain`.
+command history. A file that already has the name `<dst>` is left alone unless
+you add `-f`. *See also:* `man vault`, `keychain`.
 
 **verify** — `verify` **(admin)**
 The **file-integrity** check: every file in `/tos/system_manifest.lua` is checked
 for presence and, where declared, its SHA-256 hash; a Lua file with no declared
 hash is compiled to check its syntax (one whose hash matches is the shipped file,
 so it is not compiled again). Each file is listed as it is checked, `OK` or what
-is wrong, then a summary; on a Tier 3 machine 171 files take about a minute.
+is wrong, then a summary; on a Tier 3 machine it takes about a minute.
 (This checks files on disk, *not*
 runtime health — for that, run `doctor`.) *See also:* `doctor`, `deploy`,
 Chapters 16 & 17.
@@ -3291,15 +3828,16 @@ watched command needs the same tier it needs at the prompt. At the CLI a live
 view runs once; run it again to refresh. The shorthand is
 `--live` on the command itself (`ps --live`, `net peers --live`); `-f` does the
 same for `ps`, `df`, `mem`, `uptime`, `log`, `net`, `battery` and `lsdev`, the
-status commands that use `-f` for nothing else. *See also:* `monitor`, `ps`.
+status commands that use `-f` for nothing else. `sudo` runs a command once, so it
+opens no live tab: use `sudo -s`, then `watch`. *See also:* `monitor`, `ps`.
 
-**wc** — `wc <file>`
-Count lines/words/characters. *See also:* `head`, `grep`.
+**wc** — `wc [-l] [-w] [-c] <file>`
+Count lines, words and bytes, or only those asked for: `ls | wc -l`. *See also:* `head`, `grep`.
 
 **which** — `which <name>`
 Show what a command name actually resolves to. Three different things can answer
 to one name — a built-in, a command supplied by an installed package, and a
-program in `/bin`, `/usr/bin` or `/tos/shell` — and this reports which one wins,
+program in `/bin` or `/usr/bin` — and this reports which one wins,
 in dispatch order, marking the losers as shadowed. An alias is reported first and
 then its expansion is resolved. It calls the shell's own resolver rather than
 describing it, so it cannot drift from what actually runs, and it never loads the
@@ -3352,9 +3890,14 @@ Explain the last refusal or error, in plain English, with the fix.
   principal it declares (root when it declares none) and its libraries load in
   kernel context. A `kind = "command"` package is confined to its capabilities;
   a service package is not, whatever its manifest lists. Install one the way you
-  would hand over the root password. Only root can install one, and only root
-  can install a package that puts a boot self-test check in `/usr/lib/selftest/`,
-  because an armed machine runs those checks inside the kernel.
+  would hand over the root password. Only root can install one.
+- **So are two other kinds of package, and only root can install those too.** One
+  puts a boot self-test check in `/usr/lib/selftest/`, which an armed machine runs
+  inside the kernel. The other provides a library the shell itself loads, such as
+  `mouse` or `blockfs`: that code runs with the shell's own authority, not with the
+  capabilities the package lists. `pkg info` says when a package runs outside the
+  sandbox, and why. No package may write into `/usr/repo`, the first place
+  `pkg install` looks.
 - **Command tiers are enforced where commands are dispatched.** The tier each
   command declares is checked by the executor both shells share, so a command
   never runs below it even where its body forgot a check of its own.
@@ -3364,7 +3907,8 @@ Explain the last refusal or error, in plain English, with the fix.
 - **Crypto:** a Tier 2 or 3 data card provides AES (network encryption, and
   the keychain, which refuses to store secrets without it) and a hardware RNG
   (salts/tokens/IVs); any data card, Tier 1 included, provides one-shot
-  SHA-256 (checksums, integrity verify). The *iterated* password KDF and per-packet MACs deliberately run in
+  SHA-256 of anything up to 8 KB. Larger files are hashed in software, because a data
+  card given more than that stops the whole computer for a second. The *iterated* password KDF and per-packet MACs deliberately run in
   software — in OpenComputers a component call is the costly operation (it can
   sleep the computer a game-tick when the per-tick call budget is spent), so a
   thousands-of-rounds KDF is far faster in pure Lua than calling the card per
@@ -3409,16 +3953,27 @@ Explain the last refusal or error, in plain English, with the fix.
   writing it, and refuses the whole install on any mismatch. A hostile server can
   stop an install, but it cannot change one.
 
-- **No preemption.** OpenComputers keeps `debug.sethook` for its own "too long
-  without yielding" watchdog and does not give it to the OS, so TOS cannot
-  stop a runaway program itself. The time budgets in the process scheduler and
-  in remote execution are written but never armed on a real machine
-  (`proc.preemptionAvailable()` and `remote.stepBudgetAvailable()` say so, and
-  the first remote command without a budget logs a warning). A runaway, or
-  hostile code arriving through `rsh` from a TRUSTED peer, runs until
-  OpenComputers restarts the whole computer. Treat it as a denial of service
-  you can attribute, not an escape — and treat `rsh` as unbounded code
-  execution for TRUSTED peers, which is why it is off by default.
+- **Programs give way; services and the kernel only when they choose to.**
+  OpenComputers keeps `debug.sethook` for its own "too long without yielding"
+  watchdog and does not give it to the OS, so TOS cannot interrupt running
+  code. It does the next best thing with a program: while loading it, it puts a
+  small countdown in every loop, and a program that has computed for 50 ms is
+  set aside while the other seats, the network and the clock have their turn.
+  Pressing Ctrl+C twice therefore ends even `while true do end`. (At a command
+  that waits, for the network or for a service's answer, it ends the wait.) The program
+  notices nothing: its keys and signals wait for it, and its own timers and
+  listeners run when it next waits by itself.
+  What has no countdowns still runs until it yields, as all of TOS did before:
+  the kernel, the shell, `rc.d` services and the commands of a package that has
+  one, callbacks, a function that only calls itself, and any program that could
+  not be loaded with them (too little free memory, for one). A program that must
+  not be set aside in the middle of a loop says `cooperative = true` in its
+  package manifest, or has the words `tos:cooperative` in its first lines.
+  `optimize slices off` turns the countdowns off for programs loaded from then
+  on.
+- **`rsh` is code from the network.** It runs in a small sandbox, for 2 seconds
+  at most, from TRUSTED peers that prove themselves, and only while `rshd` runs.
+  It is off by default.
 
 ## 16. Configuration Files
 
@@ -3435,6 +3990,7 @@ Explain the last refusal or error, in plain English, with the fix.
 | `/etc/cron.dat` | Scheduled jobs |
 | `/etc/keys.cfg` | Keyboard shortcuts for every user (`keys set --system`) |
 | `/etc/menu.cfg` | The menu bar for every user (`menu … --system`) |
+| `/etc/desktop.cfg` | The Desktop everybody starts with who arranged none (`desktop default`) |
 | `/etc/open.cfg` | Which program opens each file type, for every user (`open set --system`) |
 | `/etc/kiosk.cfg` | What the kiosk allows and offers |
 | `/etc/chat-groups.cfg` | Chat groups |
@@ -3455,6 +4011,8 @@ Explain the last refusal or error, in plain English, with the fix.
 | `~/.theme.cfg` | Your theme |
 | `~/.keys.cfg` | Your keyboard shortcuts |
 | `~/.menu.cfg` | Your menu bar edits |
+| `~/.statusbar.cfg` | The widgets you picked for the status bar |
+| `~/.desktop.cfg` | Your Desktop: where the tiles are, their names, your shortcuts (`desktop`) |
 | `~/.open.cfg` | Your `open` choices, and `hints off` |
 | `~/.launcher.cfg` | Your own tiles on the Home screen |
 | `~/.keychain.vault` | Your keychain, encrypted |
@@ -3466,6 +4024,11 @@ Explain the last refusal or error, in plain English, with the fix.
 |---|---|
 | `/etc/cluster-master.cfg` | Cluster Master tuning |
 | `/etc/cluster-manager.cfg` | Cluster Manager: which Master, how many workers |
+| `/etc/ai-exec.cfg` | The operator agent on the Master: its uplink, its limits, and the reactor it may ask |
+| `/etc/ai-uplink.cfg` | The agent's uplink box: its Master and the model proxy |
+| `/etc/foreman.cfg` | The Foreman on the Master: how people sign on (root writes it) |
+| `/etc/rbmk.cfg` | A reactor's console, safety limits and AZ-5 redstone line |
+| `/etc/reactor-guard.cfg` | What the operator agent may ask of a reactor |
 | `/etc/intercom.cues` | What is on the Intercom's tape, and where |
 | `/etc/intercom.cfg` | How this machine is interrupted |
 | `/etc/stock-watch.cfg` | Stock thresholds |
@@ -3504,10 +4067,11 @@ POST screen, and so R, appears when `showConfig` is on or the boot is verbose.
   and `why E-201` (or whichever code it showed) explains it. A Tier 1
   monochrome screen draws the same page in inverse video. Every code is listed
   in Appendix C.
-- **`SRM <code> - POST FAILED`:** the EEPROM caught a boot fault before the OS
-  could load. The two-character code is also the beep count (`K4` is four short
-  beeps after a long one). `srm status` reports it on the next successful boot,
-  and `why K4` explains it. For `K4`, `I5` and `I6`, press **d** to boot another
+- **`POST....FAILED`, with `SRM <code>:` under it:** the EEPROM caught a boot fault
+  before the OS could load. (An older BIOS says `SRM <code> - POST FAILED`; it
+  means the same.) The two-character code is also the beep count (`K4` is four
+  short beeps after a long one). `srm status` reports it on the next successful
+  boot, and `why K4` explains it. For `K4`, `I5` and `I6`, press **d** to boot another
   disk instead ([§9.3](#93-srm--system-repair--maintenance)).
 - **A command vanished from `help`:** that's install-aware help — its hardware or
   package isn't present. Check `pkg list` / attach the peripheral.
@@ -3554,7 +4118,10 @@ address and a pairing code. Run `cluster-setup` on each Manager and give it
 both. (It rejects a shortened address — every TOS listing abbreviates to 8
 characters, so pasting one back is the easy mistake, and a config built from
 one can never connect.) The window lasts five minutes; if it lapses, run
-`cluster-setup` on the Master again to open another.
+`cluster-setup` on the Master again to open another. A second run keeps what
+the config already says: Enter leaves an answer as it is, settings you added by
+hand stay, and when something does change the old file is kept as
+`<name>.cfg.old`.
 
 `cluster status`, `cluster managers` and `cluster pair status` on the Master, and
 `cluster-manager status` on a Manager, show how it stands. They talk to the
@@ -3563,8 +4130,20 @@ and anything that changes the cluster takes root.
 
 **OpenOS workers** are the one part that needs manual copying, because they
 run OpenOS and TOS's package manager has no reach into it — and they're
-entirely optional, since a Manager runs work inline perfectly well. See
-`TOS-Extras/cluster/installer/README.md`.
+entirely optional, since a Manager runs work inline perfectly well. On a
+Manager, `cluster-setup` asks where tasks should run; choose workers and it
+makes the shared secret and prints what to type into `cluster-worker-setup` on
+each of them. See `TOS-Extras/cluster/installer/README.md`.
+
+**The operator agent** is optional too: a language model you talk to on the
+Master with `ai`. It proposes one action at a time from a fixed list, the
+Master checks and limits each one, and removing a Manager, submitting a job or
+shutting a reactor down waits for a person's `ai confirm`. It takes `ai-exec` on
+the Master, `ai-uplink` on a second machine with an internet card, and a program
+on a real computer that runs the model; `ai off` (root) switches it off. It may
+also ask one reactor for a rod level, if you set up `reactor-guard` there (see
+`rbmk` in [Chapter 14](#r)): the reactor's machine holds the limits and has the
+last word. Set-up is in `TOS-Extras/cluster/ai-exec/README.md`.
 
 The protocol uses TOS's trust + encryption, with a required `shared_secret`
 (default-deny) on the worker bridge. Full details in
@@ -3591,8 +4170,8 @@ hardware, **8xx** the shell. A code is never renumbered or reused once it has
 shipped, so a log line or a forum post that quotes one means the same thing
 forever. Subsystems with no entries yet are reserved, not forgotten.
 
-Boot faults also carry the EEPROM's two-character code, which is what the
-`SRM <code> - POST FAILED` screen shows. Its digit is the number of short beeps
+Boot faults also carry the EEPROM's two-character code, which the screen shows
+under `POST....FAILED` as `SRM <code>:`. Its digit is the number of short beeps
 after the long one, so a machine with no screen still tells you which fault it
 hit — and the E-number's last digit is that same beep count.
 

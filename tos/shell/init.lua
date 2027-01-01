@@ -1,35 +1,50 @@
-local C=require("computer")local w,E,F,y,D,v,z,G,H={},nil,nil,nil,nil,nil,nil,nil,nil;local I,J,A,x,B=80,25,"/","root",
-nil;local K=nil
-local function L()local b,a=pcall(C.totalMemory)return
+local h=require("computer")local i={}
+local function j()local b,a=pcall(h.totalMemory)return
 (b and
 type(a)=="number")and math.floor(a/1024)or nil end
-local function M()local b,a=pcall(require,"kernel.bootcfg")
-local c=_G._TOS and _G._TOS.bootcfg;if b and a and a.ui then return a.ui(c,L())end;return"home"end
-local function N()return
-{K=E,E=F,P=y,F=D,D=v,U=z,SC=G,NM=H,cwd=A,who=x,W=I,H=J,st=B,uiSplit=M()=="split",displayIdx=K,autoCLI=w._autoCLI,tuiFailed=w._tuiFailed}end
-local function O()local b,a=pcall(require,"shell.cli")
-if not b then
-v.clear(v.c("bg"))
-v.set(1,2,"CLI unavailable: "..tostring(a),v.c("error"),v.c("bg"))
-v.set(1,3,"Reboot and hold S at POST for Safe Mode.",v.c("warning"),v.c("bg"))C.pullSignal(5)return"logout"end;local d=N()w._tuiFailed=nil;return a.run(d)end
-local function P()local b,a=pcall(require,"shell.panels")
-if not b then
-v.clear(v.c("bg"))
-v.set(1,2,"WARNING: TUI unavailable ("..tostring(a)..")",v.c("error"),v.c("bg"))
-v.set(1,3,"Falling back to the command line.",v.c("warning"),v.c("bg"))C.pullSignal(2)w._tuiFailed=tostring(a)return nil end;return a.run(N())end
-function w.run(a,b)E=a;B=b;F=a.getEvent()y=a.getProc()
-D=a.getSecureFS()or a.getFS()v=a.getDisplay()z=a.getUsers()G=a.getConfig()
-H=a.getNet()
-K=a.getDisplayIdx and a.getDisplayIdx()or nil;I,J=v.getSize()x="root"if z and B then local f=z.getSession(B)
-if f then x=f.user end end;A="/home/"..x
-if not D.exists(A)then A="/"end
-do local g,f=pcall(require,"kernel.env")if g and type(f)=="table"and
-f.write and y and y.current then
-f.write(y.current(),"HOME",
-x=="root"and"/root"or("/home/"..x))end end;local d,e=M()local c=(d=="cli")and"cli"or"tui"
-w._autoCLI=nil;if c=="cli"and e=="auto"then
-local f,g=pcall(require,"kernel.bootcfg")
-w._autoCLI={haveKB=L(),needKB=f and g.PANELS_MIN_KB or nil}end;for f=1,64 do local g
+local function k()local b,a=pcall(require,"kernel.bootcfg")
+local c=_G._TOS and _G._TOS.bootcfg;if b and a and a.ui then return a.ui(c,j())end;return"home"end
+local function l(a)local b=a.login.cwd
+if b and a.F.isDirectory(b)then a.cwd=b end
+return
+{K=a.K,E=a.E,P=a.P,F=a.F,D=a.D,U=a.U,SC=a.SC,NM=a.NM,cwd=a.cwd,who=a.who,W=a.W,H=a.H,st=a.st,uiSplit=k()=="split",displayIdx=a.displayIdx,login=a.login,autoCLI=a.autoCLI,tuiFailed=a.tuiFailed}end
+local function m(a)local b=a.D;local e,d=pcall(require,"shell.cli")
+if not e then
+b.clear(b.c("bg"))
+b.set(1,2,"CLI unavailable: "..tostring(d),b.c("error"),b.c("bg"))
+b.set(1,3,"Reboot and hold S at POST for Safe Mode.",b.c("warning"),b.c("bg"))h.pullSignal(5)return"logout"end;local f=l(a)a.tuiFailed=nil;return d.run(f)end
+local function n(a)
+local b,d=a.D,require("shell.login").roomKeeper()local e,c=pcall(require,"shell.panels")
+if e then
+local g,f=pcall(c.run,l(a))c=nil;d()if g then return f end;if not
+tostring(f):find("not enough memory",1,true)then error(f,0)end
+a.tuiFailed="The full interface ran out of memory and was closed."return nil else b.clear(b.c("bg"))
+b.set(1,2,"WARNING: TUI unavailable ("..tostring(c)..")",b.c("error"),b.c("bg"))
+b.set(1,3,"Falling back to the command line.",b.c("warning"),b.c("bg"))h.pullSignal(2)
+a.tuiFailed="The full interface could not start: "..tostring(c)return nil end end
+function i.run(a,b)local f,g=a.getProc(),a.getUsers()
+local q,s=a.getSecureFS()or a.getFS(),a.getDisplay()
+local d={K=a,st=b,E=a.getEvent(),P=f,F=q,D=s,U=g,SC=a.getConfig(),NM=a.getNet(),displayIdx=
+a.getDisplayIdx and a.getDisplayIdx()or nil}d.W,d.H=s.getSize()
+local o=g and b and g.getSession(b)or{user="root"}
+local t,r=o.user,o.user~="root"and o.home or"/home/"..o.user;local u=q.exists(r)and r or"/"
+do
+local A,z=pcall(require,"kernel.env")if
+A and type(z)=="table"and z.write and f and f.current then
+z.write(f.current(),"HOME",t=="root"and"/root"or r)end end;local e={notes={}}local v=_G._TOS and _G._TOS.profile
+local w,c=pcall(function()return
+v.load(g.getSession(b))end)
+if w and type(c)=="table"then e.prompt,e.startup=c.prompt,c.startup
+if c.cwd and
+q.isDirectory(c.cwd)then u=c.cwd elseif c.cwd then e.notes[1]="Your profile starts in "..
+c.cwd..", which is not there."end;local z,A=pcall(require,"kernel.env")for B,C in
+pairs(z and c.env or{})do A.write(f.current(),B,C)end;if
+_G._TOS.pkgDispatchDisabled and# (c.startup or{})>0 then
+e.startup=nil
+table.insert(e.notes,"Safe Mode: your startup commands were not run.")end end;d.who,d.cwd,d.login=t,u,e;local x,y=k()
+local p=(x=="cli")and"cli"or"tui"if p=="cli"and y=="auto"then
+local z,A=pcall(require,"kernel.bootcfg")
+d.autoCLI={haveKB=j(),needKB=z and A.PANELS_MIN_KB or nil}end;for z=1,64 do local A
 if
-c=="cli"then g=O()if g=="tui"then c="tui"else return end else g=P()if g=="cli"or g==nil then c="cli"else
-return end end end end;return w
+p=="cli"then A=m(d)if A=="tui"then p="tui"else return end else A=n(d)if A=="cli"or A==nil then
+p="cli"else return end end end end;return i

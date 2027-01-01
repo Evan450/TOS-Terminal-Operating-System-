@@ -1,13 +1,13 @@
 
-local aP,aQ,aK,aW,aX,aY,aZ,bm,a_,ba,bn,aJ,bo="/init.lua","/tos/kernel/init.lua","Cancelled.","Choice","^(.*)/[^/]+$","^(.+)/[^/]+$","delete","filesystem","install.choice","minimal","number","string","tablet"local aD=require("component")local aE=require("computer")
-local aO=require("term")local az=nil
-pcall(function()az=require(bm)end)local aM=aD.gpu;local function ay(a)
-if aM and aM.setForeground then pcall(aM.setForeground,a)end end;local function aC(a)ay(0x00FF00)
-print("  + "..a)ay(0xFFFFFF)end;local function aA(a)ay(0xFFFF00)
-print("  ! "..a)ay(0xFFFFFF)end;local function aF(a)ay(0xFF0000)
-print("  X "..a)ay(0xFFFFFF)end;local bb={}
-local function aB(a,b)return bb[a]or b end
-local function bp(a,b,c)local e={{code="en",name="English"}}local d={}
+local ba,bF,bb,bc,aW,bm,bn,bo,bG,bp,bH,bq,br,bI,bd,aV,be="/etc/tos.cfg","/etc/users.dat","/init.lua","/tos/kernel/init.lua","Cancelled.","Choice","^(.*)/[^/]+$","^(.+)/[^/]+$","computer","delete","filesystem","install.choice","minimal","number","server","string","tablet"local aP=require("component")local aQ=require(bG)
+local a_=require("term")local aK=nil
+pcall(function()aK=require(bH)end)local aY=aP.gpu;local function aL(a)
+if aY and aY.setForeground then pcall(aY.setForeground,a)end end;local function aO(a)aL(0x00FF00)
+print("  + "..a)aL(0xFFFFFF)end;local function aM(a)aL(0xFFFF00)
+print("  ! "..a)aL(0xFFFFFF)end;local function aR(a)aL(0xFF0000)
+print("  X "..a)aL(0xFFFFFF)end;local bs={}
+local function aN(a,b)return bs[a]or b end
+local function bJ(a,b,c)local e={{code="en",name="English"}}local d={}
 for f in b(a)do d[#d+1]=f end;table.sort(d)
 for g,f in ipairs(d)do local i=f:match("^(%a+)%.lang$")local j=i and
 c(a.."/"..f)local k=j and load(j,"="..f,"t",{})local l,h=false,
@@ -16,58 +16,67 @@ if l and type(h)=="table"and
 type(h.strings)=="table"then local m=
 type(h.meta)=="table"and h.meta or{}
 e[#e+1]={code=i,name=tostring(m.name or i),strings=h.strings}end end;return e end
-local function bq(b,a,c)if not b or type(a)~=aJ then return nil end
+local function bK(b,a,c)if not b or type(a)~=aV then return nil end
 a=a:gsub("\r?\n$","")if a==""then return c end;return a end
-local aR=setmetatable({},{__tostring=function()return aK end})
-local function aG(c,b,a)ay(0xFFFF00)io.write(c)
-if b then ay(0xAAAAAA)io.write(" ["..
-table.concat(b,"/").."]")end;if a then ay(0x888888)
-io.write(" (default: "..a..")")end;ay(0xFFFFFF)io.write(": ")local d,e
-if aO and
-aO.read then d,e=pcall(aO.read)else d,e=pcall(io.read)end;local f=bq(d,e,a)if f==nil then print()error(aR,0)end;return f end
-local function aH(a,b)local c=aG(a,{"y","n"},b or"y")return c:lower()=="y"or
-c:lower()=="yes"end;local aS="discover"local aN=false
-local bc="dcdafa5342333048be0ad519911a6bd1ecffefcffde73879a4e246fc20d7fd8b"local br="1.5.0"
-local bd={"/tos","/tos/kernel","/tos/kernel/net","/tos/shell","/tos/compat","/tos/peripheral","/tos/shell/panels","/etc","/etc/rc.d","/home","/public","/root","/usr","/usr/bin","/usr/lib","/usr/modules","/var","/var/log","/var/run","/var/pkg","/var/pkg/installed","/tmp"}
-local bs={"████████  ████████  ████████","   ██     ██    ██  ██      ","   ██     ██    ██  ████████","   ██     ██    ██        ██","   ██     ████████  ████████"}
-local function bt()ay(0x00AAFF)for b,a in ipairs(bs)do print("   "..a)end
-ay(0xFFFFFF)print()ay(0x00FF66)print("   Strata Systems LLC")
-ay(0xFFFFFF)ay(0xAAAAAA)
-print("   Terminal Operating System — Setup v"..br)ay(0xFFFFFF)print()end
-local function bu(a)if not az then return nil end;if type(a)==aJ and a~=""then local d=a:sub(-1)=="/"and
+local bf=setmetatable({},{__tostring=function()return aW end})
+local function bt(c,b,a)aL(0xFFFF00)io.write(c)
+if b then aL(0xAAAAAA)io.write(" ["..
+table.concat(b,"/").."]")end;if a then aL(0x888888)
+io.write(" (default: "..a..")")end;aL(0xFFFFFF)io.write(": ")local d,e
+if a_ and
+a_.read then d,e=pcall(a_.read)else d,e=pcall(io.read)end;local f=bK(d,e,a)if f==nil then print()error(bf,0)end;return f end;local bL={yes="y",no="n"}
+local function aU(b,a,c)
+while true do local d=bt(b,a,c)if not a then return d end
+local e=d:lower():match("^%s*(.-)%s*$")
+for g,f in ipairs(a)do if e==f or bL[e]==f then return f end end
+aM(aN("install.one_of","Type one of these: ")..table.concat(a,", "))end end
+local function bg(c,a,b,d)
+while true do local e=tonumber(bt(c,nil,tostring(d)))
+if
+e and e%1 ==0 and e>=a and e<=b then return math.floor(e)end
+aM(aN("install.a_number","Type a whole number:").." "..a.." - "..b)end end
+local function aS(a,b)return aU(a,{"y","n"},b or"y")=="y"end;local bh="discover"local aZ=false
+local bu="dcdafa5342333048be0ad519911a6bd1ecffefcffde73879a4e246fc20d7fd8b"local bM="1.5.0"
+local bv={"/tos","/tos/kernel","/tos/kernel/net","/tos/shell","/tos/compat","/tos/peripheral","/tos/shell/panels","/etc","/etc/rc.d","/home","/public","/root","/usr","/usr/bin","/usr/lib","/usr/modules","/var","/var/log","/var/run","/var/pkg","/var/pkg/installed","/tmp"}
+local bN={"████████  ████████  ████████","   ██     ██    ██  ██      ","   ██     ██    ██  ████████","   ██     ██    ██        ██","   ██     ████████  ████████"}
+local function bO()aL(0x00AAFF)for b,a in ipairs(bN)do print("   "..a)end
+aL(0xFFFFFF)print()aL(0x00FF66)print("   Strata Systems LLC")
+aL(0xFFFFFF)aL(0xAAAAAA)
+print("   Terminal Operating System — Setup v"..bM)aL(0xFFFFFF)print()end
+local function bP(a)if not aK then return nil end;if type(a)==aV and a~=""then local d=a:sub(-1)=="/"and
 a:sub(1,-2)or a
-if az.exists(d..aQ)then return d end end;local b=
+if aK.exists(d..bc)then return d end end;local b=
 os.getenv and os.getenv("_")or nil
-if b then local d=b:match(aX)if d and d~=""and az.exists(
-d..aQ)then return d end end;local c=aE.getBootAddress()
-for d in aD.list(bm)do
+if b then local d=b:match(bn)if d and d~=""and aK.exists(
+d..bc)then return d end end;local c=aQ.getBootAddress()
+for d in aP.list(bH)do
 if d~=c then
-local f,e=pcall(aD.proxy,d)if not f then e=nil end
-local g,h=pcall(function()return e and e.exists(aQ)end)
+local f,e=pcall(aP.proxy,d)if not f then e=nil end
+local g,h=pcall(function()return e and e.exists(bc)end)
 local i,j=pcall(function()return e and e.exists("/install.lua")end)
 if g and i and h and j then
-if az.mounts then local l,k=pcall(az.mounts)if l and k then
+if aK.mounts then local l,k=pcall(aK.mounts)if l and k then
 for m,n in k do local o,p=m,n;if type(m)==
-aJ then o,p=n,m end;if type(o)=="table"and o.address==d then return
+aV then o,p=n,m end;if type(o)=="table"and o.address==d then return
 tostring(p)end end end end end end end;return nil end
-local function bv()local a={}a.totalMem=aE.totalMemory()a.freeMem=aE.freeMemory()a.memKB=math.floor(
-a.totalMem/1024)if aM then local d,e=aM.maxResolution()
+local function bQ()local a={}a.totalMem=aQ.totalMemory()a.freeMem=aQ.freeMemory()a.memKB=math.floor(
+a.totalMem/1024)if aY then local d,e=aY.maxResolution()
 a.maxW,a.maxH=d,e
 if d>=160 then a.gpuTier=3 elseif d>=80 then a.gpuTier=2 else a.gpuTier=1 end end
-local c=aE.getBootAddress()local aC,b=pcall(aD.proxy,c)if not aC or not b then
+local c=aQ.getBootAddress()local aO,b=pcall(aP.proxy,c)if not aO or not b then
 b={spaceTotal=function()return 0 end,spaceUsed=function()return 0 end}end
 a.diskTotal=b.spaceTotal()
 a.diskFree=math.max(0,a.diskTotal-b.spaceUsed())a.diskKB=math.floor(a.diskTotal/1024)a.diskFreeKB=math.floor(
 a.diskFree/1024)
 a.hasModem,a.hasWireless,a.hasTunnel,a.hasDataCard=false,false,false,false;a.hasGPU,a.hasScreen,a.hasKeyboard=false,false,false
-for e,d in aD.list()do
+for e,d in aP.list()do
 if d=="modem"then
 a.hasModem=true
-pcall(function()a.hasWireless=aD.proxy(e).isWireless()end)elseif d=="tunnel"then a.hasTunnel=true elseif d=="data"then a.hasDataCard=true elseif d=="gpu"then a.hasGPU=true elseif d==
+pcall(function()a.hasWireless=aP.proxy(e).isWireless()end)elseif d=="tunnel"then a.hasTunnel=true elseif d=="data"then a.hasDataCard=true elseif d=="gpu"then a.hasGPU=true elseif d==
 "screen"then a.hasScreen=true elseif d=="keyboard"then a.hasKeyboard=true end end;a.lua53=load("return 1<<1")~=nil;a.luaName=
-type(_VERSION)==aJ and _VERSION or"Lua"return a end
-local function bw(a)ay(0x00AAFF)print("--- Hardware Detected ---")
-ay(0xAAAAAA)
+type(_VERSION)==aV and _VERSION or"Lua"return a end
+local function bR(a)aL(0x00AAFF)print("--- Hardware Detected ---")
+aL(0xAAAAAA)
 print(string.format("  RAM:      %dKB total (%dKB free)",a.memKB,math.floor(a.freeMem/1024)))
 print(string.format("  GPU:      Tier %d (%dx%d max)",a.gpuTier or 1,a.maxW or 50,a.maxH or 16))
 print(string.format("  Disk:     %dKB total (%dKB free)",a.diskKB,a.diskFreeKB))
@@ -76,15 +85,15 @@ print(string.format("  Network:  %s",a.hasModem and
 if a.hasTunnel then print("  Tunnel:   Linked card detected")end
 print(string.format("  Crypto:   %s",a.hasDataCard and"Hardware (data card)"or"Software"))if a.lua53 ~=nil then
 print(string.format("  CPU:      %s%s",a.luaName or"Lua",a.lua53 and""or"  (TOS needs 5.3 or 5.4)"))end
-ay(0xFFFFFF)print()local b=a.hasModem or a.hasTunnel
+aL(0xFFFFFF)print()local b=a.hasModem or a.hasTunnel
 if a.memKB<1024 or
 (b and a.memKB<1280)then
 if b then
-aA("Not enough memory: with a network card TOS needs 1.25 MB (1 MB without one).")else
-aA("Not enough memory: TOS needs at least 1 MB (one Tier 3.5 stick).")end
-aA("With less its commands do not load, or it does not boot.")elseif a.memKB<1536 then
-aA("TOS will start at the command line: the full interface needs 1.5 MB.")end;print()end
-local function be(a)local c=a.."/tos/system_manifest.lua"if not az.exists(c)then return nil,
+aM("Not enough memory: with a network card TOS needs 1.25 MB (1 MB without one).")else
+aM("Not enough memory: TOS needs at least 1 MB (one Tier 3.5 stick).")end
+aM("With less its commands do not load, or it does not boot.")elseif a.memKB<1536 then
+aM("TOS will start at the command line: the full interface needs 1.5 MB.")end;print()end
+local function bw(a)local c=a.."/tos/system_manifest.lua"if not aK.exists(c)then return nil,
 "no manifest at "..c end
 local d=io.open(c,"r")if not d then return nil,"cannot open manifest"end
 local b=d:read("*a")d:close()if not b then return nil,"empty manifest"end
@@ -94,25 +103,24 @@ if h and e and e.decode then local k,l=e.decode(b,{maxBytes=
 256*1024})
 if
 k and type(k)=="table"then return k elseif k==nil then
-aA("manifest serialize.decode failed ("..
+aM("manifest serialize.decode failed ("..
 tostring(l).."); falling back to constrained load()")end end;local g,i=load(b,"=manifest","t",{})if not g then return nil,
 "manifest parse error: "..tostring(i)end;local j,f=pcall(g)
 if
 not j then return nil,"manifest run error: "..tostring(f)end
 if type(f)~="table"then return nil,"manifest did not return a table"end;return f end
-local function bx(b,a)if b then return true end;a=a or""
-if az.exists(a.."/etc/users.dat")then local c=io.open(a..
-"/etc/users.dat","r")
-if c then local d=c:read("*a")
-c:close()
+local function bS(b,a)if b then return true end;a=a or""
+if aK.exists(a..bF)then
+local c=io.open(a..bF,"r")
+if c then local d=c:read("*a")c:close()
 if d and#d>0 then
-aA("Existing TOS install detected (/etc/users.dat is populated).")
-aA("Re-installing will overwrite users, configuration, and the")
-aA("system tree but will NOT delete user data under /home or /tmp.")ay(0xFFFF00)
-io.write("Type FORCE-WIPE to confirm: ")ay(0xFFFFFF)local e=io.read()or""if e~="FORCE-WIPE"then
-aF("Install aborted by safety check.")return false end end end end;return true end
-local function by(a,b)local d=io.open(a,"r")if not d then return false,"open source"end
-local c=io.open(b,"w")if not c then d:close()return false,"open dest"end
+aM("Existing TOS install detected (/etc/users.dat is populated).")
+aM("Re-installing replaces the system files. Accounts, passwords and")
+aM("what is under /home stay; the settings it asks about can change.")aL(0xFFFF00)
+io.write("Type FORCE-WIPE to confirm: ")aL(0xFFFFFF)local e=io.read()or""if e~="FORCE-WIPE"then
+aR("Install aborted by safety check.")return false end end end end;return true end
+local function bT(a,b)local d=io.open(a,"rb")if not d then return false,"open source"end
+local c=io.open(b,"wb")if not c then d:close()return false,"open dest"end
 while true do
 local e=d:read(4096)if not e then break end;local f,g,h=pcall(c.write,c,e)
 if not f or not g then d:close()
@@ -122,203 +130,218 @@ if c.flush then local e,f,g=pcall(c.flush,c)
 if not e or not f then
 pcall(c.close,c)return false,"write: "..
 tostring(e and(g or"flush failed")or f)end end;c:close()return true end
-local function bz(c,d,a,b)a=a or""local e,f={},{}
-for h,g in ipairs(d)do local i=a..g.path
-if not az.exists(i)then
-e[#e+1]=i else
-local j=(b and b[g.path])or az.size(c..g.path)or 0;local k=az.size(i)or 0;if j~=k then
-f[#f+1]=string.format("%s (src=%d dst=%d)",i,j,k)end end end;return e,f end;local bf=512
-local function bg(d,e,b,c,a)a=a or""local f,g=0,{}
+local function bU(c,d)local a,b=io.open(c,"rb"),io.open(d,"rb")
+local e=a~=nil and b~=nil;while e do local f,g=a:read(4096),b:read(4096)if f~=g then e=false end
+if not f then break end end;if a then a:close()end;if b then
+b:close()end;return e end
+local function bV(c,d,b,a)b=b or""local f,e={},{}
+for h,g in ipairs(d)do local i=b..g.path
+if not aK.exists(i)then
+f[#f+1]=i else
+local j=(a and a[g.path])or aK.size(c..g.path)or 0;local k=aK.size(i)or 0
+if j~=k then
+e[#e+1]=string.format("%s (src=%d dst=%d)",i,j,k)elseif
+not(a and a[g.path])and not bU(c..g.path,i)then e[#e+1]=i.." (not the same as on the disk)"end end end;return f,e end;local bx=512
+local function by(d,e,b,c,a)a=a or""local f,g=0,{}
 for i,h in ipairs(e)do local k=b(d..h.path)or 0;if
 c(a..h.path)then
-f=f+math.max(0,k- (b(a..h.path)or 0))else f=f+k+bf end
-local j=h.path:match(aY)while j and j~=""and not g[j]do g[j]=true;if not c(a..j)then f=f+bf end
-j=j:match(aY)end end;return f end
-local function aT(c,d)
-local e,a=pcall(az.get,(c==nil or c=="")and"/"or c)
-local f,b=pcall(az.get,(d==nil or d=="")and"/"or d)return
+f=f+math.max(0,k- (b(a..h.path)or 0))else f=f+k+bx end
+local j=h.path:match(bo)while j and j~=""and not g[j]do g[j]=true;if not c(a..j)then f=f+bx end
+j=j:match(bo)end end;return f end
+local function bi(c,d)
+local e,a=pcall(aK.get,(c==nil or c=="")and"/"or c)
+local f,b=pcall(aK.get,(d==nil or d=="")and"/"or d)return
 e and f and a and b and a.address==b.address or false end
-local function bA(a)
-local d,b=pcall(az.get,(a==nil or a=="")and"/"or a)if not d or not b then return nil end;local e,c=pcall(b.spaceTotal)
+local function bW(a)
+local d,b=pcall(aK.get,(a==nil or a=="")and"/"or a)if not d or not b then return nil end;local e,c=pcall(b.spaceTotal)
 local f,g=pcall(b.spaceUsed)
-if not(e and f)or type(c)~=bn or c<=0 then return nil end;return c-g end
-local function bB(a)local b,c={},nil;for e,d in ipairs(a)do
+if not(e and f)or type(c)~=bI or c<=0 then return nil end;return c-g end
+local function bX(a)local b,c={},nil;for e,d in ipairs(a)do
 b[e]=(d.free==nil)or(d.free>=d.need)end;for d,e in ipairs(a)do
 if e.isBoot and b[d]then c=d;break end end;if not c then
 for d=1,#a do if b[d]then c=d;break end end end;return c,b end
-local function bC(a)local b={positional={}}local c=1
+local function bY(a)local b={positional={}}local c=1
 while c<=#a do local d=a[c]
 if
 d=="-h"or d=="--help"or d=="-?"or d=="/?"then b.help=true elseif d=="--configure"then b.configure=true elseif d==
-"--temporary"then b.temporary=true elseif d=="--profile"then c=c+1;if a[c]==ba or a[c]=="full"then
+"--temporary"then b.temporary=true elseif d=="--profile"then c=c+1;if a[c]==br or a[c]=="full"then
 b.profile=a[c]else
-b.unknown=b.unknown or("--profile "..tostring(a[c]))end elseif type(d)==aJ and d:sub(1,1)==
+b.unknown=b.unknown or("--profile "..tostring(a[c]))end elseif type(d)==aV and d:sub(1,1)==
 "-"then b.unknown=b.unknown or d else
-b.positional[#b.positional+1]=d end;c=c+1 end;return b end;local function bh(a,b)if b~=ba then return a end;local c={}
+b.positional[#b.positional+1]=d end;c=c+1 end;return b end;local function bz(a,b)if b~=br then return a end;local c={}
 for e,d in ipairs(a)do if d.floor then c[#c+1]=d end end;return c end
-local function bD(a)
+local function bZ(a)
 local b={"-- Written by install.lua: the files this profile installed.","return {"}
 for d,c in ipairs(a)do
 local e={string.format("path = %q",c.path),"critical = "..
 tostring(c.critical==true)}if c.floor then e[#e+1]="floor = true"end;if c.hash then
 e[#e+1]=string.format("hash = %q",c.hash)end;b[#b+1]="  { "..
 table.concat(e,", ").." },"end;b[#b+1]="}"return table.concat(b,"\n").."\n"end
-local function bE()local a={}if not(az and az.mounts)then return a end
-local c,b=pcall(az.mounts)if not c or type(b)~="function"then return a end
+local function b_(a,b)
+local function d(f,g,h)
+local i,j=pcall(function()return f:write(h)and f:flush()end)if f then pcall(f.close,f)end;if i and j and aK.size(g)==#h then return
+true end;aK.remove(g)return false end;if d(io.open(a..".tmp","w"),a..".tmp",b)then aK.remove(a)
+return aK.rename(
+a..".tmp",a)and true or false end
+local c=io.open(a,"rb")local e=c and c:read("*a")if c then c:close()end
+if not e then return false end;aK.remove(a)if d(io.open(a,"wb"),a,b)then return true end
+d(io.open(a,"wb"),a,e)return false end
+local function ca()local a={}if not(aK and aK.mounts)then return a end
+local c,b=pcall(aK.mounts)if not c or type(b)~="function"then return a end
 for d,e in b do local g,h=d,e;if
-type(d)==aJ then g,h=e,d end
+type(d)==aV then g,h=e,d end
 local f=type(g)=="table"and g.address or nil
-if f and type(h)==aJ then a[f]=a[f]or{}a[f][#a[f]+1]=h end end;return a end
-local function bF(a)
+if f and type(h)==aV then a[f]=a[f]or{}a[f][#a[f]+1]=h end end;return a end
+local function cb(a)
 for c,b in ipairs(a)do if b:sub(1,5)=="/mnt/"then return b end end;for c,b in ipairs(a)do if b~="/"then return b end end;return nil end
-local function aL(a)if a>=1024*1024 then
+local function aX(a)if a>=1024*1024 then
 return string.format("%.1f MB",a/1024/1024)end;return
 string.format("%d KB",math.floor(a/1024))end
-local function bi(a,b)local e=bE()local f=aE.getBootAddress()local g=
-aE.tmpAddress and aE.tmpAddress()or nil;local h=
+local function bA(a,b)local e=ca()local f=aQ.getBootAddress()local g=
+aQ.tmpAddress and aQ.tmpAddress()or nil;local h=
 a:sub(-1)=="/"and a:sub(1,-2)or a;local c,d={},0
-for i in aD.list(bm)do
-local k,j=pcall(aD.proxy,i)local l,m=false,true;if k and j then l,m=pcall(j.isReadOnly)end
+for i in aP.list(bH)do
+local k,j=pcall(aP.proxy,i)local l,m=false,true;if k and j then l,m=pcall(j.isReadOnly)end
 if
 i~=g and k and j and l and not m then local o=e[i]or{}local p=i==f
-local n=p and""or bF(o)local q=false;for s,r in ipairs(o)do if r==h then q=true end end
+local n=p and""or cb(o)local q=false;for s,r in ipairs(o)do if r==h then q=true end end
 if q then elseif not n then d=d+1 else
 local r={address=i,prefix=n,isBoot=p}local t,u=pcall(j.getLabel)r.label=t and u or nil
 local v,s=pcall(j.spaceTotal)local w,x=pcall(j.spaceUsed)if
-v and w and type(s)==bn and s>0 then r.total,r.free=s,s-x end
-local y,z=pcall(j.exists,aP)local A,B=pcall(j.exists,aQ)r.hasInit=y and z or false;r.hasTos=A and B or
+v and w and type(s)==bI and s>0 then r.total,r.free=s,s-x end
+local y,z=pcall(j.exists,bb)local A,B=pcall(j.exists,bc)r.hasInit=y and z or false;r.hasTos=A and B or
 false
-r.need=b and bg(a,b,az.size,az.exists,n)or 0;if aN and aT(a,n)then r.need=0 end;c[#c+1]=r end end end
+r.need=b and by(a,b,aK.size,aK.exists,n)or 0;if aZ and bi(a,n)then r.need=0 end;c[#c+1]=r end end end
 table.sort(c,function(i,j)if i.isBoot~=j.isBoot then return i.isBoot end;return
 i.prefix<j.prefix end)return c,d end
-local function aU(a)
+local function bj(a)
 local b=a.isBoot and"the boot drive"or("the drive at "..a.prefix)
 if a.label and a.label~=""then b=b..' "'..a.label..'"'end;return b end
-local function bj(a,b)local c,f=bi(a,b)if#c==0 then
-return{address=aE.getBootAddress(),prefix="",isBoot=true,need=0}end;local d,e=bB(c)
-if#c==1 and d==1 then return c[1]end;ay(0x00AAFF)
-print(aB("install.where","--- Where should TOS go? ---"))ay(0xFFFFFF)
+local function bB(a,b)local c,f=bA(a,b)if#c==0 then
+return{address=aQ.getBootAddress(),prefix="",isBoot=true,need=0}end;local d,e=bX(c)
+if#c==1 and d==1 then return c[1]end;aL(0x00AAFF)
+print(aN("install.where","--- Where should TOS go? ---"))aL(0xFFFFFF)
 for h,g in ipairs(c)do if g.isBoot and g.free and g.free<g.need then
-aA(string.format("The boot drive has %s free; TOS needs %s.",aL(g.free),aL(g.need)))end end
+aM(string.format("The boot drive has %s free; TOS needs %s.",aX(g.free),aX(g.need)))end end
 for h,g in ipairs(c)do
 local j=string.format("  %d. %s%s",h,g.isBoot and"Boot drive"or g.prefix,
 (g.label and
-g.label~="")and('  "'..g.label..'"')or"")if e[h]then ay(0xFFFFFF)else ay(0x888888)end
+g.label~="")and('  "'..g.label..'"')or"")if e[h]then aL(0xFFFFFF)else aL(0x888888)end
 print(j.. (
 h==d and"   <- default"or""))
 local k=
-g.total and string.format("%s, %s free",aL(g.total),aL(g.free))or"size unknown"local i={}if g.hasTos then i[#i+1]="has TOS"elseif g.hasInit then i[#i+1]="has an OS"else
+g.total and string.format("%s, %s free",aX(g.total),aX(g.free))or"size unknown"local i={}if g.hasTos then i[#i+1]="has TOS"elseif g.hasInit then i[#i+1]="has an OS"else
 i[#i+1]="empty"end;if not e[h]then i[#i+1]="too small: needs "..
-aL(g.need)end
-ay(0xAAAAAA)
-print("     "..k.."; "..table.concat(i,", "))end;ay(0xFFFFFF)if f>0 then
-aA(f.." more drive(s) are not mounted, so they are not listed.")end
+aX(g.need)end
+aL(0xAAAAAA)
+print("     "..k.."; "..table.concat(i,", "))end;aL(0xFFFFFF)if f>0 then
+aM(f.." more drive(s) are not mounted, so they are not listed.")end
 if not d then print()
-aF("None of these drives has room for TOS.")
-aA("Install onto a bigger drive: a Tier 3 drive (4 MB) holds OpenOS and")
-aA("TOS together; a Tier 2 drive (2 MB) only holds TOS on its own.")return nil,"space"end;print()
+aR("None of these drives has room for TOS.")
+aM("Install onto a bigger drive: a Tier 3 drive (4 MB) holds OpenOS and")
+aM("TOS together; a Tier 2 drive (2 MB) only holds TOS on its own.")return nil,"space"end;print()
 while true do
-local h=aG(aB("install.which_drive","Install on which drive? (0 = cancel)"),nil,tostring(d))local g=tonumber(h)if g==0 then return nil end
+local h=aU(aN("install.which_drive","Install on which drive? (0 = cancel)"),nil,tostring(d))local g=tonumber(h)if g==0 then return nil end
 if g and c[g]then
 if e[g]then return c[g]end
-aA("That drive is too small: TOS needs "..aL(c[g].need)..".")else aA("Type a number from the list.")end end end
-local function bG()local b=bi("",nil)local a={}
+aM("That drive is too small: TOS needs "..aX(c[g].need)..".")else aM("Type a number from the list.")end end end
+local function cc()local b=bA("",nil)local a={}
 for e,d in ipairs(b)do if d.hasTos then a[#a+1]=d end end;if#a==0 then
-aF("No drive holds a TOS installation to configure.")
-aA("Insert the TOS install disk to install it first.")return nil end;if
-#a==1 then return a[1]end;ay(0x00AAFF)
-print("--- Which TOS should be configured? ---")ay(0xFFFFFF)
+aR("No drive holds a TOS installation to configure.")
+aM("Insert the TOS install disk to install it first.")return nil end;if
+#a==1 then return a[1]end;aL(0x00AAFF)
+print("--- Which TOS should be configured? ---")aL(0xFFFFFF)
 for e,d in ipairs(a)do
 print(string.format("  %d. %s%s",e,d.isBoot and"Boot drive"or d.prefix,
 (
 d.label and d.label~="")and('  "'..d.label..'"')or""))end;print()
 while true do
-local d=aG("Configure which drive? (0 = cancel)",nil,"1")local c=tonumber(d)if c==0 then return nil end
-if c and a[c]then return a[c]end;aA("Type a number from the list.")end end
-local function bH(b,a,c)a=a or""local f,k=c,nil;if not f then f,k=be(b)end;if not f then
-aF("Cannot load install manifest: "..tostring(k))return false end;aC("Manifest loaded: "..
+local d=aU("Configure which drive? (0 = cancel)",nil,"1")local c=tonumber(d)if c==0 then return nil end
+if c and a[c]then return a[c]end;aM("Type a number from the list.")end end
+local function cd(b,a,c)a=a or""local f,k=c,nil;if not f then f,k=bw(b)end;if not f then
+aR("Cannot load install manifest: "..tostring(k))return false end;aO("Manifest loaded: "..
 #f.." files declared")
-local h=bg(b,f,az.size,az.exists,a)local j=aN and aT(b,a)if j then h=0 end;local g=bA(a)
+local h=by(b,f,aK.size,aK.exists,a)local j=aZ and bi(b,a)if j then h=0 end;local g=bW(a)
 if g and h>g then print()
-aF(string.format("Not enough space: TOS needs %d KB on this drive, and %d KB is free.",math.ceil(
+aR(string.format("Not enough space: TOS needs %d KB on this drive, and %d KB is free.",math.ceil(
 h/1024),math.floor(g/1024)))
-aA("Nothing was copied. Install onto a bigger drive: a Tier 3 drive")
-aA("(4 MB) holds OpenOS and TOS together; a Tier 2 drive (2 MB) only")aA("holds TOS on its own.")return false,"space"end;if g then
-aC(string.format("Space: TOS needs %d KB, and %d KB is free",math.ceil(h/1024),math.floor(g/1024)))end;print()
-ay(0x00AAFF)
-print(aB("install.dirs","--- Creating directories ---"))ay(0xFFFFFF)local l={}
-for o,n in ipairs(f)do local p=n.path:match(aY)
+aM("Nothing was copied. Install onto a bigger drive: a Tier 3 drive")
+aM("(4 MB) holds OpenOS and TOS together; a Tier 2 drive (2 MB) only")aM("holds TOS on its own.")return false,"space"end;if g then
+aO(string.format("Space: TOS needs %d KB, and %d KB is free",math.ceil(h/1024),math.floor(g/1024)))end;print()
+aL(0x00AAFF)
+print(aN("install.dirs","--- Creating directories ---"))aL(0xFFFFFF)local l={}
+for o,n in ipairs(f)do local p=n.path:match(bo)
 while p and p~=""and
-not l[p]do l[p]=true;if not az.isDirectory(a..p)then
-az.makeDirectory(a..p)end;p=p:match(aY)end end;for o,n in ipairs(bd)do if not az.isDirectory(a..n)then
-az.makeDirectory(a..n)end end
-aC("Directory structure created")print()ay(0x00AAFF)
-print(aB("install.copying","--- Copying system files ---"))ay(0xFFFFFF)local i,d=0,0;local e={}local m=j and{}or nil
+not l[p]do l[p]=true;if not aK.isDirectory(a..p)then
+aK.makeDirectory(a..p)end;p=p:match(bo)end end;for o,n in ipairs(bv)do if not aK.isDirectory(a..n)then
+aK.makeDirectory(a..n)end end
+aO("Directory structure created")print()aL(0x00AAFF)
+print(aN("install.copying","--- Copying system files ---"))aL(0xFFFFFF)local i,d=0,0;local e={}local m=j and{}or nil
 for o,n in ipairs(f)do
 local p=b..n.path;local q=a..n.path
-if not az.exists(p)then d=d+1
-e[#e+1]="missing on disk: "..n.path elseif(az.size(p)or 0)==0 then d=d+1
+if not aK.exists(p)then d=d+1
+e[#e+1]="missing on disk: "..n.path elseif(aK.size(p)or 0)==0 then d=d+1
 e[#e+1]="empty on the install disk (out of space?): "..n.path else local r,s
-if j then m[n.path]=az.size(p)
-if az.exists(q)then az.remove(q)end;r=az.rename(p,q)and az.exists(q)end;if not r then r,s=by(p,q)end;if r then i=i+1 else d=d+1
+if j then m[n.path]=aK.size(p)
+if aK.exists(q)then aK.remove(q)end;r=aK.rename(p,q)and aK.exists(q)end;if not r then r,s=bT(p,q)end;if r then i=i+1 else d=d+1
 e[#e+1]=n.path..": "..tostring(s)end end end;print()
-if d==0 then aC("Copied "..i.." files")else
-aF("Copied "..i..
-" files, "..d.." FAILED:")for n=1,math.min(5,#e)do aA("  "..e[n])end
-if#e>5 then aA("  (+"..
+if d==0 then aO("Copied "..i.." files")else
+aR("Copied "..i..
+" files, "..d.." FAILED:")for n=1,math.min(5,#e)do aM("  "..e[n])end
+if#e>5 then aM("  (+"..
 (#e-5).." more)")end end;print()
-if d==0 then ay(0x00AAFF)
-print(aB("install.verifying","--- Verifying copy ---"))ay(0xFFFFFF)local n,o=bz(b,f,a,m)
-if#n==0 and#o==0 then aC("All "..
+if d==0 then aL(0x00AAFF)
+print(aN("install.verifying","--- Verifying copy ---"))aL(0xFFFFFF)local n,o=bV(b,f,a,m)
+if#n==0 and#o==0 then aO("All "..
 #f.." files verified")else
 if#n>0 then
-aF(#n.." files MISSING after copy:")for p=1,math.min(5,#n)do aA("  "..n[p])end;d=d+#n end
+aR(#n.." files MISSING after copy:")for p=1,math.min(5,#n)do aM("  "..n[p])end;d=d+#n end
 if#o>0 then
-aF(#o.." files have WRONG SIZE after copy:")for p=1,math.min(5,#o)do aA("  "..o[p])end;d=d+#o end end;print()end;return d==0 end;local bk={"/bin","/boot","/lib"}local aI="/init.lua.pre-tos"
-local function bI(a)a=a or""if
-not az or not az.exists(
-a..aP)or az.exists(a..aI)then return false end
-local c=io.open(a..aP,"r")if not c then return false end;local b=c:read("*a")c:close()if not b or b==""or
+aR(#o.." files are DAMAGED after copy:")for p=1,math.min(5,#o)do aM("  "..o[p])end;d=d+#o end end;print()end;return d==0 end;local bC={"/bin","/boot","/lib"}local aT="/init.lua.pre-tos"
+local function ce(a)a=a or""if
+not aK or not aK.exists(
+a..bb)or aK.exists(a..aT)then return false end
+local c=io.open(a..bb,"r")if not c then return false end;local b=c:read("*a")c:close()if not b or b==""or
 b:find("_TOS",1,true)then return false end
-local d=io.open(a..aI,"w")if not d then return false end;d:write(b)d:close()
-return az.exists(a..aI)end;local bl="/openos"
-local function bJ(a)for c,b in
-ipairs({"/home","/mnt","/tmp","/dev","/openos",aP})do
+local d=io.open(a..aT,"w")if not d then return false end;d:write(b)d:close()
+return aK.exists(a..aT)end;local bD="/openos"
+local function cf(a)for c,b in
+ipairs({"/home","/mnt","/tmp","/dev","/openos",bb})do
 if a==b or a:sub(1,#b+1)==b.."/"then return false end end
 if
 a:find("tos%-netinstall")or a=="/bootstrap.lua"then return false end;return true end
-local function bK(a)a=a or""local b={}
+local function cg(a)a=a or""local b={}
 local function c(d)
-local f,e=pcall(az.list,(a..d)==""and"/"or(a..d))if not f or not e then return end
+local f,e=pcall(aK.list,(a..d)==""and"/"or(a..d))if not f or not e then return end
 for g in e do local h=(d=="/"and""or d).."/"..
-tostring(g):gsub("/$","")if bJ(h)and aT(a..
+tostring(g):gsub("/$","")if cf(h)and bi(a..
 h,a)then
-if az.isDirectory(a..h)then c(h)else b[#b+1]=h end end end end;c("/")return b end
-local function bL(a,b,c)local e={}for g,f in ipairs(c or{})do e[f.path]=true end;local d={}
+if aK.isDirectory(a..h)then c(h)else b[#b+1]=h end end end end;c("/")return b end
+local function ch(a,b,c)local e={}for g,f in ipairs(c or{})do e[f.path]=true end;local d={}
 for g,f in
 ipairs(b or{})do if
-not e[f]and az.exists(a..f)and not az.isDirectory(a..f)then d[#d+1]=f end end;return d end
-local function bM(a,b,c)local e,f=0,{}
+not e[f]and aK.exists(a..f)and not aK.isDirectory(a..f)then d[#d+1]=f end end;return d end
+local function ci(a,b,c)local e,f=0,{}
 for h,g in ipairs(b)do local j
-if c=="move"then local l=a..bl..g;local k=l:match(aX)if k and not
-az.exists(k)then az.makeDirectory(k)end;j=az.rename(
-a..g,l)else j=az.remove(a..g)end;if j then e=e+1 end;local i=g:match(aX)
-while i and i~=""do f[i]=true;i=i:match(aX)end end;local d={}for g in pairs(f)do d[#d+1]=g end
+if c=="move"then local l=a..bD..g;local k=l:match(bn)if k and not
+aK.exists(k)then aK.makeDirectory(k)end;j=aK.rename(
+a..g,l)else j=aK.remove(a..g)end;if j then e=e+1 end;local i=g:match(bn)
+while i and i~=""do f[i]=true;i=i:match(bn)end end;local d={}for g in pairs(f)do d[#d+1]=g end
 table.sort(d,function(g,h)return#g>#h end)
-for h,g in ipairs(d)do local j,i=pcall(az.list,a..g)
-local k=j and i and i()==nil;if k then az.remove(a..g)end end;return e end
-local function bN(a)a=a or""if not az then return false end;for c,b in ipairs(bk)do
-if az.exists(a..b)then return true end end;return false end
-local function bO(a)a=a or""local b={}if not az then return b end;for d,c in ipairs(bk)do
-if az.exists(a..c)then
-local e=pcall(az.remove,a..c)if e and not az.exists(a..c)then b[#b+1]=c end end end
-if#b>0 and az.exists(a..
-aI)then pcall(az.remove,a..aI)if not
-az.exists(a..aI)then b[#b+1]=aI end end;return b end
-local function bP(a,b)
-if aD.isAvailable("data")then local k,j=pcall(aD.data.sha256,a)
+for h,g in ipairs(d)do local j,i=pcall(aK.list,a..g)
+local k=j and i and i()==nil;if k then aK.remove(a..g)end end;return e end
+local function cj(a)a=a or""if not aK then return false end;for c,b in ipairs(bC)do
+if aK.exists(a..b)then return true end end;return false end
+local function ck(a)a=a or""local b={}if not aK then return b end;for d,c in ipairs(bC)do
+if aK.exists(a..c)then
+local e=pcall(aK.remove,a..c)if e and not aK.exists(a..c)then b[#b+1]=c end end end
+if#b>0 and aK.exists(a..
+aT)then pcall(aK.remove,a..aT)if not
+aK.exists(a..aT)then b[#b+1]=aT end end;return b end
+local function cl(a,b)
+if aP.isAvailable("data")then local k,j=pcall(aP.data.sha256,a)
 if k and
-type(j)==aJ and#j==32 then return
+type(j)==aV and#j==32 then return
 (j:gsub(".",function(l)
 return("%02x"):format(l:byte())end))end end
 local c=io.open(b.."/tos/kernel/sha256.lua","r")if not c then return nil end;local e=c:read("*a")c:close()
@@ -326,101 +349,126 @@ local f=e and
 load(e,"=sha256","t",{string=string,table=table,math=math,tonumber=tonumber,tostring=tostring,type=type,select=select,ipairs=ipairs,pairs=pairs,error=error,assert=assert,setmetatable=setmetatable})if not f then return nil end;local g,d=pcall(f)if not
 (g and type(d)=="table"and d.hex)then return nil end
 local h,i=pcall(d.hex,a)return h and i or nil end
-local function bQ(b,a)if type(a)~=bn or a<=0 then return nil end
+local function cm(b,a)if type(a)~=bI or a<=0 then return nil end
 if b>a then return
 string.format(
 "This BIOS is %d bytes and the EEPROM holds %d:\n".."it is the unminified source, not a release build.",b,a)end;return nil end
-local function bR(a)local e=a.."/bios.lua"if not az.exists(e)then return end
+local function cn(a)local e=a.."/bios.lua"if not aK.exists(e)then return end
 local d=io.open(e,"r")
-if not d then aA("Could not read bios.lua")print()return end;local b=d:read("*a")d:close()if not b or#b==0 then
-aA("Empty bios.lua")print()return end
-local c=aD.list("eeprom")()local f,g=false,nil
-if c then f,g=pcall(aD.invoke,c,"getSize")end;local h=bQ(#b,f and g or nil)
+if not d then aM("Could not read bios.lua")print()return end;local b=d:read("*a")d:close()if not b or#b==0 then
+aM("Empty bios.lua")print()return end
+local c=aP.list("eeprom")()local f,g=false,nil
+if c then f,g=pcall(aP.invoke,c,"getSize")end;local h=cm(#b,f and g or nil)
 if h then
-for l in h:gmatch("[^\n]+")do aA(l)end
-aA("Skipping the BIOS flash. The BIOS this machine has boots TOS too; flash")
-aA("a release's bios.lua later if you want TOS's own (flash /bios.lua).")print()return end;local i=bP(b,a)
-local j=i and(i:sub(1,16).."...")or"(unavailable)"ay(0xFFFF00)
-print(aN and"The download includes a TOS BIOS."or
+for l in h:gmatch("[^\n]+")do aM(l)end
+aM("Skipping the BIOS flash. The BIOS this machine has boots TOS too; flash")
+aM("a release's bios.lua later if you want TOS's own (flash /bios.lua).")print()return end;local i=cl(b,a)
+local j=i and(i:sub(1,16).."...")or"(unavailable)"aL(0xFFFF00)
+print(aZ and"The download includes a TOS BIOS."or
 "A TOS BIOS was found on the install disk.")
 print("Flashing it replaces your current EEPROM code.")
-print("  size:        "..#b.." bytes")print("  SHA-256:     "..j)ay(0xFFFFFF)
-ay(0xFFFF00)io.write('Type "flash" to confirm BIOS reflash: ')
-ay(0xFFFFFF)local k=io.read()or""if k~="flash"then aC("Skipped BIOS flash")
+print("  size:        "..#b.." bytes")print("  SHA-256:     "..j)aL(0xFFFFFF)
+aL(0xFFFF00)io.write('Type "flash" to confirm BIOS reflash: ')
+aL(0xFFFFFF)local k=io.read()or""if k~="flash"then aO("Skipped BIOS flash")
 print()return end
-if c then local l=aD.proxy(c)
+if c then local l=aP.proxy(c)
 local m,n=pcall(l.set,b)
 if m then pcall(l.setLabel,"TOS BIOS")
-aC("BIOS flashed! Label set to 'TOS BIOS'")else
-aA("The EEPROM refused the BIOS ("..tostring(n).."); it was left as it was.")end else aA("No EEPROM found")end;print()end
-local function bS(a)local b={}ay(0x00AAFF)
-print(aB("install.device","--- Device Setup ---"))ay(0xFFFFFF)print()
-print(aB("install.device_q","What type of device is this?"))ay(0xAAAAAA)
-print(aB("install.device_1","  1. Computer  (desktop, tower with screen)"))
-print(aB("install.device_2","  2. Tablet    (portable, battery-powered)"))
-print(aB("install.device_3","  3. Server    (rack blade, typically headless)"))ay(0xFFFFFF)local c=aG(aB(a_,aW),{"1","2","3"},"1")
-if
-c=="2"then b.device=bo;b.showBattery=true;b.powerSave=true
-aC("Tablet mode (battery monitoring on)")elseif c=="3"then b.device="server"b.headless=true;b.autoServices=true
-aC("Server mode (headless boot, services auto-start)")print()ay(0xFFFF00)print("  Server rack checklist:")
-ay(0xAAAAAA)
-if a.hasModem or a.hasTunnel then aC("Network card detected")else
-aA("No modem or linked card! The server will be unreachable.")
-aA("Insert a network card in the rack before rebooting.")end
-if not a.hasGPU and not a.hasScreen then
-aC("Headless (no GPU/screen) — normal for servers")else
-aA("GPU or screen detected — will boot headless anyway.")
-aA("Remove them to free rack slots, or choose Computer mode.")end;ay(0xFFFFFF)else b.device="computer"b.showBattery=false;b.powerSave=false
-aC("Computer mode")end;print()
-math.randomseed(math.floor(aE.uptime()*1000)+
-aE.freeMemory())
-b.hostname=aG(aB("install.hostname","Hostname"),nil,"tos-"..
-string.format("%04x",math.random(0,0xFFFF)))aC("Hostname: "..b.hostname)print()
-ay(0x00AAFF)
-print(aB("install.security","--- Security ---"))ay(0xFFFFFF)print()
-print(aB("install.security_q","Security level:"))ay(0xAAAAAA)
-print(aB("install.security_1","  1. Standard  (login + lockout after 5 failures)"))
-print(aB("install.security_2","  2. Relaxed   (login, no lockout)"))
-print(aB("install.security_3","  3. Open      (allows guest access)"))ay(0xFFFFFF)local d=aG(aB(a_,aW),{"1","2","3"},"1")
-if
-d=="3"then b.guestAccess=true;b.autoLockout=false;b.maxAttempts=999
-aC("Security: Open")elseif d=="2"then b.guestAccess=false;b.autoLockout=false;b.maxAttempts=999
-aC("Security: Relaxed")else b.guestAccess=false;b.autoLockout=true;b.maxAttempts=5
-aC("Security: Standard")end;print()
-print(aB("install.accounts_q","Who may add, remove and change user accounts?"))ay(0xAAAAAA)
-print(aB("install.accounts_1","  1. Root only"))
-print(aB("install.accounts_2","  2. Root, and admins for ordinary accounts"))ay(0xFFFFFF)
-b.accountAdmins=aG(aB(a_,aW),{"1","2"},"1")=="2"
-aC(b.accountAdmins and"Accounts: root, and admins for ordinary accounts"or
+aO("BIOS flashed! Label set to 'TOS BIOS'")else
+aM("The EEPROM refused the BIOS ("..tostring(n).."); it was left as it was.")end else aM("No EEPROM found")end;print()end
+local function co(b,a)local c={}local e=next(a)~=nil;aL(0x00AAFF)
+print(aN("install.device","--- Device Setup ---"))aL(0xFFFFFF)print()
+print(aN("install.device_q","What type of device is this?"))aL(0xAAAAAA)
+print(aN("install.device_1","  1. Computer  (desktop, tower with screen)"))
+print(aN("install.device_2","  2. Tablet    (portable, battery-powered)"))
+print(aN("install.device_3","  3. Server    (rack blade, typically headless)"))aL(0xFFFFFF)
+local d=aU(aN(bq,bm),{"1","2","3"},a.device==be and"2"or
+a.device==bd and"3"or"1")
+if a.device==
+(d=="2"and be or d=="3"and bd or bG)then c.device=a.device
+aO("Device type unchanged: "..c.device)elseif d=="2"then c.device=be;c.showBattery=true;c.powerSave=true
+if e then c.headless=false end;aO("Tablet mode (battery monitoring on)")elseif d=="3"then
+c.device=bd;c.headless=true;c.autoServices=true
+aO("Server mode (headless boot, services auto-start)")else c.device=bG;c.showBattery=false;c.powerSave=false
+if e then c.headless=false end;aO("Computer mode")end
+if c.device==bd then print()aL(0xFFFF00)
+print("  Server rack checklist:")aL(0xAAAAAA)
+if b.hasModem or b.hasTunnel then
+aO("Network card detected")else
+aM("No modem or linked card! The server will be unreachable.")
+aM("Insert a network card in the rack before rebooting.")end
+if not b.hasGPU and not b.hasScreen then
+aO("Headless (no GPU/screen) — normal for servers")else
+aM("GPU or screen detected — will boot headless anyway.")
+aM("Remove them to free rack slots, or choose Computer mode.")end;aL(0xFFFFFF)end;print()
+math.randomseed(math.floor(aQ.uptime()*1000)+
+aQ.freeMemory())
+c.hostname=aU(aN("install.hostname","Hostname"),nil,
+type(a.hostname)==aV and a.hostname or
+"tos-"..string.format("%04x",math.random(0,0xFFFF)))aO("Hostname: "..c.hostname)print()
+aL(0x00AAFF)
+print(aN("install.security","--- Security ---"))aL(0xFFFFFF)print()
+print(aN("install.security_q","Security level:"))aL(0xAAAAAA)
+print(aN("install.security_1","  1. Standard  (login + lockout after 5 failures)"))
+print(aN("install.security_2","  2. Relaxed   (login, no lockout)"))
+print(aN("install.security_3","  3. Open      (allows guest access)"))aL(0xFFFFFF)local g=e and
+(a.guestAccess==true and"3"or
+a.autoLockout==false and"2"or"1")local f=aU(aN(bq,bm),{"1","2","3"},
+g or"1")
+if f==g then c.guestAccess,c.autoLockout=a.guestAccess==true,
+a.autoLockout~=false
+aO("Security level unchanged")elseif f=="3"then c.guestAccess=true;c.autoLockout=false;c.maxAttempts=999
+aO("Security: Open")elseif f=="2"then c.guestAccess=false;c.autoLockout=false;c.maxAttempts=999
+aO("Security: Relaxed")else c.guestAccess=false;c.autoLockout=true;c.maxAttempts=5
+aO("Security: Standard")end;print()
+print(aN("install.accounts_q","Who may add, remove and change user accounts?"))aL(0xAAAAAA)
+print(aN("install.accounts_1","  1. Root only"))
+print(aN("install.accounts_2","  2. Root, and admins for ordinary accounts"))aL(0xFFFFFF)
+c.accountAdmins=aU(aN(bq,bm),{"1","2"},
+a.accountAdmins==true and"2"or"1")=="2"
+aO(c.accountAdmins and"Accounts: root, and admins for ordinary accounts"or
 "Accounts: root only")print()
-print(aB("install.trust_1","The Optional Utilities are signed by their publisher. Trusting"))
-print(aB("install.trust_2","the key makes them install as trusted; `pkg trust` undoes it."))
-b.trustOfficial=aH(aB("install.trust_q","Trust the Optional Utilities publisher?"))
-aC(b.trustOfficial and"Optional Utilities key: trusted"or"Optional Utilities key: not trusted")print()
-if a.hasModem or a.hasTunnel then ay(0x00AAFF)
-print(aB("install.network","--- Network ---"))ay(0xFFFFFF)print()
-b.encryptComms=aH(aB("install.encrypt","Encrypt network communications?"))
-aC("Encryption: ".. (b.encryptComms and"on"or"off"))
-local e=aG(aB("install.port","Listen port"),nil,"42")b.listenPort=tonumber(e)or 42
-aC("Port: "..b.listenPort)print()else b.encryptComms=true;b.listenPort=42 end
-if b.device==bo then ay(0x00AAFF)print("--- Tablet Options ---")
-ay(0xFFFFFF)print()b.lowBatWarn=
-tonumber(aG("Low battery warning %",nil,"15"))or 15
-b.critBatWarn=tonumber(aG("Critical battery warning %",
-nil,"5"))or 5
-aC("Battery warnings: "..b.lowBatWarn.."% / "..b.critBatWarn.."%")print()end
-b.verbose=aH(aB("install.verbose","Verbose boot? (shows debug messages)"),"n")print()return b end
-local function bT(a,b)local c={"return {"}local d={}for f in pairs(a)do d[#d+1]=f end
-table.sort(d)
-for g,f in ipairs(d)do local h=a[f]if type(h)==aJ then
-c[#c+1]=string.format('  [%q] = %q,',f,h)else
-c[#c+1]=string.format('  [%q] = %s,',f,tostring(h))end end;c[#c+1]="}"
-local e=io.open((b or"").."/etc/tos.cfg","w")
-if e then e:write(table.concat(c,"\n"))e:close()return true end;return false end
-local function bU(...)local i=bC({...})aN=i.temporary==true;local m,f,h;aO.clear()bt()
+print(aN("install.trust_1","The Optional Utilities are signed by their publisher. Trusting"))
+print(aN("install.trust_2","the key makes them install as trusted; `pkg trust` undoes it."))
+c.trustOfficial=aS(aN("install.trust_q","Trust the Optional Utilities publisher?"))
+aO(c.trustOfficial and"Optional Utilities key: trusted"or"Optional Utilities key: not trusted")print()
+if b.hasModem or b.hasTunnel then aL(0x00AAFF)
+print(aN("install.network","--- Network ---"))aL(0xFFFFFF)print()
+c.encryptComms=aS(aN("install.encrypt","Encrypt network communications?"),
+a.encryptComms==false and"n"or"y")
+aO("Encryption: ".. (c.encryptComms and"on"or"off"))
+c.listenPort=bg(aN("install.port","Listen port"),1,65535,tonumber(a.listenPort)or 42)aO("Port: "..c.listenPort)print()else c.encryptComms=a.encryptComms~=
+false
+c.listenPort=tonumber(a.listenPort)or 42 end
+if c.device==be then aL(0x00AAFF)print("--- Tablet Options ---")
+aL(0xFFFFFF)print()
+local h,i=tonumber(a.lowBatWarn)or 15,tonumber(a.critBatWarn)or 5;c.lowBatWarn=bg("Low battery warning %",0,100,h)
+c.critBatWarn=bg("Critical battery warning %",0,100,i)
+aO("Battery warnings: "..c.lowBatWarn.."% / "..c.critBatWarn.."%")print()end
+c.verbose=aS(aN("install.verbose","Verbose boot? (shows debug messages)"),
+a.verbose==true and"y"or"n")print()return c end;local function bE(a)local b=io.open(a,"r")if not b then return nil end;local c=b:read("*a")
+b:close()return c end
+local function cp(a)local b=a..ba;if not(aK and
+aK.exists(b))then return{}end;local c=bE(b)local d=c and
+load(c,"=tos.cfg","t",{})if not d then return nil end;local f,e=pcall(d)if f and
+type(e)=="table"then return e end;return nil end
+local function bk(a,b)
+if type(a)~="table"then return type(a)==aV and string.format("%q",a)or
+tostring(a)end;local d,c={},{"{"}for e in pairs(a)do d[#d+1]=e end
+table.sort(d,function(e,f)return tostring(e)<
+tostring(f)end)
+for f,e in ipairs(d)do c[#c+1]=b.."  ["..
+bk(e).."] = "..bk(a[e],b.."  ")..","end;c[#c+1]=b.."}"return table.concat(c,"\n")end
+local function cq(a,b)local c=b..ba;local f="return "..bk(a,"")
+local e=c.. (
+aK and aK.exists(c)and".tos-tmp"or".tos-part")local d=io.open(e,"w")if not(d and aK)then return false end
+pcall(d.write,d,f)pcall(d.close,d)
+if bE(e)~=f then aK.remove(e)return false end;if aK.exists(c)then aK.remove(c)end;return aK.rename(e,c)and true or
+false end
+local function cr(...)local i=bY({...})aZ=i.temporary==true;local n,g,h;a_.clear()bO()
 if i.help or
 i.unknown then if i.unknown and not i.help then
-aF("Unknown option: "..tostring(i.unknown))print()end
+aR("Unknown option: "..tostring(i.unknown))print()end
 print("Copies TOS onto a drive, asks a few setup questions, and")print("offers to flash the TOS BIOS.")print()
 print("Usage:")
 print("  install.lua [source-dir] [--profile minimal|full]")print("  install.lua --configure")
@@ -439,162 +487,167 @@ print("--configure  only change the settings of a TOS that")
 print("            is already installed, on whichever drive")
 print("            holds it. Also what happens with no")
 print("            install disk. (A second drive that holds")
-print("            TOS reads as an install disk otherwise.)")return end;local n=bv()bw(n)
-if n.lua53 ==false then
-aF("TOS needs the Lua 5.3 or 5.4 CPU architecture.")aF("This CPU is set to Lua 5.2.")
-aA("Fix: take the CPU out, hold it, and sneak + right-click")
-aA("until it says Lua 5.3. Put it back and run this again.")aA("Nothing was installed or changed.")return end
-local d=(not i.configure)and bu(i.positional[1])or nil;local g=d~=nil;local p
-if g and az.exists(d.."/usr/lang")then
-local r=bp(d.."/usr/lang",az.list,function(s)
-local t=io.open(s,"r")if not t then return nil end;local u=t:read("*a")t:close()return u end)
-if#r>1 then print()for t,u in ipairs(r)do
-print("  "..t..". "..u.name)end;local s=
-r[tonumber(aG("Language",nil,"1"))or 1]or r[1]if s.strings then bb=s.strings
-p=s.code end;print()end end;local a,b="",nil;local j;local e=false;local k=i.profile;local l=false
-if g then
-aC("Install disk found at: "..d)print()local r=be(d)j=r and bh(r,k)local s;b,s=bj(d,j)
+print("            TOS reads as an install disk otherwise.)")return end;local o=bQ()bR(o)
+if o.lua53 ==false then
+aR("TOS needs the Lua 5.3 or 5.4 CPU architecture.")aR("This CPU is set to Lua 5.2.")
+aM("Fix: take the CPU out, hold it, and sneak + right-click")
+aM("until it says Lua 5.3. Put it back and run this again.")aM("Nothing was installed or changed.")return end
+local d=(not i.configure)and bP(i.positional[1])or nil;local f=d~=nil;local q
+if f and aK.exists(d.."/usr/lang")then
+local t=bJ(d.."/usr/lang",aK.list,function(u)
+local v=io.open(u,"r")if not v then return nil end;local w=v:read("*a")v:close()return w end)
+if#t>1 then print()local v={}for w,x in ipairs(t)do
+print("  "..w..". "..x.name)v[w]=tostring(w)end
+local u=t[tonumber(aU("Language",v,"1"))]if u.strings then bs=u.strings end;q=u.code;print()end end;local a,b="",nil;local j;local e=false;local k=i.profile;local l=false
+if f then
+aO("Install disk found at: "..d)print()local t=bw(d)j=t and bz(t,k)local u;b,u=bB(d,j)
 if
-not b and s=="space"and not k and r then print()ay(0x00AAFF)
-print("--- A smaller install ---")ay(0xFFFFFF)
-print("The minimal system is the command line and the core of TOS, with")print("no panels, and takes about 520 KB.")
+not b and u=="space"and not k and t then print()aL(0x00AAFF)
+print("--- A smaller install ---")aL(0xFFFFFF)
+print("The minimal system is the command line and the core of TOS, with")print("no panels, and takes about 530 KB.")
 if
-aH(aB("install.minimal_q","Try the minimal system instead?"))then k=ba;j=bh(r,k)print()b,s=bj(d,j)end end
-if not b then print()if s~="space"then print(aK)end;return end;a=b.prefix;print()ay(0xFFFF00)
+aS(aN("install.minimal_q","Try the minimal system instead?"))then k=br;j=bz(t,k)print()b,u=bB(d,j)end end
+if not b then print()if u~="space"then print(aW)end;return end;a=b.prefix;print()aL(0xFFFF00)
 if b.isBoot then
 print("TOS will be installed on the current boot drive.")
 print("Your /init.lua will be replaced (the current one is kept as")
 print("/init.lua.pre-tos; rename it back to boot the old system).")else
-print("TOS will be installed on "..aU(b)..".")
+print("TOS will be installed on "..bj(b)..".")
 print("Its /init.lua will be replaced (the current one, if any, is kept")
 print("there as /init.lua.pre-tos). The drive this machine boots from")
-print("is not changed unless you choose that at the end.")end;ay(0xFFFFFF)print()if not
-aH(aB("install.continue","Continue?"))then print(aK)return end
+print("is not changed unless you choose that at the end.")end;aL(0xFFFFFF)print()if not
+aS(aN("install.continue","Continue?"))then print(aW)return end
 print()
-if not bx(_G._FORCE_WIPE or false,a)then return end;if bI(a)then
-aC("Kept the previous /init.lua as "..a..aI)end;if az and not az.exists(a..aQ)then
-m=bK(a)end;local t;e,t=bH(d,a,j)
-if t=="space"then print()return end
-if e and k==ba then local u=a.."/tos/system_manifest.lua"
-local v=io.open(u..".tmp","w")local w=v and v:write(bD(j))if v then v:close()end
-if w and
-az.size(u..".tmp")>0 then az.remove(u)
-az.rename(u..".tmp",u)aC("Minimal system: "..#j.." files")else
-aA("Could not trim the manifest, so `verify` will list the rest as missing.")end;print()end
+if not bS(_G._FORCE_WIPE or false,a)then return end;if ce(a)then
+aO("Kept the previous /init.lua as "..a..aT)end;if aK and not aK.exists(a..bc)then
+n=cg(a)end;local v;e,v=cd(d,a,j)
+if v=="space"then print()return end
+if e and k==br then
+if b_(a.."/tos/system_manifest.lua",bZ(j))then aO("Minimal system: "..#j..
+" files")else
+aM("Could not trim the manifest, so `verify` will list the rest as missing.")end;print()end
 if not e then
-aF("Install file copy/verify did NOT fully succeed.")
-aA("BIOS flash will be skipped to avoid bricking the boot.")
-aA("You can retry installation; the partial files won't conflict.")
-if not aH("Continue to questionnaire anyway?")then print(aK)return end;print()end;f=e and m and bL(a,m,j)or nil
-if f and#f>0 then
-ay(0x00AAFF)
-print(aB("install.old","--- The old system ---"))ay(0xFFFFFF)ay(0xAAAAAA)
-print(#f..
-aB("install.old_n"," of the previous system's files are still on this drive,"))
-print(aB("install.old_why","among TOS's own (/etc, /usr, /bin, /lib). Your /home is not counted."))
-print(aB("install.old_1","  1. Leave them where they are"))
-print(aB("install.old_2","  2. Move them into /openos, out of TOS's way"))
-print(aB("install.old_3","  3. Delete them"))ay(0xFFFFFF)local u=aG(aB(a_,aW),{"1","2","3"},"2")
-h=(u==
-"2"and"move")or(u=="3"and aZ)or nil
-aC(
-h=="move"and"The old system goes into /openos before reboot"or h==aZ and
-"The old system is deleted before reboot"or"Leaving the old system's files where they are")print()elseif e and bN(a)then ay(0x00AAFF)
-print("--- Clean install ---")ay(0xFFFFFF)ay(0xAAAAAA)
+aR("Install file copy/verify did NOT fully succeed.")
+aM("BIOS flash will be skipped to avoid bricking the boot.")
+aM("You can retry installation; the partial files won't conflict.")
+if not aS("Continue to questionnaire anyway?")then print(aW)return end;print()end;g=e and n and ch(a,n,j)or nil
+if g and#g>0 then
+aL(0x00AAFF)
+print(aN("install.old","--- The old system ---"))aL(0xFFFFFF)aL(0xAAAAAA)
+print(#g..
+aN("install.old_n"," of the previous system's files are still on this drive,"))
+print(aN("install.old_why","among TOS's own (/etc, /usr, /bin, /lib). Your /home is not counted."))
+print(aN("install.old_1","  1. Leave them where they are"))
+print(aN("install.old_2","  2. Move them into /openos, out of TOS's way"))
+print(aN("install.old_3","  3. Delete them"))aL(0xFFFFFF)local w=aU(aN(bq,bm),{"1","2","3"},"2")
+h=(w==
+"2"and"move")or(w=="3"and bp)or nil
+aO(
+h=="move"and"The old system goes into /openos before reboot"or h==bp and
+"The old system is deleted before reboot"or"Leaving the old system's files where they are")print()elseif e and cj(a)then aL(0x00AAFF)
+print("--- Clean install ---")aL(0xFFFFFF)aL(0xAAAAAA)
 print("OpenOS's own files (/bin, /boot, /lib) are still on this drive.")
 print("TOS doesn't use them. Removing them gives a pristine TOS tree;")
 print("your data (/home, /tmp, /mnt) and config are left untouched.")
 print("This happens last, right before reboot — OpenOS won't be")print("bootable afterward, but TOS will be.")
-ay(0xFFFFFF)
-l=aH("Remove OpenOS leftovers for a clean install?","n")
-aC(l and"Will clean OpenOS leftovers before reboot"or"Leaving OpenOS files in place")print()end else ay(0xFFFF00)
-print("No install disk detected - running in configuration mode.")ay(0xFFFFFF)b=bG()if not b then print(aK)return end;a=b.prefix;print(
-"Configuring the TOS on "..aU(b)..".")
-print()if not aH(aB("install.continue","Continue?"))then
-print(aK)return end;print()end;local c=bS(n)c.language=p;ay(0x00AAFF)print("--- Summary ---")
-ay(0xAAAAAA)print("  Device:     "..c.device)print("  Hostname:   "..
+aL(0xFFFFFF)
+l=aS("Remove OpenOS leftovers for a clean install?","n")
+aO(l and"Will clean OpenOS leftovers before reboot"or"Leaving OpenOS files in place")print()end else aL(0xFFFF00)
+print("No install disk detected - running in configuration mode.")aL(0xFFFFFF)b=cc()if not b then print(aW)return end;a=b.prefix;print(
+"Configuring the TOS on "..bj(b)..".")
+print()if not aS(aN("install.continue","Continue?"))then
+print(aW)return end;print()end;local m=cp(a)local r=m==nil;if r then m={}
+aM("The settings in "..
+a.."/etc/tos.cfg cannot be read. They will be")aM("kept as tos.cfg.bad, and new ones written.")
+print()end
+local c=co(o,m)c.language=q;aL(0x00AAFF)print("--- Summary ---")
+aL(0xAAAAAA)print("  Device:     "..c.device)print("  Hostname:   "..
 c.hostname)
 print("  Security:   "..
 (
 c.autoLockout and"Standard"or(c.guestAccess and"Open"or"Relaxed")))
 print("  Encryption: ".. (c.encryptComms and"Yes"or"No"))
-if c.device==bo then
+if c.device==be then
 print("  Battery:    Warn at "..
-c.lowBatWarn.."% / "..c.critBatWarn.."%")elseif c.device=="server"then
+c.lowBatWarn.."% / "..c.critBatWarn.."%")elseif c.device==bd then
 print("  Headless:   ".. (c.headless and"Yes"or"No"))
 print("  Services:   "..
 (c.autoServices and"Auto-start"or"Manual"))end
 print("  Verbose:    ".. (c.verbose and"Yes"or"No"))
-if g and e and f and#f>0 then
+if f and e and g and#g>0 then
 print("  Old system: "..
 (h=="move"and"move into /openos"or
-h==aZ and aZ or"leave in place"))elseif g and e then
+h==bp and bp or"leave in place"))elseif f and e then
 print("  Clean inst: "..
-(l and"Yes (remove /bin, /boot, /lib)"or"No"))end;ay(0xFFFFFF)print()if not aH("Apply these settings?")then
-print(aK)return end;print()ay(0x00AAFF)
-print("--- Applying configuration ---")ay(0xFFFFFF)
-if az then for s,r in ipairs(bd)do if not az.isDirectory(a..r)then
-az.makeDirectory(a..r)end end end;local q=c.trustOfficial;c.trustOfficial=nil;if bT(c,a)then
-aC("Configuration saved to "..a.."/etc/tos.cfg")else
-aA("Could not save config (defaults will be used)")end
-if q then
-local r=a.."/etc/pkg_trust.cfg"
-if az and az.exists(r)then
-aA("A trust store is already there; to add the key, once TOS is up:")aA("  pkg trust add "..aS.." "..bc)else
-local s=io.open(r,"w")
-if s then
-s:write("return {\n  keys = {\n    [\""..
-aS.."\"] = \""..bc.."\",\n  },\n}\n")s:close()
-aC("Trusted the Optional Utilities key as '"..aS.."'")else
-aA("Could not write "..r.."; trust it later with pkg trust add")end end end;aC("Device profile: "..c.device)print()
-if g then if e then
-bR(d)else
-aA("Skipping BIOS flash: file copy did not fully verify.")aA("Re-run install.lua to retry before flashing.")
-print()end end;local o=false
-if g and e and b and not b.isBoot then ay(0x00AAFF)
-print("--- Boot drive ---")ay(0xFFFFFF)
-print("TOS is on "..aU(b)..", but this machine")
+(l and"Yes (remove /bin, /boot, /lib)"or"No"))end;aL(0xFFFFFF)print()if not aS("Apply these settings?")then
+print(aW)return end;print()aL(0x00AAFF)
+print("--- Applying configuration ---")aL(0xFFFFFF)
+if aK then for u,t in ipairs(bv)do if not aK.isDirectory(a..t)then
+aK.makeDirectory(a..t)end end end;local s=c.trustOfficial;c.trustOfficial=nil
+if r then
+aK.remove(a.."/etc/tos.cfg.bad")aK.rename(a..ba,a.."/etc/tos.cfg.bad")end;for t,u in pairs(c)do m[t]=u end
+if cq(m,a)then
+aO("Configuration saved to "..a..ba)else local t=aK and aK.exists(a..ba)
+aM("Could not save the configuration: is the drive full?")
+aM(t and"The settings it had are unchanged."or"TOS will start with its defaults.")if not f then return end end
+if s then local t=a.."/etc/pkg_trust.cfg"
+if aK and aK.exists(t)then
+aM("A trust store is already there; to add the key, once TOS is up:")aM("  pkg trust add "..bh.." "..bu)else
+local u=io.open(t,"w")
+if u then
+u:write("return {\n  keys = {\n    [\""..
+bh.."\"] = \""..bu.."\",\n  },\n}\n")u:close()
+aO("Trusted the Optional Utilities key as '"..bh.."'")else
+aM("Could not write "..t.."; trust it later with pkg trust add")end end end;aO("Device profile: "..c.device)print()
+if f then if e then
+cn(d)else
+aM("Skipping BIOS flash: file copy did not fully verify.")aM("Re-run install.lua to retry before flashing.")
+print()end end;local p=false
+if f and e and b and not b.isBoot then aL(0x00AAFF)
+print("--- Boot drive ---")aL(0xFFFFFF)
+print("TOS is on "..bj(b)..", but this machine")
 print("boots from a different drive, so it would start that system.")
-if aH("Boot from the TOS drive from now on?")then
-local r,s=pcall(aE.setBootAddress,b.address)if r then o=true
-aC("Boot drive set to "..b.address:sub(1,8))else
-aA("Could not set the boot drive: "..tostring(s))end end
-if not o then
-aA("The boot drive is unchanged. To switch later, run `lua` and type:")
+if aS("Boot from the TOS drive from now on?")then
+local t,u=pcall(aQ.setBootAddress,b.address)if t then p=true
+aO("Boot drive set to "..b.address:sub(1,8))else
+aM("Could not set the boot drive: "..tostring(u))end end
+if not p then
+aM("The boot drive is unchanged. To switch later, run `lua` and type:")
 print("  require('computer').setBootAddress('"..b.address.."')")end;print()end
-if g and e and l then ay(0x00AAFF)
-print("--- Cleaning OpenOS leftovers ---")ay(0xFFFFFF)local r=bO(a)
-if#r>0 then
-aC("Removed: "..table.concat(r,", "))
-aA("OpenOS is no longer bootable on this drive — reboot into TOS.")else aA("Nothing to remove (already clean).")end;print()end
-if g and e and h and f and#f>0 then ay(0x00AAFF)
-print(aB("install.old","--- The old system ---"))ay(0xFFFFFF)local r=bM(a,f,h)if a~=nil and az.exists(a..aI)then
+if f and e and l then aL(0x00AAFF)
+print("--- Cleaning OpenOS leftovers ---")aL(0xFFFFFF)local t=ck(a)
+if#t>0 then
+aO("Removed: "..table.concat(t,", "))
+aM("OpenOS is no longer bootable on this drive — reboot into TOS.")else aM("Nothing to remove (already clean).")end;print()end
+if f and e and h and g and#g>0 then aL(0x00AAFF)
+print(aN("install.old","--- The old system ---"))aL(0xFFFFFF)local t=ci(a,g,h)if a~=nil and aK.exists(a..aT)then
 if
-h=="move"then az.rename(a..aI,a..bl..aP)else az.remove(a..aI)end end
-aC(string.format(h=="move"and
-"Moved %d file(s) into /openos"or"Deleted %d file(s)",r))if r<#f then
-aA((#f-r).." could not be "..
+h=="move"then aK.rename(a..aT,a..bD..bb)else aK.remove(a..aT)end end
+aO(string.format(h=="move"and
+"Moved %d file(s) into /openos"or"Deleted %d file(s)",t))if t<#g then
+aM((#g-t).." could not be "..
 (h=="move"and"moved"or"deleted"))end;print()end
-if aN and g and e and d and d:find("tos%-netinstall")then
-local function r(s)
+if aZ and f and e and d and d:find("tos%-netinstall")then
+local function t(u)
 if
-az.isDirectory(s)then local u,t=pcall(az.list,s)
-if u and t then local v={}for w in t do v[#v+1]=w end;for x,w in ipairs(v)do
-r(s..
-"/"..tostring(w):gsub("/$",""))end end end;pcall(az.remove,s)end;r(d)
-if az.exists(d)then
-aA("Could not remove the download at "..d.."; delete it to reclaim the space.")else aC("Removed the download at "..d)end;print()end;ay(0x00AAFF)print("--- Installation Complete ---")
-ay(0xFFFFFF)print()ay(0x00FF00)
-if g and e then
-if b and not b.isBoot and not o then
+aK.isDirectory(u)then local w,v=pcall(aK.list,u)
+if w and v then local x={}for y in v do x[#x+1]=y end;for z,y in ipairs(x)do
+t(u..
+"/"..tostring(y):gsub("/$",""))end end end;pcall(aK.remove,u)end;t(d)
+if aK.exists(d)then
+aM("Could not remove the download at "..d.."; delete it to reclaim the space.")else aO("Removed the download at "..d)end;print()end;aL(0x00AAFF)print("--- Installation Complete ---")
+aL(0xFFFFFF)print()aL(0x00FF00)
+if f and e then
+if b and not b.isBoot and not p then
 print("TOS is installed, but this machine still boots from another drive.")else
-print(aB("install.done","TOS is installed! Reboot to start."))end elseif g then
-print("Partial install — re-run from the install disk to retry.")else print("Configuration applied!")end
-print(aB("install.first_boot","First boot asks you to set the root password before anything else."))if l then ay(0xFFFF00)
-print("Clean install: reboot now — OpenOS libraries were removed.")ay(0xFFFFFF)end
-ay(0xFFFFFF)print()if aH(aB("install.reboot_q","Reboot now?"))then
-aE.shutdown(true)end end
-local bV,aV=xpcall(bU,function(a)if a==aR then return a end;return
+print(aN("install.done","TOS is installed! Reboot to start."))end elseif f then
+print("Partial install — re-run from the install disk to retry.")else print("Configuration applied!")end;if not aK.exists(a..bF)then
+print(aN("install.first_boot","First boot asks you to set the root password before anything else."))end;if l then
+aL(0xFFFF00)
+print("Clean install: reboot now — OpenOS libraries were removed.")aL(0xFFFFFF)end
+aL(0xFFFFFF)print()if aS(aN("install.reboot_q","Reboot now?"))then
+aQ.shutdown(true)end end
+local cs,bl=xpcall(cr,function(a)if a==bf then return a end;return
 (debug and debug.traceback)and
-debug.traceback(tostring(a),2)or tostring(a)end,...)if bV then return aV end;if aV~=aR then error(aV,0)end;ay(0xFFFF00)
-print(aK)ay(0xFFFFFF)return"cancelled"
+debug.traceback(tostring(a),2)or tostring(a)end,...)if cs then return bl end;if bl~=bf then error(bl,0)end;aL(0xFFFF00)
+print(aW)aL(0xFFFFFF)return"cancelled"

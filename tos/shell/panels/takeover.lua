@@ -58,15 +58,16 @@ a or 0;local e=C.classifyAside(c)if a<=0 then return
 C.asideReply(e,d)or C.retort(b,c,1)return
 {reply=f,mood=a-1,aside=e,stonewalling=false}end;local G=0xFF0000;local D=0xAAAAAA;local O=0xFFFFFF;local T=0x00FF00;local P=0xFFAA00;local E=0x000000
 local function U()
-local b,a=pcall(require,"computer")if not b then return function()return nil end end
+local c,a=pcall(require,"computer")if not c then return function()return nil end end
+local b=package.loaded["kernel.process"]local d=b and b.nextInput or a.pullSignal
 return
-function(c)local d=c and
-(a.uptime()+c)or nil
-while true do local e=d and
-math.max(0,d-a.uptime())or math.huge
-local f,i,g,h=a.pullSignal(e==
-math.huge and 3600 or e)if f=="key_down"then return g,h end
-if d and a.uptime()>=d then return nil end end end end
+function(e)local f=e and
+(a.uptime()+e)or nil
+while true do local g=f and
+math.max(0,f-a.uptime())or math.huge;local h,k,i,j=d(
+g==math.huge and 3600 or g)if
+h=="key_down"then return i,j end
+if f and a.uptime()>=f then return nil end end end end
 local function V(a)local c=a.D;local d,f=c.getSize()local e=U()local b={W=d,H=f}function b.clear(g)
 c.clear(g or E)end;function b.set(g,h,i,j,k)
 pcall(c.set,g,h,tostring(i),j or D,k or E)end;function b.center(h,g,i,j)g=tostring(g)

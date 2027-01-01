@@ -23,14 +23,16 @@ rawset(a,s,#b)rawset(a,r,nil)setmetatable(a,n)return true end
 function l.dropPaged(a)if not l.isPaged(a)then return false end;local b=q()if b and b.free then
 pcall(b.free,rawget(a,m))end;rawset(a,m,nil)if getmetatable(a)==n then
 setmetatable(a,nil)end;return true end
-function l.underPressure()local a=v()if not a then return false end;local c=
-a.totalMemory and a.totalMemory()or 0;local e=
-a.freeMemory and a.freeMemory()or 0;if c<=0 then return false end;local d=u;local b=
+function l.underPressure()local a=v()if not a then return false end;local d=
+a.totalMemory and a.totalMemory()or 0;if d<=0 then return false end;local e=u;local b=
 _G._TOS and _G._TOS.kernel
 if b and b.getConfig then
-local g,f=pcall(b.getConfig)
-if g and f and f.get then
-local h=tonumber(f.get("swapPressurePct"))if h and h>=0 and h<=100 then d=h end end end;return e< (c*d/100)end
+local i,h=pcall(b.getConfig)
+if i and h and h.get then
+local j=tonumber(h.get("swapPressurePct"))if j and j>=0 and j<=100 then e=j end end end;local f=d*e/100;local c=package.loaded["kernel.hal"]
+local g=
+
+c and c.freeMemory and c.freeMemory(f)or a.freeMemory and a.freeMemory()or 0;return g<f end
 function l.sweepCold(a,b)
 if type(a)~="table"or type(a.tabs)~="table"then return 0 end
 if not b and not l.underPressure()then return 0 end;local c=0;for d,e in ipairs(a.tabs)do
@@ -43,10 +45,10 @@ function l.create(a,c,d,b)local e={type=c,label=d}
 if b then for f,g in pairs(b)do e[f]=g end end;a.tabs[#a.tabs+1]=e;a.activeTab=#a.tabs;return e end
 function l.close(a,b)b=b or a.activeTab;local c=a.tabs[b]if not c or c.type=="shell"then return
 false end
-local e,d=pcall(require,"shell.panels.apps")
-if e and d then if d.ensureBuiltins then pcall(d.ensureBuiltins)end
-local f=d.get(c.type)if f and f.onClose then pcall(f.onClose,a,c)end end;l.dropPaged(c)table.remove(a.tabs,b)if
-a.activeTab>#a.tabs then a.activeTab=#a.tabs end
+local e,d=pcall(require,"shell.panels.apps")if e and d then local f=d.need(c.type)
+if f and f.onClose then pcall(f.onClose,a,c)end end;l.dropPaged(c)
+table.remove(a.tabs,b)if e and d then d.release(a,c.type)end;if a.activeTab>#a.tabs then a.activeTab=
+#a.tabs end
 if a.activeTab<1 then a.activeTab=1 end;return true end
 function l.cycle(a,b)if#a.tabs<=1 then return end
 a.activeTab=a.activeTab+ (b or 1)if a.activeTab>#a.tabs then a.activeTab=1 end;if a.activeTab<1 then a.activeTab=

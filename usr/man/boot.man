@@ -6,6 +6,13 @@ DESCRIPTION
     init.lua + kernel. B1 finds the boot disk, runs power-on self-tests, and
     hands off to B2, which reads /etc/boot.cfg and brings up the system.
 
+THE POST LINE
+    B1 uses one line: a dot for each thing that is done (screen, processor,
+    memory, boot disk, /init.lua, kernel), then OK, the Lua version, the
+    memory and the disk it boots. When it was over in under half a second it
+    ends as "POST: OK". A failure ends it with FAILED and names the fault
+    underneath ('why K4' explains a code).
+
 THE BOOT SPECTRUM (/etc/boot.cfg)
     profile     WHAT LOADS: minimal | normal (default) | full | diagnostic.
     verbosity   WHAT IT SAYS (a "muter", not behavior): silent | splash | text
@@ -26,7 +33,11 @@ THE POST SCREEN AND BOOT SETTINGS
 FALLBACK & ONE-TIME BOOT
     If the boot drive is gone or changed, the BIOS will NOT silently adopt a new
     disk. It asks: Y updates the EEPROM permanently, Shift+Enter boots once
-    without touching it (a "one-time boot"), N/timeout halts.
+    without touching it (a "one-time boot"), d asks about the next disk,
+    any other key or 30 seconds halts.
+
+    To pick another boot disk when nothing has failed, hold d while the
+    machine starts ('reboot', then keep the key down).
 
 SEE ALSO
     man bootsettings, MANUAL.md (Chapter 2)

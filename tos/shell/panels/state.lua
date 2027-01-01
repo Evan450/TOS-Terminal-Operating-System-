@@ -11,7 +11,8 @@ function d.new(a)local b={}b.K=a.K;b.E=a.E;b.P=a.P;b.F=a.F;b.D=a.D;b.U=a.U;b.SC=
 b.st=a.st
 b.displayIdx=a.displayIdx or
 (a.K and a.K.getDisplayIdx and a.K.getDisplayIdx())or nil;b.W=a.W;b.H=a.H;b.T=b.D.getTheme()b.tier=b.D.getGpuTier()
-d.recomputeLayout(b)b.cwd=a.cwd or"/"b.who=a.who or"root"b.userTier=3
+d.recomputeLayout(b)b.cwd=a.cwd or"/"b.login=a.login
+b.prompt=a.login and a.login.prompt;b.who=a.who or"root"b.userTier=3
 if b.U and b.st then
 local h=b.U.getSession(b.st)if h then b.userTier=h.tier or 3 end end;b.cmdline=""b.cmdCursor=1;b.cmdSel=nil;b.cmdHistory={}b.cmdHistIdx=0
 b.lastOut=nil;local g,c=pcall(require,"shell.keys")

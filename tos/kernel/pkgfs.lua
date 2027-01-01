@@ -1,4 +1,4 @@
-local M="kernel.cowfs"local x={}local B="/var/pkg/archive"local E,C;local v;local y,z={},{}local A={}local J
+local M="kernel.cowfs"local x={}local B="/var/pkg/archive"local E,C;local v;local y,A={},{}local z={}local J
 x.DIR=B
 local function N()local a=_G._TOS and _G._TOS.kernel;return a and a.getCompress and
 a.getCompress()or nil end;function x.entry(a,b)
@@ -18,9 +18,9 @@ if
 n==".."then f,g=false,"unsafe path in archive: "..j end end;if not f then break end;c(j,e,l,d)
 a.seek(d,"cur",l)e=e+l end;a.close(d)if f then return true end;return nil,g end
 local function D(a)return a:match("^(.*)/[^/]*$")or""end
-local function P(b,a,c,d)local g={archive=b,offset=c,len=d}y[a]=g;local f=D(a)while f~=""do if z[f]then break end
-z[f]=true;f=D(f)end;return g end
-local function G(a)local d,e=v.open(A[a.archive],"r")if not d then return nil,e end
+local function P(b,a,c,d)local g={archive=b,offset=c,len=d}y[a]=g;local f=D(a)while f~=""do if A[f]then break end
+A[f]=true;f=D(f)end;return g end
+local function G(a)local d,e=v.open(z[a.archive],"r")if not d then return nil,e end
 v.seek(d,"set",a.offset)local b=F(v,d,a.len)v.close(d)
 if#b~=a.len then return nil,"archive is short"end;local c=N()
 if b:sub(1,4)=="TCZ1"or
@@ -28,7 +28,7 @@ if b:sub(1,4)=="TCZ1"or
 return nil,"this package needs a data card to read"end;return c.unpack(b)end;return b end;local w={address="pkgfs"}function w.getLabel()return"packages"end
 function w.spaceTotal()return 0 end;function w.spaceUsed()return 0 end;function w.isReadOnly()return true end
 function w.exists(a)return a=="/"or
-y[a]~=nil or z[a]==true end;function w.isDirectory(a)return a=="/"or z[a]==true end
+y[a]~=nil or A[a]==true end;function w.isDirectory(a)return a=="/"or A[a]==true end
 function w.size(a)
 local b=y[a]if not b then return 0 end;if b.size then return b.size end;local c=G(b)
 b.size=c and#c or 0;return b.size end;function w.lastModified()return 0 end
@@ -38,7 +38,7 @@ local function e(f,g)
 if f:sub(1,#c)==c then local i=f:sub(#c+1)
 local h=i:match("^[^/]+")
 if h and not d[h]then d[h]=true
-local j=g or i:find("/",1,true)~=nil;b[#b+1]=h.. (j and"/"or"")end end end;for f in pairs(y)do e(f,false)end;for f in pairs(z)do e(f,true)end
+local j=g or i:find("/",1,true)~=nil;b[#b+1]=h.. (j and"/"or"")end end end;for f in pairs(y)do e(f,false)end;for f in pairs(A)do e(f,true)end
 table.sort(b)return b end;local H,K={},1
 function w.open(a,b)
 if b and b:sub(1,1)~="r"then return nil,"read-only"end;local c=y[a]if not c then return nil,a end;local d,f=G(c)if not d then return nil,f end
@@ -55,9 +55,9 @@ local function L()if J then return true end;local a=require(M)
 local b=a.new(w,a.sub(v,"/usr"),{label="/usr+packages"})local c,d=E.mount("/usr",b,{over=true})if not c then return nil,d end
 J=b;return true end
 local function I(a)for b,c in pairs(y)do if c.archive==a then y[b]=nil end end;for b in
-pairs(z)do z[b]=nil end;for b in pairs(y)do local c=D(b)while c~=""and not z[c]do z[c]=true
-c=D(c)end end;A[a]=nil end
-local function O(a,b)A[a]=b
+pairs(A)do A[b]=nil end;for b in pairs(y)do local c=D(b)while c~=""and not A[c]do A[c]=true
+c=D(c)end end;z[a]=nil end
+local function O(a,b)z[a]=b
 local c,d=x.scan(v,b,function(e,f,g)P(a,e,f,g)end)if not c then I(a)end;return c,d end
 function x.init(a)E,C=a.fs,a.log;v=a.raw or E.rootProxy()end
 function x.boot(a)x.init(a)if not v.exists(B)then return 0 end;local b=0
@@ -67,10 +67,11 @@ if e then local f,g=O(e,B.."/"..c)if f then b=b+1 elseif C and
 C.error then
 pcall(C.error,"pkgfs",e.." did not load: "..tostring(g))end end end
 if b>0 then local c,d=L()if not c and C and C.error then
-pcall(C.error,"pkgfs","could not mount /usr: "..tostring(d))end end;return b end;function x.has(a)return A[a]~=nil end;function x.list()local a={}
-for b in pairs(A)do a[#a+1]=b end;table.sort(a)return a end
-function x.compact(a,b)local c=B..
-"/"..a..".mtar"if A[a]then
+pcall(C.error,"pkgfs","could not mount /usr: "..tostring(d))end end;return b end;function x.has(a)return z[a]~=nil end;function x.size(a)return
+z[a]and tonumber(v.size(z[a]))or 0 end
+function x.list()
+local a={}for b in pairs(z)do a[#a+1]=b end;table.sort(a)return a end
+function x.compact(a,b)local c=B.."/"..a..".mtar"if z[a]then
 return nil,"already compact: "..a end
 if not v.exists(B)then v.makeDirectory(B)end;local d=c..".tmp"local e,m=v.open(d,"w")if not e then return nil,m end;local g=N()
 local f,i=0,false;local j={}
@@ -91,7 +92,7 @@ for t,s in
 ipairs(b)do l.unhide(r,s:sub(5))v.remove(s)end
 for t,s in ipairs(b)do local u=D(s)while u~="/usr"and u~=""do local Q=v.list(u)
 if not Q or#Q>0 then break end;v.remove(u)u=D(u)end end;return true,{before=f,after=k,packed=i,files=#b}end
-function x.expand(a)if not A[a]then return nil,"not compact: "..a end
+function x.expand(a)if not z[a]then return nil,"not compact: "..a end
 local f,g=L()if not f then return nil,g end;local b=require(M).sub(v,"/usr")
 local d={}
 for h,i in pairs(y)do if
@@ -105,6 +106,6 @@ local p=b.write(m,k)b.close(m)
 if not p or b.size(l)~=#k then c()return nil,"disk full"end end
 for h in pairs(d)do if not b.rename(h..".tmp",h)then c()
 return nil,"could not put back /usr"..h end end;return x.drop(a)end
-function x.drop(a)local b=A[a]if not b then return nil,"not compact: "..a end
+function x.drop(a)local b=z[a]if not b then return nil,"not compact: "..a end
 I(a)v.remove(b)local c=require(M)
 c.sweep(c.sub(v,"/usr"),w)return true end;return x

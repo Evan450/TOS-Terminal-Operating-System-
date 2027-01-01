@@ -2,8 +2,8 @@ NAME
     vault - passphrase-based encryption for files, tapes, or data in place
 
 SYNOPSIS
-    vault encrypt <src> <dst> [passphrase | -]
-    vault decrypt <src> <dst> [passphrase | -]
+    vault encrypt [-f] <src> <dst> [passphrase | -]
+    vault decrypt [-f] <src> <dst> [passphrase | -]
     vault encrypt-in-place <file> [passphrase | -]
     vault decrypt-in-place <file> [passphrase | -]
     vault info <file>
@@ -18,6 +18,8 @@ DESCRIPTION
     unseen would lock the data for good. A passphrase typed on the command
     line works too, but it stays in the seat's command history ('history',
     the up arrow) for whoever sits down next.
+
+    A file that already has the name <dst> is left alone unless you add -f.
 
     Encryption uses the data card's AES when available, with a key derived from
     your passphrase; integrity is verified on decrypt, so a wrong passphrase or a

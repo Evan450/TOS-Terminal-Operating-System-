@@ -1,8 +1,9 @@
 NAME
-    open - open a file in the program that suits it
+    open - open a file in the program that suits it, or a folder
 
 SYNOPSIS
     open <file>
+    open <folder>
     open with <file> [program]
     open set .<ext> <program> [--system]
     open unset .<ext> [--system]
@@ -10,6 +11,8 @@ SYNOPSIS
     open hints on|off
 
 DESCRIPTION
+    open <folder> goes there; the full interface shows its files.
+
     open runs <file> in the program best suited to it. Installed packages
     say what they open (the `handles` field of their manifest), and TOS
     ranks every program that could open the file by a fixed rule -- never

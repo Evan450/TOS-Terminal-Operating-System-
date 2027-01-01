@@ -1,47 +1,51 @@
-local d=require("computer")local f=require("component")local e={}
-function e.run(a)
+local e=require("computer")local f=require("component")local d={}
+function d.run(a)
 local p=require("shell.panels.state")local b=p.new(a)local c=require("shell.panels.helpers")
 local m=require("shell.panels.widgets")local j=require("shell.panels.dialogs")
 local g=require("shell.panels.draw")local k=require("shell.panels.editor")
 local q=require("shell.panels.executor")local r=require("shell.panels.commands")
 local s=require("shell.panels.events")
 local l=require("shell.progenv").builder(b)b.menuDefs=g.buildMenuDefs(b)
-pcall(function()local u=nil
-local x,v=pcall(require,"kernel.profile")
-if x and v and v.load then local A=
+pcall(function()local v=nil
+local y,w=pcall(require,"kernel.profile")
+if y and w and w.load then local B=
 (b.U and b.st and b.U.getSession and b.U.getSession(b.st))or nil
-local B,z=pcall(v.load,A)if B and type(z)=="table"then u=z.landing end end;if not u then
-u=(b.who=="root")and"shell"or"desktop"end
-local w=(u=="desktop"or u=="tiles")if not b.uiSplit then
-if w and d.freeMemory()>=300*1024 then
-local z=require("shell.panels.home")z.setView(b,"tiles")end;return end;if not w and
-d.freeMemory()<300*1024 then return end
-local y=require("shell.panels.desktop")y.open(b,{background=not w})end)local h=m.makeWidgetDefs(b)
+local C,A=pcall(w.load,B)if C and type(A)=="table"then v=A.landing end end;if not v then
+v=(b.who=="root")and"shell"or"desktop"end
+local x=(v=="desktop"or v=="tiles")
+if not b.uiSplit then
+if x and
+require("kernel.hal").freeMemory(300*1024)>=300*1024 then
+local A=require("shell.panels.home")A.setView(b,"tiles")end;return end;if not x and
+require("kernel.hal").freeMemory(300*1024)<300*1024 then return end
+local z=require("shell.panels.desktop")z.open(b,{background=not x})end)local h=m.makeWidgetDefs(b)
 pcall(m.loadCustomWidgets,b,h)
-local n=r.build(b,{rp=function(u)return c.resolvePath(b,u)end,openViewTab=function(u,v)
-return k.openViewTab(b,u,v)end,openLiveTab=function(u,v,w)return k.openLiveTab(b,u,v,w)end,openEditTab=function(u)return
-k.openEditTab(b,u)end,refreshBrowser=function()return c.refreshBrowser(b)end,canRead=function(u,v)return
-c.canRead(b,u,v)end,canWrite=function(u,v)return c.canWrite(b,u,v)end,canAccess=function(u,v,w)return
-c.canAccess(b,u,v,w)end,rootOnly=function(u)return c.rootOnly(b,u)end,adminOnly=function(u)return
-c.adminOnly(b,u)end,makeProgramEnv=l,promptInput=function(u,v,w)return j.promptInput(b,u,v,w)end,dialog=function(u)u=
-u or{}
-u.redraw=u.redraw or function()g.all(b,h)end;return j.dialog(b,u)end,alert=function(v,u)
-u=u or{}u.redraw=u.redraw or function()g.all(b,h)end;return
-j.alert(b,v,u)end,confirm=function(v,u)u=u or{}if
-u.redraw==nil then u.redraw=function()g.all(b,h)end end;return
-j.confirm(b,v,u)end,confirmTyped=function(v,w,u)u=u or{}u.redraw=
-u.redraw or function()g.all(b,h)end;return
-j.confirmTyped(b,v,w,u)end,drawAll=function()
-return g.all(b,h)end,drawOutRow=function(u,v)return g.outRow(b,u,v)end,loadFiles=function(u)
-return c.loadFiles(b,u)end,createTab=function(u,v,w)return
-require("shell.panels.tabs").create(b,u,v,w)end,tabs=b.tabs,pullSignal=function()if
+local n=r.build(b,{rp=function(v)return c.resolvePath(b,v)end,openViewTab=function(v,w)
+return k.openViewTab(b,v,w)end,openLiveTab=function(v,w,x)return k.openLiveTab(b,v,w,x)end,openEditTab=function(v)return
+k.openEditTab(b,v)end,refreshBrowser=function()return c.refreshBrowser(b)end,canRead=function(v,w)return
+c.canRead(b,v,w)end,canWrite=function(v,w)return c.canWrite(b,v,w)end,canAccess=function(v,w,x)return
+c.canAccess(b,v,w,x)end,rootOnly=function(v)return c.rootOnly(b,v)end,adminOnly=function(v)return
+c.adminOnly(b,v)end,makeProgramEnv=l,promptInput=function(v,w,x)return j.promptInput(b,v,w,x)end,dialog=function(v)v=
+v or{}
+v.redraw=v.redraw or function()g.all(b,h)end;return j.dialog(b,v)end,alert=function(w,v)
+v=v or{}v.redraw=v.redraw or function()g.all(b,h)end;return
+j.alert(b,w,v)end,confirm=function(w,v)v=v or{}if
+v.redraw==nil then v.redraw=function()g.all(b,h)end end;return
+j.confirm(b,w,v)end,confirmTyped=function(w,x,v)v=v or{}v.redraw=
+v.redraw or function()g.all(b,h)end;return
+j.confirmTyped(b,w,x,v)end,drawAll=function()
+return g.all(b,h)end,drawOutRow=function(v,w)return g.outRow(b,v,w)end,loadFiles=function(v)
+return c.loadFiles(b,v)end,createTab=function(v,w,x)return
+require("shell.panels.tabs").create(b,v,w,x)end,tabs=b.tabs,pullSignal=function()
+if
 coroutine.isyieldable and coroutine.isyieldable()then
-return coroutine.yield()end;return d.pullSignal(0.05)end})
-local t=q.build(b,{echoLine=function(u)g.outRow(b,u)end,inputRow=function()return b.CMD_ROW end,repaint=function()
-g.all(b,h)end,rp=function(u)return c.resolvePath(b,u)end,makeProgramEnv=l,C=n})local i=_G._TOS and _G._TOS.kernel;if i and i.setMonitorHost then
+local v=package.loaded["kernel.process"]if v and v.promptWait then return v.promptWait()end;return
+coroutine.yield()end;return e.pullSignal(0.05)end})
+local t=q.build(b,{echoLine=function(v)g.outRow(b,v)end,inputRow=function()return b.CMD_ROW end,repaint=function()
+g.all(b,h)end,rp=function(v)return c.resolvePath(b,v)end,makeProgramEnv=l,C=n})local i=_G._TOS and _G._TOS.kernel;if i and i.setMonitorHost then
 pcall(i.setMonitorHost,true)end
-local o=s.run(b,{C=n,exec=t,makeProgramEnv=l,widgetDefs=h})if b.sudoDrop then pcall(b.sudoDrop)end;if o~="cli"then
-local v,u=pcall(require,"kernel.clipboard")
-if v and u and u.clear then pcall(u.clear,b.displayIdx)end end;if
-i and i.setMonitorHost then pcall(i.setMonitorHost,false)end
-return o end;return e
+local u,o=pcall(s.run,b,{C=n,exec=t,makeProgramEnv=l,widgetDefs=h})if b.sudoDrop then pcall(b.sudoDrop)end;if b.commandsEnd then
+pcall(b.commandsEnd)end;if b.login then b.login.cwd=b.cwd end;if
+i and i.setMonitorHost then pcall(i.setMonitorHost,false)end;for v=#
+b.tabs,1,-1 do
+pcall(require("shell.panels.tabs").close,b,v)end;if not u then error(o,0)end;return o end;return d

@@ -2,16 +2,16 @@
 
 What is actually open. Generated from our working notes, which are not published — the notes interleave open work with a long done-history and occasional machine-local paths, so this is the extracted, scrubbed view of it. Do not hand-edit; raise an item in an issue or pull request instead.
 
-**37 open items.** This is the honest list, including the things deliberately *not* done and the reasons why — those entries are often the most useful ones to read before proposing a change.
+**30 open items.** This is the honest list, including the things deliberately *not* done and the reasons why — those entries are often the most useful ones to read before proposing a change.
 
 | Status | Count | Meaning |
 |---|---:|---|
 | Open bug | 0 | Known broken. Fixing one of these is the most valuable thing you can do. |
 | In progress | 1 | Started, unfinished. Ask before duplicating the work. |
-| Planned | 18 | Planned or under investigation. Most contributions belong here. |
-| Idea / far future | 18 | Idea, no commitment. Discuss before building. |
+| Planned | 13 | Planned or under investigation. Most contributions belong here. |
+| Idea / far future | 16 | Idea, no commitment. Discuss before building. |
 
-**By area:** [Testing in the game](#testing-in-the-game) (5) · [Add-ons](#add-ons) (5) · [Packages](#packages) (6) · [Networking](#networking) (3) · [Security and accounts](#security-and-accounts) (2) · [Boot, memory and the kernel](#boot-memory-and-the-kernel) (4) · [Files and storage](#files-and-storage) (1) · [Shell and interface](#shell-and-interface) (5) · [The project](#the-project) (6)
+**By area:** [Testing in the game](#testing-in-the-game) (5) · [Add-ons](#add-ons) (4) · [Packages](#packages) (5) · [Networking](#networking) (1) · [Security and accounts](#security-and-accounts) (2) · [Boot, memory and the kernel](#boot-memory-and-the-kernel) (4) · [Files and storage](#files-and-storage) (1) · [Shell and interface](#shell-and-interface) (3) · [The project](#the-project) (5)
 
 The *Testing in the game* items need a real OpenComputers machine to check — the off-box suite runs on stock Lua and cannot see that class of bug. Many can now be run without Minecraft on the headless machine (`build/headless-session.py`); the rest are good contributions if you play the mod.
 
@@ -31,6 +31,9 @@ IN-WORLD CHECKS THE HEADLESS RUNNER CANNOT DO. Belongs with NEXT REAL-MINECRAFT 
 - `stock` on a transposer, then a slot number from `inventory` against the same stack through inv.stacks().
 - `components` with OpenSecurity's readers and door controller, an adapter on an ME controller and on an NTM battery, and the OpenGlasses terminal, recording the exact names the candidates below need.
 - after the key-table fix: `keys set quit F4`, then the picker, a delete confirm, both mail UIs, intercom and `rbmk skala`.
+- rbmk-control 1.1.0 on a real reactor: AZ-5 tried again until the rods are down, the line about it on the panel, and the telemetry after the network card was swapped. rc-pilot 1.3.1 with a key held and let go. Both before the pack is signed, if possible.
+- a screen block added or taken away with `calc` or `web` in front: it draws itself again at the new size (454f76a1).
+- a graphics card and a network card swapped while logged in.
 - docs/screenshots/rbmk.png: the supervisor's core map on a linked console, 640x400 at 80x25 (SHOTS.md has the method). The README shows files.png in its place until it exists.
 
 ### Next real-minecraft round
@@ -113,23 +116,17 @@ Run a verification round in REAL Minecraft OpenComputers: the Ocelot emulator ha
 
 ## Add-ons
 
-### The operator agent (ai-exec, ai-uplink, ai-proxy; built 2026-11-22) waits on four things
+### A manager's own scratch on public storage
 
-*Planned* · from the round *The cluster on three headless machines (2026-11-22)*
+*Planned* · from the round *What nobody wrote down (2026-10-26)*
 
-THE OPERATOR AGENT (ai-exec, ai-uplink, ai-proxy; built 2026-11-22) WAITS ON FOUR THINGS. (1) A signing: both add-ons are new, and cluster-master 1.2.1 / cluster-manager 1.4.1 changed, so the pack needs `python tos.py pack --sign`; the local dist/ now holds unsigned builds from this round, which publish.ps1 refuses. Both add-ons also need a signed TOS release, for the AI\_REQ/AI\_RES types. DONE 2026-11-22: the operator re-signed the pack and the release (25/25 package.sig, `tos.py verify-release` OK, build includes ce8ce96). (2) DONE 2026-11-22 for the local backend, which is now the recommended one: Qwen3.6 in LM Studio through `--backend local` ran five turns through the whole harness on three headless machines (status, drain, undrain, a confirmed submit to done, a Lua request refused by the model), 57-116 s a turn on this PC, after reasoning\_effort=none (thinking timed out a turn) and longer timeouts. The Claude backend is left to users with their own key, by the operator's choice (no shared key); it is checked against a stand-in client only. (3) reactor-guard (spec §6) is not built; rbmk-control's safety core is the natural base. (4) The Master had 126 KB free after the whole agent session in one boot (clusterd, ai-exec, then `ai`, `cluster` and `mem` run in turn); it ran fine, but it is close to the install-memory entry above.
+A MANAGER'S OWN SCRATCH ON PUBLIC STORAGE. A node accepts writes to domain-&lt;id&gt;/ from a Manager its config declares, and cluster.placement knows where they go, but no Manager writes any: nothing yet needs it. Build it with the first thing that does.
 
 ### Optional Utilities candidates from the pack's own components
 
 *Idea / far future* · from the round *What nobody wrote down (2026-10-26)*
 
 OPTIONAL UTILITIES CANDIDATES FROM THE PACK'S OWN COMPONENTS. AUDIT 4 read every jar in the pack: nothing drives OpenSecurity, OpenGlasses, holograms, AE2, the geolyzer, printer3d or any NTM energy, radiation or non-RBMK reactor. Ranked value to the pack + value to public TOS users, 0-3 each: access control for OpenSecurity doors and readers on TOS accounts (3+2); an HBM energy monitor (3+2); a watchdog for unattended machines over mesh, notify and intercom (3+2); an AE2 source for stock (2+3); an OpenGlasses HUD (3+1); NTM radiation alarms, small enough to ride in the energy monitor (3+1); a hologram status board (2+2); a 3D-print helper (2+2); an EEPROM kit for microcontrollers and drones (2+2); a text-tools pack -- diff, sort, uniq, cut, tr, sed, hexdump, base64, sha256sum, tee, seq, sleep, yes (1+3); the other NTM reactors once rbmk-control's safety core generalises (3+1). Built since: the RBMK supervisor and the text-mode browser. Each is one package; none belongs in the base image. Confirm OpenSecurity's component names in-world first.
-
-### Later: the wizard could offer to configure the OpenOS worker bridge
-
-*Idea / far future* · from the round *Cluster setup round (2026-07-28)*
-
-Later: the wizard could offer to configure the OpenOS worker bridge (secret + domain) instead of leaving it to hand-edits; it's the only remaining manual step.
 
 ### Specialized per-machine launcher profiles (doors, reactors)
 
@@ -155,11 +152,18 @@ PR OPENED 2026-11-07, the operator's yes: https://github.com/OpenPrograms/openpr
 
 FOUND FIRST, AND FIXED: the master branch's bootstrap was a copy of the 2026-09-07 source, from before releases were signed, so `oppm install tos` installed TOS without the signature check the wget one-liner makes. programs.cfg now names main/bootstrap.lua (oppm fetches raw.githubusercontent.com/&lt;repo&gt;/&lt;key&gt;, so the first segment is the branch), the copy is gone from master, and the note's stale figures (\~1.5 MB; Lua 5.4 needing 1.8.0) match the README, which test\_oppm\_index.lua now ties them to. SEEN on OpenOS 1.8.9 with upstream oppm and a live Internet Card: register, info, install, then `bootstrap` from /usr/bin: "checking the publisher's signature... valid", 172 files in 139 s, Setup v1.5.0's language prompt.
 
-### The boot battery's signing check can trip OC's 5 s watchdog on a loaded host
+### What the last check left (2026-12-26)
 
-*Planned* · from the round *An outside audit of dev 1183c69 (2026-11-15), fixed 2026-11-21*
+*Planned* · from the round *The operator's request of 2026-12-25*
 
-THE BOOT BATTERY'S SIGNING CHECK CAN TRIP OC's 5 s WATCHDOG ON A LOADED HOST. Seen once (publish, 2026-11-21 13:11): 80-pkg-signing crashed with "too long without yielding". The kept run's file times show the first verifyManifest took 3.7 s (0.05 s natively; the whole battery is normally 6.5 s), so the host was running the machine very slowly; the next verify crossed 5 s. Four reruns on the same release passed. Why it can happen at all: the battery runs in kernel context, where proc.yieldCooperative is a no-op (no process to slice), so ed25519's every-16-steps yield never yields there. Real `pkg install` runs in a process and does yield. Options, none tried: retry the battery once on a watchdog crash, or give kernel context a yield that keeps the signal queue intact. Not worth either on one sighting; worth it if it recurs.
+WHAT THE LAST CHECK LEFT (2026-12-26). floorcheck and a real upgrade from the signed v1.5.0 had not been run for a month. Both found something, and it is fixed (a55e8d82, 4ab64010, 86248a66, and the newest copy of a package being taken, not the first found). What is left:
+
+- START HERE. A 2 MB machine STOPPED during `pkg upgrade --all`: the blue "Unrecoverable Error: not enough memory". clusterd, ai-exec, intercom and mail ran, about 310 KB was free. Every package was still at its old version afterwards. Once in two runs on the headless machine; the second had `mem` typed before it and `pkg outdated` reading fewer manifests, so whether it is gone is NOT known. Not looked into. An upgrade that runs out of memory should be refused, as it is elsewhere. To see it: every signed package in /usr/repo, a fresh pack as the disk, start those four services, upgrade with --force and the two --allow flags.
+- In the same place on another machine three of seven upgrades were refused for want of memory ("cannot read source file ... not enough memory for buffer allocation"). Nothing was lost and the old versions stayed. Trying those again once the others are done, with the garbage collected, would likely get them in.
+- `pkg install <name>` still takes the first copy found. It should rank them as `pkg upgrade` and a dependency do.
+- Memory. The Desktop, the menus and the Monitor cost about 120 KB: on 1.5 MB 330 KB is free after the login (450 on 11-21), with a network card 130 (280). Everything still opens there. A pass over what stays loaded behind the Desktop is the place to look. Run `python tos.py floorcheck` after anything that keeps more in memory.
+- Between `pkg upgrade` and `service restart`, a package's command is the new one and its library still the old one. A command that calls something the old library lacks would end in an error until then. The commands of cluster-master, ai-exec, intercom, mail and webproxy were run in that state, old signed version to new, and all worked. cluster-storage has no command; its service restarted. cluster-manager and rbmk-control were not tried: no Master and no reactor there, so their services did not run.
+- `rbmk scram` between an upgrade and the restart reaches the running controller again. Read from the code and held by a test on a stand-in; try it at a reactor with the checks in the world.
 
 ### Slice 3: resolution
 
@@ -177,6 +181,10 @@ WINNER ORDER MERGED 2026-11-06 with all four: test\_pkg\_winner\_order.lua (47; 
 
 Still not built: known repos for upgrades, private copies, mirror consensus, upgrading a shared dependency.
 
+BUILT 2026-12-24: upgrading a shared dependency (asked first, put back if the install then fails), freshness across configured repos (the one that has fallen behind is named and passed over for the same signer's newer copy), a fetch that installs everything or nothing, and `upgrade --all` in dependency order. Closed on the way: a package could ship /var/pkg/archive/\*, which the next boot laid under /usr past every check; a repo asked for A could answer with B; upgraded commands ran their old code until a reboot.
+
+WHAT IS LEFT IS THE OPERATOR'S CALL, both written up in docs/FEDERATED-REPOS.md under Open questions: upgrades from repos that are known but not configured (recommended: only on `pkg upgrade <name>`, from the package's own `repos`, by the key it was installed with, while that key is trusted), and private copies (recommended: not until a package needs one; of 27 add-ons none names a version).
+
 FOUND ON THE WAY, the operator's call: a fresh machine does not trust the Optional Utilities key, so everything fetched from the official repo says "valid, but the key was not trusted at install time". Shipping it trusted would make that read "trusted", and would make the key the one that decides what installs without asking.
 
 ANSWERED 2026-11-05: the installer asks whether to trust the Optional Utilities key, showing its fingerprint, and the operator decides (8bda89c). Seen through real GitHub on 2026-11-06: a signed install answered yes lists discover at 335F F7B2 43C5 1D97.
@@ -193,33 +201,13 @@ SLICE 4: DISCOVERY AND REVOCATION. Opt-in bounded crawl over index `siblings`; s
 
 NOT DONE, deliberate: OPPM's MASTER LIST (the index-of- indexes at openprograms.github.io that lets `oppm` search every registered repo). TOS works one repo at a time by URL. Adding it means trusting a list of hosts you did not write down, which is exactly what the allowlist exists to prevent — it needs an operator-facing "add all of these?" step, not a silent federation.
 
-### Later: teach `pkg install` to refresh the baseline for files it replaces, so an upgrade…
-
-*Idea / far future* · from the round *SRM round (2026-07-28)*
-
-Later: teach `pkg install` to refresh the baseline for files it replaces, so an upgrade doesn't leave scan crying drift on every file it legitimately changed. Today that needs a manual `srm baseline` after upgrading (scan says so).
-
 ## Networking
-
-### The browser's later steps wait on five operator decisions
-
-*Planned* · from the round *What nobody wrote down (2026-10-26)*
-
-THE BROWSER'S LATER STEPS WAIT ON FIVE OPERATOR DECISIONS. web 1.0.0 (e62839d) is browser-spec-draft.md's first two steps: the renderer and a browser on this machine's own card, no proxy. webproxyd, the shared cache and its cluster back end wait on that spec's section 10: auto-discover a proxy or configure one; whether cache\_read\_trust = "unknown" needs a second confirmation; whether per-call cap raising is enough for kernel.internet; the canonical URL key; and whether the proxy strips anything from a response.
-
-DRAFT ANSWERS 2026-11-05, as asked: section 10 of the spec now holds a recommendation for each, with its cost. Nothing is built until they are approved or changed.
-
-### The canonical number format is still architecture-dependent
-
-*Planned* · from the round *Extras sweep 2: the packaging seam (2026-09-06)*
-
-THE CANONICAL NUMBER FORMAT IS STILL ARCHITECTURE-DEPENDENT. The fix above removes the only float that crosses the wire; it does not make the FORMAT safe for the next one. A field carrying an integral float still canonicalizes differently on 5.2 and 5.3. The fix is one line in each half -- render numbers with a subtype-independent rule ("%d" when the value is integral, else "%.14g") -- but it changes the MAC for every frame, so both sides must be upgraded together AND the OpenOS worker is hand-copied to each worker box. Worth doing at the next protocol version bump, not on its own.
 
 ### Later: per-group mesh sealing
 
 *Idea / far future* · from the round *Intercom round (2026-07-28)*
 
-Later: per-group mesh sealing (today a group send is N sealed unicasts, which is correct but O(N) floods); and letting `intercom cue add` write catalog lines from the shell instead of hand-editing /etc/intercom.cues.
+Later: per-group mesh sealing (today a group send is N sealed unicasts, which is correct but O(N) floods). The other half, `intercom cue add` and `cue rm`, is built (6326161e, 2026-12-24).
 
 ## Security and accounts
 
@@ -306,33 +294,37 @@ A READ-ONLY FOREIGN-VOLUME READER. Split from the entry above: now TOS can NAME 
 
 ## Shell and interface
 
-### The shadow buffer is tuned for TUI redraw
+### What its builders left
 
-*Planned* · from the round *Log wall / streaming-console appliance (2026-08-10)*
+*Planned* · from the round *The operator's request of 2026-12-25*
 
-The shadow buffer is tuned for TUI redraw — repaint mostly- unchanged cells, elide what matches. A scrolling log is the opposite profile: nearly every cell is new every frame, so the diff scan finds nothing to elide and we pay the scan AND the \~W\*H\*3 table slots for no return. The right renderer there is Cynosure's: hardware gpu.copy to scroll, then ONE batched gpu.set for the newly exposed line.
+WHAT ITS BUILDERS LEFT. Small, none urgent.
 
-- Half of this already exists — bufferMode = "off" is an operator override today (screen.setBuffer). The missing half is a streaming-console writer that batches runs instead of going cell-by-cell.
-- Which makes the honest framing: not "a new renderer", but "our second renderer", picked by workload. Say that out loud in the code or someone will try to unify them.
-
-### Mostly composition of parts we already have — the work is picking them, not writing them
-
-*Planned* · from the round *Log wall / streaming-console appliance (2026-08-10)*
-
-Mostly COMPOSITION of parts we already have — the work is picking them, not writing them:
-
-- kiosk.cfg for the lockdown (allowed commands, banner)
-- rc.d service for the feed
-- notify + mesh handlers as the event SOURCE
-- boot profile + (later) a build config to strip the rest
-
-Deliberately NOT the kernel log ring: it is 64 entries (16/32 on low RAM) and it is a KERNEL DIAGNOSTIC, not a display feed. A log wall wants to subscribe and append, not mirror a debug ring. Pick the source before building the UI.
-
-### Open question worth settling first: is the feed local
-
-*Planned* · from the round *Log wall / streaming-console appliance (2026-08-10)*
-
-Open question worth settling first: is the feed LOCAL (this machine's own events) or REMOTE (mesh packets from the whole base)? Remote is the interesting one and the one that justifies a dedicated machine — but it means the log wall is a network endpoint, so it inherits the whole trust-tier question. A display that renders whatever any peer sends it is an injection surface, not a feature.
+- TSR suspends nothing: a "suspended" program goes on running without a screen, and the Monitor's S is no different. THE OPERATOR'S CALL.
+- The Foreman, THE OPERATOR'S CALL: what a person must show (`needs`: code, tape, either, both), whether ADMIN is enough (`tier`), whether somebody who may only watch may let the model shut a reactor down (ROLE in usr/lib/foreman/ask.lua says yes).
+- A program's own coroutines are not in the tree: nothing tells the kernel of them. Counting them means wrapping coroutine.create.
+- monitor.canAct and proc.kill disagree about a process with no seat.
+- A program that ends with os.exit(1) counts as having succeeded, for &amp;&amp; and ||. The manual says so; a shell elsewhere would not.
+- Add-ons bring menus and a bottom row for their tabs, but cannot add rows to Actions; their commands have tiles.
+- The menus and bottom rows are English only; Actions, the Desktop and the menus' last row are in Russian too.
+- `edit` typed at the prompt wants an admin, while View &gt; Edit File and a file's own menu open the editor for anybody (the manual says so). Which of the two is meant: THE OPERATOR'S CALL.
+- The first command of a session keeps about 150 KB (the command files load and stay): the largest thing left to win back on a small machine.
+- The minimal system is near its 540 KB again and again. `vault` went to a file of its own (shell/panels/vaultcmd.lua); next in line are `keychain` and `trash`, whose modules it does not have either.
+- No Manager can be preferred for a job (the Foreman knows which is quickest; clusterd's submit has no field for it).
+- Once, with the test suite running beside it, a Master was back at the login screen after `cluster managers`, nothing in the log. Not seen again in later sessions.
+- On a 1 MB machine the package manager stays loaded (51 KB) once it was used, also when no package is installed. Whether to give it back there: THE OPERATOR'S CALL.
+- The BIOS forgets a parked fault code when `d` is pressed at it. Whether it should keep it: THE OPERATOR'S CALL.
+- `net scan` ended with Ctrl+C gives the count so far as if it were done.
+- kernel.pkgops did not fit once on a 2 MB Master with two people logged in, clusterd and ai-exec; the message was right, and a power cycle made the room. Splitting install from the rest would ask for less.
+- A schedule of the Foreman's that stopped because its account was locked stays off after the unlocking (its README says so). A password change in TOS ends no session, either.
+- HELPER ignores a .helper.cfg over 16 KB, learns nothing until a clock that was once in the future gets there, and does not refresh its tab's list when one comes back to it. A password given as an argument to a program of one's own is learned like any other word.
+- PaneUI, the kiosk, a user's name at the login and the emergency prompt take only English letters. textcol.typed does the rest elsewhere.
+- The helper tab takes no paste (M.paste is the hook for it).
+- The Monitor hides programs on other seats, from root too, while `ps -t` lists them. Better: dimmed, for admins and root.
+- `pkg install --all` names --yes and does not ask, as `upgrade --all` does now.
+- /etc/netfs-exports.cfg can be written only by root and with `protect off`. Meant that way; `netfs export` is the way to change it.
+- executor.lua's handOff is dead weight on the minimal system, which has no programs that own the screen. It could go to apps.lua; four tests look for its text in executor.lua.
+- A machine that started without a network card uses one from the next reboot on: the services the network brings start only at boot.
 
 ### Split tabs — two or more tabs sharing one screen
 
@@ -371,25 +363,48 @@ Translate TOS to other languages by the following priority table:
 
 ## The project
 
-### E8 `verify` takes the screen for about half a minute on a 4 MB install and keys typed…
+### What the review of the add-ons left (2026-12-26)
 
-*Planned* · from the round *An outside audit of dev 1183c69 (2026-11-15), fixed 2026-11-21*
+*Planned* · from the round *The operator's request of 2026-12-25*
 
-E8 `verify` TAKES THE SCREEN FOR ABOUT HALF A MINUTE ON A 4 MB INSTALL and keys typed meanwhile are lost. Not looked into: it is a design question (yield and show progress, or say up front how long), not a bug with one fix.
+WHAT THE REVIEW OF THE ADD-ONS LEFT (2026-12-26). Every add-on was read and driven by two reviewers; what they found is fixed (the merges 4cdea30d and 516a7d3d, and 25267b11 to f762359a for TOS itself). None of this loses anything:
 
-### The loot disk is whatever TOS-Release was when the mod last built
+- write has no Find and no undo. Find first.
+- web leaves out the text inside tables and forms, where many pages have their content. A table's rows and a form's text as plain lines.
+- printer: OpenPrinter queues 32 pages, so a longer job stops after 32 and says how far it came. It could wait for the queue and go on. The cost it shows for a line in colour 0 counts colour ink; the mod takes black.
+- snake and tetris keep no score when a game is quit in the middle, and snake drops a second turn within one step (a fast U-turn). In tetris a piece that locks partly above the board ends the game even when it completes a line. Whether that is meant: THE OPERATOR'S CALL.
+- stock could take clicks and the wheel; it no longer recommends the mouse driver, which it did not use.
+- `drive defrag` does not say which files it could not move (its answer has them, in `left`).
+- logwall with two walls: a line that one of them did not get is not sent to it again if the other did.
+- Some test leaves an empty TOS-Extras/dist behind; not known which.
 
-*Planned* · from the round *What nobody wrote down (2026-10-26)*
+### What the reviews left (2026-12-24)
 
-THE LOOT DISK IS WHATEVER TOS-Release WAS WHEN THE MOD LAST BUILT. AUDIT 1 found Irradiated Circuits (radbridge 0.4.0) bundling TOS 1.4.0. Its newest jar, radbridge-0.5.0 (built 2026-10-09, unreleased), carries that day's release: its kernel/init.lua differs from today's, and kernel/x25519.lua and curve25519field.lua are absent. The fix is in the mod's repo: rebuild, and bump the mod version, because LootDiskInstaller stamps the extracted disk with it and an unchanged version never reaches an existing world. Nothing on this side notices the drift. Wanted: a `tos.py check` step that, when it can find a radbridge jar, compares its bundled system\_manifest.lua with TOS-Release's.
+*Planned* · from the round *The bug hunt (2026-12-22)*
 
-THE CHECK IS BUILT, 2026-10-26: build/check\_lootdisk.py, a step of `tos.py check`. It finds the newest radbridge-X.Y.Z.jar (or --jar / $TOS\_LOOTDISK\_JAR), compares assets/radbridge/loot/tos/ with TOS-Release file by file, and names what differs. Advisory (exit 0; --strict fails): the mod is its own repo, and a stale disk is no reason to hold a TOS publish. build/test\_check\_lootdisk.py (6). Today it says radbridge-0.5.0.jar's disk is build 1448305: 143 files differ and 6 are missing (x25519, curve25519field, pkgops, diskmount, open + its man page). STILL OPEN, in the mod's repo and so not done here: rebuild radbridge against this release and bump its version.
+WHAT THE REVIEWS LEFT (2026-12-24). Small, none urgent. DONE 2026-12-24 and -25, with what a look at each turned up beside it:
 
-### Public storage's other two pointers are still dead
+- The kernel's loop no longer waits 0.1 s between the slices of a program that only paused (57337daa). A wait of less than that, event.pull(0.05), is still rounded up to the loop's idle tick, ON PURPOSE: the shells pull 0.05 themselves, and honouring it would double what an idle machine costs.
+- Patterns over long texts: each one that can meet a long file or line is done (the ecf-3 merge; fixture\_work.lua measures it).
+- A cluster task can pause(), and has 5 seconds of its own (f58a5c6d). WORSE THAN IT SAID: tasks shared the Manager's 5 seconds, so a job of many short ones failed as "too long without yielding".
+- Stored results come eight parts to an asking (ac56a1cd): 39 KB through a relay took 16 s, 8 now. (The runner's own times were 18.9 and 11.2: 3 s of each are its typing, which the shell draws at 18 keys a second. Take that off any `wait` that follows a `type`.) Beside it: inputs that grow when sealed (a map of spaces) were refused.
+- The graphical installer asks about a shared library, and the shell says the whole reason of whatever did not go in (4b057c8a).
+- A job's `deadline` (76b8fb1c): it is `timeout` now, seconds from the submit, and a retry counts from its own start.
+- jbod's listing says which member did not answer; a pool or overlay with one never passes a short listing off as the whole.
+- An entry in /etc/cron.dat that is not a table. WORSE THAN IT SAID: the kernel panicked at every boot (E-201). `cron list` names it now.
+- `jbod create`, `overlay on`, umount and mount take the name `df` shows. jbod also took the overlay's own disk as a member: an admin could write over the kernel's layer.
+- Two Ctrl+C in tetris and the like: no crash message. They also ended the whole login session; one program ends now.
+- `mv` of a folder off a disk that would not list said "Moved" and deleted it. PaneUI lost the old file on a full disk, and saved the first 64 KB of a big file over the rest. `backup` was right; "Reboot to finish." is gone, and test\_cowfs shows what is written before the reboot is kept.
+- A package's command starts in the shell's folder. One user's folder also reached the next user's program.
+- The installer asks again at an answer it does not list, and at a port or level that is no number.
+- A proof of identity in kernel context (a1dc10d6): the services go on while the peer thinks (net.whenVerified). Also: a challenge in a machine's first second after boot was ignored.
+- webproxy between two booted machines, scp and rsh beside it: driven.
+- http://wikipedia.org/ through webproxy, which moves to https: driven 2026-12-25. The move was followed; the page (119 KB) then ended in "not enough memory", with a card of one's own too: the renderer took 1035 KB for it, 257 KB now (722e714b). And eight pieces come for one asking (e12e5940).
 
-*Planned* · from the round *What nobody wrote down (2026-10-26)*
+STILL OPEN:
 
-PUBLIC STORAGE'S OTHER TWO POINTERS ARE STILL DEAD: inputs\_ref and result\_sink = "public" (storage-spec section 9 step 5). Inputs are job-wide rather than per-slice, so they want a different key and a lifetime that outlasts any one assignment; the public result sink needs the MANAGER to write its result and send back a ref, which means a store client on the Manager and the Master granting it job\_assignee for that job (cluster-storaged's writerFor says why it does not today). Both are design work the spec names but does not settle. The same Manager-side store client would let a Manager write its own domain-&lt;id&gt;/ scratch, which the nodes already accept from a declared Manager and cluster.placement already knows where to put.
+- A Manager writes its stored results a part at a time, each waiting for the answer: 0.5 s for 2 KB through a relay. In the background, so it only makes a job end later. Several at once would NOT help: a relay has one queue for both directions (tried for the reads, ac56a1cd). It takes one answer for several parts, which is a new packet.
+- Two installed packages that can only be upgraded together (old app needs lib &lt;2, new app lib &gt;=2) are refused without --force. pkg.plan can check such a set already. No add-on needs it.
 
 ### GitHub, now that CI has run
 

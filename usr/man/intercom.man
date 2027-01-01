@@ -5,6 +5,8 @@ SYNOPSIS
     intercom
     intercom status
     intercom cues
+    intercom cue add <name> <start> "<text>" <end> [severity]
+    intercom cue rm <name>
     intercom say "<text>" [--severity <level>] [--to <peer>]
     intercom play <cue> [--drive <addr>] [--to <peer>]
     intercom test <cue>
@@ -41,6 +43,12 @@ DESCRIPTION
     a cue list and the short form is how a person types one. Blank lines and
     #-comments are ignored, and a line with a typo in it is reported by
     number without taking the rest of the catalog down with it.
+
+    Or let the shell write the line (admin). Everything else in the file,
+    comments included, stays as it is:
+
+      intercom cue add evac 11 "Evacuate the facility." 20 critical
+      intercom cue rm evac
 
     From that single line the Intercom knows all four things it needs: where
     to seek, when to stop, what words to broadcast, and how urgently to

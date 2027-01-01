@@ -1,21 +1,28 @@
 
-local T,O,L,U,P,M="%.lua$",".disabled","Unknown service: ","_kernel_","function","string"local G={}local I="/etc/rc.d"local H={}local F=nil;local E=nil;local V=nil
-local J=require("kernel.policyload")("rc")local W=J.SERVICE_DEFAULT_CAPS;local X=J.SERVICE_CAPS;local Q=J.KERNEL_REQUIRE_ALLOW
-local function R(a)if
-type(a)~=M then
-error("require: module name must be a string",2)end;if Q[a]then return require(a)end
+local ab,Q,R,ac,U,V,N="%.lua$",".disabled","Unknown service: ","^[%w_][%w_.%-]*$","_kernel_","function","string"local K={}local L="/etc/rc.d"local M={}local J=nil;local I=nil;local O=nil
+local P=require("kernel.policyload")("rc")local ad=P.SERVICE_DEFAULT_CAPS;local ae=P.SERVICE_CAPS;local W=P.KERNEL_REQUIRE_ALLOW
+local function X(a)if
+type(a)~=N then
+error("require: module name must be a string",2)end;if W[a]then return require(a)end
 error(
-"rc.d kernel service denied require('"..a.."') (#SEC CR-6)",2)end;local Y=600;local function K()local b,a=pcall(require,"computer")
+"rc.d kernel service denied require('"..a.."') (#SEC CR-6)",2)end;local af=600;local function Y()local b,a=pcall(require,"computer")
 return(
-b and type(a)=="table"and type(a.uptime)==P)and
+b and type(a)=="table"and type(a.uptime)==V)and
 a.uptime()or 0 end
-local function Z(a)
-if
-type(a)~="table"then local c={}for d,e in pairs(W)do c[d]=e end;return c end;local b={}for c,d in pairs(a)do local e;if type(c)=="number"and type(d)==M then e=d elseif
-type(c)==M and d then e=c end
-if e and X[e]then b[e]=true end end
+local function Z(b,a)
+local c=package.loaded["kernel.event"]if type(c)=="table"and c.asService then local d=a
+a=function()return c.asService(b,d)end end;if O and O.detached then return
+pcall(O.detached,a)end;return pcall(a)end
+local function S(b,a)local e,d,c=Z(b,a.start)
+if e and d~=false and not
+(d==nil and type(c)==N)then a.running=true;a.startedAt=Y()return true end;a.running=false
+if e then c=c or"it refused, and gave no reason"else c=d end;a.lastError=tostring(c)return false,a.lastError end
+local function ag(a)
+if type(a)~="table"then local c={}for d,e in pairs(ad)do c[d]=e end;return c end;local b={}for c,d in pairs(a)do local e;if type(c)=="number"and type(d)==N then e=d elseif
+type(c)==N and d then e=c end
+if e and ae[e]then b[e]=true end end
 return b end
-local function _(a)local c,b=pcall(require,"kernel.users")if not c or not b then
+local function ah(a)local c,b=pcall(require,"kernel.users")if not c or not b then
 return nil,"users module unavailable"end
 if not a then if _G._TOS and _G._TOS.bootSession then return
 _G._TOS.bootSession end;if b.kernelSession then
@@ -24,23 +31,24 @@ return b.kernelSession()end;return nil,"no session available"end;if a==U then if
 if
 b.sessionFor then local d=b.sessionFor(a)if d then return d end end
 if b.getUser then local d=b.getUser(a)if d and b.createSession then
-local e=b.createSession(d)if e then return e end end end;return nil,"unknown user '"..tostring(a).."'"end;function G.init(a)F=a.fs;E=a.log;V=a.proc end
-local function aa(a)local e,c,d={},{},{}
+local e=b.createSession(d)if e then return e end end end;return nil,"unknown user '"..tostring(a).."'"end;function K.init(a)J=a.fs;I=a.log;O=a.proc end
+local function ai(a)local e,c,d={},{},{}
 local function f(g)
 if e[g]then return end
-if d[g]then if E then
-E.warn("rc","Circular dependency at '"..g.."' — breaking cycle")end;return end;d[g]=true;local h=a[g]
+if d[g]then if I then
+I.warn("rc","Circular dependency at '"..g.."' — breaking cycle")end;return end;d[g]=true;local h=a[g]
 if h and h.deps then for j,i in ipairs(h.deps)do f(i)end end;d[g]=nil;e[g]=true;c[#c+1]=g end;local b={}for g in pairs(a)do b[#b+1]=g end;table.sort(b)for h,g in ipairs(b)do
 f(g)end;return c end
-local function ab(a)a=a:gsub("%-%-%[(=*)%[.-%]%1%]","")local b={}
+local function aj(a)a=a:gsub("%-%-%[(=*)%[.-%]%1%]","")local b={}
 for c in
-(a.."\n"):gmatch("([^\n]*)\n")do local d,e,f,g=1,false,false,#c
-while d<=#c do local h=c:sub(d,d)
-if
-not e and not f and h=="-"and c:sub(d+1,d+1)=="-"then g=d-1;break end
-if not f and h=="'"and c:sub(d-1,d-1)~="\\"then e=not e end
+(a.."\n"):gmatch("([^\n]*)\n")do
+local d,e,f,g=c:find("--",1,true)and 1 or#c+1,false,false,#c
+while d<=#c do local h=c:sub(d,d)if not e and not f and h=="-"and
+c:sub(d+1,d+1)=="-"then g=d-1;break end
+if not f and
+h=="'"and c:sub(d-1,d-1)~="\\"then e=not e end
 if not e and h=='"'and c:sub(d-1,d-1)~="\\"then f=not f end;d=d+1 end;b[#b+1]=c:sub(1,g)end;return table.concat(b,"\n")end
-local function ac(a)local b={}local c=ab(a)local d=c:match("caps%s*=%s*(%b{})")
+local function ak(a)local b={}local c=aj(a)local d=c:match("caps%s*=%s*(%b{})")
 if d then
 local i,f=pcall(require,"kernel.serialize")local h,g=false,nil;if i and type(f)=="table"and f.decode then
 h,g=pcall(f.decode,d)end
@@ -53,131 +61,141 @@ b.restart=
 c:match("restart%s*=%s*true")and true or false
 b.needs=c:match('needs%s*=%s*"([%w_]+)"')or c:match("needs%s*=%s*'([%w_]+)'")local e=c:match("maxRestart%s*=%s*(%d+)")if e then
 b.maxRestart=tonumber(e)end;return b end
-local ad={net={met=function()return _G._TOS~=nil and _G._TOS.net~=nil end,reason="needs network hardware",hint="add a network card or linked card and reboot"}}local ae=J.KERNEL_SERVICES
-local function af(a)
+local al={net={met=function()return _G._TOS~=nil and _G._TOS.net~=nil end,reason="needs network hardware",hint="add a network card or linked card and reboot"}}local am=P.KERNEL_SERVICES
+local function an(a)
 for b in(a.."\n"):gmatch("([^\n]*)\n")do local d={}local c=1
 local e,f=false,false
-while c<=#b do local g=b:sub(c,c)if not e and not f and g=="-"and
-b:sub(c+1,c+1)=="-"then break end
+while c<=#b and b:find(U,1,true)do local g=b:sub(c,c)
 if
-not f and g=="'"and b:sub(c-1,c-1)~="\\"then e=not e end
+not e and not f and g=="-"and b:sub(c+1,c+1)=="-"then break end
+if not f and g=="'"and b:sub(c-1,c-1)~="\\"then e=not e end
 if not e and g=='"'and b:sub(c-1,c-1)~="\\"then f=not f end;d[#d+1]=g;c=c+1 end
 if table.concat(d):find('"_kernel_"',1,true)or
 table.concat(d):find("'_kernel_'",1,true)then return true end end;return false end
-local function ag()
-local a={assert=assert,error=error,pcall=pcall,xpcall=xpcall,type=type,tostring=tostring,tonumber=tonumber,pairs=pairs,ipairs=ipairs,next=next,select=select,rawequal=rawequal,rawlen=rawlen,setmetatable=setmetatable,getmetatable=getmetatable,math=math,string=string,table=table,utf8=utf8,coroutine=coroutine,print=print,require=R,_VERSION=_VERSION}
+local function ao()
+local a={assert=assert,error=error,pcall=pcall,xpcall=xpcall,type=type,tostring=tostring,tonumber=tonumber,pairs=pairs,ipairs=ipairs,next=next,select=select,rawequal=rawequal,rawlen=rawlen,setmetatable=setmetatable,getmetatable=getmetatable,math=math,string=string,table=table,utf8=utf8,coroutine=coroutine,print=print,require=X,_VERSION=_VERSION}
 if _G._TOS then local b=_G._TOS
 a._TOS=setmetatable({},{__index=b,__newindex=function(d,c)
 error("_TOS is read-only from rc.d services (key="..tostring(c)..")",2)end,__metatable=false})end;a._G=a;return a end
-local function S(a)local f,b;local d=I.."/"..a;local c=a:gsub(T,"")if E then
-E.info("rc","Loading: "..a)end;local e=F.readFile(d)
-if e then local g=ac(e)
+local function _(a)local f,c;local d=L.."/"..a;local b=a:gsub(ab,"")if I then
+I.info("rc","Loading: "..a)end;local e=J.readFile(d)
+if e then local g=ak(e)
 if g._kernelClaimed then
-if not ae[c]then if E then
-E.warn("rc",
+if not am[b]then if I then
+I.warn("rc",
 "Refusing kernel-tier service '"..a.."': not in C2 allowlist; demoting to user-tier")end;g.user="root"elseif
-not af(e)then if E then
-E.warn("rc","Refusing kernel-tier service '"..a.."': _kernel_ token only appears in comments")end;g.user="root"end end;local i=Z(g.caps)local h=g.needs and ad[g.needs]
+not an(e)then if I then
+I.warn("rc","Refusing kernel-tier service '"..a.."': _kernel_ token only appears in comments")end;g.user="root"end end;local i=ag(g.caps)local h=g.needs and al[g.needs]
 if
 h and not h.met()then
-H[c]={running=false,unavailable=h.reason,hint=h.hint,disabledAtBoot=F.exists(I.."/"..c..O),path=d,deps={},restart=false,caps=i,user=g.user,restartCount=0,maxRestart=0}if E then
-E.info("rc","Not loading "..a..": "..h.reason)end;return H[c]end;local j,k=_(g.user)
+M[b]={running=false,unavailable=h.reason,hint=h.hint,disabledAtBoot=J.exists(L.."/"..b..Q),path=d,deps={},restart=false,caps=i,user=g.user,restartCount=0,maxRestart=0}if I then
+I.info("rc","Not loading "..a..": "..h.reason)end;return M[b]end;local j,k=ah(g.user)
 if not j then
-b="Skipping '"..a.."': "..tostring(k)if E then E.warn("rc",b)end else local l;if g.user==U then l=ag()else
+c="Skipping '"..a.."': "..tostring(k)if I then I.warn("rc",c)end else local l;if g.user==U then l=ao()else
 l=require("kernel.sandbox").build({caps=i,session=j,allowUserLibs=true,service=true})end
 local m,n=load(e,"="..d,"t",l)
-if m then local p,o=pcall(m)
+if m then local p,o=Z(b,m)
 if p then
 if type(o)=="table"and o.start then
-local q=F.exists(I.."/"..c..O)
-H[c]={start=o.start,stop=o.stop,check=type(o.check)==P and o.check or nil,running=false,disabledAtBoot=q,path=d,deps=
+local q=J.exists(L.."/"..b..Q)
+M[b]={start=o.start,stop=o.stop,check=type(o.check)==V and o.check or nil,running=false,disabledAtBoot=q,path=d,deps=
 o.deps or{},restart=g.restart or(o.restart and true)or false,caps=i,user=g.user,restartCount=0,maxRestart=
-g.maxRestart or o.maxRestart or 5}f=H[c]end else b="Error in "..a..": "..tostring(o)if E then
-E.warn("rc",b)end end else
-b="Syntax error in "..a..": "..tostring(n)if E then E.warn("rc",b)end end end end;return f,b end
-function G.runAll()if not F then return end
-if not F.exists(I)then F.makeDirectory(I)return end;local b=F.list(I)if not b then return end;local a={}
+g.maxRestart or o.maxRestart or 5}f=M[b]end else c="Error in "..a..": "..tostring(o)if I then
+I.warn("rc",c)end end else
+c="Syntax error in "..a..": "..tostring(n)if I then I.warn("rc",c)end end end end;return f,c end
+function K.runAll()if not J then return end
+if not J.exists(L)then J.makeDirectory(L)return end;local b=J.list(L)if not b then return end;local a={}
 if type(b)=="table"then for e,d in ipairs(b)do if
-d:match(T)then a[#a+1]=d end end elseif type(b)==P then for d in b do if
-d:match(T)then a[#a+1]=d end end end;table.sort(a)for e,d in ipairs(a)do S(d)end;local c=aa(H)
+d:match(ab)then a[#a+1]=d end end elseif type(b)==V then for d in b do if
+d:match(ab)then a[#a+1]=d end end end;table.sort(a)for e,d in ipairs(a)do _(d)end;local c=ai(M)
 for e,d in ipairs(c)do
-local f=H[d]
+local f=M[d]
 if f and f.unavailable then elseif f and f.disabledAtBoot and not f.running then
-if E then E.info("rc",
-"Service registered (disabled): "..d)end elseif f and not f.running then local h,g=pcall(f.start)
-if h then f.running=true
-f.startedAt=K()
-if E then E.info("rc","Service started: "..d)end else f.running=false;f.lastError=tostring(g)if E then
-E.warn("rc","Service start failed: "..d..
-": "..tostring(g))end end end end end
-function G.stopAll()
-for b,a in pairs(H)do
+if I then I.info("rc",
+"Service registered (disabled): "..d)end elseif f and not f.running then local g,h=S(d,f)
+if g then if I then
+I.info("rc","Service started: "..d)end else if I then
+I.warn("rc","Service start failed: "..d..": "..h)end end end end end
+function K.stopAll()
+for b,a in pairs(M)do
 if a.running and a.stop then local c,d=pcall(a.stop)
-if c then a.running=false;if E then E.info("rc",
-"Service stopped: "..b)end else if E then
-E.warn("rc",
+if c then a.running=false;if I then I.info("rc",
+"Service stopped: "..b)end else if I then
+I.warn("rc",
 "Service stop failed: "..b..": "..tostring(d))end end end end end
-local function N(a)if H[a]then return a end;for b in pairs(H)do
-if b:match("^%d+%-(.+)$")==a then return b end end;return a end
-function G.start(a)a=N(a)local b=H[a]
-if b and b.running then return false,"Already running"end;if
-type(a)~=M or not a:match("^[%w_][%w_.%-]*$")or a:find("..",1,true)then
-return false,L..tostring(a)end
-if F and
-F.exists(I.."/"..a..".lua")then local e,f=S(a..".lua")if not e then return false,f or
-("Not a service: "..a)end;b=e;if b.unavailable then return false,
-a..
-" "..b.unavailable.." ("..b.hint..")"end elseif b then
-H[a]=nil;b=nil end;if not b then return false,L..a end;local c,d=pcall(b.start)
-if c then b.running=true
-b.startedAt=K()b.restartCount=0;b.operatorStopped=nil;if b.disabledAtBoot and F then
-pcall(F.remove,I.."/"..a..O)b.disabledAtBoot=false end;return true end;return false,tostring(d)end
-function G.stop(a)a=N(a)local b=H[a]if not b then return false,L..a end;if not b.running then
-return false,"Not running"end
-if not b.stop then return false,"No stop handler"end;local c,d=pcall(b.stop)
-if c then b.running=false;b.operatorStopped=true;return true end;return false,tostring(d)end
-function G.setBootEnabled(a,b)if not F then return false,"No filesystem"end;a=N(a)
+local function T(a)if M[a]then return a end
+if J and type(a)==N and a:match(ac)and J.exists(L.."/"..a..
+".lua")then return a end;local b;for c in pairs(M)do if
+c:match("^%d+%-(.+)$")==a and(not b or c<b)then b=c end end;return
+b or a end;K.ended={}
+local function aa(a)local b=K.ended[a]K.ended[a]=nil;if b then b()end end
+function K.start(a)a=T(a)local b=M[a]
+if b and b.running then return false,"Already running"end;aa(a)
 if
-type(a)~=M or not a:match("^[%w_][%w_.%-]*$")or
-a:find("..",1,true)then return false,L..tostring(a)end;local d=H[a]if
-not d and not F.exists(I.."/"..a..".lua")then return false,L..a end;local c=I.."/"..a..O
-if b and
-F.exists(c)then pcall(F.remove,c)elseif not b and not F.exists(c)then
-pcall(F.writeFile,c,
-"Written by `service disable "..
+type(a)~=N or not a:match(ac)or a:find("..",1,true)then return false,R..tostring(a)end
+if J and J.exists(L.."/"..a..".lua")then
+local e,f=_(a..".lua")
+if not e then return false,f or("Not a service: "..a)end;b=e
+if b.unavailable then return false,a..
+" "..b.unavailable.." ("..b.hint..")"end elseif b then M[a]=nil;b=nil end;if not b then return false,R..a end;local c,d=S(a,b)
+if c then b.restartCount=0
+b.operatorStopped=nil;if b.disabledAtBoot and J then pcall(J.remove,L.."/"..a..Q)
+b.disabledAtBoot=false end;return true end;return false,d end
+function K.stop(a)a=T(a)local b=M[a]if not b then return false,R..a end;if not b.running then
+return false,"Not running"end
+if not b.stop then return false,"No stop handler"end;local c,d=pcall(b.stop)if c then b.running=false;aa(a)b.operatorStopped=true
+return true end;return false,tostring(d)end
+function K.setBootEnabled(a,b)if not J then return false,"No filesystem"end;a=T(a)
+if
+
+type(a)~=N or not a:match(ac)or a:find("..",1,true)then return false,R..tostring(a)end;local d=M[a]
+if
+not d and not J.exists(L.."/"..a..".lua")then local e;for g,f in ipairs(K.saved())do if f.name:match("^%d+%-(.+)$")==a then
+e=e or f.name end end;if
+not e then return false,R..a end;a=e end;local c=L.."/"..a..Q
+if b and J.exists(c)then pcall(J.remove,c)elseif not b and not
+J.exists(c)then
+pcall(J.writeFile,c,"Written by `service disable "..
 a..
 "`: the service is registered\n"..
-"at boot but not started. `service enable "..a..
-"` removes this\n".."marker so it starts at boot again; `service start "..
-a..
-"`\n".."starts it now and removes the marker too.\n")end;if F.exists(c)== (b and true or false)then
+
+"at boot but not started. `service enable "..
+a.."` removes this\n"..
+"marker so it starts at boot again; `service start "..a..
+"`\n".."starts it now and removes the marker too.\n")end;if J.exists(c)== (b and true or false)then
 return false,"Could not ".. (
 b and"remove "or"write ")..c end;if d then
 d.disabledAtBoot=not b end;return true end
-function G.list()local a={}
-for c,b in pairs(H)do
-a[#a+1]={name=c,running=b.running,enabled=not b.disabledAtBoot,path=b.path,deps=b.deps,restart=b.restart,restartCount=b.restartCount,caps=b.caps,user=b.user,unavailable=b.unavailable}end
+function K.saved()local a={}
+for c,b in ipairs(J and J.list(L)or{})do
+local d=tostring(type(b)=="table"and
+b.name or b):match("^(.+)%.lua$")if d then
+a[#a+1]={name=d,enabled=not J.exists(L.."/"..d..Q)}end end
 table.sort(a,function(c,d)return c.name<d.name end)return a end
-function G.tryRestart(a)local b=H[a]if not b then return false end
+function K.list()local a={}
+for c,b in pairs(M)do
+a[#a+1]={name=c,running=b.running,enabled=not b.disabledAtBoot,path=b.path,deps=b.deps,restart=b.restart,restartCount=b.restartCount,caps=b.caps,user=b.user,unavailable=b.unavailable,startedAt=
+b.running and b.startedAt or nil,lastError=not b.running and b.lastError or nil}end
+table.sort(a,function(c,d)return c.name<d.name end)return a end
+function K.tryRestart(a)local b=M[a]if not b then return false end
 if not b.restart then return false end
-if b.startedAt and K()-b.startedAt>=Y then b.restartCount=0 end
-if b.restartCount>=b.maxRestart then if E then
-E.warn("rc","Service '"..a..
-"' exceeded max restarts ("..b.maxRestart..")")end;return false end;b.restartCount=b.restartCount+1;if E then
-E.info("rc","Restarting service: "..a.." (attempt "..
-b.restartCount..")")end;local c,d=pcall(b.start)if c then
-b.running=true;b.startedAt=K()return true end;if E then
-E.warn("rc","Restart failed: "..a..": "..
-tostring(d))end;return false end
-function G.supervise()
-for b,a in pairs(H)do
-if a.running and type(a.check)==P then
+if b.startedAt and Y()-b.startedAt>=af then b.restartCount=0 end
+if b.restartCount>=b.maxRestart then if I then
+I.warn("rc","Service '"..a..
+"' exceeded max restarts ("..b.maxRestart..")")end;return false end;b.restartCount=b.restartCount+1;if I then
+I.info("rc","Restarting service: "..a.." (attempt "..
+b.restartCount..")")end;local c,d=S(a,b)
+if c then return true end;if I then
+I.warn("rc","Restart failed: "..a..": "..d)end;return false end
+function K.supervise()
+for b,a in pairs(M)do
+if a.running and type(a.check)==V then
 local c,d=pcall(a.check)if not c or not d then a.running=false
 a.lastError=(not c)and tostring(d)or"check returned false"end end
 if a.restart and not a.running and not a.disabledAtBoot and not
-a.operatorStopped then G.tryRestart(b)end end end;function G.enable(a,b)if not F then return false end;if not F.exists(I)then
-F.makeDirectory(I)end
-return F.writeFile(I.."/"..a..".lua",b)end;function G.disable(a)if not
-F then return false end;G.stop(a)return
-F.remove(I.."/"..a..".lua")end
-G._gatedKernelRequire=R;G._KERNEL_REQUIRE_ALLOW=Q;return G
+a.operatorStopped then K.tryRestart(b)end end end;function K.enable(a,b)if not J then return false end;if not J.exists(L)then
+J.makeDirectory(L)end
+return J.writeFile(L.."/"..a..".lua",b)end;function K.disable(a)if not
+J then return false end;K.stop(a)return
+J.remove(L.."/"..a..".lua")end
+K._gatedKernelRequire=X;K._KERNEL_REQUIRE_ALLOW=W;return K

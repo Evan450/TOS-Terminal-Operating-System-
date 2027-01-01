@@ -10,9 +10,8 @@ function c:seek(f,g)if a.seek then return a:seek(f,g)end;return nil,"not seekabl
 function l.open(b,a)a=a or"r"local c,d=t().open(b,a)if not c then return nil,
 d or("cannot open "..b)end;return u(c,a)end;local function r()local a={}function a:write(b)q.write(b,true)end;function a:close()end;return
 p.new("w",a)end
-local function v()local a={}function a:read()
-local b=q.read()if b then return b.."\n"end;return nil end;function a:close()
-end;return p.new("r",a)end;l.stdout=r()l.stderr=r()l.stdin=v()
+local function v()local a={}function a:read()return
+q.read()end;function a:close()end;return p.new("r",a)end;l.stdout=r()l.stderr=r()l.stdin=v()
 local n={input=l.stdin,output=l.stdout}local s=setmetatable({},{__mode="k"})
 local function m()
 local d,b=pcall(require,"kernel.process")if
@@ -33,14 +32,17 @@ if type(a)=="string"then local c,d=l.open(a,"w")
 if not c then error(d,2)end;o(b.output)b.output=c else if a~=b.output then o(b.output)end
 b.output=a end end;return b.output end;function l.read(...)local a=m()return a.input:read(...)end;function l.write(...)
 local a=m()return a.output:write(...)end
-function l.lines(a)
+function l.lines(a,...)
 local b=m()
-if a then local c,f=l.open(a,"r")if not c then error(f,2)end;local d=false
-local g=setmetatable({},{__gc=function()if not d then pcall(function()
-c:close()end)d=true end end})
-local e=function()if d then return nil end;local j,i=pcall(c.read,c,"*l")
-if not j or i==nil then pcall(function()
-c:close()end)d=true;return nil end;return i end;local h={iter=e,guard=g}return function()local i=h;return e()end else return
+if a then local e=table.pack(...)local c,g=l.open(a,"r")
+if not c then error(g,2)end;local d=false
+local h=setmetatable({},{__gc=function()if not d then pcall(function()c:close()end)
+d=true end end})
+local f=function()if d then return nil end
+local j=table.pack(pcall(c.read,c,table.unpack(e,1,e.n)))
+if not j[1]or j[2]==nil then
+pcall(function()c:close()end)d=true;if not j[1]then error(j[2],3)end;if j[3]~=nil then
+error(j[3],3)end;return nil end;return table.unpack(j,2,j.n)end;local i={iter=f,guard=h}return function()local j=i;return f()end else return
 b.input:lines()end end;function l.close(a)local b=m()
 if a then return a:close()else return b.output:close()end end;function l.flush()local a=m()if a.output.flush then
 a.output:flush()end end;function l.tmpfile()return nil,

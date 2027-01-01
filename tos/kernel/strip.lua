@@ -52,9 +52,9 @@ string.format("SRM holds a copy of %d of %d files in '%s', so the rest "..
 
 "come back only from an install disk ('strip restore %s --from <mount>') or the ".."network ('--online'). Say you accept that with --no-copy.",j,
 #d,a,a)end;return d end
-function e.strip(a,b,c)a=e.deps(a)c=c or{}local i=a.fs;local j,l=e.check(a,b,c)
-if not j then return false,l end;local k=e.state(a)
-k.groups[b]={at=math.floor((os.time and os.time())or 0),files=j}local m,n=g(a,k)if not m then
+function e.strip(a,b,c)a=e.deps(a)c=c or{}local i=a.fs;local j,k=e.check(a,b,c)
+if not j then return false,k end;local l=e.state(a)
+l.groups[b]={at=math.floor((os.time and os.time())or 0),files=j}local m,n=g(a,l)if not m then
 return false,"could not record the strip: "..tostring(n)end;local d={removed=0,freed=0,failed={}}
 for p,o in
 ipairs(j)do
@@ -62,10 +62,11 @@ if i.exists(o)then local q=tonumber(i.size(o))or 0
 local r=i.remove(o)
 if r and not i.exists(o)then d.removed=d.removed+1
 d.freed=d.freed+q+512 else d.failed[#d.failed+1]=o end end end
-for p,o in ipairs(j)do local q=o:match("^(.+)/[^/]+$")if
-q and q~=""and i.exists(q)and i.list then local s,r=pcall(i.list,q)
+for p,o in ipairs(j)do local q=o:match("^(.+)/[^/]+$")
 if
-s and type(r)=="table"and#r==0 then i.remove(q)d.freed=d.freed+512 end end end;if a.log and a.log.info then
+q and q~=""and i.exists(q)and i.list then local s,r,k=pcall(i.list,q)if
+s and type(r)=="table"and#r==0 and not k then i.remove(q)
+d.freed=d.freed+512 end end end;if a.log and a.log.info then
 pcall(a.log.info,"strip",string.format("Stripped '%s': %d file(s), %d bytes",b,d.removed,d.freed))end;return true,d end
 function e.restore(a,c,b)a=e.deps(a)b=b or{}local i=a.fs;local m=e.state(a)
 local n=m.groups[c]if not n then

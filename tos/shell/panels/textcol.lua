@@ -1,5 +1,11 @@
 local d={}
 local function f(a)return not a:find("[\128-\255]")end;d.isAscii=f
+function d.typed(a)
+if
+type(a)~="number"or a<32 or a>=127 and a<160 or a>=0xD800 and a<0xF900 then return nil end;return utf8.char(a)end
+function d.lower(a)if f(a)then return a:lower()end
+local c,b=pcall(require,"unicode")return
+c and type(b)=="table"and b.lower and b.lower(a)or a:lower()end
 local function e(a,b)local c=a:byte(b)if not c then return 0,false end
 if c<0x80 then return 1,true end
 local g=(c>=0xC2 and c<=0xDF)and 2 or

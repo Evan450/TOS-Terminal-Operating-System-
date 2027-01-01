@@ -29,4 +29,9 @@ return {
   -- kiosk clears the screen and returns to the menu — useful for
   -- public displays where someone might wander off mid-command.
   idleSeconds = 60,
+
+  -- A command line to run when the kiosk opens, and again after idleSeconds
+  -- with nobody typing: for a machine whose job is one program. Its command
+  -- must be in `allowed`; an installed add-on's command will do.
+  -- start = "stock",
 }

@@ -1,7 +1,7 @@
 local r="string"local m={}
 local n={quit={"^Q","F10","Esc"},help={"F1"},save={"^S"},find={"/"},refresh={"^R"},view={"F2"},copy={"Ctrl+Insert"},cut={"Shift+Delete","^X"},paste={"Shift+Insert","^V"}}
 local w={quit="Close the current program, prompt or dialog",help="Show the program's help",save="Save",find="Filter / search within a list",refresh="Re-read and redraw",view="Switch the view (Home: tiles or files)",copy="Copy the selection (^C is the kernel's interrupt)",cut="Cut the selection",paste="Paste the clipboard"}
-local s={["^B"]="background the current program (kernel)",["^T"]="switch tasks / open the Monitor (kernel)",["^C"]="interrupt the foreground program (kernel)"}
+local s={["^B"]="background the current program (kernel)",["^T"]="switch tasks / open the Monitor (kernel)",["^C"]="interrupt the foreground program, twice to stop it (kernel)"}
 local o={esc={code=1},enter={code=28},tab={code=15},space={code=57},backspace={code=14},delete={code=211},insert={code=210},home={code=199},["end"]={code=207},pageup={code=201},pagedown={code=209},up={code=200},down={code=208},left={code=203},right={code=205}}for a=1,10 do o["f"..a]={code=58+a}end
 o.f11,o.f12={code=87},{code=88}
 function m.parse(a)if type(a)~=r then return nil end
@@ -64,8 +64,14 @@ g.needShift==true;local k=g.needAlt==true;if
 
 (a.ctrl==true)==i and(a.shift==true)==j and(a.alt==true)==k then return true end end end;return false end;function m.isQuit(a,b,c,d,e)if c and a and a>=32 and a<127 then return false end;return
 m.is("quit",a,b,d,e)end
-function m.quitHint(a)
-local b=m.label("quit",a):gsub(" / .*","")return b~=""and b or"^Q"end
+function m.press(a,b)
+local d=m.load(b)[a]
+local c=d and d[1]or m.parse(
+({PgUp="PageUp",PgDn="PageDown",Del="Delete"})[a]or a)if not c then return nil end
+return c.ch or 0,c.code or 0,{shift=c.needShift or false,ctrl=c.needCtrl or false,alt=
+c.needAlt or false,at=0}end
+function m.quitHint(a)local b=m.label("quit",a):gsub(" / .*","")return
+b~=""and b or"^Q"end
 function m.label(a,b)local c=m.load(b)[a]if not c or#c==0 then return""end;local d={}
 for f,e in
 ipairs(c)do if e.code~=1 then d[#d+1]=m.name(e)end end;return table.concat(d," / ")end
@@ -79,4 +85,4 @@ table.sort(a,function(c,d)return
 c.key<d.key end)return a end;function m.isReserved(a)
 local b=m.parse(a)if not b or not b.ctrl then return false end;return
 s["^"..b.ctrl]~=nil end
-m.DEFAULTS=n;return m
+m.DEFAULTS=n;m.UNREAD={help=true,save=true,find=true,refresh=true}return m

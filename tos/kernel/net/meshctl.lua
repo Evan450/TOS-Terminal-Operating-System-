@@ -61,14 +61,15 @@ function k:_mayRelay()local a=math.floor(self.clock())if a~=self._relayWindow th
 self._relayWindow,self._relayCount=a,0 end;if self._relayCount>=k.RELAY_BUDGET then
 return false end
 self._relayCount=self._relayCount+1;return true end
-local function s(a)if not a.freeMemory then return nil end;local c,b=pcall(a.freeMemory)if c and
-type(b)=="number"then return b end;return nil end
-function k:_canHold(a)local b=s(self)
-if b==nil then return a<=l.RELAY_HOLD_BYTES end;return b-a>=k.RELAY_FLOOR end
-function k:_memoryLow()local a=s(self)return a~=nil and a<k.RELAY_FLOOR end
-function k:_noteDelivered(a)local b=self.delivered;if b.set[a]then return end;b.set[a]=true;b.order[#
-b.order+1]=a;while#b.order>k.DELIVERED_MAX do b.set[table.remove(b.order,1)]=
-nil end end
+local function s(a,b)if not a.freeMemory then return nil end
+local d,c=pcall(a.freeMemory,b)if d and type(c)=="number"then return c end;return nil end
+function k:_canHold(a)local b=s(self,a+k.RELAY_FLOOR)if b==nil then return
+a<=l.RELAY_HOLD_BYTES end;return b-a>=k.RELAY_FLOOR end;function k:_memoryLow()local a=s(self,k.RELAY_FLOOR)
+return a~=nil and a<k.RELAY_FLOOR end
+function k:_noteDelivered(a)local b=self.delivered;if
+b.set[a]then return end;b.set[a]=true;b.order[#b.order+1]=a;while
+#b.order>k.DELIVERED_MAX do
+b.set[table.remove(b.order,1)]=nil end end
 function k:_save()local a=self.store;if not(a and a.save)then return end
 local c=self.clock()local b={}
 for g,f in pairs(self.outbox.items)do if not f.relay then

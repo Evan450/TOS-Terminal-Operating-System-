@@ -30,18 +30,18 @@ H.warn(M,"WRITE denied: "..a..
 (d or"access denied")..U,a end;return true,nil,a end
 function E.exists(a,b)local c,e,d=K(a,b)if not c then return false end;return F.exists(d)end
 function E.isDirectory(a,b)local c,e,d=K(a,b)if not c then return false end;return F.isDirectory(d)end
-function E.list(a,b)local g,h,e=K(a,b)if not g then return{},h end;a=e;local d=F.list(e)local c=I(b)local f=G.pathKey and
+function E.list(a,b)local g,h,e=K(a,b)if not g then return{},h end;a=e;local d,i=F.list(e)local c=I(b)local f=G.pathKey and
 G.pathKey(a)or a
 if f=="/home"then
 if not c or
-c.tier<G.TIER.ADMIN then local i={}if type(d)=="table"and c and c.user then
-for k,j in
-ipairs(d)do local l=j:gsub("/$","")if l==c.user then i[#i+1]=j end end end;return i end end
+c.tier<G.TIER.ADMIN then local j={}if type(d)=="table"and c and c.user then
+for l,k in
+ipairs(d)do local m=k:gsub("/$","")if m==c.user then j[#j+1]=k end end end;return j end end
 if f=="/var/mail"then
-if not c or c.tier<G.TIER.ADMIN then local i={}
+if not c or c.tier<G.TIER.ADMIN then local j={}
 if
-type(d)=="table"and c and c.user then for k,j in ipairs(d)do if j:gsub("/$","")==c.user then
-i[#i+1]=j end end end;return i end end;return d end
+type(d)=="table"and c and c.user then for l,k in ipairs(d)do if k:gsub("/$","")==c.user then
+j[#j+1]=k end end end;return j end end;return d,i end
 function E.readFile(a,b)local c,d,e=K(a,b)if not c then return nil,d end;return F.readFile(e)end
 function E.size(a,b)local c,e,d=K(a,b)if not c then return 0 end;return F.size(d)end
 function E.lastModified(a,b)local c,e,d=K(a,b)if not c then return 0 end;return F.lastModified(d)end
@@ -52,7 +52,7 @@ return F.appendFile(f,b)end
 function E.makeDirectory(a,b)local c,d,e=J(a,b)if
 not c then return false,d end;return F.makeDirectory(e)end
 local _={"/tos","/etc","/init.lua","/bios.lua","/install.lua","/var","/usr","/var/pkg","/var/pkg/installed","/usr/modules","/usr/lib","/usr/bin","/lib","/bin"}local aa={"/home","/root","/public"}
-local ab={["/etc/users.dat"]=true,["/etc/tos.cfg"]=true,["/etc/hostname"]=true,["/etc/motd"]=true,["/etc/profile"]=true,["/etc/critical.bak"]=true,["/etc/.tutorial_done"]=true,["/etc/peer_aliases.dat"]=true,["/etc/selftest.on"]=true,["/etc/cluster-master.cfg"]=true,["/etc/cluster-manager.cfg"]=true,["/etc/kiosk.cfg"]=true,["/etc/component_caps.cfg"]=true,["/etc/pkg_caps.cfg"]=true,["/etc/pkg_trust.cfg"]=true,["/etc/menu.cfg"]=true,["/etc/keys.cfg"]=true,["/etc/open.cfg"]=true,["/etc/chat-groups.cfg"]=true,["/etc/intercom.cues"]=true,["/etc/intercom.cfg"]=true,["/etc/stock-watch.cfg"]=true,["/etc/rbmk.cfg"]=true,["/etc/rbmk-display.cfg"]=true,["/etc/cluster-storage.cfg"]=true,["/etc/cluster.cfg"]=true,["/etc/webproxy.cfg"]=true,["/etc/ai-exec.cfg"]=true,["/etc/ai-uplink.cfg"]=true,["/etc/web.cfg"]=true,["/etc/jbod.cfg"]=true,["/etc/widgets"]=true,["/var/log"]=true,["/var/run"]=true,["/var/lib"]=true,["/var/cluster"]=true}local T=setmetatable({},{__mode="k"})local function W(a)if not a then return false end;return
+local ab={["/etc/users.dat"]=true,["/etc/tos.cfg"]=true,["/etc/hostname"]=true,["/etc/motd"]=true,["/etc/profile"]=true,["/etc/critical.bak"]=true,["/etc/.tutorial_done"]=true,["/etc/peer_aliases.dat"]=true,["/etc/selftest.on"]=true,["/etc/cluster-master.cfg"]=true,["/etc/cluster-manager.cfg"]=true,["/etc/kiosk.cfg"]=true,["/etc/component_caps.cfg"]=true,["/etc/pkg_caps.cfg"]=true,["/etc/pkg_trust.cfg"]=true,["/etc/menu.cfg"]=true,["/etc/desktop.cfg"]=true,["/etc/keys.cfg"]=true,["/etc/open.cfg"]=true,["/etc/chat-groups.cfg"]=true,["/etc/intercom.cues"]=true,["/etc/intercom.cfg"]=true,["/etc/stock-watch.cfg"]=true,["/etc/rbmk.cfg"]=true,["/etc/rbmk-display.cfg"]=true,["/etc/reactor-guard.cfg"]=true,["/etc/cluster-storage.cfg"]=true,["/etc/cluster.cfg"]=true,["/etc/webproxy.cfg"]=true,["/etc/logwall.cfg"]=true,["/etc/ai-exec.cfg"]=true,["/etc/ai-uplink.cfg"]=true,["/etc/foreman.cfg"]=true,["/etc/web.cfg"]=true,["/etc/jbod.cfg"]=true,["/etc/widgets"]=true,["/var/log"]=true,["/var/run"]=true,["/var/lib"]=true,["/var/cluster"]=true}local T=setmetatable({},{__mode="k"})local function W(a)if not a then return false end;return
 T[a]==true end
 function E.setOperatorOverride(a,b)if not G then
 return false,S end;if not a then return false,"no session"end;local c=G.TIER
@@ -103,14 +103,16 @@ if R==nil then local b,a=pcall(require,"kernel.process")R=
 (b and
 type(a)=="table"and a.yieldCooperative)and a or false end;if R then R.yieldCooperative()end end;local function ae(b,a)
 return b==a or a=="/"or b:sub(1,#a+1)==a.."/"end
-local function af(b,a,c)if ae(a,b)then
-return false,"Cannot copy a directory into itself"end
-if not F.exists(a)then
-local f,g=F.makeDirectory(a)if not f then
-return false,"Cannot create directory: "..tostring(g)end end;local e,d=0,0
-for g,f in ipairs(E.list(b,c))do ad()
-local h=f:match("^(.-)/?$")or f;if h~=""then
-if E.copy(F.join(b,h),F.join(a,h),c)then e=e+1 else d=d+1 end end end;if d>0 then
+local function af(a,b,c)
+if ae(b,a)or
+(F.isWithin and F.isWithin(b,a))then return false,"Cannot copy a directory into itself"end;if not F.exists(b)then local h,i=F.makeDirectory(b)
+if not h then return false,"Cannot create directory: "..
+tostring(i)end end
+local g,f=E.list(a,c)if f then
+return false,"Cannot list "..a..": "..tostring(f)end;local e,d=0,0
+for i,h in ipairs(g)do ad()
+local j=h:match("^(.-)/?$")or h;if j~=""then
+if E.copy(F.join(a,j),F.join(b,j),c)then e=e+1 else d=d+1 end end end;if d>0 then
 return false,string.format("Copied %d items, %d failed",e,d)end;return true end
 function E.copy(b,c,a)local g,h,d=K(b,a)if not g then return false,h end;local i,j,e=J(c,a)
 if not i then return false,j end;if F.isDirectory(d)then return af(d,e,a)end;if F.copyFile then
@@ -150,9 +152,9 @@ function E.resolve(a,b)if a=="~"or a:sub(1,2)=="~/"then
 return E.home(b)..a:sub(2)end;return a end
 function E.forSession(a)local b={}
 local c={"exists","isDirectory","list","readFile","makeDirectory","remove","size","lastModified","resolve"}
-for f,e in ipairs(c)do local g=E[e]b[e]=function(h)return g(h,a)end end;local d={"writeFile","appendFile","open","rename","copy"}
-for f,e in
-ipairs(d)do local g=E[e]b[e]=function(h,i)return g(h,i,a)end end;b.home=function()return E.home(a)end
+for f,e in ipairs(c)do local g=E[e]b[e]=function(h)return g(h,a)end end
+local d={"writeFile","writeFileAtomic","appendFile","open","rename","copy"}
+for f,e in ipairs(d)do local g=E[e]b[e]=function(h,i)return g(h,i,a)end end;b.home=function()return E.home(a)end
 b.normalize=E.normalize;b.split=E.split;b.join=E.join;b.spaceTotal=E.spaceTotal
 b.spaceUsed=E.spaceUsed;b.spaceFree=E.spaceFree
 b.mounts=function()local g=E.mounts()or{}local e=I(a)

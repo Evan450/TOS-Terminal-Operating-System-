@@ -2,7 +2,7 @@ NAME
     decompress - restore a .tcz file made by compress
 
 SYNOPSIS
-    decompress <file.tcz> [out] [-k]
+    decompress <file.tcz> [out] [-k] [-f]
 
 DESCRIPTION
     decompress is documented together with its counterpart. See 'man compress'
@@ -11,7 +11,8 @@ DESCRIPTION
     In short: it reverses a .tcz container. A "stored" container needs no data
     card; a truly compressed one needs the card to inflate. The source is
     replaced by the output unless -k/--keep is given; with no 'out' the .tcz
-    suffix is stripped.
+    suffix is stripped. A file that already has that name is left alone unless
+    you add -f.
 
 SEE ALSO
     man compress, man swap, MANUAL.md (Chapter 14)

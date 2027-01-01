@@ -1,10 +1,14 @@
 local b={}
-function b.trim(a)return(a:match("^%s*(.-)%s*$"))end
-function b.wrap(c,a)a=a or 80;local d={}
-for e in c:gmatch("[^\n]*")do
-if e==""then d[#d+1]=""else local f=""for g in
-e:gmatch("%S+")do
-if f==""then f=g elseif#f+1+#g<=a then f=f.." "..g else d[#d+1]=f;f=g end end;d[#d+1]=f end end;return d end;function b.padRight(a,c)local d=#a;if d>=c then return a end
+function b.trim(a)local d,c=a:find("%S"),#a;if not d then return""end
+while a:find("^%s",c)do c=c-1 end;return a:sub(d,c)end
+function b.wrap(a,c)c=c or 80;local d={}local e=1
+while e do local h=a:find("\n",e,true)
+local j=h and h-1 or#a;local f,g="",{}
+local function i()if#g==0 then return end;local k=table.concat(g)g={}if f==""then f=k elseif
+#f+1+#k<=c then f=f.." "..k else d[#d+1]=f;f=k end end
+for k=e,j,400 do local l=a:sub(k,math.min(k+399,j))local m=1;while m<=#l do
+local n,o=l:find("%S+",m)if n~=m then i()end;if not n then break end;g[#g+1]=l:sub(n,o)
+if o<#l then i()end;m=o+1 end end;i()d[#d+1]=f;e=h and h+1 end;return d end;function b.padRight(a,c)local d=#a;if d>=c then return a end
 return a..string.rep(" ",c-d)end
 function b.padLeft(a,c)local d=#a
 if d>=c then return a end;return string.rep(" ",c-d)..a end

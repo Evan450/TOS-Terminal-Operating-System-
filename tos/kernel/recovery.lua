@@ -10,10 +10,11 @@ function b.writeFile(c,d)local e=c:match("^(.*)/[^/]*$")if
 e and e~=""and not b.exists(e)then pcall(a.makeDirectory,e)end
 local k,l=a.open(c,"w")if not k then return false,l end;local m,n=a.write(k,d)a.close(k)if not m then
 return false,n end;return true end
-function b.writeFileAtomic(c,d)local e=c..".tos-tmp"local k,l=b.writeFile(e,d)if k and
-a.size(e)~=#d then k,l=false,"short write"end
-if not k then
-pcall(a.remove,e)return false,l or"temp write failed"end
+function b.writeFileAtomic(c,d)local e=c..
+(b.exists(c)and".tos-tmp"or".tos-part")local k,l=b.writeFile(e,d)if
+k and a.size(e)~=#d then k,l=false,"short write"end
+if not
+k then pcall(a.remove,e)return false,l or"temp write failed"end
 if b.exists(c)then pcall(a.remove,c)if b.exists(c)then pcall(a.remove,e)return false,
 "cannot replace target"end end;if not a.rename(e,c)then return false,"rename failed"end
 return true end;return b end

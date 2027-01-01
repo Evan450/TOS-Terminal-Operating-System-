@@ -1,74 +1,83 @@
-local g=require("kernel.serialize")local e={}
-local function h(a)local b=0x811C9DC5;for c=1,#a do b=
-(b~a:byte(c))&0xFFFFFFFF
-b=(b*0x01000193)&0xFFFFFFFF end;return b end
-function e.makePool(a)local b={}
-b.address=a[1]and a[1].address or"jbod"
-function b.getLabel()return"JBOD("..tostring(#a)..")"end;function b.isReadOnly()
-for k,j in ipairs(a)do if j.isReadOnly()then return true end end;return false end;function b.spaceTotal()local j=0
-for l,k in
-ipairs(a)do j=j+ (k.spaceTotal()or 0)end;return j end
-function b.spaceUsed()local j=0;for l,k in ipairs(a)do j=j+ (
-k.spaceUsed()or 0)end;return j end;function b.exists(j)
-for l,k in ipairs(a)do if k.exists(j)then return true end end;return false end;function b.isDirectory(j)
-for l,k in ipairs(a)do if
-k.exists(j)and k.isDirectory(j)then return true end end;return false end
-function b.size(j)for l,k in
-ipairs(a)do
-if k.exists(j)and not k.isDirectory(j)then return k.size(j)end end;return 0 end
-function b.lastModified(j)local k=0
-for m,l in ipairs(a)do if l.exists(j)then local n=l.lastModified(j)or 0;if
-n>k then k=n end end end;return k end
-function b.list(j)local l={}local k={}
-for o,n in ipairs(a)do local m;local q,p=pcall(n.list,j)if
-q and type(p)=="table"then m=p end
-if m then for o,r in ipairs(m)do local s=r:gsub("/$","")if not l[s]then l[s]=true
-k[#k+1]=r end end end end;return k end
-function b.makeDirectory(j)local k=false
-for m,l in ipairs(a)do if not l.exists(j)then
-local n=pcall(l.makeDirectory,j)if n then k=true end else k=true end end;return k end
-local function d(j)for o,n in ipairs(a)do
-if n.exists(j)and not n.isDirectory(j)then return n end end;local k,l=nil,-1;for o,n in ipairs(a)do
-if
-not n.isReadOnly()then local p=n.spaceTotal()or 0;local q=n.spaceUsed()or 0
-local m=p-q;if m>l then l=m;k=n end end end
-return k end
-local function i(j,k)local l={member=j,h=k}
-function l:read(m)return self.member.read(self.h,m)end
-function l:write(m)return self.member.write(self.h,m)end
-function l:close()return self.member.close(self.h)end
-function l:seek(m,n)return self.member.seek(self.h,m,n)end;return l end
-function b.open(k,j)j=j or"r"
-if j:find("[wa]")or j:find("%+")then local l=d(k)if not l then return nil,
-"no writable pool member"end;local m,n=l.open(k,j)if not m then
-return nil,n end;return i(l,m)end;for m,l in ipairs(a)do
-if l.exists(k)and not l.isDirectory(k)then
-local n,o=l.open(k,j)if not n then return nil,o end;return i(l,n)end end;return nil,
-"file not found in pool"end
-function b.read(j,k)return j and j.member.read(j.h,k)end
-function b.write(j,k)return j and j.member.write(j.h,k)end
-function b.close(j)return j and j.member.close(j.h)end
-function b.seek(j,k,l)return j and j.member.seek(j.h,k,l)end
-function b.remove(j)local k=false;local l=true;for o,n in ipairs(a)do
-if n.exists(j)then k=true;local m=pcall(n.remove,j)if
-not m or n.exists(j)then l=false end end end
-if not k then return false end;return l end
-function b.rename(j,k)local l=nil
-for r,q in ipairs(a)do if q.exists(j)then l=q;break end end;if not l then return false,"source not found in pool"end;local m=d(k)if
-l==m then return l.rename(j,k)end;if l.isDirectory(j)then return false,
-"cross-member directory rename not supported"end
-local n=l.open(j,"r")if not n then return false,"cannot open source"end;local o={}repeat
-local q=l.read(n,4096)if q then o[#o+1]=q end until not q;l.close(n)
-local p=m.open(k,"w")if not p then return false,"cannot open dest"end
-m.write(p,table.concat(o))m.close(p)pcall(l.remove,j)return true end;local c={}function c.members()return a end;function c.addMember(j)a[#a+1]=j end;function c.removeMember(j)
-for k,l in
-ipairs(a)do if l.address==j then table.remove(a,k)return true end end;return false end
-function c.stats()
-local j={members=#a,total=0,used=0,free=0}
-for l,k in ipairs(a)do
-j.total=j.total+ (k.spaceTotal()or 0)j.used=j.used+ (k.spaceUsed()or 0)end;j.free=j.total-j.used;return j end;return b,c end;local f="/etc/jbod.cfg"
-function e.loadConfig(a)if not a.exists(f)then return nil end
-local b=a.readFile(f)if not b then return nil end
-local d,c=pcall(g.decode,b,{maxBytes=8192})if not d or type(c)~="table"then return nil end;return c end;function e.saveConfig(a,b)return
-(a.writeFileAtomic or a.writeFile)(f,g.encode(b))end
-e.CONFIG_PATH=f;return e
+local m,j,n,p,q="bad handle","exists","isDirectory","spaceTotal","spaceUsed"
+local o=require("kernel.serialize")local k={}local function r(a)local b=0x811C9DC5
+for c=1,#a do b=(b~a:byte(c))&0xFFFFFFFF;b=(b*
+0x01000193)&0xFFFFFFFF end;return b end
+function k.makePool(a)
+local c={}c.address=a[1]and a[1].address or"jbod"
+function c.getLabel()return"JBOD("..tostring(
+#a)..")"end
+local function b(s,t,...)local u,v=pcall(s[t],...)if u then return v end end
+local function f(s)local t,u=pcall(s.isReadOnly)return t and not u end
+local function g(s)return(b(s,p)or 0)- (b(s,q)or 0)end
+function c.isReadOnly()for t,s in ipairs(a)do if f(s)then return false end end;return true end;function c.spaceTotal()local s=0;for u,t in ipairs(a)do s=s+ (b(t,p)or 0)end
+return s end
+function c.spaceUsed()local s=0;for u,t in ipairs(a)do s=s+
+(b(t,q)or 0)end;return s end;function c.exists(s)for u,t in ipairs(a)do if b(t,j,s)then return true end end
+return false end
+function c.isDirectory(s)for u,t in ipairs(a)do if
+b(t,j,s)and b(t,n,s)then return true end end;return false end
+function c.size(s)for u,t in ipairs(a)do
+if b(t,j,s)and not b(t,n,s)then return b(t,"size",s)or 0 end end;return 0 end
+function c.lastModified(s)local t=0
+for v,u in ipairs(a)do if b(u,j,s)then local w=b(u,"lastModified",s)or 0;if
+w>t then t=w end end end;return t end
+function c.list(s)local v={}local u={}local t=nil
+for x,w in ipairs(a)do local y;local B,A,z=pcall(w.list,s)if B and
+type(A)=="table"then y=A else z=z or A end
+if z or not y then
+local C,D=pcall(w.exists,s)
+if not C then
+t=t or
+string.format("disk %s of the pool does not answer",tostring(w.address or"?"):sub(1,8))elseif D then
+t=t or tostring(z or"a disk in the pool could not list it")end end
+if y then for x,C in ipairs(y)do local D=C:gsub("/$","")
+if not v[D]then v[D]=true;u[#u+1]=C end end end end;return u,t end;local function e(s,t)local u=t:match("^(.+)/[^/]+/?$")if not u or b(s,j,u)or
+not c.isDirectory(u)then return end;e(s,u)
+pcall(s.makeDirectory,u)end
+function c.makeDirectory(s)
+local t=false
+for v,u in ipairs(a)do if not b(u,j,s)and f(u)then e(u,s)
+local w,x=pcall(u.makeDirectory,s)if w and x then t=true end end end;return t end
+local function h(s)
+for w,v in ipairs(a)do if b(v,j,s)and not b(v,n,s)then return v end end;local t,u=nil,-1;for w,v in ipairs(a)do
+if f(v)then local x=g(v)if x>u then u=x;t=v end end end;return t end
+function c.roomFor(s)local t=h(s)if not t then return 0 end;return g(t)+
+(b(t,j,s)and b(t,"size",s)or 0)end
+local function i(s,t)local u={member=s,h=t}
+function u:read(v)return self.member.read(self.h,v)end
+function u:write(v)return self.member.write(self.h,v)end
+function u:close()return self.member.close(self.h)end
+function u:seek(v,w)return self.member.seek(self.h,v,w)end;return u end
+function c.open(s,t)t=t or"r"
+if t:find("[wa]")or t:find("%+")then local u=h(s)if not u then return nil,
+"no writable pool member"end;e(u,s)local v,w=u.open(s,t)if
+not v then return nil,w end;return i(u,v)end
+for v,u in ipairs(a)do if b(u,j,s)and not b(u,n,s)then local w,x=u.open(s,t)
+if not w then return nil,x end;return i(u,w)end end;return nil,"file not found in pool"end
+function c.read(s,t)if not s then return nil,m end;return s.member.read(s.h,t)end
+function c.write(s,t)if not s then return nil,m end;return s.member.write(s.h,t)end
+function c.close(s)if not s then return nil,m end;return s.member.close(s.h)end
+function c.seek(s,t,u)if not s then return nil,m end;return s.member.seek(s.h,t,u)end
+function c.remove(s)local t=false;local u=true;for w,v in ipairs(a)do
+if b(v,j,s)then t=true;local x=pcall(v.remove,s)if not x or
+b(v,j,s)then u=false end end end
+if not t then return false end;return u end
+function c.rename(s,t)if s==t then return c.exists(s)end;local u={}for w,v in ipairs(a)do if b(v,j,s)then
+u[#u+1]=v end end;if#u==0 then
+return false,"source not found in pool"end;if
+s:lower()~=t:lower()and c.exists(t)then return false,"destination exists"end
+for w,v in
+ipairs(u)do e(v,t)local x,y=pcall(v.rename,s,t)
+if not(x and y)then for z=1,w-1 do
+pcall(u[z].rename,t,s)end;return false,"a disk in the pool refused the move"end end;return true end;local d={}function d.members()return a end;function d.addMember(s)a[#a+1]=s end;function d.removeMember(s)
+for t,u in
+ipairs(a)do if u.address==s then table.remove(a,t)return true end end;return false end
+function d.stats()
+local t={members=#a,total=0,used=0,free=0}for u,s in ipairs(a)do t.total=t.total+ (b(s,p)or 0)t.used=t.used+
+(b(s,q)or 0)end;t.free=t.total-
+t.used;return t end;return c,d end;local l="/etc/jbod.cfg"
+function k.loadConfig(a)if not a.exists(l)then return nil end
+local b=a.readFile(l)if not b then return nil end
+local d,c=pcall(o.decode,b,{maxBytes=8192})if not d or type(c)~="table"then return nil end;return c end;function k.saveConfig(a,b)return
+(a.writeFileAtomic or a.writeFile)(l,o.encode(b))end
+k.CONFIG_PATH=l;return k

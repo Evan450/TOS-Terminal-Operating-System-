@@ -1,101 +1,123 @@
-local t="shell.keys"local q=require("shell.panels.ui")
-local o=require("shell.panels.tabs")local u=require("shell.panels.helpers")local l={}local function r()local a=_G._TOS;return
-a and a.kernel or nil end;function l.rowSelectable(a)return a~=nil and
-a.kind~="header"end
-function l.nextSelectable(b,a,c)local e=
-#b;if e==0 then return a end;local d=a
-for f=1,e do local g=d+c;if g<1 or g>e then return d end;d=g;if
-l.rowSelectable(b[d])then return d end end;return a end;function l.firstSelectable(a)
-for b,c in ipairs(a)do if l.rowSelectable(c)then return b end end;return 1 end
-function l.refresh(b,a)local e=r()
-local c=nil;if e and e.monitorList then
-local g,h=pcall(e.monitorList,b.displayIdx,u.sessionOf(b))if g then c=h end end;local d=a.rows and a.rows[a.sel or
-0]or nil;a.rows=(c and
-c.rows)or{}
-a.vitals=c and c.vitals or nil;if not c then
-a.msg={"System monitor data unavailable.",b.T.error}end;local f=nil
-if d then
-for h,g in ipairs(a.rows)do
-if
-(d.kind=="proc"and g.kind==
-"proc"and g.pid==d.pid)or
-(d.kind=="svc"and g.kind=="svc"and g.name==d.name)then f=h;break end end end;a.sel=f or math.min(a.sel or 1,#a.rows)
-if
-
-a.sel<1 or not l.rowSelectable(a.rows[a.sel])then a.sel=l.firstSelectable(a.rows)end end
-function l.open(a)local c=o.find(a,"monitor")local b;if c then b=a.tabs[c]a.activeTab=c else
-b=o.create(a,"monitor","Monitor",{sel=1,scroll=0,live=true,interval=2})end
-l.refresh(a,b)return b end;local m=5;local function p(a)return math.max(1,a-m-1)end
-local function v(a,b)local c=p(b)a.scroll=
-a.scroll or 0;if#a.rows==0 then a.scroll=0;return end;if
-a.sel<=a.scroll then a.scroll=a.sel-1 end;if a.sel>a.scroll+c then
-a.scroll=a.sel-c end;local d=math.max(0,#a.rows-c)if
-a.scroll>d then a.scroll=d end;if a.scroll<0 then a.scroll=0 end end
-function l.draw(b,a)local d,c,e,f=b.D,b.T,b.W,b.H;if not a.rows then l.refresh(b,a)end
-v(a,f)d.fill(1,2,e,f-1," ",c.fg,c.bg)
-q.drawRail(d,c,2,e,{{label="§ System Monitor"}},{labelFg=
+local D="shell.keys"local w=require("shell.panels.ui")
+local x=require("shell.panels.tabs")local E=require("shell.panels.helpers")local r={}local function u()return
+require("kernel.proctree")end;function r.onClose()package.loaded["kernel.proctree"]=
+nil end;local function z()local a=_G._TOS;return
+a and a.kernel or nil end;local s=5;local function v(b,a)local c=
+b.more and math.max(4,a//
+3)or a>=40 and 7 or a>=22 and 3 or 0
+return math.max(1,
+a-s-1- (c>0 and c+1 or 0)),c end
+local function F(a,b)
+local d=v(a,b)local c=a.scroll or 0;if a.sel<=c then c=a.sel-1 end;if a.sel>c+d then
+c=a.sel-d end
+a.scroll=math.max(0,math.min(c,#a.rows-d))end
+local function y(a,b)a.rows=u().fold(a.all,a.open)
+a.sel=math.min(a.sel or 1,#a.rows)
+for c,d in ipairs(a.rows)do if d.id==b then a.sel=c;break end end;if a.sel<1 then a.sel=1 end end
+function r.refresh(b,a)local d,c=z(),nil
+if d and d.monitorList then
+local h,g=pcall(d.monitorList,b.displayIdx,E.sessionOf(b),{tabs=b.tabs,activeTab=b.activeTab,W=b.W,small=
+b.H<22})if h then c=g else a.msg={tostring(g),b.T.error}end end;local e=a.rows and a.rows[a.sel or 0]a.all,a.vitals=c and c.rows or
+{},c and c.vitals or nil;a.open,a.memo=a.open or{},
+a.memo or{}
+if not c then a.msg=a.msg or
+{"System monitor data unavailable.",b.T.error}end;local f=e and e.id;if not e then
+for h,g in ipairs(a.all)do if g.kind=="proc"then f=g.id;break end end end
+u().shares(a.all,a.memo)y(a,f)end
+function r.open(a)local c=x.find(a,"monitor")local b;if c then b=a.tabs[c]a.activeTab=c else
+b=x.create(a,"monitor","Monitor",{sel=1,scroll=0,live=true,interval=2})end
+r.refresh(a,b)return b end
+local function G(a,b)
+if a.isFg or a.running then return b.highlight or b.fg end;if a.kind=="proc"then return
+(a.tsr or not a.canAct)and b.dim or b.fg end;return
+(
+a.kind=="kernel"or a.kind=="tab")and b.fg or b.dim end
+local function A(a)if not a then return nil end;if a.kind=="svc"then
+return a.running and"Stop"or"Start"end;return
+(a.kind=="proc"or a.tab)and"Switch"or nil end
+function r.draw(b,a)local e,c,d,h=b.D,b.T,b.W,b.H;if not a.rows then r.refresh(b,a)end
+F(a,h)local f=u()local l,i=v(a,h)e.fill(1,2,d,h-1," ",c.fg,c.bg)
+w.drawRail(e,c,2,d,{{label="§ System Monitor"}},{labelFg=
 c.title or c.fg})if a.vitals then
-d.set(2,3,a.vitals:sub(1,e-2),c.highlight or c.fg,c.bg)end
-local i=string.format(" %-5s %-30s %-9s %-8s %6s","PID","Process","Owner","State","CPU")d.set(1,4,i:sub(1,e),c.dim,c.bg)local j=p(f)
-for k=1,j do
-local y=a.scroll+k;local x=m+k-1;local w=a.rows[y]
-if w then local z=(y==a.sel)
-if w.kind=="header"then local A=" ── ".. (w.text or
-"").." "
-local B=math.max(0,e-#A)
-d.set(1,x,A..string.rep("─",B),c.title,c.bg)elseif w.kind=="proc"then local B=w.isFg and"*"or" "
-local A=string.format("%s%-5d %-30s %-9s %-8s %5.1fs",B,w.pid,tostring(w.label):sub(1,30),tostring(w.owner):sub(1,9),tostring(w.state):sub(1,8),
-w.cpu or 0)
-if z then
-d.fill(1,x,e,1," ",c.sel_fg or c.bg,c.sel_bg or c.highlight)
-d.set(1,x,A:sub(1,e),c.sel_fg or c.bg,c.sel_bg or c.highlight)else local C=c.fg;if w.tsr or not w.canAct then C=c.dim end;if w.isFg then
-C=c.highlight or c.fg end;d.set(1,x,A:sub(1,e),C,c.bg)end else
-local B=w.status or(w.running and"running"or
-(w.enabled==false and"disabled"or"stopped"))
-local A=string.format("   %-33s %s",tostring(w.name):sub(1,33),B)
-if z then
-d.fill(1,x,e,1," ",c.sel_fg or c.bg,c.sel_bg or c.highlight)
-d.set(1,x,A:sub(1,e),c.sel_fg or c.bg,c.sel_bg or c.highlight)else
-d.set(1,x,A:sub(1,e),w.running and(c.highlight or c.fg)or c.dim,c.bg)end end end end;if a.msg then d.fill(1,f-1,e,1," ",c.fg,c.bg)
-d.set(2,f-1,tostring(a.msg[1]):sub(1,
-e-2),a.msg[2]or c.dim,c.bg)end
-local h=a.rows[a.sel]local g
-if h and h.kind=="svc"then
-g="Enter Start/Stop · Arrows Move · R Refresh · "..
-require(t).quitHint(b.who).." Close"else
-g="Enter Switch · K Kill · T TSR · Arrows Move · R Refresh · "..
-require(t).quitHint(b.who).." Close"end
-q.drawRampBar(d,c,f,e,g,nil,c.statusbar_fg or c.bar_fg,c.statusbar_bg or c.bar_bg)end
-local function n(a,b,c,e,d)local f=r()if not(f and f.monitorAct)then
-b.msg={"Monitor actions unavailable.",a.T.error}return 3 end
-local i,g,h=pcall(f.monitorAct,c,e)if not i then g,h=false,g end;if g then
-b.msg=d and{d,a.T.highlight}or nil;if c=="switch"then a.suspendIdleDraw=true end else
-b.msg={tostring(h or"action failed"),a.T.error}end
-l.refresh(a,b)return 3 end
-local function s(b,a)local c=a.rows and a.rows[a.sel]if not c then return 0 end
+e.set(2,3,f.pad(a.vitals,d-2),c.highlight or c.fg,c.bg)end
+e.set(1,4,f.head(d),c.dim,c.bg)
+for o=1,l do local q=a.scroll+o;local p=a.rows[q]if not p then break end
+if q==a.sel then
+e.set(1,s+o-1,f.pad(f.line(p,d),d),
+c.sel_fg or c.bg,c.sel_bg or c.highlight)else e.set(1,s+o-1,f.line(p,d),G(p,c),c.bg)end end;local g=a.rows[a.sel]local j=g and f.detail(g)or{}
 if
-c.kind=="svc"then
-return n(b,a,"svc",c.name,(c.running and"Stopping "or"Starting ")..
-tostring(c.name))elseif c.kind=="proc"then return n(b,a,"switch",c.pid)end;return 0 end
-function l.handleKey(b,a,d,c,e)if not a.rows then l.refresh(b,a)end;local f=a.rows
-local g=p(b.H)
-if require(t).isQuit(d,c,true,b.who)then o.close(b)return 3 elseif c==200 then a.sel=l.nextSelectable(f,a.sel,
--1)return 3 elseif c==208 then
-a.sel=l.nextSelectable(f,a.sel,1)return 3 elseif c==201 then
-for h=1,g do a.sel=l.nextSelectable(f,a.sel,-1)end;return 3 elseif c==209 then
-for h=1,g do a.sel=l.nextSelectable(f,a.sel,1)end;return 3 elseif c==199 then a.sel=l.firstSelectable(f)a.scroll=0;return 3 elseif c==207 then a.sel=#f
-if not
-l.rowSelectable(f[a.sel])then a.sel=l.nextSelectable(f,a.sel,-1)end;return 3 elseif d==114 or d==82 then l.refresh(b,a)return 3 elseif c==28 then return s(b,a)elseif
-d==107 or d==75 then local h=f[a.sel]
-if h and h.kind=="proc"then if not h.canAct then
-a.msg={"Not permitted.",b.T.warning}return 3 end;return
-n(b,a,"kill",h.pid,"Killed PID "..h.pid)end elseif d==116 or d==84 then local h=f[a.sel]
-if h and h.kind=="proc"then if not h.canAct then
-a.msg={"Not permitted.",b.T.warning}return 3 end;return n(b,a,"tsr",h.pid)end end;return 0 end
-function l.handleClick(c,a,b,d)if not a.rows then l.refresh(c,a)end;local e=(a.scroll or 0)+ (
-b.y-m+1)local f=a.rows[e]if b.y>=m and f and
-l.rowSelectable(f)then
-if e==a.sel and b.button~=1 then return s(c,a)end;a.sel=e;return 3 end;return 0 end
-function l.handleScroll(b,a,c)if not a.rows then l.refresh(b,a)end;local e=
+i>0 and g then local o=s+l
+w.drawRail(e,c,o,d,{{label=f.cut(tostring(g.label or g.name),d-12)}},{labelFg=
+c.title or c.fg})for p,q in ipairs(f.wrap(j,d-2))do if p>i then break end
+e.set(2,o+p,q,p==1 and c.fg or c.dim,c.bg)end end
+local k=
+a.ask and{a.ask.text,c.title or c.fg}or a.msg or(i==0 and j[1]and{j[1],c.dim})if k then
+e.set(2,h-1,f.pad(tostring(k[1]),d-2),k[2]or c.dim,c.bg)end;local m,n=g and g.kind,A(g)
+w.statusRow(b,{math.min(a.sel,
+#a.rows).."/"..#a.rows},{n and
+"Enter "..n or false,m=="proc"and"K Kill"or false,
+m=="proc"and"T TSR"or false,"D Details","F9 Menus","R Refresh",
+require(D).quitHint(b.who).." Close"})end;r.bar={"Process","View"}
+function r.menus(b,a)
+if not a.rows then r.refresh(b,a)end;local c=a.rows[a.sel]or{}local g,d=c.kind=="svc",A(c)
+local e=
+c.kind~="proc"and"the selected row is not a process"or
+not c.canAct and"you may not act on this one"or nil
+local f=(c.under or 0)==0 and"nothing is under this row"or nil
+return
+{{label="Process",items={{label=d or"Switch",key="Enter",off=not d and"there is nothing to go to"or nil,cmd=
+g and"service "..d:lower().." "..c.name or nil},{label="Kill",key="K",cmd=
+c.pid and"kill "..c.pid or nil,off=e or c.doing=="running"and
+"it is the shell you are in: `exit` ends it"or nil},{label=
+c.tsr and"Not Resident"or"Keep Resident (TSR)",key="T",off=e}}},{label="View",items={{label="Open Branch",key="Right",off=
+f or not c.folded and"it is open"or nil},{label="Close Branch",key="Left",off=
+f or c.folded and"it is closed"or nil},{label=
+a.more and"Fewer Details"or"More Details",key="D"},{sep=true},{label="Refresh",key="R"},{label="Close",key=require(D).quitHint(b.who),press="quit"}}}}end
+local function t(a,b,c,e,d)local f=z()if not(f and f.monitorAct)then
+b.msg={"Monitor actions unavailable.",a.T.error}return 3 end
+local i,g,h=pcall(f.monitorAct,c,e)if not i then g,h=false,g end
+if g then if c=="killtree"then
+d="Killed "..tostring(h)end
+b.msg=d and{d,a.T.highlight}or nil;if c=="switch"then a.suspendIdleDraw=true end else
+b.msg={tostring(h or"action failed"),a.T.error}end;r.refresh(a,b)return 3 end;local function B(b,a)b.open[a.id]=a.folded and true or false;y(b,a.id)
+return 3 end
+local function C(b,a)
+local c=a.rows and a.rows[a.sel]if not c then return 0 end
+if c.kind=="svc"then return
+t(b,a,"svc",c.name,
+(c.running and"Stopping "or"Starting ")..tostring(c.name))elseif
+c.tab and c.tabType~="program"then b.activeTab=c.tab;return 3 elseif c.kind=="proc"then return t(b,a,"switch",c.pid)elseif
+(c.under or 0)>0 then return B(a,c)end;a.more=not a.more;return 3 end
+local function H(b,c,a)
+if a.kind~="proc"then
+c.msg={a.kind=="svc"and"Enter stops a service."or a.kind=="tab"and
+"Go to the tab and close it there."or
+"Not a process: there is nothing to kill.",b.T.warning}elseif not a.canAct then c.msg={"Not permitted.",b.T.warning}elseif
+a.doing=="running"then
+c.msg={"This is the shell you are in: `exit` ends it.",b.T.warning}else local d=u().question(a,b.W)if not d then return
+t(b,c,"kill",a.pid,"Killed PID "..a.pid)end
+c.ask={pid=a.pid,text=d}end;return 3 end
+function r.handleKey(c,a,b,d,e)if not a.rows then r.refresh(c,a)end;local f=a.rows
+local h=v(a,c.H)local g=f[a.sel]b=b or 0
+if a.ask then local j=a.ask.pid;a.ask,a.msg=nil,nil;if
+b==121 or b==89 then return t(c,a,"killtree",j)end
+if b==111 or b==79 then return t(c,a,"kill",j,
+"Killed PID "..j)end;return 3 end
+if require(D).isQuit(b,d,true,c.who)then x.close(c)return 3 end
+local i=({[200]=-1,[208]=1,[201]=-h,[209]=h,[199]=-#f,[207]=#f})[d]
+if i then a.sel=math.max(1,math.min(#f,a.sel+i))
+a.msg=nil elseif not g then return 0 elseif d==203 or d==205 then
+y(a,u().step(f,a.sel,a.open,d==205))elseif b==114 or b==82 then r.refresh(c,a)elseif b==100 or b==68 then a.more=not a.more elseif
+d==28 then return C(c,a)elseif b==107 or b==75 then return H(c,a,g)elseif(b==116 or b==84)and
+g.kind=="proc"then if g.canAct then return t(c,a,"tsr",g.pid)end
+a.msg={"Not permitted.",c.T.warning}else return 0 end;return 3 end
+function r.handleClick(c,a,b,d)if not a.rows then r.refresh(c,a)end;local f=(a.scroll or 0)+ (
+b.y-s+1)local e=a.rows[f]if b.y<s or b.y>=
+s+v(a,c.H)or not e then return 0 end
+a.ask=nil;local g=a.sel;a.sel=f;if b.button==1 then return 3 end;if
+(e.under or 0)>0 and
+b.x and b.x<=1+3* (e.depth or 0)then return B(a,e)end
+if f==g then return C(c,a)end;return 3 end
+function r.handleScroll(b,a,c)if not a.rows then r.refresh(b,a)end;local e=
 (c.dir or 0)>0 and-1 or 1
-local d=l.nextSelectable(a.rows,a.sel,e)if d==a.sel then return 0 end;a.sel=d;return 3 end;function l.tick(a,b)l.refresh(a,b)return 3 end;return l
+local d=math.max(1,math.min(#a.rows,a.sel+e))if d==a.sel then return 0 end;a.sel=d;return 3 end;function r.tick(a,b)r.refresh(a,b)return 3 end;return r

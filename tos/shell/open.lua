@@ -92,5 +92,5 @@ local p,m=pcall(a.readFile,l)return p and type(m)==f and m or nil end;if b==nil 
 b=l and l:sub(1,e.HEAD_BYTES)or nil end;return
 {decls=e.declarations(i),head=b,system=e.parseDefaults(k(e.SYSTEM_FILE)),user=e.parseDefaults(
 c and k(c.."/"..e.USER_FILE)or nil)}end
-function e.quote(a)if a:find("[%s\"'|<>]")then
-return'"'..a:gsub('"','\\"')..'"'end;return a end;return e
+function e.quote(a)if a:find("[%s\"'|<>&$\\]")then return
+'"'..a:gsub('["$\\]',"\\%0")..'"'end;return a end;return e

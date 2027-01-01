@@ -1,7 +1,10 @@
 local b={}
+function b.load(a,c,d)local f,e=pcall(require,"kernel.sandbox")
+if f and
+type(e)=="table"and e.load then return e.load(a,c,d)end;return load(a,c,"t",d)end
 function b.builder(a)local c=nil
-local function d()if c==nil then local e,f=pcall(require,"kernel.sandbox")c=
-e and f or false end;return c or nil end
+local function d()if c==nil then local e,f=pcall(require,"kernel.sandbox")
+c=e and f or false end;return c or nil end
 return
 function(e)e=e or{}local f=d()
 if not f then

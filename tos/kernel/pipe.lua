@@ -23,23 +23,24 @@ d=true end}
 local p={write=function(r,q)if d then return false end;local t=tostring(q)
 if c+#t>l then return false,"pipe full"end;m(t)return true end,close=function(q)
 d=true end}return o,p end
-function e.parse(a)local c={}local b={}local d=false;local j=nil
-for l=1,#a do local m=a:sub(l,l)
-if d then b[#b+1]=m
-if m==j then d=false end elseif m=='"'or m=="'"then d=true;j=m;b[#b+1]=m elseif m=="|"then
-c[#c+1]=table.concat(b)b={}else b[#b+1]=m end end;if#b>0 then c[#c+1]=table.concat(b)end
-local function k(l)local n,o=false,nil
-local m=1
-while m<=#l do local p=l:sub(m,m)
-if n then if p==o then n=false end;m=m+1 elseif p=='"'or p=="'"then n=true
-o=p;m=m+1 elseif p=="\\"and m<#l then m=m+2 elseif p==">"and l:sub(m+1,m+1)==">"then return m,
-">>"elseif p==">"then return m,">"elseif p=="<"then return m,"<"else m=m+1 end end;return nil end;local i={}
-for l,m in ipairs(c)do local n=m;local o=nil;local p=nil
-while true do local s,q=k(n)if not s then break end
-local v=n:sub(1,s-1)local t=n:sub(s+#q):match(g)or""local r=
-t:match("^(%S+)")or""
-local u=t:sub(#r+1):match(g)or""
-if q==">>"then o={type="file",path=r,append=true}elseif q==">"then
-o={type="file",path=r,append=false}elseif q=="<"then p={type="file",path=r}end;n=v.. (u~=""and(" "..u)or"")end;if l>1 and not p then p={type="pipe",index=l-1}end;if
-l<#c and not o then o={type="pipe",index=l+1}end
-i[#i+1]={cmd=n:match(g),stdin=p,stdout=o}end;return i end;return e
+function e.parse(a)local c={}local b={}local i=false;local d=nil;local j=false
+for m=1,#a do local n=a:sub(m,m)
+if j or
+n=="\\"and d~="'"then b[#b+1]=n;j=not j elseif i then b[#b+1]=n;if n==d then i,d=false,nil end elseif n==
+'"'or n=="'"then i=true;d=n;b[#b+1]=n elseif n=="|"then
+c[#c+1]=table.concat(b)b={}else b[#b+1]=n end end;if#b>0 then c[#c+1]=table.concat(b)end
+local function l(m)local p,o=false,nil
+local n=1
+while n<=#m do local q=m:sub(n,n)
+if q=="\\"and o~="'"then n=n+2 elseif p then
+if q==o then p,o=false,nil end;n=n+1 elseif q=='"'or q=="'"then p=true;o=q;n=n+1 elseif
+q==">"and m:sub(n+1,n+1)==">"then return n,">>"elseif q==">"then return n,">"elseif q=="<"then return n,"<"else n=n+1 end end;return nil end;local k={}
+for m,n in ipairs(c)do local o=n;local p=nil;local q=nil
+while true do local t,r=l(o)if not t then break end
+local w=o:sub(1,t-1)local u=o:sub(t+#r):match(g)or""local s=
+u:match("^(%S+)")or""
+local v=u:sub(#s+1):match(g)or""
+if r==">>"then p={type="file",path=s,append=true}elseif r==">"then
+p={type="file",path=s,append=false}elseif r=="<"then q={type="file",path=s}end;o=w.. (v~=""and(" "..v)or"")end;if m>1 and not q then q={type="pipe",index=m-1}end;if
+m<#c and not p then p={type="pipe",index=m+1}end
+k[#k+1]={cmd=o:match(g),stdin=q,stdout=p}end;return k end;return e
