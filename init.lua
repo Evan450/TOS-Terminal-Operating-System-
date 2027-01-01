@@ -113,7 +113,7 @@ h(q,"TOS installed to hard drive!",0x00FF00)q=q+1;h(q,"Rebooting in 3 seconds...
 aj.pullSignal(3)aj.shutdown(true)else
 h(10,"install.lua not found on floppy!",0xFF0000)h(11,"Booting from floppy instead...",0xAAAAAA)
 aj.pullSignal(2)end;break elseif n==50 then break elseif n==51 and k then _G._TOS_OVERLAY_DISK=d.address;break end elseif not o then break end end end end end end
-_G._TOS={version="1.5.0",codename="Aletheia",build="4ca70048",variant="minified",bootFS=ak,bootAddr=ak and ak.address or nil,bootTime=aj.uptime(),startMem=aj.freeMemory(),totalMem=aj.totalMemory()}local av={}local aH={}local aS={}
+_G._TOS={version="1.5.0",codename="Aletheia",build="735e1ef3",variant="minified",bootFS=ak,bootAddr=ak and ak.address or nil,bootTime=aj.uptime(),startMem=aj.freeMemory(),totalMem=aj.totalMemory()}local av={}local aH={}local aS={}
 local bc={"/tos/?.lua","/tos/?/init.lua","/usr/lib/?.lua","/usr/modules/?.lua","/usr/modules/?/init.lua"}_G.package={loaded=nil}
 local function bd(a)if not ak.exists(a)then return nil end
 local b=ak.open(a,"r")if not b then return nil end;local c={}while true do local d=ak.read(b,4096)if not d then break end;c[#

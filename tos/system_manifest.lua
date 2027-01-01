@@ -1,5 +1,5 @@
 return {
-{ path = "/init.lua", critical = true, floor = true , hash = "78afa6717609a4fcdb90b8206963540fad504a4f46af78f68ac33bc540962ccf" },
+{ path = "/init.lua", critical = true, floor = true , hash = "c70fa2cadc07805e852ef9550a016828a3645fba38863fa89149a267583cc27e" },
 { path = "/install.lua", critical = false , hash = "3456ed8b7f7f455a92e1f20a17bf40e5e9d3cbe0f7d0452176a2b97bd4b05584" },
 { path = "/tos/kernel/init.lua", critical = true, floor = true , hash = "e45522db2f164b94d2ee5dac6aa808e6e597dc803fe91a4e2b5c05299b4dbc5e" },
 { path = "/tos/kernel/log.lua", critical = true, floor = true , hash = "7bdedb1144ea230b2dc8a871df7aae366df161395c73075de305c130325fff12" },

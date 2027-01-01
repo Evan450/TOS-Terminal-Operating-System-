@@ -2,16 +2,16 @@
 
 What is actually open. Generated from our working notes, which are not published — the notes interleave open work with a long done-history and occasional machine-local paths, so this is the extracted, scrubbed view of it. Do not hand-edit; raise an item in an issue or pull request instead.
 
-**30 open items.** This is the honest list, including the things deliberately *not* done and the reasons why — those entries are often the most useful ones to read before proposing a change.
+**31 open items.** This is the honest list, including the things deliberately *not* done and the reasons why — those entries are often the most useful ones to read before proposing a change.
 
 | Status | Count | Meaning |
 |---|---:|---|
 | Open bug | 0 | Known broken. Fixing one of these is the most valuable thing you can do. |
 | In progress | 1 | Started, unfinished. Ask before duplicating the work. |
-| Planned | 13 | Planned or under investigation. Most contributions belong here. |
+| Planned | 14 | Planned or under investigation. Most contributions belong here. |
 | Idea / far future | 16 | Idea, no commitment. Discuss before building. |
 
-**By area:** [Testing in the game](#testing-in-the-game) (5) · [Add-ons](#add-ons) (4) · [Packages](#packages) (5) · [Networking](#networking) (1) · [Security and accounts](#security-and-accounts) (2) · [Boot, memory and the kernel](#boot-memory-and-the-kernel) (4) · [Files and storage](#files-and-storage) (1) · [Shell and interface](#shell-and-interface) (3) · [The project](#the-project) (5)
+**By area:** [Testing in the game](#testing-in-the-game) (5) · [Add-ons](#add-ons) (4) · [Packages](#packages) (6) · [Networking](#networking) (1) · [Security and accounts](#security-and-accounts) (2) · [Boot, memory and the kernel](#boot-memory-and-the-kernel) (4) · [Files and storage](#files-and-storage) (1) · [Shell and interface](#shell-and-interface) (3) · [The project](#the-project) (5)
 
 The *Testing in the game* items need a real OpenComputers machine to check — the off-box suite runs on stock Lua and cannot see that class of bug. Many can now be run without Minecraft on the headless machine (`build/headless-session.py`); the rest are good contributions if you play the mod.
 
@@ -164,6 +164,16 @@ WHAT THE LAST CHECK LEFT (2026-12-26). floorcheck and a real upgrade from the si
 - Memory. The Desktop, the menus and the Monitor cost about 120 KB: on 1.5 MB 330 KB is free after the login (450 on 11-21), with a network card 130 (280). Everything still opens there. A pass over what stays loaded behind the Desktop is the place to look. Run `python tos.py floorcheck` after anything that keeps more in memory.
 - Between `pkg upgrade` and `service restart`, a package's command is the new one and its library still the old one. A command that calls something the old library lacks would end in an error until then. The commands of cluster-master, ai-exec, intercom, mail and webproxy were run in that state, old signed version to new, and all worked. cluster-storage has no command; its service restarted. cluster-manager and rbmk-control were not tried: no Master and no reactor there, so their services did not run.
 - `rbmk scram` between an upgrade and the restart reaches the running controller again. Read from the code and held by a test on a stand-in; try it at a reactor with the checks in the world.
+
+### The add-on index has room for about one more package (2026-12-31)
+
+*Planned* · from the round *The operator's request of 2026-12-25*
+
+THE ADD-ON INDEX HAS ROOM FOR ABOUT ONE MORE PACKAGE (2026-12-31). The pack published that evening had an index that cost 68,584 of the 65,536 a machine spends on one (pkgremote's MAX\_INDEX\_COST), and every machine refused the whole repo. It is 62,485 now, at about 2,230 a package, and make-repo-index.lua will not write one over the limit.
+
+- For more room: raise MAX\_INDEX\_COST in a release, and let make-repo-index.lua's MACHINE\_LIMIT follow only once the machines out there have it. It is a security limit (a hostile index must not fill a 192 KB machine), so how far is THE OPERATOR'S CALL.
+- "returned an index that is not a table" is the wrong thing to say of an index that is too big. The decoder's own words say so and are dropped.
+- The comments beside the limit in pkgremote.lua and pkgops.lua still say the largest real index is charged 26 KB. Left alone so as not to make the release signed that day older than its source: change both with the next edit there.
 
 ### Slice 3: resolution
 
