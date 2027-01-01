@@ -818,6 +818,34 @@ end
 --! Step 3 is why this cannot be a flag on install: the set of files to
 --! delete is the difference between two manifests.
 
+--! The first place that had the package used to answer for it. With last
+--! month's disk and this month's both in, `pkg upgrade --all` had "Nothing to
+--! upgrade". (test_pkg_shared_upgrade.lua)
+--- The copy on a disk that an upgrade of `name` takes: a newer one of its own
+--- publisher, else a newer one (which is refused, and why), else any. Of
+--- those the newest, and of equals the first found.
+--- Returns { dir=, root=, version= }, or nil.
+local function copyFor(name, roots)
+  local cur, best = installed[name], nil
+  local key = installedKey(cur)
+  for _, root in ipairs(roots) do
+    local dir = fs.join(root, name)
+    if fs.isDirectory(dir) then
+      local m, _, path = loadAnyManifest(dir)
+      if m and m.name == name then
+        local v = m.version or "0.0.0"
+        local rank = pkg.compareVersion(v, cur.version or "0.0.0") <= 0 and 0
+          or (not key or claimedKey(path) == key) and 2 or 1
+        if not best or rank > best.rank
+           or rank == best.rank and pkg.compareVersion(v, best.version) > 0 then
+          best = { dir = dir, root = root, version = v, rank = rank }
+        end
+      end
+    end
+  end
+  return best
+end
+
 --- Packages with a newer version available: on a mounted disk, or, with an
 --- internet card, in a configured repo (`opts.remote = false` skips repos).
 --- A repo's copy carries remote = true and its repo's name. Pure w.r.t. side
@@ -837,8 +865,10 @@ function pkg.outdated(opts)
     entry.name, entry.from, entry.to = e.name, cur.version, e.version
     if i then out[i] = entry else out[#out + 1] = entry; at[e.name] = #out end
   end
-  for _, e in ipairs(pkg.listAllAvailable() or {}) do
-    offer(e, { dir = e.dir, root = e.root })
+  local roots = pkg.repoRoots()
+  for name in pairs(installed) do
+    local c = copyFor(name, roots)
+    if c then offer({ name = name, version = c.version }, { dir = c.dir, root = c.root }) end
   end
   --! A package fetched from a repo was never offered an update: this looked
   --! at mounted disks only, and `pkg upgrade` could not fetch. Configured
@@ -1113,13 +1143,15 @@ function pkg.upgrade(name, opts)
   local cur = installed[name]
   if not cur then return false, "not installed: " .. tostring(name) end
 
-  -- upgradeRemote hands over the copy it staged. findInRepos would search the
-  -- built-in roots first, where an older copy on a disk would win.
+  -- upgradeRemote hands over the copy it staged.
   local pkgDir, root
   if type(opts._candidate) == "table" then
     pkgDir, root = opts._candidate.dir, opts._candidate.root
   else
-    pkgDir, root = pkg.findInRepos(name, opts.extraRoots)
+    local roots = pkg.repoRoots()
+    for _, r in ipairs(opts.extraRoots or {}) do roots[#roots + 1] = r end
+    local c = copyFor(name, roots)
+    if c then pkgDir, root = c.dir, c.root end
   end
   if not pkgDir then
     return false, "no source for " .. name .. " on any repo or inserted disk"

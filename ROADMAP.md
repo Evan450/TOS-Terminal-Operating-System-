@@ -2,16 +2,16 @@
 
 What is actually open. Generated from our working notes, which are not published — the notes interleave open work with a long done-history and occasional machine-local paths, so this is the extracted, scrubbed view of it. Do not hand-edit; raise an item in an issue or pull request instead.
 
-**29 open items.** This is the honest list, including the things deliberately *not* done and the reasons why — those entries are often the most useful ones to read before proposing a change.
+**30 open items.** This is the honest list, including the things deliberately *not* done and the reasons why — those entries are often the most useful ones to read before proposing a change.
 
 | Status | Count | Meaning |
 |---|---:|---|
 | Open bug | 0 | Known broken. Fixing one of these is the most valuable thing you can do. |
 | In progress | 1 | Started, unfinished. Ask before duplicating the work. |
-| Planned | 12 | Planned or under investigation. Most contributions belong here. |
+| Planned | 13 | Planned or under investigation. Most contributions belong here. |
 | Idea / far future | 16 | Idea, no commitment. Discuss before building. |
 
-**By area:** [Testing in the game](#testing-in-the-game) (5) · [Add-ons](#add-ons) (4) · [Packages](#packages) (4) · [Networking](#networking) (1) · [Security and accounts](#security-and-accounts) (2) · [Boot, memory and the kernel](#boot-memory-and-the-kernel) (4) · [Files and storage](#files-and-storage) (1) · [Shell and interface](#shell-and-interface) (3) · [The project](#the-project) (5)
+**By area:** [Testing in the game](#testing-in-the-game) (5) · [Add-ons](#add-ons) (4) · [Packages](#packages) (5) · [Networking](#networking) (1) · [Security and accounts](#security-and-accounts) (2) · [Boot, memory and the kernel](#boot-memory-and-the-kernel) (4) · [Files and storage](#files-and-storage) (1) · [Shell and interface](#shell-and-interface) (3) · [The project](#the-project) (5)
 
 The *Testing in the game* items need a real OpenComputers machine to check — the off-box suite runs on stock Lua and cannot see that class of bug. Many can now be run without Minecraft on the headless machine (`build/headless-session.py`); the rest are good contributions if you play the mod.
 
@@ -151,6 +151,19 @@ Get listed in `oppm list`: a PR adding this repo to OpenPrograms/openprograms.gi
 PR OPENED 2026-11-07, the operator's yes: https://github.com/OpenPrograms/openprograms.github.io/pull/28 (three lines). WAITS ON OPENPROGRAMS: that repo last merged a pull request in 2019, so it may sit. Close this when it merges, or when it is refused.
 
 FOUND FIRST, AND FIXED: the master branch's bootstrap was a copy of the 2026-09-07 source, from before releases were signed, so `oppm install tos` installed TOS without the signature check the wget one-liner makes. programs.cfg now names main/bootstrap.lua (oppm fetches raw.githubusercontent.com/&lt;repo&gt;/&lt;key&gt;, so the first segment is the branch), the copy is gone from master, and the note's stale figures (\~1.5 MB; Lua 5.4 needing 1.8.0) match the README, which test\_oppm\_index.lua now ties them to. SEEN on OpenOS 1.8.9 with upstream oppm and a live Internet Card: register, info, install, then `bootstrap` from /usr/bin: "checking the publisher's signature... valid", 172 files in 139 s, Setup v1.5.0's language prompt.
+
+### What the last check left (2026-12-26)
+
+*Planned* · from the round *The operator's request of 2026-12-25*
+
+WHAT THE LAST CHECK LEFT (2026-12-26). floorcheck and a real upgrade from the signed v1.5.0 had not been run for a month. Both found something, and it is fixed (a55e8d82, 4ab64010, 86248a66, and the newest copy of a package being taken, not the first found). What is left:
+
+- START HERE. A 2 MB machine STOPPED during `pkg upgrade --all`: the blue "Unrecoverable Error: not enough memory". clusterd, ai-exec, intercom and mail ran, about 310 KB was free. Every package was still at its old version afterwards. Once in two runs on the headless machine; the second had `mem` typed before it and `pkg outdated` reading fewer manifests, so whether it is gone is NOT known. Not looked into. An upgrade that runs out of memory should be refused, as it is elsewhere. To see it: every signed package in /usr/repo, a fresh pack as the disk, start those four services, upgrade with --force and the two --allow flags.
+- In the same place on another machine three of seven upgrades were refused for want of memory ("cannot read source file ... not enough memory for buffer allocation"). Nothing was lost and the old versions stayed. Trying those again once the others are done, with the garbage collected, would likely get them in.
+- `pkg install <name>` still takes the first copy found. It should rank them as `pkg upgrade` and a dependency do.
+- Memory. The Desktop, the menus and the Monitor cost about 120 KB: on 1.5 MB 330 KB is free after the login (450 on 11-21), with a network card 130 (280). Everything still opens there. A pass over what stays loaded behind the Desktop is the place to look. Run `python tos.py floorcheck` after anything that keeps more in memory.
+- Between `pkg upgrade` and `service restart`, a package's command is the new one and its library still the old one. A command that calls something the old library lacks would end in an error until then. The commands of cluster-master, ai-exec, intercom, mail and webproxy were run in that state, old signed version to new, and all worked. cluster-storage has no command; its service restarted. cluster-manager and rbmk-control were not tried: no Master and no reactor there, so their services did not run.
+- `rbmk scram` between an upgrade and the restart reaches the running controller again. Read from the code and held by a test on a stand-in; try it at a reactor with the checks in the world.
 
 ### Slice 3: resolution
 

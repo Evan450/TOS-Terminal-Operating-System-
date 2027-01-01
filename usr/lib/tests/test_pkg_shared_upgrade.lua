@@ -564,6 +564,39 @@ do
   has("with nothing left it does not ask", D.shell("upgrade", "--all"), "Nothing to upgrade")
 end
 
+--! With last month's disk and this month's both in, or a copy kept in
+--! /usr/repo, the first place looked in answered for the package: "Nothing to
+--! upgrade", and `pkg upgrade sums` said it was at 1.0.0 already.
+print("-- the newest copy counts, not the first one found --")
+do
+  local D = machine()
+  local v = function(n) return D.pkg.info(n).version end
+  D.put("/usr/repo", lib("sums", "1.0.0"))
+  assert(D.install("sums"))
+  D.put("/mnt/disk", lib("sums", "2.0.0"))
+  D.put("/mnt/disk/more", lib("sums", "1.5.0"))
+  has("`pkg outdated` has it", D.shell("outdated"), "2.0.0")
+  local out = D.shell("upgrade", "sums")
+  test("`pkg upgrade` takes it", "2.0.0", v("sums"))
+  has("...and says so", out, "1.0.0 -> 2.0.0")
+  has("then there is nothing left", D.shell("upgrade", "--all", "--yes"), "Nothing to upgrade")
+  test("...and an older copy is not put over it", "2.0.0", v("sums"))
+end
+do
+  --! A stranger's copy with a high number must not stand before the real one.
+  local D = machine()
+  local own, stranger = ("o"):rep(32), ("s"):rep(32)
+  local v = function(n) return D.pkg.info(n).version end
+  D.put("/usr/repo", lib("sums", "1.0.0")); sign(D, "/usr/repo", "sums", own)
+  assert(D.install("sums"))
+  D.put("/usr/repo", lib("sums", "9.0.0")); sign(D, "/usr/repo", "sums", stranger)
+  has("a stranger's, alone: refused, and why", D.shell("upgrade", "sums"), "signed by")
+  test("...", "1.0.0", v("sums"))
+  D.put("/mnt/disk", lib("sums", "1.1.0")); sign(D, "/mnt/disk", "sums", own)
+  D.shell("upgrade", "--all", "--yes")
+  test("beside its own publisher's: that one", "1.1.0", v("sums"))
+end
+
 --! It closed every upgrade with a line about services, a calculator's too, and
 --! named none. (What a running one keeps: test_pkg_running_service.lua)
 print("-- it names the services that still run the old version --")

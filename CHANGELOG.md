@@ -23,8 +23,9 @@ SemVer: MAJOR.MINOR.PATCH. Codenames are tracked in `Codenames.txt`.
 
 The details follow, newest first.
 
-Everything since v1.5.0, in 381 rounds of work:
+Everything since v1.5.0, in 382 rounds of work:
 
+- [An upgrade takes the newest copy, not the first one found](#an-upgrade-takes-the-newest-copy-not-the-first-one-found)
 - [A package that conflicts is refused before anything is done](#a-package-that-conflicts-is-refused-before-anything-is-done)
 - [An upgrade under a running service](#an-upgrade-under-a-running-service)
 - [A shell that does not fit no longer loops](#a-shell-that-does-not-fit-no-longer-loops)
@@ -406,6 +407,12 @@ Everything since v1.5.0, in 381 rounds of work:
 - [A crash you can read from across the room](#a-crash-you-can-read-from-across-the-room)
 - [A failed write changes nothing](#a-failed-write-changes-nothing)
 - [Findable](#findable)
+
+### An upgrade takes the newest copy, not the first one found
+
+With last month's disk and this month's both in the machine, or a copy of a package kept in `/usr/repo`, the first place TOS looked in answered for the package. `pkg upgrade --all` said "Nothing to upgrade" and `pkg upgrade mail` said it was up to date. It looks at every copy now and takes the newest one from the publisher you already have the package from. A newer copy signed by somebody else no longer stands in front of the real one.
+
+`pkg outdated` also reads only the packages you have, not every one on every disk, which takes less memory.
 
 ### A package that conflicts is refused before anything is done
 
