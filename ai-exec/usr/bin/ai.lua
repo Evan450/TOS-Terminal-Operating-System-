@@ -13,11 +13,14 @@ print(
 b..":")or"         ")..d)c=false end end;local function u(a)local b,c=o("say",a)if not b then n(c)end
 for e,d in ipairs(b.lines or{})do r(d)end;return b end
 local function v(b,a)
-local d,c=o(a and q or"deny",b)if not d then n(c)end;if not a then print("Declined.")return end;if
+local d,c=o(a and q or"deny",b)if not d then n(c)end;if not a then print("Declined.")return end
+if
 c.outcome=="ok"then
-print("Done.".. (c.data and
-(" ("..tostring(c.data)..")")or""))else
-print("It failed: "..tostring(c.err))end end
+print("Done."..
+(c.data and
+(" ("..tostring(c.data)..")")or"").. (c.text and
+(" "..c.text)or""))else
+print("It failed: "..tostring(c.text or c.err))end end
 local function x()local a=o("status")
 print(string.format(" ai-exec %s   agent: %s",tostring(a.version),
 a.enabled and"on"or"OFF"))
@@ -26,7 +29,11 @@ print(" uplink:   "..
 print(" cluster:  "..
 (a.cluster_up and"up"or"clusterd is not running"))
 print(string.format(" turns:    %d   changes in the last window: %d of %d",a.turns or 0,a.changes_in_window or 0,
-a.rate_max or 0))if a.pending then
+a.rate_max or 0))
+if a.guard then
+print(string.format(" reactor:  %s (%s%s)",a.guard.text,a.guard.address:sub(1,8),
+
+a.guard.heard_ago and string.format(", %ds ago",a.guard.heard_ago)or""))end;if a.pending then
 print(string.format(" waiting:  %s  (ai confirm %s, %ss left)",a.pending.summary,a.pending.token,tostring(a.pending.expires_in)))end
 if
 a.uplink then local b,c=o("ping")
@@ -40,7 +47,7 @@ local function s()
 print("Usage: ai [say <text> | status | log [n] | confirm <token> | deny <token>")print("          | templates | on | off]")
 print("  ai                 talk to the agent (empty line or 'quit' to leave)")
 print("  say <text>         one turn: what you say, its answer, what it did")
-print("  status             the agent, its uplink and the model proxy")
+print("  status             the agent, its uplink, the model proxy, the reactor")
 print("  log [n]            the last n lines of the conversation (20)")
 print("  confirm <token>    allow a proposal that needs a person")print("  deny <token>       refuse it")
 print("  templates          the job templates it may propose")
@@ -67,6 +74,7 @@ d[#d+1]=f.. (
 table.sort(d)
 print(string.format(" %-16s %s",b.name,b.description))if#d>0 then
 print(string.format(" %-16s params: %s","",table.concat(d,", ")))end end elseif m=="on"or m=="off"then
-o(m=="on"and"enable"or"disable")print("The agent is "..m..".")elseif
-m=="help"or m=="--help"or m=="-h"then s()else
-io.stderr:write("ai: unknown subcommand: "..tostring(m).."\n")s()os.exit(1)end
+local b,a=o(m=="on"and"enable"or"disable")
+print("The agent is "..m..".".. (a and(" "..a)or""))elseif m=="help"or m=="--help"or m=="-h"then s()else
+io.stderr:write(
+"ai: unknown subcommand: "..tostring(m).."\n")s()os.exit(1)end

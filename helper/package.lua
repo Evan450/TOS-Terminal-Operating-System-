@@ -1,0 +1,25 @@
+return {
+hashes = {
+["/usr/lib/helper.lua"] = "0df52c658afda06dd7cb4ff36093e557dffb01316122b21b544c062ea72e57c3",
+["/usr/lib/helper/book.lua"] = "6fb05726135155e6dedfaa36e5956f70b089dae97e25ccddd9c2522d9df88ae0",
+["/usr/lib/helper/command.lua"] = "cafc39e9ba3375c713e61b5e1ff45cdfe33c71a610c2f6dff0d32e6440d36e2d",
+["/usr/lib/helper/model.lua"] = "ebf005ce2bf28739f4c1381b436459dc51afec64b0f169a787fe459313884c34",
+["/usr/lib/helperapp.lua"] = "60479ddb55360928bf4a7946b0d5d84b55168336661346902809b1cb10aa871b",
+},
+name = "helper",
+version = "1.0.0",
+kind = "lib",
+category = "productivity",
+description = "Learns what you do when, and offers it at one key: a list that changes with the hour, the folder and what you just did.",
+author = "Strata Systems",
+files = {
+"/usr/lib/helper.lua",
+"/usr/lib/helper/model.lua",
+"/usr/lib/helper/book.lua",
+"/usr/lib/helper/command.lua",
+"/usr/lib/helperapp.lua",
+},
+commands = {},
+capabilities = {},
+requires = {},
+}

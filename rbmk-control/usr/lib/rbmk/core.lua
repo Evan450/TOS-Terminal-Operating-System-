@@ -1,7 +1,7 @@
 local m,n,l="number","rodDepth","string"local k={}k.VERSION="1.0.0"k.FRAME_V=2
 k.FRAME_VERSIONS={[1]=true,[2]=true}k.MAX_REASONS=8
 k.PROFILES={["hbm-ntm"]={driver="ntm-console",componentTypes={"rbmk_console"}},["hbm-generic"]={componentTypes={"rbmk_console","rbmk_control","ntm_rbmk_console"},temp={"getTemp","getTemperature","getCoreTemp"},flux={"getFlux","getNeutronFlux"},rodDepth={"getRodDepth","getControlRodLevel","getRods"},steam={"getSteam","getSteamProduction"},water={"getWater","getWaterLevel"},fuel={"getFuel","getFuelLevel","getCoreFuel"},scram={"setAZ5","scram","az5","shutdown"},bulk={"getInfo","getStats","getData"},columns={"getColumnData","getColumns","getFluxData","getRodData"}}}
-k.NTM={columns="getColumnData",scram="pressAZ5",pos="getRBMKPos",size=15,hullMax=1500,boilerWater=10000,boilerSteam=1000000}k.DEFAULT_GRID={w=15,h=15,shape="square"}
+k.NTM={columns="getColumnData",scram="pressAZ5",pos="getRBMKPos",setAll="setLevel",setColor="setColorLevel",size=15,hullMax=1500,boilerWater=10000,boilerSteam=1000000}k.DEFAULT_GRID={w=15,h=15,shape="square"}
 function k.mergeGrid(a)
 local b={w=k.DEFAULT_GRID.w,h=k.DEFAULT_GRID.h,shape=k.DEFAULT_GRID.shape}if type(a)~="table"then return b end
 local c,d=tonumber(a.w),tonumber(a.h)
@@ -15,9 +15,11 @@ if
 a.driver=="ntm-console"then local i=k.NTM;local u,j={},{}if c[i.columns]then for w,v in
 ipairs({"temp","flux",n,"steam","water","fuel"})do u[v]=i.columns end else
 j[#j+1]=i.columns end;if c[i.scram]then
-u.scram=i.scram else j[#j+1]=i.scram end;return
+u.scram=i.scram else j[#j+1]=i.scram end
+return
 {bound=u,missing=j,driver=a.driver,columns=
-c[i.columns]and i.columns or nil,pos=c[i.pos]and i.pos or nil}end;local e,d={},{}
+c[i.columns]and i.columns or nil,pos=c[i.pos]and i.pos or nil,setAll=
+c[i.setAll]and i.setAll or nil,setColor=c[i.setColor]and i.setColor or nil}end;local e,d={},{}
 local h={"temp","flux",n,"steam","water","fuel","scram"}
 for j,i in ipairs(h)do local v=a[i]or{}local u
 for j,w in ipairs(v)do if c[w]then u=w;break end end;if u then e[i]=u else d[#d+1]=i end end;local f
@@ -92,15 +94,27 @@ local F={x=C+1,y=B+1,kind=s[tostring(D.type)]}local H=b(D.hullTemp)
 if H then F.temp=H;if not d or H>d then d=H end end;local K,I=b(D.coreTemp),b(D.coreMaxTemp)
 if K and I and I>0 then
 F.melt=K/I*100;if not e or F.melt>e then e=F.melt end end;local L=b(D.enrichment)if L then y=y+L;i=i+1 end
-local J=b(D.fluxQuantity)if J then F.flux=J;v=(v or 0)+J end;local G=b(D.level)
-if G then
-if G<0 then G=0 elseif G>1 then G=1 end;F.rodDepth=(1-G)*100;w=w+G;f=f+1 end
-if F.kind=="boiler"then local M,N=b(D.water),b(D.steam)if M then F.water=
-M/k.NTM.boilerWater*100
-if not g or F.water<g then g=F.water end end;if N then
-F.steam=N/k.NTM.boilerSteam*100;x=x+F.steam;h=h+1 end end;j[#j+1]=F end end end
+local J=b(D.fluxQuantity)if J then F.flux=J;v=(v or 0)+J end;local G=b(D.level)if G then
+if G<0 then G=0 elseif G>1 then G=1 end;F.rodDepth=(1-G)*100;w=w+G;f=f+1
+F.level,F.color,F.manual=G,b(D.color),D.type=="CONTROL"end
+if F.kind==
+"boiler"then local M,N=b(D.water),b(D.steam)
+if M then
+F.water=M/k.NTM.boilerWater*100;if not g or F.water<g then g=F.water end end
+if N then F.steam=N/k.NTM.boilerSteam*100;x=x+F.steam;h=h+1 end end;j[#j+1]=F end end end
 local A={temp=d,melt=e,flux=v,water=g,rodDepth=(f>0)and((1-w/f)*100)or nil,steam=(h>0)and(x/h)or nil,fuel=(
 i>0)and(y/i*100)or nil,unread=c}return A,j,{read=u,unread=c}end
+function k.rodLevels(b,a)local c,f,d,e=0,0,nil,nil
+for h,g in ipairs(b or{})do
+if
+g.manual and g.level and a~=nil and(a=="all"or g.color==a)then c,f=c+1,f+
+g.level;if not d or g.level<d then d=g.level end;if not e or
+g.level>e then e=g.level end end end;if c==0 then return nil end;return{n=c,mean=f/c,lo=d,hi=e}end
+k.ROD_COLOURS={[0]="red","yellow","green","blue","purple"}
+function k.rodsName(a)if a==nil then return"no rods"end
+if a=="all"then return"every manual rod"end
+return"rod group "..tostring(a)..
+" (".. (k.ROD_COLOURS[a]or"?")..")"end
 function k.columnIndex(a)local b={}for e,d in ipairs(a or{})do
 if d.x and d.y then b[d.x..","..d.y]=d end end;return b end
 function k.packColumns(b,a,c)a=a or{}local g,h=a.w or 15,a.h or 15;local i=k.columnIndex(b)

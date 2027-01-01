@@ -1,169 +1,266 @@
-local K=".center"local C=require("component")
-local L=require("computer")local y=require("write.doc")local D=require("printerfmt")
-local M,x=pcall(require,"printer")if not M then x=nil end
-local function N(a,b,c)local k=C.list and C.list("gpu")()if
-not k then a("No GPU found.",0xFF0000)return nil end
-local l,d=pcall(C.proxy,k)
-if not l or not d then a("Cannot open the GPU.",0xFF0000)return nil end;local f,g=d.getResolution()if not f or not g then
-a("Cannot detect screen size.",0xFF0000)return nil end;if f<b or g<c then
-a(string.format("Screen too small: need %dx%d, have %dx%d.",b,c,f,g),0xFF6600)return nil end
-local m,i=pcall(d.getDepth)
-local e=(m and type(i)=="number")and(i<=1 and 1 or
-(i<=4 and 2 or 3))or 1
-local j=(e==1)and
+local ab,ac,ad,U,ae=".center",".tos-tmp","[^/]+$","scroll","string"
+local R=require("component")local V=require("computer")local I=require("write.doc")
+local S=require("printerfmt")local af,J=pcall(require,"printer")if not af then J=nil end
+local function ag(a,b,c)local o=R.list and
+R.list("gpu")()if not o then a("No GPU found.",0xFF0000)
+return nil end;local p,d=pcall(R.proxy,o)if not p or not d then
+a("Cannot open the GPU.",0xFF0000)return nil end;local k,j=d.getResolution()
+if not k or not
+j then a("Cannot detect screen size.",0xFF0000)return nil end;if k<b or j<c then
+a(string.format("Screen too small: need %dx%d, have %dx%d.",b,c,k,j),0xFF6600)return nil end
+local q,m=pcall(d.getDepth)
+local f=(q and type(m)=="number")and(m<=1 and 1 or
+(m<=4 and 2 or 3))or 1
+local n=(f==1)and
 {fg=0xFFFFFF,dim=0xFFFFFF,border=0xFFFFFF,title=0xFFFFFF,hi=0xFFFFFF,warn=0xFFFFFF,bg=0x000000,sel=0xFFFFFF}or
-{fg=0xFFFFFF,dim=0xAAAAAA,bg=0x000000,border=e==2 and
-0x55FFFF or 0x00FFFF,title=e==2 and 0xFFFF55 or 0xFFFF00,hi=
-e==2 and 0x55FF55 or 0x00FF00,warn=e==2 and 0xFF5555 or 0xFF4040,sel=e==2 and 0x336699 or 0x2A4A6A}local h={W=f,H=g,tier=e,T=j,gpu=d}function h.set(p,q,r,n,o)
-if n then pcall(d.setForeground,n)end;if o then pcall(d.setBackground,o)end
-pcall(d.set,p,q,r)end
-function h.fill(p,q,r,s,t,n,o)if n then
-pcall(d.setForeground,n)end;if o then pcall(d.setBackground,o)end;pcall(d.fill,p,q,r,s,
-t or" ")end;function h.clear()h.fill(1,1,f,g," ",j.fg,j.bg)end;return h end
-local function z(a,b)a=tostring(a or"")if#a>b then return
-a:sub(1,math.max(1,b-1)).."…"end;return
-a..string.rep(" ",b-#a)end
-local w={F1=59,F2=60,F3=61,F4=62,F5=63,F6=64,F7=65,F10=68,ESC=1,ENTER=28,BACK=14,DEL=211,TAB=15,UP=200,DOWN=208,LEFT=203,RIGHT=205,PGUP=201,PGDN=209,HOME=199,END=207}local G=17;local A
-do local a,b=pcall(require,"shell.keys")A=a and b or nil end
-local function E(b,a)if A and A.is then return A.is("quit",b,a)end;return a==w.F10 or b==G or
-a==w.ESC end;local function F()
-if A and A.label then local a=A.label("quit")if a~=""then return a end end;return"F10"end
-local function B(a)
-local b={L.pullSignal(a)}if b[1]=="key_down"then return b[3],b[4]end;if b[1]=="interrupted"then
-return G,nil end;return nil,nil end
-local function H()return fs and fs.readFile and fs.writeFile end;local I=64*1024
-local function O(a)if not H()then return nil,"no filesystem access"end;if not
-fs.exists(a)then return nil,nil end;local c,b=pcall(fs.readFile,a)
-if
-not c or not b then return nil,tostring(b or"cannot read")end;if#b>I then
-return nil,string.format("%d bytes; the limit is %d",#b,I)end;return b end
-local function P(a,b)if not H()then return false,"no filesystem access"end
-local d,c,e=pcall(fs.writeFile,a,b)
-if not d then return false,tostring(c or"write failed")end;if c==false or c==nil then
-return false,tostring(e or"the write was refused")end;return true end
-local function J(a,c,b)local h=N(c,46,12)if not h then return end;local e,i,n=h.T,h.W,h.H;local u,U
-if b then u=tostring(b)else
-u,U=O(a)if U then c("Cannot open "..a..": "..U,0xFF5555)
-return end end;local ac=(u==nil)local f=y.toBuffer(u or"")local d,g=1,1;local o=1;local v=b~=nil;local j=ac and(
-"New document: "..a)or nil
-if
-b then j="Not saved yet: F2 saves it as "..a end;local t=false;local r=1;local s,k,X;local V=true;local Y,Z,_=D.width,D.MAX_WIDTH,"estimated"
-if x and
-x.available()then Y=x.measurer()Z=x.maxWidth()local ao,an=x.width("M")if an==
-"component"then _="printer"end end
-local function S()if not V then return end;s=y.parse(y.serialize(f))
-k=y.layout(s,{measure=Y,maxWidth=Z})X=y.stats(s,k)V=false end;local function l()v=true;V=true end;local m,T=3,n-2;local p=T-m+1
-local function ad()S()
-h.fill(1,1,i,1," ",e.bg,e.border)local aq=a:match("[^/]+$")or a
-h.set(2,1,"WRITE  "..
-aq.. (v and" *"or""),e.bg,e.border)local ar=s.title or"(untitled)"local an="Title: "..ar;if#an+12 <i then
-h.set(math.max(12,
-i-#an-1),1,an,e.bg,e.border)end;local as=y.pageFor(k,d)or 1
-local au,ap=y.locate(k,d)local ao=y.cost(k,1)
-local at=string.format("page %d/%d  line %s/%d  %d words  %d sheet(s), %d black, %d colour  [%s widths]",as,#k,ap and
-tostring(ap)or"-",D.MAX_LINES,X.words,ao.paper,ao.black,ao.color,_)h.set(1,2,z(at,i),e.dim,e.bg)end
-local function ae()h.fill(1,m,i,p," ",e.fg,e.bg)local an={}for ap=2,#k do local aq=k[ap][1]if
-aq and aq.src then an[aq.src]=ap end end
-for ap=0,
-p-1 do local aq=o+ap;local ar=f[aq]if ar==nil then break end;local as=m+ap
-if an[aq]then
-h.set(1,as,z(string.rep("─",math.max(0,
-i-12))..string.format(" page %d ",an[aq]),i),e.border,e.bg)else
-local at=ar:sub(1,1)=="."and ar:sub(1,2)~=".."local au=at and e.title or e.fg
-h.set(1,as,string.format("%4d ",aq),e.dim,e.bg)h.set(6,as,z(ar,i-5),au,e.bg)end end;local ao=m+ (d-o)if ao>=m and ao<=T then local ap=f[d]:sub(g,g)
-if ap==""then ap=" "end;local aq=6+ (g-1)
-if aq<=i then h.set(aq,ao,ap,e.bg,e.hi)end end end
-local function af()h.fill(1,m,i,p," ",e.fg,e.bg)local an=k[r]or{}
-h.set(2,m,string.format("── sheet %d of %d ──",r,
-#k),e.title,e.bg)
-for ap,ao in ipairs(an)do local ar=m+ap;if ar>T then break end;local aq=ao.text;local as=i-4;if ao.align=="center"then
-aq=string.rep(" ",math.max(0,math.floor((
-as-#aq)/2)))..aq end;h.set(3,ar,z(aq,as),ao.color and e.warn or
-e.fg,e.bg)end;if#an==0 then
-h.set(3,m+1,"(this sheet is empty)",e.dim,e.bg)end end
-local function ag()
-if j then h.set(1,n-1,z(j,i),e.hi,e.bg)else local ao=s.warnings[1]
-if ao then
-h.set(1,n-1,z(string.format("line %d: %s",ao.line,ao.text),i),e.warn,e.bg)else h.fill(1,n-1,i,1," ",e.fg,e.bg)end end
-local an=t and
-("F5 edit · PgUp/PgDn sheet · F3 print · "..F().." quit")or
-(
-"F1 help · F2 save · F3 print · F4 title · F5 pages · F6 break · F7 centre · "..F().." quit")if#an>i-2 then
-an="F1 help · F2 save · F3 print · F5 pages · "..F().." quit"end
-h.fill(1,n,i,1," ",e.bg,e.border)h.set(2,n,z(an,i-2),e.bg,e.border)end
-local function W()S()h.clear()ad()if t then af()else ae()end;ag()end
-local function ah(an,ao)local ap=tostring(ao or"")local aq=ap~=""
+{fg=0xFFFFFF,dim=0xAAAAAA,bg=0x000000,border=f==2 and
+0x55FFFF or 0x00FFFF,title=f==2 and 0xFFFF55 or 0xFFFF00,hi=
+f==2 and 0x55FF55 or 0x00FF00,warn=f==2 and 0xFF5555 or 0xFF4040,sel=f==2 and 0x336699 or 0x2A4A6A}local e={W=k,H=j,tier=f,T=n,gpu=d}local g,l,h,i=nil,{},0xFFFFFF,0x000000
+function e.set(t,r,u,v,w)
+h,i=v or h,w or i;if g then local s=g[r]if not s then s={}g[r]=s end;local x=#s
+s[x+1],s[x+2],s[x+3],s[x+4]=t,u,h,i;return end;l[r]=nil
+pcall(d.setForeground,h)pcall(d.setBackground,i)pcall(d.set,t,r,u)end
+function e.fill(t,r,u,s,v,w,x)if g then local y=(v or" "):rep(u)
+for z=r,r+s-1 do e.set(t,z,y,w,x)end;return end;h,i=w or h,x or i;for y=r,r+s-1 do
+l[y]=nil end;pcall(d.setForeground,h)
+pcall(d.setBackground,i)pcall(d.fill,t,r,u,s,v or" ")end
+function e.show(r)g={}local u,v=pcall(r)local w,s,t=g,nil,nil;g=nil;if not u then error(v,0)end
+for x=1,j do
+local y=w[x]local z=y and table.concat(y,"\1")
+if z and l[x]~=z then l[x]=z
+for A=1,#y,4 do
+if y[
+A+2]~=s then s=y[A+2]pcall(d.setForeground,s)end
+if y[A+3]~=t then t=y[A+3]pcall(d.setBackground,t)end;pcall(d.set,y[A],x,y[A+1])end end end end;function e.forget()l={}end
+function e.clear()e.fill(1,1,k,j," ",n.fg,n.bg)end;return e end;local H,K=I.len,I.sub
+local function L(a,b)a=tostring(a or"")local c=H(a)if c>b then return
+K(a,1,math.max(1,b-1)).."…"end;return a..
+string.rep(" ",b-c)end;local function W(a,b)local c=H(a)
+return c>b and"…"..K(a,c-b+2)or a end
+local G={F1=59,F2=60,F3=61,F4=62,F5=63,F6=64,F7=65,F10=68,ESC=1,ENTER=28,BACK=14,DEL=211,TAB=15,UP=200,DOWN=208,LEFT=203,RIGHT=205,PGUP=201,PGDN=209,HOME=199,END=207}local X=17;local M
+do local a,b=pcall(require,"shell.keys")M=a and b or nil end
+local function T(b,a)if M and M.is then return M.is("quit",b,a)end;return a==G.F10 or b==X or
+a==G.ESC end;local function Y()
+if M and M.label then local a=M.label("quit")if a~=""then return a end end;return"F10"end
+local function O()
 while true do
-h.fill(1,n-1,i,1," ",e.fg,e.bg)
-h.set(1,n-1,z(an.." "..ap.."_",i),e.title,e.bg)local ar,as=B()if as==w.ENTER then return ap end;if E(ar,as)then return nil end
+local a={V.pullSignal()}if a[1]=="key_down"then return"key",a[3],a[4]end;if
+a[1]=="interrupted"then return"key",X,nil end;if
+a[1]=="clipboard"and type(a[3])==ae then return"paste",a[3]end;if a[1]=="touch"then
+return"touch",a[3],a[4]end;if a[1]==U then return U,a[5]end;if a[1]=="tos_focus"then return
+"focus"end end end
+local function N()return fs and fs.readFile and fs.writeFile end;local P=64*1024;local function Z(a)return
+fs and fs.resolve and fs.resolve(a)or a end
+local function ah(a)if not N()then return nil,
+"no filesystem access"end
+if not fs.exists(a)then return nil,nil end;local c,b,d=pcall(fs.readFile,a)if not c or not b then return nil,
+tostring(b or d or"cannot read")end
+if#b>P then return nil,string.format("%d bytes; the limit is %d",
+#b,P)end;return b end
+local function Q(b,a)local e,c,f=pcall(fs.writeFile,b,a)if not e then return false,
+tostring(c or"write failed")end
+if c==false or c==nil then return false,
+(tostring(
+f or"the write was refused"):gsub("^Write failed: ",""))end;local d=
+fs.size and fs.exists(b)and tonumber((fs.size(b)))or#a
+if d<#a then return false,string.format("the disk holds only %d of its %d bytes",d,
+#a)end;return true end
+local function _(a,b)local e,c=pcall(fs.readFile,a)local f,d=Q(a,b)if f then return true end
 if
-as==w.BACK then ap=ap:sub(1,-2)elseif ar and ar>=32 and ar<127 then if aq then ap=""end;ap=ap..
-string.char(ar)end;aq=false end end
-local function aa(an)h.fill(1,n-1,i,1," ",e.fg,e.bg)
-h.set(1,n-1,z(an.."  (Y/N)",i),e.warn,e.bg)
-while true do local ao,ap=B()if E(ao,ap)then return false end
-if ao then
-local aq=string.char(ao):lower()if aq=="y"then return true end;if aq=="n"then return false end end end end
-local function ai()h.fill(1,m,i,p," ",e.fg,e.bg)
-local an={"WRITE — a word processor for TOS","","The rail at the top is the point: it shows which printed","sheet the cursor is on, how full that sheet is, and what","the document will cost in paper and ink.","","Formatting rides on DOT COMMANDS in column one, so the","file stays plain text you can cat, grep and mail:","","  .title My Report     the printed page's item name","  .center / .left      alignment, from here on","  .color 0xFF0000      colour, from here on (.color off)","  .page                start a new sheet","  .nf / .fi            lines as typed (a table) / filled","  ..text               a literal line starting with a dot","","Colour costs one unit of COLOUR ink per line — the rail","counts it separately so it cannot surprise you.","","Press any key."}for ao,ap in ipairs(an)do local aq=m+ao-1;if aq>T then break end
-h.set(2,aq,z(ap,i-2),ao==1 and e.title or e.fg,e.bg)end;B()end
-local function ab()local an,ao=P(a,y.serialize(f))if not an then
-j="NOT SAVED: "..tostring(ao)return false end;v=false;j="Saved "..a;return true end
-local function aj()S()
-if not x then j="The printer driver is not available (pkg enable printer)."return end;if not x.available()then
-j="No printer: "..tostring(x.unavailableReason())return end;local ao=y.cost(k,1)
+e and
+type(c)==ae and fs.readFile(a)~=c and not Q(a,c)then d=d.."; the old file is damaged"end;return false,d end
+local function ai(a,b)if not N()then return false,"no filesystem access"end;if
+not fs.exists(a)then local e,f=Q(a,b)
+if not e and fs.exists(a)then pcall(fs.remove,a)end;return e,f end
+local c=fs.spaceFree and
+tonumber((fs.spaceFree(a)))or nil
+if fs.spaceTotal and
+(tonumber((fs.spaceTotal(a)))or 0)<=0 then c=nil end
+if c==nil or c>=#b+1024 then local e=a..ac;local f,h=Q(e,b)local g=fs.exists(e)
+if
+f and g then pcall(fs.remove,a)if fs.exists(a)then pcall(fs.remove,e)return false,
+"the old file could not be replaced"end
+local i,j,k=pcall(fs.rename,e,a)if i and j then return true end;return false,
+"it was written as "..e.." and could not be renamed: "..
+tostring(i and k or j)end;pcall(fs.remove,e)if g or f then
+return false,h or"the new copy could not be read back"end;return _(a,b)end
+local d=fs.size and tonumber((fs.size(a)))or 0;if c+d<#b then
+return false,string.format("not enough room: %d bytes short",#b-c-d)end;return _(a,b)end
+local function aa(a,c,b)local g=ag(c,46,12)if not g then return end;local e,j,s=g.T,g.W,g.H;local y,E
+if b then
+y=tostring(b)else y,E=ah(a)if E then
+c("Cannot open "..a..": "..E,0xFF5555)return end end;local aq=(y==nil)local f,ay=I.toBuffer(y or"")local d,h=1,1;local m=1
+local z=b~=nil
+local i=aq and("New document: "..a)or nil
+if b then i="Not saved yet: F2 saves it as "..a end;if aq and not b and N()and fs.exists(a..ac)then
+i=
+"Not here, but a save of it was cut short: open ".. (a:match(ad)or a)..ac end;local u=false
+local n,o=1,0;local v,k,ar;local F,az,A=true,{},0;local as,at,au=S.width,S.MAX_WIDTH,"estimated"
+if
+J and J.available()then as=J.measurer()at=J.maxWidth()local aK,aJ=J.width("M")if
+aJ=="component"then au="printer"end end
+local function B()if not F then return end;v=I.parse(f)
+k=I.layout(v,{measure=as,maxWidth=at,cache=az})ar=I.stats(v,k)A=#f;for aK,aJ in ipairs(f)do A=A+#aJ end;F=false end;local function p()z=true;F=true end
+local function C(aJ)if A+aJ<=P then return true end
+pcall(V.beep,440,0.05)
+i=string.format("Full: a document holds %d KB. Go on in a second one.",P//1024)return false end;local t,al=3,s-2;local l=al-t+1
+local function aA()B()
+g.fill(1,1,j,1," ",e.bg,e.border)local aO=a:match(ad)or a
+local aM="WRITE  "..aO.. (z and" *"or"")g.set(2,1,aM,e.bg,e.border)local aJ="Title: "..
+(v.title or"(untitled)")
+if H(aM)+H(aJ)+5 <=j then g.set(j-
+H(aJ),1,aJ,e.bg,e.border)end;local aP=I.pageFor(k,d)or 1;local aQ,aN=I.locate(k,d)
+local aK=I.cost(k,1)local aL
+for aQ,aR in
+ipairs({"page %d/%d  line %s/%d  %d words  %d sheet(s), %d black, %d colour  [%s widths]","p%d/%d line %s/%d %dw  %dsh %dbk %dcol [%s]"})do
+aL=string.format(aR,aP,#k,aN and tostring(aN)or"-",S.MAX_LINES,ar.words,aK.paper,aK.black,aK.color,au)if H(aL)<=j then break end end;g.set(1,2,L(aL,j),e.dim,e.bg)end;local am=j-5;local an={}
+local function aB()g.fill(1,t,j,l," ",e.fg,e.bg)an={}local aL={}
+for aN=2,#k do
+local aO=k[aN][1]if aO and aO.src then aL[aO.src]=aN end end;local aM=0
+for aN=m,d do aM=aM+ (aL[aN]and 2 or 1)end
+while aM>l and m<d do aM=aM- (aL[m]and 2 or 1)m=m+1 end;local aJ,aK=t,m
+while aJ<=al and f[aK]do
+if aL[aK]then
+g.set(1,aJ,
+string.rep("─",math.max(0,j-12))..string.format(" page %d ",aL[aK]),e.border,e.bg)aJ=aJ+1;if aJ>al then break end end;local aN=f[aK]
+local aP=aN:sub(1,1)=="."and aN:sub(1,2)~=".."local aQ=aP and e.title or e.fg;local aO=
+(aK==d and h>am)and(h-am)or 0
+g.set(1,aJ,string.format("%4d ",aK),e.dim,e.bg)g.set(6,aJ,L(K(aN,aO+1),am),aQ,e.bg)
+an[aJ]={aK,aO}if aO>0 then g.set(6,aJ,"…",e.dim,e.bg)end
+if aK==d then
+local aR=K(aN,h,h)if aR==""then aR=" "end;g.set(6+h-1-aO,aJ,aR,e.bg,e.hi)end;aJ,aK=aJ+1,aK+1 end end;local q=l-1
+local function ao(aJ)local aK=# (k[n]or{})
+if aJ>0 then if o+q<aK then
+o=math.min(o+q,aK-q)elseif n<#k then n,o=n+1,0 end elseif o>0 then o=math.max(0,o-q)elseif
+n>1 then n=n-1;o=math.max(0,# (k[n]or{})-q)end end
+local function aC()g.fill(1,t,j,l," ",e.fg,e.bg)local aJ=k[n]or{}local aK=string.format("── sheet %d of %d ──",n,
+#k)if#aJ>q then
+aK=aK..string.format(" lines %d to %d of %d",
+o+1,math.min(#aJ,o+q),#aJ)end
+g.set(2,t,aK,e.title,e.bg)
+for aL=1,q do local aP,aM=t+aL,aJ[o+aL]if not aM then break end;local aN=aM.text;local aO=j-4;if
+aM.align=="center"then
+aN=string.rep(" ",math.max(0,(aO-H(aN))//2))..aN end
+g.set(3,aP,L(aN,aO),aM.color and e.warn or e.fg,e.bg)end;if#aJ==0 then
+g.set(3,t+1,"(this sheet is empty)",e.dim,e.bg)end end
+local function aD()
+if i then g.set(1,s-1,L(i,j),e.hi,e.bg)else local aK=v.warnings[1]
+if aK then
+g.set(1,s-1,L(string.format("line %d: %s",aK.line,aK.text),j),e.warn,e.bg)else g.fill(1,s-1,j,1," ",e.fg,e.bg)end end;local aJ
+for aL,aK in
+ipairs(u and
+{"F5 edit · PgUp/PgDn sheet · F3 print · ","F5 edit · PgUp/PgDn sheet · "}or
+{"F1 help · F2 save · F3 print · F4 title · F5 pages · F6 break · F7 centre · ","F1 help · F2 save · F3 print · F5 pages · ","F1 help · F2 save · F3 print · "})do aJ=aK..Y().." quit"if H(aJ)<=j-2 then break end end;g.fill(1,s,j,1," ",e.bg,e.border)
+g.set(2,s,L(aJ,j-2),e.bg,e.border)end;local function w()
+g.show(function()B()aA()if u then aC()else aB()end;aD()end)end
+local function av(aJ,aK)local aL=tostring(aK or"")
+local aM=aL~=""
+while true do
+g.set(1,s-1,L(aJ.." "..W(aL,j-H(aJ)-2).."_",j),e.title,e.bg)local aN,aO,aP=O()local aQ=aN=="paste"and aO:gsub("[%c]","")or
+aN=="key"and I.typed(aO)
+if aN=="focus"then
+g.forget()w()elseif aN=="key"and aP==G.ENTER then return aL elseif aN=="key"and T(aO,aP)then return nil elseif
+aN=="key"and aP==G.BACK then aL=K(aL,1,H(aL)-1)aM=false elseif aQ and aQ~=""then if aM then aL=""
+aM=false end;aL=aL..aQ end end end
+local function ap(aJ,aK,aL)aK="  ".. (aK or"(Y/N)")if aL then
+local aM=math.max(8,j-H(aJ)+2-H(aK))
+aJ=aJ:gsub("%%s",function()return W(aL,aM)end)end
+while true do
+g.set(1,s-1,L(aJ..aK,j),e.warn,e.bg)local aN,aM,aO=O()
+if aN=="focus"then g.forget()w()elseif aN=="key"and T(aM,aO)then return nil elseif
+aN=="key"and aM and aM<128 then
+local aP=string.char(aM):lower()if aP=="y"then return true end;if aP=="n"then return false end end end end
+local function aE()
+local aK={"WRITE — a word processor for TOS","","The line under the name shows which printed","sheet the cursor is on, how full it is, and","what the document costs in paper and ink.","","F2 or ^S  save          F5  the printed pages","F3        print         F6  new page here","F4        title         F7  centre from here","","Formatting is a DOT COMMAND at the start of","a line. The file stays plain text to read,","search and mail:","",".title My Report  the printed item's name",".center / .left   from here on",".color 0xFF0000   from here on; .color off",".page             start a new sheet",".nf / .fi         lines as typed / filled","..text            a line that starts with .","","Colour costs one unit of COLOUR ink a line,","counted by itself in the line at the top."}local aJ=0
+while true do g.fill(1,t,j,l," ",e.fg,e.bg)
+for aP=1,l do if aK[aJ+aP]then
+g.set(2,t+aP-1,L(aK[aJ+aP],
+j-2),aJ+aP==1 and e.title or e.fg,e.bg)end end;local aN=math.max(0,#aK-l)
+g.set(1,s-1,L(
+aN>0 and" PgUp/PgDn: more. Any other key goes back."or" Any key goes back.",j),e.hi,e.bg)local aM,aO,aL=O()if aM==U then aL=(tonumber(aO)or 0)>0 and G.UP or
+G.DOWN end
+if
+aM=="focus"then g.forget()w()elseif aL==G.PGDN or aL==G.DOWN then
+aJ=math.min(aN,aJ+l)elseif aL==G.PGUP or aL==G.UP then aJ=math.max(0,aJ-l)elseif aM~="key"or
+(aO or 0)~=0 or(aL or 0)>=59 then return end end end;local x=false;local aw=b==nil
+local function ax()local aJ=a
+if x then aJ=av("Save as:",a)if not aJ or aJ==""then
+i="Not saved."return false end;aJ=Z(aJ)if aJ:sub(1,1)~="/"then
+i="Not saved: give a full path (e.g. /home/report.txt)."return false end end
+if N()and fs.isDirectory(aJ)then x=true;i="NOT SAVED: "..
+aJ.." is a folder. F2: another name"return false end;if(aJ~=a or not aw)and N()and fs.exists(aJ)and not ap("Replace %s?",
+nil,aJ)then
+i="Not saved."x=true;return false end
+local aK,aL=ai(aJ,I.serialize(f,ay))if not aK then x=true
+i="NOT SAVED: "..tostring(aL)..". F2: another name"return false end;a,x,aw=aJ,false,true
+z=false;i="Saved "..a;return true end
+local function aF()B()
+if not J then i="The printer driver is not available (pkg enable printer)."return end;if not J.available()then
+i="No printer: "..tostring(J.unavailableReason())return end;local aK=I.cost(k,1)
 if not
-aa(string.format("Print %d sheet(s), %d black, %d colour?",ao.paper,ao.black,ao.color))then j="Not printed."return end
-local an=x.job(s.title or(a:match("[^/]+$")or"Document"))
-for au,av in ipairs(k)do if au>1 then an:pageBreak()end;for ax,aw in ipairs(av)do
-local ay,az=an:line(aw.text,aw.color,aw.align)
-if not ay then j="Cannot print: "..tostring(az)return end end end;local ar,as=an:check()
-if not ar then j="Refused: "..tostring(as)return end;local ap,at,aq=an:commit()
-if not ap then
-j="Print failed: "..tostring(at)if(aq or 0)>0 then
-j=j..string.format(" (%d sheet(s) DID print)",aq)end;return end;j=string.format("Printed %d sheet(s).",ap)end
-local function ak()local an=ah("Title:",s.title or"")if an==nil then return end
-for ap,ao in
-ipairs(f)do if ao:match("^%.title%s")or ao==".title"then
-f[ap]=".title "..an;l()j="Title set."return end end;table.insert(f,1,".title "..an)d=d+1;l()j="Title set."end;local function al(an)table.insert(f,d,an)d=d+1;g=1;l()end
-local function am()
-local an=f[d-1]if an==K then f[d-1]=".left"l()j="Left."return end;if an==".left"then
-f[d-1]=K;l()j="Centred."return end;table.insert(f,d,K)
-d=d+1;l()j="Centred."end
-local function q()if d<1 then d=1 end;if d>#f then d=#f end;local an=#f[d]if g<1 then g=1 end
-if g>an+1 then g=an+1 end;if d<o then o=d end;if d>o+p-1 then o=d-p+1 end;if o<1 then o=1 end end;W()
-while true do local ao,an=B()if an~=nil or ao~=nil then j=nil end
-if E(ao,an)then if v then
-if aa("Save "..a..
-" before leaving?")then if not ab()then W()end end end;break elseif an==w.F1 then ai()elseif
-an==w.F2 or ao==19 then ab()elseif an==w.F3 then aj()elseif an==w.F4 then ak()elseif an==w.F5 then S()t=not t;r=math.min(math.max(1,y.pageFor(k,d)or 1),math.max(1,
-#k))elseif t then if
-an==w.PGDN or an==w.DOWN or an==w.RIGHT then
-r=math.min(#k,r+1)elseif an==w.PGUP or an==w.UP or an==w.LEFT then
-r=math.max(1,r-1)end elseif an==w.F6 then
-al(".page")elseif an==w.F7 then am()elseif an==w.UP then d=d-1;q()elseif an==w.DOWN then d=d+1;q()elseif an==w.LEFT then if g>1 then g=g-1 elseif d>1 then d=d-1;g=#
-f[d]+1 end;q()elseif an==w.RIGHT then if g<=#f[d]then g=g+1 elseif d<#f then
-d=d+1;g=1 end;q()elseif an==w.HOME then g=1 elseif an==w.END then g=#f[d]+1 elseif
-an==w.PGUP then d=d-p;q()elseif an==w.PGDN then d=d+p;q()elseif an==w.ENTER then local ap=f[d]f[d]=ap:sub(1,g-1)table.insert(f,
-d+1,ap:sub(g))d=d+1;g=1;l()q()elseif an==w.BACK then
-if g>1 then
-local ap=f[d]f[d]=ap:sub(1,g-2)..ap:sub(g)g=g-1;l()elseif d>1 then
-local ap=#f[d-1]f[d-1]=f[d-1]..f[d]table.remove(f,d)d=d-1;g=ap+1;l()end;q()elseif an==w.DEL then local ap=f[d]
-if g<=#ap then
-f[d]=ap:sub(1,g-1)..ap:sub(g+1)l()elseif d<#f then f[d]=ap..f[d+1]table.remove(f,d+1)l()end elseif an==w.TAB then local ap=f[d]
-f[d]=ap:sub(1,g-1).."    "..ap:sub(g)g=g+4;l()elseif ao and ao>=32 and ao<127 then local ap=f[d]f[d]=ap:sub(1,g-1)..
-string.char(ao)..ap:sub(g)g=g+1
-l()end;W()end;h.clear()end
-local function Q(b,a)b=b or{}local c=b[1]
+ap(string.format("Print %d sheet(s), %d black, %d colour?",aK.paper,aK.black,aK.color))then i="Not printed."return end
+local aJ=J.job(v.title or(a:match(ad)or"Document"))
+for aQ,aR in ipairs(k)do if aQ>1 then aJ:pageBreak()end;for aT,aS in ipairs(aR)do
+local aU,aV=aJ:line(aS.text,aS.color,aS.align)
+if not aU then i="Cannot print: "..tostring(aV)return end end end;local aN,aO=aJ:check()
+if not aN then i="Refused: "..tostring(aO)return end;local aL,aP,aM=aJ:commit()
+if not aL then
+i="Print failed: "..tostring(aP)if(aM or 0)>0 then
+i=i..string.format(" (%d sheet(s) DID print)",aM)end;return end;i=string.format("Printed %d sheet(s).",aL)end
+local function aG()local aJ=av("Title:",v.title or"")if aJ==nil then return end;if aJ~=""and not C(
+#aJ+8)then return end
+for aK,aL in ipairs(f)do
+if
+aL:match("^%.title%s")or aL==".title"then if aJ==""and#f>1 then table.remove(f,aK)if
+d>aK then d=d-1 elseif d==aK then h=1 end;if d>#f then d=#f end else
+f[aK]=".title "..aJ end;p()i=
+aJ==""and"No title."or"Title set."return end end;if aJ==""then return end;table.insert(f,1,".title "..aJ)
+d=d+1;p()i="Title set."end;local function aH(aJ)if not C(#aJ+1)then return end;table.insert(f,d,aJ)d=d+1;h=1
+p()end
+local function aI()local aJ=f[d-1]if aJ==ab then
+f[d-1]=".left"p()i="Left."return end;if aJ==".left"then f[d-1]=ab;p()
+i="Centred."return end;if not C(8)then return end
+table.insert(f,d,ab)d=d+1;p()i="Centred."end
+local function r()if d<1 then d=1 end;if d>#f then d=#f end
+h=math.max(1,math.min(h,H(f[d])+1))if d<m then m=d end;if d>m+l-1 then m=d-l+1 end;if m<1 then m=1 end end
+local function D(aJ)
+aJ=aJ:gsub("\r\n?","\n"):gsub("\t","    "):gsub("[^\n%C]","")if aJ==""or not C(#aJ)then return end;local aM=K(f[d],h)
+local aK=K(f[d],1,h-1)local aL=true
+for aN in(aJ.."\n"):gmatch("(.-)\n")do if not aL then d=d+1
+table.insert(f,d,"")aK=""end;f[d],aL=aK..aN,false end;h=H(f[d])+1;f[d]=f[d]..aM;p()r()end;w()
+while true do local aL,aK,aJ=O()if aL~="focus"then i=nil end
+if aL=="paste"then
+if not u then D(aK)end elseif aL=="touch"then local aM=not u and an[aJ]
+if aM then d,h=aM[1],aK-5+aM[2]r()end elseif aL==U then
+local aM=(tonumber(aK)or 0)>0 and-1 or 1;if u then ao(aM)else d=d+3*aM;r()end elseif aL=="focus"then g.forget()elseif T(aK,aJ)then
+local aM=true
+if z then
+local aN=ap("Save %s first?","(Y/N, "..Y():match("^%S+").." to go back)",a)if aN==nil then aM=false elseif aN then aM=ax()end end;if aM then break end elseif aJ==G.F1 then aE()elseif aJ==G.F2 or aK==19 then ax()elseif aJ==G.F3 then aF()elseif aJ==G.F4 then
+aG()elseif aJ==G.F5 then B()u=not u;n=math.min(math.max(1,I.pageFor(k,d)or 1),math.max(1,#
+k))
+local aM,aN=I.locate(k,d)
+o=aM==n and aN>q and math.min(aN-1,#k[aM]-q)or 0 elseif u then
+if aJ==G.PGDN or aJ==G.DOWN or aJ==G.RIGHT then ao(1)elseif
+aJ==G.PGUP or aJ==G.UP or aJ==G.LEFT then ao(-1)end elseif aJ==G.F6 then aH(".page")elseif aJ==G.F7 then aI()elseif aJ==G.UP then d=d-1;r()elseif aJ==G.DOWN then d=d+1;r()elseif
+aJ==G.LEFT then if h>1 then h=h-1 elseif d>1 then d=d-1;h=H(f[d])+1 end;r()elseif
+aJ==G.RIGHT then if h<=H(f[d])then h=h+1 elseif d<#f then d=d+1;h=1 end;r()elseif aJ==G.HOME then h=1 elseif aJ==
+G.END then h=H(f[d])+1 elseif aJ==G.PGUP then d=d-l;r()elseif aJ==G.PGDN then d=d+l;r()elseif aJ==G.ENTER then
+D("\n")elseif aJ==G.BACK then
+if h>1 then local aM=f[d]f[d]=K(aM,1,h-2)..K(aM,h)h=h-1;p()elseif d>1 then local aM=H(f[
+d-1])f[d-1]=f[d-1]..f[d]
+table.remove(f,d)d=d-1;h=aM+1;p()end;r()elseif aJ==G.DEL then local aM=f[d]
+if h<=H(aM)then
+f[d]=K(aM,1,h-1)..K(aM,h+1)p()elseif d<#f then f[d]=aM..f[d+1]table.remove(f,d+1)p()end elseif aJ==G.TAB then D("    ")elseif I.typed(aK)then D(I.typed(aK))end;w()end;g.clear()end
+local function aj(b,a)b=b or{}local c=b[1]
 if not c or c=="help"then
 a("write — a word processor for TOS",0xFFFF55)
 a("  write <path>     Open (or create) a document",0xFFFFFF)a("",0xFFFFFF)
 a("Unlike `edit`, it knows where the printed page breaks and",0xAAAAAA)
 a("what the document will cost in paper and ink. Formatting",0xAAAAAA)
 a("uses dot commands (.title .center .color .page), so the",0xAAAAAA)a("file stays plain text.",0xAAAAAA)if
-x and not x.available()then a("",0xFFFFFF)
-a("No printer attached: composing and pagination still work.",0xAAAAAA)end;return end;if c:sub(1,1)~="/"then
-a("Give a full path (e.g. /home/report.txt).",0xFF5555)return end;J(c,a)end
-local R={VERSION="1.1.2",open=function(b,c,a)a=a or print;if type(b)~="string"or b:sub(1,1)~="/"then
+J and not J.available()then a("",0xFFFFFF)
+a("No printer attached: composing and pagination still work.",0xAAAAAA)end;return end;c=Z(c)if c:sub(1,1)~="/"then
+a("Give a full path (e.g. /home/report.txt).",0xFF5555)return end;aa(c,a)end
+local ak={VERSION="1.1.3",open=function(b,c,a)a=a or print;if type(b)~=ae or b:sub(1,1)~="/"then
 a("write: a document needs a full path to be saved at.",0xFF5555)return false end
-J(b,a,c or"")return true end}return{commands={write=Q},api=R}
+aa(b,a,c or"")return true end}return{commands={write=aj},api=ak}

@@ -30,8 +30,8 @@ if
 o and o.label then local a=o.label("quit")if a~=""then return a end end;return"^Q"end
 local function v(b,a)
 if a==200 then return"up"elseif
-a==208 then return"down"elseif a==203 then return"left"elseif a==205 then return"right"elseif a==28 then return"enter"elseif u(b,a)then return"esc"end;if type(b)=="number"and b>0 then
-return string.char(b):lower()end;return nil end
+a==208 then return"down"elseif a==203 then return"left"elseif a==205 then return"right"elseif a==28 then return"enter"elseif u(b,a)then return"esc"end;if type(b)=="number"and b>0 and b<256 then return
+string.char(b):lower()end;return nil end
 local function w(a,b)local c=a.T;local function e(y)local z=n.uptime()+y;while n.uptime()<z do
 local A,B,C=n.pullSignal(z-n.uptime())if A==s then return false end end
 return true end

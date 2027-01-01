@@ -136,10 +136,10 @@ d("An ordinary explosion (vanilla rules), with HBM's debris on top.")elseif a.en
 d(string.format("Anti Mass: %d rainbow beams fire off in random directions.",a.beams))end;return c end
 function m.shelter(e,a,d,b,c)local f={dist=b,thick=c}
 if a.kind=="mk5"then
-local g,h=m.wallStop(a.radius,d.nuke,b)f.need=h and nil or g;f.breached=h or g>c;if b>=a.radius then f.need=0
-f.breached=false;f.outside=true end;f.blastRange=b<=a.blast
-if
-a.pulse and b<=a.blast then f.dose=m.dose(b,d.rad*c)end elseif a.sphere or a.kind==u then f.need=nil;f.breached=b<=a.radius
+local g,h=m.wallStop(a.radius,d.nuke,b)f.need=not h and g or nil;f.breached=h or g>c;if b>=a.radius then
+f.need=0;f.breached=false;f.outside=true end
+f.blastRange=b<=a.blast
+if a.pulse and b<=a.blast then f.dose=m.dose(b,d.rad*c)end elseif a.sphere or a.kind==u then f.need=nil;f.breached=b<=a.radius
 f.outside=not f.breached;f.blastRange=a.blast and b<=a.blast or false
 if a.rinse and
 b<=a.radius then f.dose=15000+

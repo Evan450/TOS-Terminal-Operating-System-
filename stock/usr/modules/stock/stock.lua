@@ -5,7 +5,7 @@ if type(e)=="table"and e.key and(
 tonumber(e.count)or 0)>0 then
 local g=d[e.key]
 if not g then
-g={key=e.key,id=e.id,label=e.label or e.id or"?",total=0,stacks=0,sides={},_sideSeen={}}d[e.key]=g;c[#c+1]=g end
+g={key=e.key,id=e.id,label=e.label or e.id or"?",total=0,stacks=0,sides={},_sideSeen={},max=tonumber(e.max)}d[e.key]=g;c[#c+1]=g end
 g.total=g.total+ (tonumber(e.count)or 0)g.stacks=g.stacks+1;local h=e.sideName
 if h and not g._sideSeen[h]then
 g._sideSeen[h]=true;g.sides[#g.sides+1]=h end end end
@@ -44,9 +44,10 @@ function b.totals(a)local c,d,e=0,0,0;for g,f in ipairs(a or{})do
 if not f.absent then
 c=c+ (f.total or 0)e=e+ (f.stacks or 0)d=d+1 end end
 return{items=c,distinct=d,slots=e}end
-function b.numberKey(c,d,a)if a=="back"then return c:sub(1,-2),false end
-if a and
-a:match("^%d$")then return(d and""or c)..a,false end;return c,d end
+function b.numberKey(c,d,a)if not d and#c>=9 and a and a:match("^%d$")then
+return c,false end
+if a=="back"then return c:sub(1,-2),false end
+if a and a:match("^%d$")then return(d and""or c)..a,false end;return c,d end
 function b.encodeWatches(a,c)local d={}for f in pairs(a or{})do d[#d+1]=f end
 table.sort(d)local e={}
 for g,f in ipairs(d)do local h=tonumber(a[f])if h and not
@@ -60,9 +61,13 @@ if i and i>=0 then c[f]=i;if g and g~=""then d[f]=g end end end end;return c,d e
 function b.readWatches(a)if
 not
 (a and a.exists and a.readFile)or not a.exists(b.WATCH_FILE)then return{},{}end
-local d,c=pcall(a.readFile,b.WATCH_FILE)if not d or not c then return{},{}end;return b.decodeWatches(c)end
+local d,c,e=pcall(a.readFile,b.WATCH_FILE)if not d or not c then
+return{},{},tostring(d and e or c or"no answer")end;return b.decodeWatches(c)end
 function b.saveWatches(a,c,d)
 if not(a and a.writeFile)then return false,"no filesystem access"end
 local f,e,g=pcall(a.writeFile,b.WATCH_FILE,b.encodeWatches(c,d))if not f then return false,tostring(e)end
 if e==false or e==nil then return false,tostring(
-g or"the write was refused")end;return true end;return b
+g or"the write was refused")end;return true end
+function b.changeWatch(a,c,d,e)local f,g,h=b.readWatches(a)if h then return nil,
+b.WATCH_FILE.." cannot be read: "..h end
+f[c],g[c]=d,d and e or nil;local i,j=b.saveWatches(a,f,g)if not i then return nil,j end;return f,g end;return b

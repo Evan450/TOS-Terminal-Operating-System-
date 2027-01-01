@@ -19,7 +19,7 @@ b.running and 0x55FF55 or 0xAAAAAA)
 a(string.format("  internet card   %s",b.has_card and"yes"or"NO: serving the cache only"),0xFFFFFF)
 a(string.format("  allowed hosts   %d%s",b.allow_count or 0,
 (b.allow_count or 0)==0 and"  (no fetch is served: edit "..i..")"or""),0xFFFFFF)
-a(string.format("  cache           %d page(s), %d of %d KB",b.cache_entries or 0,math.floor(
+a(string.format("  cache           %d page(s), %d of %d KB",b.cache_entries or 0,math.ceil(
 (b.cache_used or 0)/1024),math.floor((b.cache_max or 0)/1024)),0xFFFFFF)
 if b.public then
 a("  cache readable  by ANYONE IN RANGE: PUBLIC CACHE",0xFF5555)else

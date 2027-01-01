@@ -1,10 +1,10 @@
 return {
 hashes = {
-["/usr/modules/web/init.lua"] = "02fe6ea77652fb7c27ffbd6b136dc1b062e39c5319d5fadf7e6966706acb0e60",
-["/usr/modules/web/render.lua"] = "d7698033a0187d2a0611c3d6f304ac7d496d3789afae8b7fc6d487bc07d3c779",
+["/usr/modules/web/init.lua"] = "420456c159f4104b61b7e5ae33e4c59b65fa6879cc8e7364ff7c890a2c32854f",
+["/usr/modules/web/render.lua"] = "b08fd8149696193d11aec27413a88b5bcd670a845bccf2fcae52724ea7a99ed9",
 },
 name = "web",
-version = "1.1.0",
+version = "1.2.1",
 kind = "command",
 category = "network",
 description = "Text-mode browser: headings, paragraphs, lists, links and <pre>, read with this machine's internet card or a trusted peer's webproxy.",

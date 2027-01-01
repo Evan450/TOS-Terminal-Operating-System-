@@ -20,15 +20,19 @@ print(string.format(" worker bridge:        %s",a.bridge_enabled and
 (tostring(a.bridge_workers).." OpenOS worker(s)")or"off (inline)"))
 print(string.format(" inflight assignments: %d",a.inflight_assignments))
 print(string.format(" uptime:               %.1fs",a.uptime))
-print(string.format(" errors last min:      %d",a.errors_last_min))elseif f=="workers"then local a=g.workers()or{}
-if#a==0 then
+print(string.format(" errors last min:      %d",a.errors_last_min))elseif f=="workers"then local b=g.workers()or{}
+if#b==0 then
 print("No OpenOS workers registered (bridge off or none have joined).")
 print("Enable it in /etc/cluster-manager.cfg (worker_bridge_enabled +")
 print("worker_bridge_secret), then start each worker with a matching secret.")return end
-print(string.format(" %-12s %-4s %-12s %s","address","id","state","host"))
-for c,b in ipairs(a)do
-print(string.format(" %-12s %-4s %-12s %s",tostring(b.addr):sub(1,12),tostring(b.id),tostring(b.state),tostring(
-b.hostname or"?")))end elseif f=="drain"then g.drain()
+print(string.format(" %-12s %-4s %-12s %s","address","id","state","host"))local a=false
+for d,c in ipairs(b)do local e=(c.rev or 2)<2;a=a or e
+print(
+string.format(" %-12s %-4s %-12s %s",tostring(c.addr):sub(1,12),tostring(c.id),tostring(c.state),tostring(
+c.hostname or"?")).. (e and" *"or""))end
+if a then
+print(" * runs an older cluster-worker.lua: a task there gives back what it")
+print("   prints, never what it returns. Copy the new file to that machine.")end elseif f=="drain"then g.drain()
 print("draining (Master will be notified on next heartbeat)")elseif f=="undrain"then g.undrain()
 print("undrained (resumed accepting work)")elseif f=="pair"then local a=i[2]local b=i[3]
 if not a or not b then

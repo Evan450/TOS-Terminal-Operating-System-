@@ -1,12 +1,12 @@
 return {
 hashes = {
 ["/etc/rc.d/mail.lua"] = "0741ded89a5de836ee443e36f3ce4b2e8a1bb2da404927ef6f2c177ece4944da",
-["/usr/lib/mail.lua"] = "647b78949cccce08137c525ac1f2cc31b895f8c2d7d44238b0a6dd84acf9351f",
-["/usr/lib/mailapp.lua"] = "a73c96fce8a96e01d20a7be4dfb79ae112c7fadefcd61e0bc96d87e7ee576261",
-["/usr/lib/mailui.lua"] = "9823d62a54c2edc078cf3554fcf66ae4a5e7d091ff8bea41195c646e258e3e4c",
+["/usr/lib/mail.lua"] = "05acec8c9034692b4ab63ab61c345d0a4c764959b5c9a62dac99652365217c7c",
+["/usr/lib/mailapp.lua"] = "58e487a4ed6ce8e5148ab7691395520a6598673b3a6246430a49c9ead2d06b14",
+["/usr/lib/mailui.lua"] = "51cb451df6611e340b843dbbb8a1ba30e22860a677e1ce04b2fa30778934994a",
 },
 name = "mail",
-version = "1.0.1",
+version = "1.0.2",
 kind = "service",
 category = "network",
 description = "Mesh email: store-and-forward mailbox, end-to-end sealed, with an inbox tab + CLI TUI.",

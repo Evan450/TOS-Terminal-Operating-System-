@@ -1,9 +1,9 @@
 return {
 hashes = {
-["/usr/modules/tape/init.lua"] = "e2bc83560983ababe1029e32a5ee43130f5f8b268c04a37d4d15ed6af1b490e6",
+["/usr/modules/tape/init.lua"] = "88c25ed233c4c7b12077380b87bf4b3d00cbfe89d1c4cd1f8712f0d165a620be",
 },
 name = "tape",
-version = "2.3.3",
+version = "2.3.4",
 kind = "command",
 category = "storage",
 description = "General Computronics tape control: data archive/restore + audio playback + raw I/O + device state.",

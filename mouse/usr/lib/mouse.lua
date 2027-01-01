@@ -15,4 +15,4 @@ function c.inside(a,b,e)return b>=
 a.x and b<=a.x+a.w-1 and e>=a.y and
 e<=a.y+a.h-1 end;function c.hit(a,b,e)
 for g,f in ipairs(a)do if c.inside(f,b,e)then return f.payload,f end end;return nil end
-c._VERSION="1.1.0"return c
+c._VERSION="1.1.1"return c

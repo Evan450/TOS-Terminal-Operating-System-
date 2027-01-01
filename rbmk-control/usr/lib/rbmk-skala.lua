@@ -10,41 +10,47 @@ function A.localSource(a)local b=require("rbmk-cmd")a=a or
 b.loadCfg()local c=y.mergeLimits(a.limits)
 local d=y.mergeGrid(a.grid)local j=b.activeProfile(a)
 local e={kind="local",limits=c,grid=d,name=a.name or"rbmk"}local f,g
-local function k()local l=b.candidates(j)if#l==0 then
-return false,"no console found -- run `rbmk survey`"end;local m=l[1]
-if a.address then for q,p in ipairs(l)do
-if tostring(p.address):sub(1,
-#a.address)==a.address then m=p end end end;g=y.bind(j,b.methodsOf(m.address))
-local o,n=pcall(D.proxy,m.address)
-if not o or not n then return false,"cannot open the console proxy"end;f=n;return true end;local h,i=0,nil
-function e.poll(l)if not f then local r,s=k()
-if not r then return
-{name=e.name,level="scram",why={s},snap={},cols={},grid=d,limits=c,seq=h,at=l,stale=true}end end
-h=h+1;local n,o=b.read(f,g)local m;if n.temp~=nil then i,m=l,0 else
-m=i and(l-i)or(c.staleAfter+1)end;local p,q=y.evaluate(n,c,m)return
-{name=e.name,level=p,why=q,snap=n,cols=o or
-b.readColumns(f,g,d),grid=d,limits=c,seq=h,at=l,stale=(m> (c.staleAfter or 5)),binding=g}end;return e end
-function A.netSource(a)a=a or{}local e=y.mergeLimits(a.limits)local c=
+local function k()local l,n=b.console(a,j)if not l then
+return false,n.." -- run `rbmk survey`"end
+g=y.bind(j,b.methodsOf(l.address))local o,m=pcall(D.proxy,l.address)if not o or not m then
+return false,"cannot open the console proxy"end;f=m;return true end;local h,i=0,nil
+function e.poll(l)if not f then local s,t=k()
+if not s then return
+{name=e.name,level="scram",why={t},snap={},cols={},grid=d,limits=c,seq=h,at=l,stale=true}end end
+h=h+1;local q,r=b.read(f,g)local p;if q.temp~=nil then i,p=l,0 else
+p=i and(l-i)or(c.staleAfter+1)end;local n,o=y.evaluate(q,c,p)
+local m=b.service()if m.running and m.scramFailed then n="scram"
+table.insert(o,1,"SCRAM FAILED, trying again: "..
+tostring(m.scramError))end
+if not m.running or
+m.scrammed then if n=="ok"then n="warn"end
+table.insert(o,1,
+m.running and b.scrammed(m)or"the service is not running: nothing shuts this reactor down by itself")end;if m.running and m.cfgBad then if n=="ok"then n="warn"end
+o[#o+1]="/etc/rbmk.cfg is damaged: the built-in limits are in force"end;return
+{name=e.name,level=n,why=o,snap=q,cols=r or
+b.readColumns(f,g,d),grid=d,limits=c,seq=h,at=l,stale=(p> (c.staleAfter or 5)),binding=g}end;return e end
+function A.netSource(a)a=a or{}local d=y.mergeLimits(a.limits)local e=
 tonumber(a.telemetryPort)or y.TELEMETRY_PORT
-local f={kind="net",limits=e,port=c}local b,g,h;local d={}
-for i in
-(D and D.list and D.list("modem")or function()return nil end)do local k,j=pcall(D.proxy,i)if k and j and j.open then pcall(j.open,c)
-d[#d+1]=j end end;f.modems=#d
+local c={kind="net",limits=d,port=e}local b,f,g
+local function h(i)local j=0;for k in
+(D and D.list and D.list("modem")or function()return nil end)do local m,l=pcall(D.proxy,k)
+if m and l and l[i]then pcall(l[i],e)j=j+1 end end
+c.modems=j end;h("open")
 if B and B.on then
-h=B.on("modem_message",function(j,j,j,i,j,...)if i~=c then return end
-local k=y.decodeWire(...)if not k then return end;b=k;g=E and E.uptime()or 0 end,"rbmk.skala")end
-function f.close()
-if h and B and B.off then pcall(B.off,"modem_message",h)end;for j,i in ipairs(d)do pcall(i.close,c)end end
-function f.poll(i)local l=y.frameStale(b and b.seq,g,i,e.staleAfter)
-if
-not b then
+g=B.on("modem_message",function(j,j,j,i,j,...)if i~=e then return end
+local k=y.decodeWire(...)if not k then return end;b=k;f=E and E.uptime()or 0 end,"rbmk.skala")end;function c.close()
+if g and B and B.off then pcall(B.off,"modem_message",g)end;h("close")end
+function c.poll(i)
+h("open")local l=y.frameStale(b and b.seq,f,i,d.staleAfter)
+if not b then
 return
-{name="(no signal)",level=J,why={#d==0 and"no modem on this machine"or
-("listening on port "..c.." -- no frames yet")},snap={},cols={},grid=y.mergeGrid(a.grid),limits=e,seq=0,at=i,stale=true}end;local j,k={},y.mergeGrid(a.grid)
+{name="(no signal)",level=J,why={
+c.modems==0 and"no modem on this machine"or
+("listening on port "..e.." -- no frames yet")},snap={},cols={},grid=y.mergeGrid(a.grid),limits=d,seq=0,at=i,stale=true}end;local j,k={},y.mergeGrid(a.grid)
 if b.cols then
 local m,n=y.unpackColumns(b.cols,x.PARAMS)if m then j,k=m,y.mergeGrid(n)end end
 return
-{name=b.name,level=b.level,why=b.why or{},snap={temp=b.temp,flux=b.flux,steam=b.steam,water=b.water,rodDepth=b.rodDepth,fuel=b.fuel},cols=j,grid=k,limits=e,seq=b.seq,at=g,stale=l}end;return f end
+{name=b.name,level=b.level,why=b.why or{},snap={temp=b.temp,flux=b.flux,steam=b.steam,water=b.water,rodDepth=b.rodDepth,fuel=b.fuel},cols=j,grid=k,limits=d,seq=b.seq,at=f,stale=l}end;return c end
 local H={ok=0x00FF00,warn=0xFFAA00,scram=0xFF0000,unknown=0x888888}
 local function I(a)local c,b=pcall(a.getTheme)
 if c and type(b)=="table"then return b end
@@ -76,7 +82,9 @@ local s=select(1,x.bandOf(r,f,e.limits))if a.numeric then l,m,n=x.cellText(r),s,
 l,m,n=string.rep("\226\150\136",math.min(a.cellW,4)),s,b.bg end end;if a.numeric and#l<a.cellW then l=l.." "end
 w(c,o,j,l,m,n)
 if
-d.cur and d.cur.x==k and d.cur.y==i and q then w(c,o,j,l:sub(1,a.cellW),0x000000,m)end end end end
+d.cur and d.cur.x==k and d.cur.y==i and q then local r=math.min(a.cellW,4)
+w(c,o,j,a.numeric and l:sub(1,a.cellW)or"[".. (" "):rep(
+r-2).."]",0x000000,m)end end end end
 local function N(c,a,b,e,d)if not b.railX then return end;local g,h=b.railX,b.railW
 for i=b.rulerY,b.statusY-1 do w(c,g-1,i,string.rep(" ",
 h+1),a.dim,a.bg)end;local f=b.rulerY
@@ -95,8 +103,8 @@ w(b,g,f,"REACTOR PARAMETERS",a.title,a.bg)f=f+2
 for j,i in ipairs(x.readout(c.snap,nil,e.param,c.limits))do
 local k=x.param(i.key)
 w(b,g,f,string.format("  %s  %-10s",i.key,k and k.label or""),a.fg,a.bg)w(b,g+16,f,i.text:sub(3),i.color,a.bg)f=f+1 end;f=f+1;w(b,g,f,"LIMITS",a.title,a.bg)f=f+1;local h={}for i in
-pairs(c.limits or{})do h[#h+1]=i end;table.sort(h)for j,i in ipairs(h)do if f>=
-d.statusY-1 then break end
+pairs(c.limits or{})do h[#h+1]=i end;table.sort(h)for j,i in ipairs(h)do if
+f>=d.statusY then break end
 w(b,g,f,string.format("  %-12s %s",i,tostring(c.limits[i])),a.dim,a.bg)f=f+1 end end
 local function P(b,c,d,a,e)local f=d.rulerY+1;local g=H[a.level]or c.dim
 if a.stale then g=0xFF00FF end
@@ -144,6 +152,8 @@ w(a,1,1,(
 H[b.level]or e.fg,e.bg)local i=3
 for k,j in ipairs(x.readout(b.snap,nil,c.param,b.limits))do if i>h-2 then
 break end;w(a,2,i,j.text,j.color,e.bg)i=i+1 end
+for k,j in ipairs(b.why or{})do if i>=h-1 then break end;i=i+1;w(a,2,i,("* "..j):sub(1,g-2),
+H[b.level]or e.fg,e.bg)end
 w(a,1,h,(f.why or"screen too small"):sub(1,g),e.dim,e.bg)return f end;if a.beginFrame then pcall(a.beginFrame)end
 pcall(a.clear,e.bg)L(a,e,f,b,c,d.srcKind)
 if c.page=="map"then M(a,e,f,b,c)N(a,e,f,b,c)elseif
@@ -151,38 +161,39 @@ c.page=="panel"then O(a,e,f,b,c)elseif c.page=="alarms"then P(a,e,f,b,c)elseif c
 Q(a,e,f,b,c)end;R(a,e,f,b,c,d.interactive)
 if a.endFrame then pcall(a.endFrame)end;return f end;local C={UP=200,DOWN=208,LEFT=203,RIGHT=205,TAB=15,ESC=1}
 function A.run(a)a=a or{}local g=
-a.display or a.D;local j=a.event or B
+a.display or a.D;local k=a.event or B
 local m=a.o or function()end;if not g then m("No display available.")return end
-local k=require("rbmk-cmd")local d=a.cfg or k.loadCfg()local n=a.mode or"auto"local e
+local i=require("rbmk-cmd")local d=a.cfg or i.loadCfg()local n=a.mode or"auto"local e
 if n=="net"then
-e=A.netSource(d)elseif n=="local"then e=A.localSource(d)else
-local s=k.candidates(k.activeProfile(d))
-e=(#s>0)and A.localSource(d)or A.netSource(d)end;local f,i={},{}
+e=A.netSource(d)elseif n=="local"then e=A.localSource(d)else local s=i.activeProfile(d)
+local t=i.console(d,s)e=(t and i.readable(t,s))and A.localSource(d)or
+A.netSource(d)end;local f,j={},{}
 if a.wallMode and F and F.list and F.displayProxy then
 local s=F.list()
 f=z.plan(#s,d.wall,function(t)return x.param(t)~=nil end)
-for t,u in ipairs(s)do i[t]=F.displayProxy(u.index)or g end end;if#f==0 then
-f=z.plan(1,d.wall,function(s)return x.param(s)~=nil end)i={g}end
+for t,u in ipairs(s)do j[t]=F.displayProxy(u.index)or g end end;if#f==0 then
+f=z.plan(1,d.wall,function(s)return x.param(s)~=nil end)j={g}end
 local b={page=f[1].page,param=x.param(f[1].param)or
 x.PARAMS[1],cur={x=1,y=1},series={}}
-local function o(s)if coroutine.isyieldable and coroutine.isyieldable()then return
-coroutine.yield()end;if j and j.pull then
-return j.pull(s)end;return E.pullSignal(s)end
+local function o(s)
+if coroutine.isyieldable and coroutine.isyieldable()then
+local t=package.loaded["kernel.process"]if t and t.promptWait then return t.promptWait()end;return
+coroutine.yield()end;if k and k.pull then return k.pull(s)end;return E.pullSignal(s)end
 local p=math.max(0.25,tonumber(d.pollInterval)or 1)local l,h,c=true,0,nil
 local q,r=pcall(function()
-while l do local u=E.uptime()
-if u>=h or not c then c=e.poll(u)or c
-h=u+p;for W,V in ipairs(x.PARAMS)do
+while l do local v=E.uptime()
+if v>=h or not c then c=e.poll(v)or c
+h=v+p;for W,V in ipairs(x.PARAMS)do
 b.series[V.key]=z.push(b.series[V.key],c.snap and c.snap[V.field],240)end end;local S=z.effective(f,c.level,c.stale)
 for V,W in ipairs(S)do
 local X={page=(V==1)and(
 W.overridden and W.page or b.page)or W.page,param=(
 V==1)and b.param or
 (x.param(W.param)or x.PARAMS[1]),cur=(V==1)and b.cur or nil,series=b.series}
-A.drawPane(i[V]or g,c,X,{srcKind=e.kind,interactive=(V==1)})end;local T=math.max(0.05,h-E.uptime())local v,U,t,s=o(T)
+A.drawPane(j[V]or g,c,X,{srcKind=e.kind,interactive=(V==1)})end;local T=math.max(0.05,h-E.uptime())local u,U,t,s=o(T)
 if
-v=="key_down"then
-local V=(type(t)=="number"and t>0)and
+u=="key_down"then
+local V=(type(t)=="number"and t>0 and t<256)and
 string.char(t):upper()or""
 if V=="Q"or s==C.ESC or K(t,s,true)then l=false elseif x.param(V)then
 b.param=x.param(V)elseif s==C.TAB then
@@ -190,7 +201,8 @@ for W,X in ipairs(z.PAGES)do if X.id==b.page then
 b.page=z.PAGES[(W%#z.PAGES)+1].id;break end end elseif V>="1"and V<="4"and z.PAGES[tonumber(V)]then
 b.page=z.PAGES[tonumber(V)].id elseif s==C.LEFT then b.cur.x=math.max(1,b.cur.x-1)elseif s==C.RIGHT then b.cur.x=math.min(c.grid.w,
 b.cur.x+1)elseif s==C.UP then
-b.cur.y=math.max(1,b.cur.y-1)elseif s==C.DOWN then b.cur.y=math.min(c.grid.h,b.cur.y+1)end;h=0 elseif v=="touch"then local W,X=t,s;local Y,Z=g.getSize()local _=x.layout(Y,Z,c.grid)
-local V,aa=x.cellAt(_,W,X,c.grid)if V then b.cur.x,b.cur.y=V,aa;h=0 end elseif v=="interrupted"then l=false end end end)if e.close then pcall(e.close)end;for t,s in ipairs(i)do local u=I(s)
+b.cur.y=math.max(1,b.cur.y-1)elseif s==C.DOWN then b.cur.y=math.min(c.grid.h,b.cur.y+1)end;h=0 elseif u=="touch"then local W,X=t,s;local Y,Z=g.getSize()local _=x.layout(Y,Z,c.grid)
+local V,aa=x.cellAt(_,W,X,c.grid)if V then b.cur.x,b.cur.y=V,aa;h=0 end elseif u=="interrupted"or
+u=="tos_interrupt"then l=false end end end)if e.close then pcall(e.close)end;for t,s in ipairs(j)do local u=I(s)
 pcall(s.clear,u.bg)end;if not q then
 m("Panel error: "..tostring(r))end end;return A

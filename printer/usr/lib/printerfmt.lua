@@ -6,8 +6,12 @@ local c=pcall(function()
 for e,d in utf8.codes(a)do b[#b+1]=d end end)if c then return b end;b={}end;for c=1,#a do b[c]=a:byte(c)end;return b end
 function g.width(a)if type(a)~=h then return 0 end;local b=0;for e,d in ipairs(i(a))do
 b=b+ (j[d]or k)end;return b end
-function g.charCount(a)if type(a)~=h then return 0 end;return#i(a)end
-function g.sanitize(a,b)if type(a)~=h then return""end;b=b or{}
+function g.charCount(a)if type(a)~=h then return 0 end;return#i(a)end;function g.cut(a,b)if g.charCount(a)<=b then return a end
+return a:sub(1,
+(
+utf8 and utf8.len(a)and utf8.offset(a,b+1)or b+1)-1)end
+function g.sanitize(a,b)if
+type(a)~=h then return""end;b=b or{}
 local c=tonumber(b.tabWidth)or 4
 a=a:gsub("\t",string.rep(" ",math.max(1,math.min(16,c))))a=a:gsub("[%z\1-\31\127]","")if b.strip then
 a=a:gsub("\194\167.","")end;return a end

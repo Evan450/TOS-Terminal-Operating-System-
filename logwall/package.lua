@@ -1,0 +1,28 @@
+return {
+hashes = {
+["/etc/logwall.cfg"] = "935a6c0866713919c42c30db58c1176defa967df7cf688855230dde7587e06a1",
+["/etc/rc.d/logwalld.lua"] = "8f576b8cb04513fb040cf3300c48c2f6595ba76f4d64365bcc39303bc35d0228",
+["/usr/lib/logwalld.lua"] = "f748e53d3c04fd5f39759dc8b01b5f29b75b78bee51526d6ac2d6bd617c41a31",
+["/usr/modules/logwall/init.lua"] = "16f69e1d0f7dff47470f453b785ccb4d1f89118c2e8494ebebd951ce12f1b1fe",
+["/usr/modules/logwall/view.lua"] = "92cf017004e8336f6dd94b743243d39e9b4b1cc92eb47e9e8c23cba834a6c5d5",
+},
+name = "logwall",
+version = "1.0.0",
+kind = "service",
+category = "network",
+description = "A log wall: one screen that scrolls this machine's log and the log lines its trusted peers send it.",
+author = "Strata Systems",
+files = {
+"/usr/lib/logwalld.lua",
+"/etc/rc.d/logwalld.lua",
+"/etc/logwall.cfg",
+"/usr/modules/logwall/init.lua",
+"/usr/modules/logwall/view.lua",
+},
+commands = { logwall = "/usr/modules/logwall/init.lua" },
+capabilities = { "component", "ipc:logwall" },
+fullscreen = true,
+background = "freeze",
+service = { defaultState = "disabled" },
+requires = {},
+}

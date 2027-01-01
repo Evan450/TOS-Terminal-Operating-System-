@@ -1,536 +1,597 @@
 
-local av,aw,ax,ay,az,am,ab,af,ai,aq="Cannot scan: ","Custom Nuke","New place","\226\150\146","blast damage","config","custom","design","shelter","string"local an=require("component")local aA=require("computer")
-local X=require("warhead.model")local _=require("warhead.report")local W=X.D;local ac=X.num;local V={}local ad;do
-local a,b=pcall(require,"shell.keys")ad=a and b or nil end;local function aj(b,a)if ad and ad.is then return
-ad.is("quit",b,a)end
+local aC,aD,aE,aF,as,ae,ai,al,at="Cannot scan: ","Custom Nuke","\226\150\146","blast damage","config","custom","design","shelter","string"local au=require("component")local aG=require("computer")
+local aa=require("warhead.model")local ad=require("warhead.report")local Z=aa.D;local ag=aa.num;local X={}local ah;do
+local a,b=pcall(require,"shell.keys")ah=a and b or nil end;local function ao(b,a)if ah and ah.is then return
+ah.is("quit",b,a)end
 return b==17 or a==68 or a==1 end
-local function ao()if ad and ad.label then
-local a=ad.label("quit")if a~=""then return a end end;return"^Q"end
-local Y={ENTER=28,BACK=14,DEL=211,TAB=15,UP=200,DOWN=208,LEFT=203,RIGHT=205,PGUP=201,PGDN=209,HOME=199,END=207}local function aa(a)local b=0
+local function ap()if ah and ah.label then
+local a=ah.label("quit")if a~=""then return a end end;return"^Q"end
+local _={ENTER=28,BACK=14,DEL=211,TAB=15,UP=200,DOWN=208,LEFT=203,RIGHT=205,PGUP=201,PGDN=209,HOME=199,END=207}local function ac(a)local b=0
 for c=1,#a do local d=a:byte(c)if d<0x80 or d>=0xC0 then b=b+1 end end;return b end
-local function ap(c,d,e)local b,a={},0
+local function am(c,d,e)local b,a={},0
 for f=1,#c do
 local g=c:byte(f)if g<0x80 or g>=0xC0 then a=a+1;b[a]=f end end;b[a+1]=#c+1;d,e=math.max(1,d),math.min(a,e)
 if d>e then return""end;return c:sub(b[d],b[e+1]-1)end
-local function Z(a,b)a=tostring(a or"")local c=aa(a)if c>b then return ap(a,1,b)end;return a..string.rep(" ",
-b-c)end;V.ulen,V.pad=aa,Z
-function V.fitKeys(b,a,c)local e=" \194\183 "local d={}for g,f in ipairs(b)do d[#d+1]=f
-if aa(
+local function ab(a,b)a=tostring(a or"")local c=ac(a)if c>b then return am(a,1,b)end;return a..string.rep(" ",
+b-c)end;X.ulen,X.pad=ac,ab
+function X.fitKeys(b,a,c)local e=" \194\183 "local d={}for g,f in ipairs(b)do d[#d+1]=f
+if ac(
 table.concat(d,e)..e..a)>c then d[#d]=nil;break end end;if#d==0 then return a end;return
 table.concat(d,e)..e..a end
-function V.wrap(a,b,c)if aa(a)<=b then return{a}end;local h,i=0,a;local e=
+function X.wrap(a,b,c)if ac(a)<=b then return{a}end;local h,i=0,a;local e=
 not c and a:match("^(%u%l+ +)%S")or nil;if e and#e<=12 then
 h=math.min(#e,math.floor(b/4))i=a:sub(#e+1)else e=nil end
 local f,d={},e or""local g=true
 for j in i:gmatch("%S+")do
-local k=g and(d..j)or(d.." "..j)if aa(k)>b and not g then f[#f+1]=d;d=string.rep(" ",h)..j else
-d=k end;g=false end;if d~=""then f[#f+1]=d end;return f end;local aB=".warhead"
-function V.newSettings()return{cfg={},designs={},order={},places={}}end
-function V.parseSettings(a)local b=V.newSettings()if type(a)~=aq then return b end
+local k=g and(d..j)or(d.." "..j)if ac(k)>b and not g then f[#f+1]=d;d=string.rep(" ",h)..j else
+d=k end;g=false end;if d~=""then f[#f+1]=d end;return f end;local aH=".warhead"
+function X.newSettings()return{cfg={},designs={},order={},places={}}end
+function X.parseSettings(a)local b=X.newSettings()if type(a)~=at then return b end
 for c in
 (a.."\n"):gmatch("(.-)\r?\n")do local d,f=c:match("^cfg (%S+) (%S+)$")if
-d and W.CONFIG[d]~=nil then
-if W.CONFIG_BOOL[d]then b.cfg[d]=(f=="true")else b.cfg[d]=tonumber(f)end end
+d and Z.CONFIG[d]~=nil then
+if Z.CONFIG_BOOL[d]then b.cfg[d]=(f=="true")else b.cfg[d]=tonumber(f)end end
 local e,h=c:match("^design ([^\t]+)\t(.*)$")
 if e then local l={}local k=0
 for m in(h..","):gmatch("([^,]*),")do k=k+1
-if k>W.CUSTOM_SLOTS then break end;if m~="-"and m~=""and
-(X.byKey[m]or m==W.DROP_UPGRADE.key)then l[k]=m end end
+if k>Z.CUSTOM_SLOTS then break end;if m~="-"and m~=""and
+(aa.byKey[m]or m==Z.DROP_UPGRADE.key)then l[k]=m end end
 if not b.designs[e]then b.order[#b.order+1]=e end;b.designs[e]=l end;local g,i,j=c:match("^place (%-?%d+) (%-?%d+) (.+)$")if g then
 b.places[#
 b.places+1]={dx=tonumber(g),dz=tonumber(i),name=j}end end;return b end
-function V.serializeSettings(a)local b={"WARHEAD1"}local c={}
+function X.serializeSettings(a)local b={"WARHEAD1"}local c={}
 for d in pairs(a.cfg)do c[#c+1]=d end;table.sort(c)for e,d in ipairs(c)do b[#b+1]="cfg "..
 d.." "..tostring(a.cfg[d])end
 for e,d in
 ipairs(a.order)do local f=a.designs[d]
 if f then local g={}
-for h=1,W.CUSTOM_SLOTS do local i=f[h]g[h]=
+for h=1,Z.CUSTOM_SLOTS do local i=f[h]g[h]=
 (type(i)=="table"and i.key)or i or"-"end
 b[#b+1]="design "..d.."\t"..table.concat(g,",")end end;for e,d in ipairs(a.places)do
 b[#b+1]=string.format("place %d %d %s",d.dx,d.dz,d.name)end;return
 table.concat(b,"\n").."\n"end
-local function ar()if not(fs and fs.home)then return nil end
+local function ax()if not(fs and fs.home)then return nil end
 local b,a=pcall(fs.home)
-if not b or type(a)~=aq or a=="/tmp"then return nil end;return a.."/"..aB end
-local function as()local a=ar()if a and fs.exists and fs.exists(a)then
-local c,b=pcall(fs.readFile,a)
-if c and type(b)==aq then return V.parseSettings(b)end end;return
-V.newSettings()end
-local function ae(a)local c=ar()if not c or not fs.writeFile then
-return false,"no home directory to save in"end
-local d,b,e=pcall(fs.writeFile,c,V.serializeSettings(a))if not d then return false,tostring(b)end
+if not b or type(a)~=at or a=="/tmp"then return nil end;return a.."/"..aH end;local an
+local function av()local a=ax()an=nil
+if a and fs.exists and fs.exists(a)then
+local c,b,d=pcall(fs.readFile,a)
+if c and type(b)==at then return X.parseSettings(b)end;an=tostring(c and d or b)end;return X.newSettings()end
+local function aw(a)local c=ax()if not c or not fs.writeFile then
+return false,"no home directory to save in"end;if an then return false,
+"the settings already there cannot be read ("..an..")"end
+local d,b,e=pcall(
+fs.writeFileAtomic or fs.writeFile,c,X.serializeSettings(a))if not d then return false,tostring(b)end
 if b==false or b==nil then return false,tostring(
-e or"the write was refused")end;return true end
-function V.cleanName(a)
-a=tostring(a or""):gsub("[%c]"," "):gsub("^%s+",""):gsub("%s+$","")if aa(a)>24 then a=ap(a,1,24)end;return a end
-function V.catalogue()
-local a={{group=aw,kind=ab,key=ab,name="Custom Nuke (designer)"}}for d,c in ipairs(W.BOMBS)do
-a[#a+1]={group="Bombs",kind="bomb",key=c.key,name=c.name,ref=c}end;for c,b in ipairs(W.MISSILES)do
-a[#a+1]={group="Missiles",kind="missile",key=b.key,name=b.name,ref=b}end;for c,b in ipairs(W.WARHEADS)do
+e or"the write was refused")end;return true end;X.MOST=100000;function X.whole(a,b)local c=tonumber(a or"")
+c=c and math.tointeger(c)
+return c and c>=b and c<=X.MOST and c or nil end;local function ay(a)return
+
+a and a>0 and a<256 and string.char(a):lower()or""end
+function X.cleanName(a)
+a=tostring(
+a or""):gsub("[%c]"," "):gsub("^%s+",""):gsub("%s+$","")if ac(a)>24 then a=am(a,1,24)end;return a end
+function X.catalogue()
+local a={{group=aD,kind=ae,key=ae,name="Custom Nuke (designer)"}}for d,c in ipairs(Z.BOMBS)do
+a[#a+1]={group="Bombs",kind="bomb",key=c.key,name=c.name,ref=c}end;for c,b in ipairs(Z.MISSILES)do
+a[#a+1]={group="Missiles",kind="missile",key=b.key,name=b.name,ref=b}end;for c,b in ipairs(Z.WARHEADS)do
 a[#a+1]={group="Missile warheads",kind="missile",key=b.key,name=b.name,ref=b}end;return a end
-function V.find(a)if type(a)~=aq or a==""then return nil end;local b=a:lower()
-local c=V.catalogue()for e,d in ipairs(c)do if d.key==b then return d end end;for e,d in ipairs(c)do if
+function X.find(a)if type(a)~=at or a==""then return nil end;local b=a:lower()
+local c=X.catalogue()for e,d in ipairs(c)do if d.key==b then return d end end;for e,d in ipairs(c)do if
 d.name:lower()==b then return d end end;for e,d in ipairs(c)do if
 d.name:lower():find(b,1,true)then return d end end;return nil end
-function V.outcome(a,b,c)
-if a.kind==ab then local e,f=X.stages(c or{},b)
-local d=X.customOutcome(e,b)d.name=aw;d.fall=f.fall;return d,e,f elseif a.kind=="bomb"then
-return X.bombOutcome(a.ref,b)end;return X.missileOutcome(a.ref,b)end
-local function ak()local b,a=pcall(require,"peripheral.inventory")if not b or
+function X.outcome(a,b,c)
+if a.kind==ae then local e,f=aa.stages(c or{},b)
+local d=aa.customOutcome(e,b)d.name=aD;d.fall=f.fall;return d,e,f elseif a.kind=="bomb"then
+return aa.bombOutcome(a.ref,b)end;return aa.missileOutcome(a.ref,b)end
+local function aq()local b,a=pcall(require,"peripheral.inventory")if not b or
 type(a)~="table"or not a.sides then
 return nil,"no transposer or inventory controller attached"end
 if a.available and
-not a.available()then return nil,"no transposer or inventory controller attached"end;return a end;local aC={bottom=0,down=0,top=1,up=1,north=2,south=3,west=4,east=5}
-local function al(a,b)
+not a.available()then return nil,"no transposer or inventory controller attached"end;return a end;local aI={bottom=0,down=0,top=1,up=1,north=2,south=3,west=4,east=5}
+local function ar(a,b)
 local c,e=a.stacks(b)if not c then return nil,e end;local d={}for g,f in ipairs(c)do
 d[f.slot]={id=f.id,dmg=f.damage,count=f.count,label=f.label}end;return d end
-function V.identify(b,a)if b==W.CUSTOM_SLOTS then return V.find(ab)end;local c,d
+function X.identify(b,a)if b==Z.CUSTOM_SLOTS then return X.find(ae)end;local c,d
 for f,e in
-ipairs(W.BOMBS)do
+ipairs(Z.BOMBS)do
 if e.slots==b then local g=0;for h,i in ipairs(e.parts or{})do
-if X.partMatches(i,a[h])then g=g+1 end end;for h,i in pairs(e.filled or{})do if
-X.partMatches(i,a[h])then g=g+1 end end
+if aa.partMatches(i,a[h])then g=g+1 end end;for h,i in pairs(e.filled or{})do if
+aa.partMatches(i,a[h])then g=g+1 end end
 if e.perCharge then for h=1,e.slots do if
-X.partMatches(e.perCharge,a[h])then g=g+1 end end end;if not d or g>d then c,d=e,g end end end;if not c then return nil end;return V.find(c.key)end
-function V.slotsFromContents(a)local b,c={},{}
-for d=1,W.CUSTOM_SLOTS do local e=a[d]
-if e then local f=X.lookup(e.id,e.dmg)
+aa.partMatches(e.perCharge,a[h])then g=g+1 end end end;if not d or g>d then c,d=e,g end end end;if not c then return nil end;return X.find(c.key)end
+function X.slotsFromContents(a)local b,c={},{}
+for d=1,Z.CUSTOM_SLOTS do local e=a[d]
+if e then local f=aa.lookup(e.id,e.dmg)
 if f then
-b[d]=f.key elseif e.id==W.DROP_UPGRADE.id then b[d]=W.DROP_UPGRADE.key else c[#c+1]={slot=d,label=e.label or
+b[d]=f.key elseif e.id==Z.DROP_UPGRADE.id then b[d]=Z.DROP_UPGRADE.key else c[#c+1]={slot=d,label=e.label or
 e.id}end end end;return b,c end
-function V.stockFromContents(a)local b,c={},0;for e,d in pairs(a)do local f=X.lookup(d.id,d.dmg)
-if f then b[f.key]=(b[f.key]or
-0)+ (d.count or 1)c=c+1 end end;return b,c end
-local function at(b,a)local c=b.sides()
-if#c==0 then return nil,"nothing to read on any side"end;if a then local d=aC[a:lower()]or tonumber(a)for f,e in ipairs(c)do if e.side==d then
+function X.stockFromContents(a)local b,c={},0;for e,d in pairs(a)do local f=aa.lookup(d.id,d.dmg)
+if f then b[f.key]=(
+b[f.key]or 0)+ (d.count or 1)c=c+1 end end;return b,c end
+local function az(b,a)local c=b.sides()
+if#c==0 then return nil,"nothing to read on any side"end;if a then local d=aI[a:lower()]or tonumber(a)for f,e in ipairs(c)do if e.side==d then
 return e end end
 return nil,"no inventory on side "..a end
 return c end
-local U={title=0xFFFF55,fg=0xFFFFFF,dim=0xAAAAAA,hi=0x55FF55,warn=0xFF5555}local function ag(a,b)
-for d,c in ipairs(b)do a(c[1],U[c[2]]or 0xFFFFFF)end end;local function aD()
+local Y={title=0xFFFF55,fg=0xFFFFFF,dim=0xAAAAAA,hi=0x55FF55,warn=0xFF5555}local function aj(a,b)
+for d,c in ipairs(b)do a(c[1],Y[c[2]]or 0xFFFFFF)end end;local function aJ()
 local b=require("warhead.best")local a={}for d,c in ipairs(b.ORDER)do a[#a+1]=c end;a[#a+1]="euph"
 return a,b end
-local function aE(a)local b={}
+local function aK(a)local b={}
 local c,d={},{}
 for f,e in ipairs(a.slots)do
-local g=type(e)=="table"and e.key or e;if not c[g]then d[#d+1]=g end;c[g]=(c[g]or 0)+1 end;for f,e in ipairs(d)do local g=X.byKey[e]
-local h=g and g.name or W.DROP_UPGRADE.name
+local g=type(e)=="table"and e.key or e;if not c[g]then d[#d+1]=g end;c[g]=(c[g]or 0)+1 end;for f,e in ipairs(d)do local g=aa.byKey[e]
+local h=g and g.name or Z.DROP_UPGRADE.name
 b[#b+1]={string.format("  %2d x %s",c[e],h),"fg"}end
 b[#b+1]={string.format("  %d of %d slots. One item per slot is enough; stacks count once.",
-#a.slots,W.CUSTOM_SLOTS),"dim"}return b end
-local function au(a)
-a("warhead — HBM Nuclear Tech nuke designer and simulator ("..W.SOURCE..")",U.title)
-a("  warhead                         the full-screen simulator",U.fg)
-a("  warhead list                    every warhead it knows",U.fg)
-a("  warhead sim <name>              what one would do (e.g. warhead sim tsar)",U.fg)
-a("  warhead best <kind> [radius N] [salt] [stock <side>]",U.fg)
-a("                                  design the best custom nuke",U.dim)
-a("        kinds: tnt nuke hydro bale schrab sol euph",U.dim)
-a("  warhead scan [side]             read a bomb next to a transposer",U.fg)
-a("  warhead shelter <name> <dist> <material> [thick]",U.fg)
-a("  warhead materials               what a shelter can be built from",U.fg)
-a("  warhead config [set K V | reset [K]]   your server's hbm.cfg values",U.fg)end
-local function aF(c,b,a)local e=c[2]
-if e=="set"then local g,h=c[3],c[4]
-if not g or W.CONFIG[g]==nil then b("Unknown key: "..
-tostring(g),U.warn)return end
-if W.CONFIG_BOOL[g]then if h~="true"and h~="false"then
-b(g.." is true or false.",U.warn)return end;a.cfg[g]=(h=="true")else
-local k=tonumber(h)
-if not k or k<0 then b(g.." needs a number.",U.warn)return end;a.cfg[g]=k end;local i,j=ae(a)
-b(i and
+#a.slots,Z.CUSTOM_SLOTS),"dim"}return b end
+local function aA(a)
+a("warhead — HBM Nuclear Tech nuke designer and simulator ("..Z.SOURCE..")",Y.title)
+a("  warhead                         the full-screen simulator",Y.fg)
+a("  warhead list                    every warhead it knows",Y.fg)
+a("  warhead sim <name>              what one would do (e.g. warhead sim tsar)",Y.fg)
+a("  warhead best <kind> [radius N] [salt] [stock <side>]",Y.fg)
+a("                                  design the best custom nuke",Y.dim)
+a("        kinds: tnt nuke hydro bale schrab sol euph",Y.dim)
+a("  warhead scan [side]             read a bomb next to a transposer",Y.fg)
+a("  warhead shelter <name> <dist> <material> [thick]",Y.fg)
+a("  warhead materials               what a shelter can be built from",Y.fg)
+a("  warhead config [set K V | reset [K]]   your server's hbm.cfg values",Y.fg)end
+local function aL(b,c,a)local e=b[2]
+if e=="set"then local g,h=b[3],b[4]if not g or Z.CONFIG[g]==nil then
+c("Unknown key: "..
+tostring(
+g or"(none given)").." (warhead config lists them)",Y.warn)return end
+if
+Z.CONFIG_BOOL[g]then if h~="true"and h~="false"then
+c(g.." is true or false.",Y.warn)return end;a.cfg[g]=(h=="true")else
+local k=X.whole(h,0)if not k then
+c(g.." needs a number, whole and at most "..X.MOST..".",Y.warn)return end;a.cfg[g]=k end;local i,j=aw(a)
+c(i and
 ("Set "..g.." = "..tostring(a.cfg[g]))or("Not saved: "..tostring(j)),
-i and U.hi or U.warn)return elseif e=="reset"then if c[3]then a.cfg[c[3]]=nil else a.cfg={}end
-local g,h=ae(a)
-b(g and"Reset."or("Not saved: "..tostring(h)),
-g and U.hi or U.warn)return end;local f=X.config(a.cfg)local d={}
-for g in pairs(W.CONFIG)do d[#d+1]=g end;table.sort(d)
-b("Config ("..W.SOURCE.." defaults; * = yours):",U.title)for h,g in ipairs(d)do
-b(string.format("  %-22s %-8s%s",g,tostring(f[g]),a.cfg[g]~=nil and" *"or""),
-a.cfg[g]~=nil and U.hi or U.fg)end end
-local function aG(c,a,b)local e,g=ak()if not e then a(av..g..".",U.warn)return end
-local d,h=at(e,c[2])if not d then a(av..h..".",U.warn)return end
+i and Y.hi or Y.warn)return elseif e=="reset"then if b[3]and Z.CONFIG[b[3]]==nil then
+c("Unknown key: "..b[3]..
+" (warhead config lists them)",Y.warn)return end;if b[3]then
+a.cfg[b[3]]=nil else a.cfg={}end;local g,h=aw(a)
+c(g and"Reset."or
+("Not saved: "..tostring(h)),g and Y.hi or Y.warn)return end;local f=aa.config(a.cfg)local d={}
+for g in pairs(Z.CONFIG)do d[#d+1]=g end;table.sort(d)
+c("Config ("..Z.SOURCE.." defaults; * = yours):",Y.title)for h,g in ipairs(d)do
+c(string.format("  %-22s %-8s%s",g,tostring(f[g]),a.cfg[g]~=nil and" *"or""),
+a.cfg[g]~=nil and Y.hi or Y.fg)end end
+local function aM(c,a,b)local e,g=aq()if not e then a(aC..g..".",Y.warn)return end
+local d,h=az(e,c[2])if not d then a(aC..h..".",Y.warn)return end
 if d.side then d={d}end;local f=0
-for j,i in ipairs(d)do local l=al(e,i.side)
-local k=l and V.identify(i.size,l)
+for j,i in ipairs(d)do local l=ar(e,i.side)
+local k=l and X.identify(i.size,l)
 if k then f=f+1
-a(string.format("%s side (%d slots): %s",i.name,i.size,k.name),U.title)local m
-if k.kind==ab then local n,o=V.slotsFromContents(l)local p
-m,p=V.outcome(k,b,n)if m.fall then
-a("  Has the Drop Upgrade: it falls, then goes off where it lands.",U.dim)end;for j,q in ipairs(o)do
-a(string.format("  slot %d holds %s, which adds nothing",q.slot,q.label),U.dim)end else
-m=X.bombOutcome(k.ref,b,l)end;ag(a,_.lines(m,b))a("",U.fg)end end;if f==0 then
-a("No HBM bomb found next to the transposer.",U.warn)end end
-local function aH(b,a,c)local k,h=aD()local i=b[2]local l=false
+a(string.format("%s side (%d slots): %s",i.name,i.size,k.name),Y.title)local m
+if k.kind==ae then local n,o=X.slotsFromContents(l)local p
+m,p=X.outcome(k,b,n)if m.fall then
+a("  Has the Drop Upgrade: it falls, then goes off where it lands.",Y.dim)end;for j,q in ipairs(o)do
+a(string.format("  slot %d holds %s, which adds nothing",q.slot,q.label),Y.dim)end else
+m=aa.bombOutcome(k.ref,b,l)end;aj(a,ad.lines(m,b))a("",Y.fg)end end;if f==0 then
+a("No HBM bomb found next to the transposer.",Y.warn)end end
+local function aN(b,a,c)local k,h=aJ()local i=b[2]local l=false
 for n,d in ipairs(k)do if d==i then l=true end end
 if not l then
-a("Which kind of blast? "..table.concat(k," "),U.warn)for n,d in ipairs(h.ORDER)do
-a(string.format("  %-7s %s",d,h.GOALS[d].name),U.dim)end
-a("  euph    Anti Mass (beams)",U.dim)return end;local g={}local e=3
+a("Which kind of blast? "..table.concat(k," "),Y.warn)for n,d in ipairs(h.ORDER)do
+a(string.format("  %-7s %s",d,h.GOALS[d].name),Y.dim)end
+a("  euph    Anti Mass (beams)",Y.dim)return end;local f={}local e=3
 while b[e]do local d=b[e]
-if d=="radius"then g.radius=tonumber(b[e+1])e=e+1 elseif d==
-"salt"then g.salt=true elseif d=="stock"then local p,r=ak()if not p then
-a("Cannot read stock: "..r..".",U.warn)return end;local o,t=at(p,b[e+1])
+if d=="radius"then f.radius=X.whole(b[e+1],1)if
+not f.radius then
+a("radius needs a whole number: warhead best "..i.." radius 80",Y.warn)return end;e=e+1 elseif d=="salt"then
+f.salt=true elseif d=="stock"then local p,r=aq()if not p then
+a("Cannot read stock: "..r..".",Y.warn)return end;local o,t=az(p,b[e+1])
 if
-not o or not o.side then a("Name the chest's side: stock <side>.",U.warn)return end;local s=al(p,o.side)local q
-g.stock,q=V.stockFromContents(s or{})
-a(string.format("Designing from the %s chest (%d ingredient stacks).",o.name,q),U.dim)e=e+1 end;e=e+1 end;local f,j
-if i=="euph"then f,j=h.designEuph(c,g)else f,j=h.design(i,c,g)end;if not f then
-a("No design: "..tostring(j)..".",U.warn)return end
+not o or not o.side then a("Name the chest's side: stock <side>.",Y.warn)return end;local s=ar(p,o.side)local q
+f.stock,q=X.stockFromContents(s or{})
+a(string.format("Designing from the %s chest (%d ingredient stacks).",o.name,q),Y.dim)e=e+1 else
+a("What is \""..d.."\"? It takes: radius N, salt, stock <side>.",Y.warn)return end;e=e+1 end;local g,j
+if i=="euph"then g,j=h.designEuph(c,f)else g,j=h.design(i,c,f)end;if not g then
+a("No design: "..tostring(j)..".",Y.warn)return end
 a("Best "..
-f.goal.name:lower().." custom nuke:",U.title)ag(a,aE(f))if f.short then
-a("It cannot reach radius "..g.radius.."; this is the most it can do.",U.warn)end;local m=f.outcome;m.name=nil
-ag(a,_.lines(m,c))end
-local function aI(b,a,c,d)local g=V.find(b[2]or"")
-local h,i,j=tonumber(b[3]or""),b[4],tonumber(b[5]or"3")
-if not g or not h or not i then
-a("Usage: warhead shelter <name> <distance> <material> [thickness]",U.warn)
-a("  e.g. warhead shelter tsar 120 concrete 4      (materials: warhead materials)",U.dim)return end;local f=_.mat(i)if not f then
-a("Unknown material: "..i.." (see warhead materials).",U.warn)return end
-local k=V.outcome(g,c,d.designs[d.order[1]or""])local l=X.effects(k,c)
-a(string.format("%s, %s wall %d thick at %d blocks:",g.name,f.name,j,h),U.title)
-ag(a,_.shelterLines(X.shelter(k,l,f,h,j),f,l))end
-local function aJ(b,a)local e=as()local d=X.config(e.cfg)local c=b[1]
+g.goal.name:lower().." custom nuke:",Y.title)aj(a,aK(g))if g.short then
+a("It cannot reach radius "..f.radius.."; this is the most it can do.",Y.warn)end;local m=g.outcome;m.name=nil
+aj(a,ad.lines(m,c))end
+local function aO(b,a,c,d)local g=X.find(b[2]or"")
+local h,i,j=X.whole(b[3],0),b[4],X.whole(b[5]or"3",0)
+if not g or not h or not i or not j then
+a("Usage: warhead shelter <name> <distance> <material> [thickness], in whole blocks",Y.warn)
+a("  e.g. warhead shelter tsar 120 concrete 4      (materials: warhead materials)",Y.dim)return end;local f=ad.mat(i)if not f then
+a("Unknown material: "..i.." (see warhead materials).",Y.warn)return end
+local k=X.outcome(g,c,d.designs[d.order[1]or""])local l=aa.effects(k,c)
+a(string.format("%s, %s wall %d thick at %d blocks:",g.name,f.name,j,h),Y.title)
+aj(a,ad.shelterLines(aa.shelter(k,l,f,h,j),f,l))end
+local function aP(b,a)local e=av()local d=aa.config(e.cfg)local c=b[1]
 if c=="help"or c=="-h"or
-c=="--help"then au(a)elseif c=="list"then local f
-for h,g in ipairs(V.catalogue())do if g.group~=f then
-a(g.group,U.title)f=g.group end
+c=="--help"then aA(a)elseif c=="list"then local f
+for h,g in ipairs(X.catalogue())do if g.group~=f then
+a(g.group,Y.title)f=g.group end
 local i=string.format("  %-18s %s",g.key,g.name)
-if g.kind~=ab then local j=V.outcome(g,d)
+if g.kind~=ae then local j=X.outcome(g,d)
 i=i..
 "  -  "..
-(_.ENGINE[j.engine]or j.engine)..
+(ad.ENGINE[j.engine]or j.engine)..
 (j.radius and(" r"..j.radius)or(j.power and
-(" power "..ac(j.power))or""))end;a(i,U.fg)end elseif c=="sim"then local f=table.concat(b," ",2)
+(" power "..ag(j.power))or""))end;a(i,Y.fg)end elseif c=="sim"then local f=table.concat(b," ",2)
 if
 f:match("^design ")or e.designs[f]then
 local h=e.designs[f]and f or f:gsub("^design ","")local i=e.designs[h]if not i then
-a("No saved design called "..h..".",U.warn)return end
-local j=V.outcome(V.find(ab),d,i)j.name="Custom Nuke \""..h.."\""
-ag(a,_.lines(j,d))return end;local g=V.find(f)if not g or g.kind==ab then
-a("Which warhead? `warhead list` shows them; a saved design is `warhead sim design <name>`.",U.warn)return end
-ag(a,_.lines(V.outcome(g,d),d))elseif c=="best"then aH(b,a,d)elseif c=="scan"then aG(b,a,d)elseif c==ai then aI(b,a,d,e)elseif c=="materials"then
-a("Material             nuke  radiation   (resistance; see README)",U.title)for g,f in ipairs(W.MATERIALS)do
-a(string.format("  %-10s %-24s %8s %8s",f.key,f.name,ac(f.nuke),ac(f.rad)),U.fg)end elseif c==am then aF(b,a,e)else return
+a("No saved design called "..h..".",Y.warn)return true end
+local j=X.outcome(X.find(ae),d,i)j.name="Custom Nuke \""..h.."\""
+aj(a,ad.lines(j,d))return true end;local g=X.find(f)
+if not g or g.kind==ae then
+a("Which warhead? `warhead list` shows them; a saved design is `warhead sim design <name>`.",Y.warn)return true end;aj(a,ad.lines(X.outcome(g,d),d))elseif c=="best"then
+aN(b,a,d)elseif c=="scan"then aM(b,a,d)elseif c==al then aO(b,a,d,e)elseif c=="materials"then
+a("Material             nuke  radiation   (resistance; see README)",Y.title)for g,f in ipairs(Z.MATERIALS)do
+a(string.format("  %-10s %-24s %8s %8s",f.key,f.name,ag(f.nuke),ag(f.rad)),Y.fg)end elseif c==as then aL(b,a,e)else return
 false end;return true end
-local function aK(a)local h=an.list and an.list("gpu")()if not h then
-return nil,"no GPU"end;local i,c=pcall(an.proxy,h)if not i or not c then
-return nil,"cannot open the GPU"end;local d,e=c.getResolution()
-if not d or d<80 or
-e<24 then return nil,
-string.format("the full screen needs 80x24 (this one is %sx%s)",tostring(d),tostring(e))end;local j,f=pcall(c.getDepth)local b=
-(j and type(f)=="number")and(
-f<=1 and 1 or(f<=4 and 2 or 3))or 1
-local k=
+local function aQ(a)local l=au.list and au.list("gpu")()if not l then
+return nil,"no GPU"end;local m,b=pcall(au.proxy,l)if not m or not b then
+return nil,"cannot open the GPU"end;local h,i=b.getResolution()
+if not h or h<80 or
+i<24 then return nil,
+string.format("the full screen needs 80x24 (this one is %sx%s)",tostring(h),tostring(i))end;local n,k=pcall(b.getDepth)local c=
+(n and type(k)=="number")and(
+k<=1 and 1 or(k<=4 and 2 or 3))or 1
+local o=
 
-(b==1)and
+(c==1)and
 {fg=0xFFFFFF,dim=0xFFFFFF,bg=0x000000,border=0xFFFFFF,title=0xFFFFFF,hi=0xFFFFFF,warn=0xFFFFFF,selfg=0x000000,selbg=0xFFFFFF,r1=0xFFFFFF,r2=0xFFFFFF,r3=0xFFFFFF,r4=0xFFFFFF}or
-{fg=0xFFFFFF,dim=0xAAAAAA,bg=0x000000,border=b==2 and 0x55FFFF or 0x00FFFF,title=b==2 and 0xFFFF55 or 0xFFFF00,hi=
-b==2 and 0x55FF55 or 0x00FF00,warn=b==2 and 0xFF5555 or 0xFF4040,selfg=0x000000,selbg=
-b==2 and 0x55FFFF or 0x00FFFF,r1=b==2 and 0xFF5555 or 0xFF3030,r2=
-b==2 and 0xFFAA00 or 0xFF8000,r3=b==2 and 0xFFFF55 or 0xFFE040,r4=b==2 and 0x55FF55 or 0x80C040}local g={W=d,H=e,tier=b,T=k,gpu=c,mono=b==1}function g.set(n,o,p,l,m)if l then
-pcall(c.setForeground,l)end;if m then pcall(c.setBackground,m)end
-pcall(c.set,n,o,p)end
-function g.fill(n,o,p,q,r,l,m)if l then
-pcall(c.setForeground,l)end;if m then pcall(c.setBackground,m)end;pcall(c.fill,n,o,p,q,
-r or" ")end;return g end
-local function ah()local a={aA.pullSignal()}
-if a[1]=="key_down"then return a[3],a[4],a[1]end;if a[1]=="interrupted"then return 17,nil,a[1]end;return nil,nil,a[1]end
-local function aL(a)local c,Q=aK(a)if not c then
-a("warhead: "..Q..". The commands still work: warhead help",0xFF6600)return end;local b,d,o=c.T,c.W,c.H
-local e=as()local j=X.config(e.cfg)local w;local p=V.catalogue()local m,D=1,1;local g="list"
-local q,I=nil,"hi"local k={}local r=nil;local h=1;local n,x,y=50,11,3;for aZ,a_ in ipairs(W.MATERIALS)do
-if a_.key=="concrete"then x=aZ end end;local function l(aZ,a_)q,I=aZ,a_ or"hi"end;local function G(aZ)return
-b[aZ]or b.fg end;local f,i=3,o-2;local z="list"
-local function H()
-local ba=g==af or((g=="map"or
-g==ai)and z==af)local aZ=ba and p[1]or p[m]local a_,bb,bc=V.outcome(aZ,j,k)if
-aZ.kind==ab then
-a_.name=r and("Custom Nuke \""..r.."\"")or aw end;return a_,X.effects(a_,j),bb,bc,aZ end
-local function A(aZ)c.fill(1,1,d,1," ",b.bg,b.border)
-c.set(2,1,Z("WARHEAD  "..aZ,d-30),b.bg,b.border)
-local a_=W.SOURCE.. (next(e.cfg)and" +config"or"")c.set(d-aa(a_),1,a_,b.bg,b.border)
+{fg=0xFFFFFF,dim=0xAAAAAA,bg=0x000000,border=c==2 and 0x55FFFF or 0x00FFFF,title=c==2 and 0xFFFF55 or 0xFFFF00,hi=
+c==2 and 0x55FF55 or 0x00FF00,warn=c==2 and 0xFF5555 or 0xFF4040,selfg=0x000000,selbg=
+c==2 and 0x55FFFF or 0x00FFFF,r1=c==2 and 0xFF5555 or 0xFF3030,r2=
+c==2 and 0xFFAA00 or 0xFF8000,r3=c==2 and 0xFFFF55 or 0xFFE040,r4=c==2 and 0x55FF55 or 0x80C040}local g={W=h,H=i,tier=c,T=o,gpu=b,mono=c==1}local d,j,e,f=nil,{},0xFFFFFF,0x000000
+function g.set(q,p,r,s,t)e,f=
+s or e,t or f
+if d then local u=d[p]if not u then u={}d[p]=u end;local v=#u;u[v+1],u[v+2],u[v+3],u[
+v+4]=q,r,e,f;return end;j[p]=nil;pcall(b.setForeground,e)
+pcall(b.setBackground,f)pcall(b.set,q,p,r)end
+function g.fill(r,p,s,q,t,u,v)if d then local w=(t or" "):rep(s)
+for x=p,p+q-1 do g.set(r,x,w,u,v)end;return end;e,f=u or e,v or f;for w=p,p+q-1 do
+j[w]=nil end;pcall(b.setForeground,e)
+pcall(b.setBackground,f)pcall(b.fill,r,p,s,q,t or" ")end
+function g.show(p)d={}local s,t=pcall(p)local u,q,r=d,nil,nil;d=nil;if not s then error(t,0)end
+for v=1,i do
+local w=u[v]local x=w and table.concat(w,"\1")
+if x and j[v]~=x then j[v]=x
+for y=1,#w,4 do
+if w[
+y+2]~=q then q=w[y+2]pcall(b.setForeground,q)end
+if w[y+3]~=r then r=w[y+3]pcall(b.setBackground,r)end;pcall(b.set,w[y],v,w[y+1])end end end end;return g end
+local function ak(a)local b={aG.pullSignal()}
+if b[1]=="tos_focus"and a then a()end;if b[1]=="key_down"then return b[3],b[4],b[1]end;if
+b[1]=="interrupted"then return 17,nil,b[1]end;return nil,nil,b[1],
+b[1]=="clipboard"and
+type(b[3])==at and utf8.len(b[3])and
+b[3]:gsub("%c","")or nil end
+local function af(a)
+if type(a)~="number"or a<32 or a>=127 and a<160 or a>=
+0xD800 and a<0xF900 then return nil end;return utf8.char(a)end
+local function aB(a)
+if not a:find("[\128-\255]")then return a:lower()end;local c,b=pcall(require,"unicode")
+return
+c and type(b)=="table"and b.lower and b.lower(a)or a:lower()end
+local function aR(a)local c,aU=aQ(a)if not c then
+a("warhead: "..aU..". The commands still work: warhead help",0xFF6600)return end;local b,d,p=c.T,c.W,c.H
+local i=av()local l=aa.config(i.cfg)local x;local q=X.catalogue()local m,E=1,1;local f="list"
+local r,L=nil,"hi"local j={}local n=nil;local s=false;local h=1;local o,y,z=50,11,3;for bk,bl in ipairs(Z.MATERIALS)do if
+bl.key=="concrete"then y=bk end end
+local function k(bk,bl)r,L=bk,bl or"hi"end;local R=true
+local function M()if R then local bk=av()if not an then i=bk end end end
+local function F(bk)M()bk(i)l=aa.config(i.cfg)local bl,bm=aw(i)R=bl;return bl,bm end;local function H(bk)return b[bk]or b.fg end;local e,g=3,p-2;local A="list"
+local function I()
+local bm=f==ai or((f=="map"or
+f==al)and A==ai)local bk=bm and q[1]or q[m]local bl,bn,bo=X.outcome(bk,l,j)if
+bk.kind==ae then
+bl.name=n and("Custom Nuke \""..n.."\"")or aD end;return bl,aa.effects(bl,l),bn,bo,bk end
+local function B(bk)c.fill(1,1,d,1," ",b.bg,b.border)
+c.set(2,1,ab("WARHEAD  "..bk,d-30),b.bg,b.border)
+local bl=Z.SOURCE.. (next(i.cfg)and" +config"or"")c.set(d-ac(bl),1,bl,b.bg,b.border)
 c.fill(1,2,d,1,c.mono and"-"or"─",b.dim,b.bg)end
-local function B(aZ)c.fill(1,o-1,d,1," ",b.fg,b.bg)if q then
-c.set(2,o-1,Z(q,d-2),G(I),b.bg)end;c.fill(1,o,d,1," ",b.bg,b.border)
-c.set(2,o,Z(V.fitKeys(aZ,
-ao().." ".. (g=="list"and"Quit"or"Back"),
+local function C(bk)c.fill(1,p-1,d,1," ",b.fg,b.bg)if r then
+c.set(2,p-1,ab(r,d-2),H(L),b.bg)end;c.fill(1,p,d,1," ",b.bg,b.border)
+c.set(2,p,ab(X.fitKeys(bk,
+ap().." ".. (f=="list"and"Quit"or"Back"),
 d-2),d-2),b.bg,b.border)end
-local function s(ba,bb,aZ,a_,bc)
-for be,bd in ipairs(ba)do for be,bf in ipairs(V.wrap(bd[1],a_))do if aZ>bc then return aZ end
-c.set(bb,aZ,Z(bf,a_),G(bd[2]),b.bg)aZ=aZ+1 end end;return aZ end;local u
-local function L(bc,aZ,a_,ba,bb)local bd=c.mono;local bh,be=bd and"="or"═",bd and"|"or"║"
+local function t(bm,bn,bk,bl,bo)
+for bq,bp in ipairs(bm)do for bq,br in ipairs(X.wrap(bp[1],bl))do if bk>bo then return bk end
+c.set(bn,bk,ab(br,bl),H(bp[2]),b.bg)bk=bk+1 end end;return bk end;local v
+local function S(bo,bk,bl,bm,bn)local bp=c.mono;local bt,bq=bp and"="or"═",bp and"|"or"║"
 if
-not bd then
-c.set(aZ+1,a_+bb,string.rep(" ",ba),b.bg,0x1A1A1A)c.fill(aZ+ba,a_+1,1,bb," ",b.bg,0x1A1A1A)end;local bf=string.rep(bh,ba-2)
-c.set(aZ,a_,(bd and"+"or"╔")..bf.. (
-bd and"+"or"╗"),b.border,b.bg)
-c.set(aZ,a_+bb-1,(bd and"+"or"╚")..
-bf.. (bd and"+"or"╝"),b.border,b.bg)c.fill(aZ,a_+1,1,bb-2,be,b.border,b.bg)c.fill(aZ+ba-1,a_+1,1,
-bb-2,be,b.border,b.bg)
-c.fill(aZ+1,a_+1,ba-2,bb-2," ",b.fg,b.bg)local bg=Z(bc,math.min(aa(bc),ba-6))
-c.set(aZ+math.floor((
-ba-aa(bg)-4)/2),a_,
-(bd and"[ "or"╡ ")..bg.. (bd and" ]"or" ╞"),b.title,b.bg)end
-local function J(a_,ba,bb,bc,aZ)u()local bd=math.min(d-12,60)local bi=V.wrap(ba,bd-4,true)local bg=math.min(
-#bi,o-8-aZ)local bh=bg+aZ+4
-local be,bf=
-math.floor((d-bd)/2)+1,math.floor((o-bh)/2)+1;L(a_,be,bf,bd,bh)for bj=1,bg do
-c.set(be+2,bf+bj,Z(bi[bj],bd-4),G(bb),b.bg)end
-c.set(be+2,bf+bh-2,Z(bc,bd-4),b.dim,b.bg)return be,bf+bg+1,bd end
-local function E(aZ,a_,ba)local bb=tostring(ba or"")local bc=bb~=""
-local be,bf,bd=J(aZ,a_,"fg","Enter OK · "..ao().." cancel",1)
-while true do local bg=bb.."_"local bj=aa(bg)- (bd-4)if bj>0 then
-bg=ap(bg,bj+1,aa(bg))end
-c.set(be+2,bf,Z(bg,bd-4),b.title,b.bg)local bh,bi=ah()if bi==Y.ENTER then return bb end;if aj(bh,bi)then return nil end
-if bi==
-Y.BACK then bb=bb:sub(1,-2)elseif bh and bh>=32 and bh<127 then if bc then bb=""end;bb=bb..
-string.char(bh)end;bc=false end end
-local function M(aZ)J("Confirm",aZ,"warn","Y Yes · N No",0)
-while true do local a_,ba=ah()if
-aj(a_,ba)then return false end
-if a_ then
-local bb=string.char(a_):lower()if bb=="y"then return true end;if bb=="n"then return false end end end end
-local function R(aZ,a_)q=nil;J("Warhead",aZ,a_,"Any key to go on",0)local ba,bb;repeat
-ba,bb=ah()until ba or bb end
-local function C(aZ,a_,ba)local bc=ba or""local bb,bd=1,1;local be,bf,bg,bi=6,4,d-12,o-7;u()L(aZ,be,bf,bg,bi)
-c.set(be+2,
-bf+bi-2,Z("Type to filter · Enter pick · "..ao().." cancel",bg-4),b.dim,b.bg)
-while true do local bh={}for bo,bn in ipairs(a_)do
-if bc==""or
-bn[1]:lower():find(bc:lower(),1,true)then bh[#bh+1]=bn end end;if bb>#bh then
-bb=math.max(1,#bh)end;local bk=bi-4;if bb<bd then bd=bb end;if bb>bd+bk-1 then
-bd=bb-bk+1 end
-local bm=(#bh==0 and 0 or bb).."/"..#bh
-c.set(be+2,bf+1,Z("Filter: "..bc.."_",bg-5-aa(bm)).." "..bm,b.title,b.bg)c.fill(be+1,bf+2,bg-2,bk," ",b.fg,b.bg)if#bh==0 then
-c.set(be+2,bf+2,"Nothing matches.",b.dim,b.bg)end
-for bn=0,bk-1 do local bo=bh[bd+bn]if bo then
-local bp=(bd+bn==bb)
-c.set(be+1,bf+2+bn,Z(" "..bo[1],bg-2),bp and b.selfg or G(bo[2]),bp and
-b.selbg or b.bg)end end;local bl,bj=ah()if aj(bl,bj)then return nil end;if bj==Y.ENTER then return
-bh[bb]and bh[bb][3]end
-if bj==Y.UP then bb=math.max(1,bb-1)elseif bj==
-Y.DOWN then bb=math.min(#bh,bb+1)elseif bj==Y.PGUP then
-bb=math.max(1,bb-bk)elseif bj==Y.PGDN then bb=math.min(#bh,bb+bk)elseif bj==Y.BACK then bc=bc:sub(1,-2)
-bb=1 elseif bl and bl>=32 and bl<127 then bc=bc..string.char(bl)bb=1 end end end;local F=30
-local function S()local aZ,a_={},nil
-for bb,ba in ipairs(p)do if ba.group~=a_ then
-aZ[#aZ+1]={header=ba.group}a_=ba.group end;aZ[#aZ+1]={index=bb}end;return aZ end
-local function T()A("simulator")local bb=S()local aZ=1
-for be,bf in ipairs(bb)do if bf.index==m then aZ=be end end;local ba=i-f+1;if aZ<D then D=aZ end;if aZ>D+ba-1 then D=aZ-ba+1 end
-c.fill(1,f,d,ba," ",b.fg,b.bg)
-for be=0,ba-1 do local bf=bb[D+be]local bg=f+be
-if bf then
-if bf.header then
-c.set(1,bg,Z(" "..bf.header,F),b.title,b.bg)else local bi=p[bf.index]local bh=bf.index==m
-c.set(1,bg,Z("   "..bi.name,F),bh and
-b.selfg or b.fg,bh and b.selbg or b.bg)end end end;for be=f,i do
-c.set(F+1,be,c.mono and"|"or"│",b.dim,b.bg)end;local bc,bd=H()local a_=_.lines(bc,j,bd)if p[m].kind==
-ab then a_[#a_+1]={"","fg"}
-a_[#a_+1]={"Enter opens the designer.","dim"}end;s(a_,F+3,f,d-F-3,i)
-B({"\226\134\145\226\134\147 Select","Enter Design","M Map","S Shelter","K Scan","C Config"})end;local K=16
-local function aN(aZ)
-if aZ==W.DROP_UPGRADE.key then return"Drop Upgrade"end;local a_=X.byKey[aZ]return a_ and a_.name or""end
-local function aO()
-A("custom nuke designer".. (r and(" - "..r)or""))c.fill(1,f,d,i-f+1," ",b.fg,b.bg)
-c.set(2,f,"Slots (one item each; a stack counts once)",b.dim,b.bg)
-for bg=1,W.CUSTOM_SLOTS do local bj=(bg-1)%3;local bk=math.floor((bg-1)/3)
-local bl=2+bj*K;local bm=f+1+bk;local bn=k[bg]and aN(k[bg])or"."
-local bh=(bg==h)local bi=k[bg]and X.byKey[k[bg]]local bo=bi and
-(bi.m and b.title or b.fg)or b.dim
-c.set(bl,bm,Z(string.format("%2d %s",bg,bn),
-K-1),bh and b.selfg or bo,bh and b.selbg or b.bg)end;local a_=2+3*K+1;for bg=f,i do
-c.set(a_-1,bg,c.mono and"|"or"│",b.dim,b.bg)end;local bd,be,bf,bc=H()local ba=f
-c.set(a_+1,ba,"Stages",b.dim,b.bg)
-ba=s(_.stageLines(bf,bc,j),a_+1,ba+1,d-a_-1,i)ba=ba+1;local aZ=_.summary(bd,j,be)if bc.fall then
-aZ[#aZ+1]={"Drop Upgrade: falls first, then goes off.","dim"}end
-if bc.unknown>0 then aZ[#aZ+1]={bc.unknown..
-" slot(s) add nothing","dim"}end;aZ[#aZ+1]={"","fg"}
-aZ[#aZ+1]={"M map, S shelter, ^Q back to the full report.","dim"}s(aZ,a_+1,ba,d-a_-1,i-1)
-local bb=k[h]and X.byKey[k[h]]if bb then
-c.set(2,i,Z(string.format("Slot %d: %s, %s %s%s",h,bb.name,W.STAGE_NAME[bb.stage],bb.m and"x"or"+",ac(bb.v)),
-a_-3),b.dim,b.bg)end
-B({"Enter Pick","Del Clear","B Best","G Save","L Load","K Scan","M Map","S Shelter"})end
-local function N(aZ)local a_={{"(empty slot)","dim",false}}
-for bb,ba in
-ipairs(W.INGREDIENTS)do
-a_[#a_+1]={string.format("%-30s %-11s %s%s",ba.name,W.STAGE_NAME[ba.stage],ba.m and"x"or"+",ac(ba.v)),
-ba.m and"title"or"fg",ba.key}end
-a_[#a_+1]={string.format("%-30s %-11s %s",W.DROP_UPGRADE.name,"(any)","falls first"),"dim",W.DROP_UPGRADE.key}return C("ingredient for slot "..h,a_,aZ)end
-local function aP()w=w or require("warhead.best")local a_={}
-for bf,be in ipairs(w.ORDER)do a_[
-#a_+1]={w.GOALS[be].name,"fg",be}end;a_[#a_+1]={"Anti Mass (beams)","fg","euph"}
-local ba=C("best design: which kind of blast?",a_)if not ba then return end;local bb={}local bc=ak()
-if bc and
-M("Design from the materials in a chest on the transposer?")then local bh=bc.sides()local be={}for bk,bj in ipairs(bh)do
-be[#be+1]={
-bj.name.." ("..bj.size.." slots)","fg",bj.side}end
-local bf=C("which chest?",be)if bf==nil then return end;local bi=al(bc,bf)or{}local bg
-bb.stock,bg=V.stockFromContents(bi)if bg==0 then
-l("That chest holds no custom nuke ingredients.","warn")return end end;if ba=="nuke"or ba=="hydro"then
-bb.salt=M("Fill the spare slots with Salted material (longer fallout)?")end;local aZ,bd;if ba=="euph"then
-aZ,bd=w.designEuph(j,bb)else aZ,bd=w.design(ba,j,bb)end
-if not aZ then l(
-"No design: "..tostring(bd),"warn")return end;k={}for be,bf in ipairs(aZ.slots)do k[be]=bf.key end;r=nil;h=1
-l(string.format("Best %s: %d slots.",aZ.goal.name:lower(),
-#aZ.slots),"hi")end
-local function aQ()local aZ=E("Save design","Save design as:",r or"")aZ=aZ and
-V.cleanName(aZ)if not aZ or aZ==""then return end;local a_={}for bc=1,W.CUSTOM_SLOTS do
-a_[bc]=k[bc]end;if not e.designs[aZ]then
-e.order[#e.order+1]=aZ end;e.designs[aZ]=a_;local ba,bb=ae(e)r=aZ
-l(ba and("Saved \""..
-aZ.."\".")or
-("NOT saved: "..tostring(bb)),ba and"hi"or"warn")end
-local function aR()if#e.order==0 then
-l("No saved designs yet (G saves one).","warn")return end;local a_={}
-for bb,ba in ipairs(e.order)do
-local bd=V.outcome(p[1],j,e.designs[ba])local bc=X.effects(bd,j)
-a_[#a_+1]={string.format("%-24s %s %s",ba,_.ENGINE[bc.kind]or
-bc.kind,bc.radius and("r"..bc.radius)or""),"fg",ba}end;local aZ=C("load design",a_)if not aZ then return end;k={}for ba=1,W.CUSTOM_SLOTS do
-k[ba]=e.designs[aZ][ba]end;r=aZ
-l("Loaded \""..aZ.."\".")end
-local function O()local ba,bb=ak()
-if not ba then l(av..bb..".","warn")return end;local a_={}
-for bd,bc in ipairs(ba.sides())do local be=al(ba,bc.side)local bf=be and
-V.identify(bc.size,be)if bf then
-a_[#a_+1]={entry=bf,contents=be,side=bc}end end;if#a_==0 then l("No HBM bomb next to the transposer.","warn")
-return end;local aZ=a_[1]
-if#a_>1 then local bc={}for bf,be in ipairs(a_)do
-bc[#bc+1]={
-be.side.name..": "..be.entry.name,"fg",bf}end;local bd=C("which bomb?",bc)if
-not bd then return end;aZ=a_[bd]end
-if aZ.entry.kind==ab then local bc
-k,bc=V.slotsFromContents(aZ.contents)r="scanned "..aZ.side.name;g=af
-l(
-#bc>0 and string.format("Read it. %d slot(s) hold things that add nothing.",
-#bc)or"Read the custom nuke on the "..aZ.side.name.." side.",
-#bc>0 and"warn"or"hi")else local bc=X.bombOutcome(aZ.entry.ref,j,aZ.contents)
-local bd=_.lines(bc,j)
-A("scan - "..aZ.side.name.." side")c.fill(1,f,d,i-f+1," ",b.fg,b.bg)s(bd,3,f,d-4,i)
-l("As loaded. Any key to go back.")B({})ah()q=nil end end
-local function P(aZ)local a_={}
-if aZ.kind=="mk5"then
-a_[#a_+1]={r=aZ.radius,ch="\226\150\136",mono="#",c="r1",label="destroyed"}
-a_[#a_+1]={r=aZ.lethal,ch="\226\150\147",mono="%",c="r2",label="one tick kills"}a_[#a_+1]={r=aZ.blast,ch=ay,mono="+",c="r3",label=az}if
-aZ.fallout and aZ.fallout>aZ.blast then
-a_[#a_+1]={r=aZ.fallout,ch="\226\150\145",mono=".",c="r4",label="fallout"}end elseif aZ.radius then
-a_[#a_+1]={r=aZ.radius,ch="\226\150\136",mono="#",c="r1",label=
-aZ.rinse and"rinsed"or"destroyed"}
-if aZ.blast then
-a_[#a_+1]={r=aZ.lethal,ch="\226\150\147",mono="%",c="r2",label="one tick kills"}a_[#a_+1]={r=aZ.blast,ch=ay,mono="+",c="r3",label=az}end elseif aZ.blast then a_[#a_+1]={r=aZ.blast,ch=ay,mono="+",c="r3",label=az}end;return a_ end
-local function aS(aZ,a_)
-for bb,ba in ipairs(P(aZ))do if a_<=ba.r then return ba.label,ba.c end end;return"untouched","fg"end
-local function aT()local bi,bg=H()A("map - ".. (bi.name or""))c.fill(1,f,d,
-i-f+1," ",b.fg,b.bg)local bd=P(bg)local bb=d-34
-local bh=i-f+1;local ba=1;for bk,bj in ipairs(bd)do if bj.r>ba then ba=bj.r end end;for bk,bj in
-ipairs(e.places)do
-local bl=math.sqrt(bj.dx*bj.dx+bj.dz*bj.dz)if bl>ba then ba=bl end end;ba=ba*
-1.05
-local be,bf=math.floor(bb/2)+1,f+math.floor(bh/2)local bc=math.max(ba/ (bb/2),ba/bh)
-for bj=f,i do local bm,bl,bk=1,false,{}
-local function bn()if
-#bk>0 then
-c.set(bm,bj,table.concat(bk),bl and b[bl]or b.fg,b.bg)end end
-for bo=1,bb do local bq=(bo-be)*bc;local br=(bj-bf)*bc*2
-local bt=math.sqrt(bq*bq+br*br)local bs,bp=" ",nil
-for bv,bu in ipairs(bd)do if bt<=bu.r then
-bs=c.mono and bu.mono or bu.ch;bp=bu.c;break end end;if bp~=bl then bn()bm,bl,bk=bo,bp,{}end;bk[#bk+1]=bs end;bn()end;c.set(be,bf,"X",b.bg,b.fg)
-for bk,bj in ipairs(e.places)do local bl=be+
-math.floor(bj.dx/bc+0.5)local bm=bf+
-math.floor(bj.dz/ (bc*2)+0.5)if bl>=1 and bl<=bb and bm>=f and
-bm<=i then
-c.set(bl,bm,tostring(bk%10),b.bg,b.title)end end;local a_=bb+3;local aZ=f
-c.set(a_,aZ,string.format("1 column = %s blocks",ac(bc)),b.dim,b.bg)aZ=aZ+1
-c.set(a_,aZ,"north is up; X is ground zero",b.dim,b.bg)aZ=aZ+2
-for bk,bj in ipairs(bd)do
-c.set(a_,aZ,c.mono and bj.mono or bj.ch,b[bj.c]or b.fg,b.bg)
-c.set(a_+2,aZ,Z(string.format("%-15s %d",bj.label,math.floor(bj.r)),d-a_-2),b.fg,b.bg)aZ=aZ+1 end;aZ=aZ+1
-if#e.places==0 then
-s({{"A adds a place (your base, a farm) by its offset from ground zero.","dim"}},a_,aZ,
-d-a_,i)else
-for bk,bj in ipairs(e.places)do if aZ>i then break end
-local bl=math.sqrt(bj.dx*bj.dx+bj.dz*bj.dz)local bm,bn=aS(bg,bl)
-c.set(a_,aZ,Z(string.format("%d %s",bk%10,bj.name),d-a_),b.title,b.bg)aZ=aZ+1
-c.set(a_+2,aZ,Z(string.format("%s out: %s",ac(bl),bm),d-a_-2),
-b[bn]or b.fg,b.bg)aZ=aZ+1 end end;B({"A Add place","X Remove place"})end
-local function aU()local aZ=E(ax,"Place name:","")
-aZ=aZ and V.cleanName(aZ)if not aZ or aZ==""then return end
-local a_=tonumber(
-E(ax,"Blocks east of ground zero (west is negative):","0")or"")if not a_ then return end
-local ba=tonumber(
-E(ax,"Blocks south of ground zero (north is negative):","0")or"")if not ba then return end
-e.places[#e.places+1]={name=aZ,dx=math.floor(a_),dz=math.floor(ba)}local bb,bc=ae(e)
-l(bb and("Added "..aZ..".")or("Added, but NOT saved: "..
-tostring(bc)),bb and
-"hi"or"warn")end
-local function aV()if#e.places==0 then return end;local aZ={}for ba,bb in ipairs(e.places)do
-aZ[#aZ+1]={bb.name,"fg",ba}end;local a_=C("remove which place?",aZ)if not
-a_ then return end;table.remove(e.places,a_)ae(e)
-l("Removed.")end
-local function aW()local bb,a_=H()local ba=W.MATERIALS[x]
-A("shelter - ".. (bb.name or""))c.fill(1,f,d,i-f+1," ",b.fg,b.bg)local aZ=f
-c.set(3,aZ,string.format("Distance  %-6d  (Up/Down 1, PgUp/PgDn 10)",n),b.fg,b.bg)aZ=aZ+1
-c.set(3,aZ,string.format("Material  %-26s  (Left/Right)",ba.name),b.fg,b.bg)aZ=aZ+1
-c.set(3,aZ,string.format("Thickness %-6d  (+ / -)",y),b.fg,b.bg)aZ=aZ+2;local bc=X.shelter(bb,a_,ba,n,y)
-aZ=s(_.shelterLines(bc,ba,a_),3,aZ,d-6,i)
-if a_.kind=="mk5"then aZ=aZ+1
-c.set(3,aZ,"Blocks of "..ba.name.." that stop it, by distance:",b.dim,b.bg)aZ=aZ+1;local bd={}
-for bf,be in ipairs({0.05,0.1,0.25,0.5,0.75,0.9})do local bg=math.max(1,math.floor(
-a_.radius*be))
-local bh,bi=X.wallStop(a_.radius,ba.nuke,bg)
-bd[#bd+1]=string.format("%d: %s",bg,bi and"never"or tostring(bh))end
-s({{table.concat(bd,"   "),"fg"}},3,aZ,d-6,i)aZ=aZ+2
-s({{"A straight-on ray is the blast's shortest path through a wall; every slanted ray "..
+not bp then
+c.set(bk+1,bl+bn,string.rep(" ",bm),b.bg,0x1A1A1A)c.fill(bk+bm,bl+1,1,bn," ",b.bg,0x1A1A1A)end;local br=string.rep(bt,bm-2)
+c.set(bk,bl,(bp and"+"or"╔")..br.. (
+bp and"+"or"╗"),b.border,b.bg)
+c.set(bk,bl+bn-1,(bp and"+"or"╚")..
+br.. (bp and"+"or"╝"),b.border,b.bg)c.fill(bk,bl+1,1,bn-2,bq,b.border,b.bg)c.fill(bk+bm-1,bl+1,1,
+bn-2,bq,b.border,b.bg)
+c.fill(bk+1,bl+1,bm-2,bn-2," ",b.fg,b.bg)local bs=ab(bo,math.min(ac(bo),bm-6))
+c.set(bk+math.floor((bm-
+ac(bs)-4)/2),bl,
+(bp and"[ "or"╡ ")..bs.. (bp and" ]"or" ╞"),b.title,b.bg)end
+local function N(bl,bm,bn,bo,bk)v()local bp=math.min(d-12,60)local bu=X.wrap(bm,bp-4,true)local bs=math.min(
+#bu,p-8-bk)local bt=bs+bk+4
+local bq,br=
+math.floor((d-bp)/2)+1,math.floor((p-bt)/2)+1;S(bl,bq,br,bp,bt)for bv=1,bs do
+c.set(bq+2,br+bv,ab(bu[bv],bp-4),H(bn),b.bg)end
+c.set(bq+2,br+bt-2,ab(bo,bp-4),b.dim,b.bg)return bq,br+bs+1,bp end
+local function J(bk,bl,bm)local bn=tostring(bm or"")local bo=bn~=""local bq,br,bp
+local function bs()bq,br,bp=N(bk,bl,"fg","Enter OK · "..
+ap().." cancel",1)end;bs()
+while true do local bt=bn.."_"local bv=ac(bt)- (bp-4)if bv>0 then
+bt=am(bt,bv+1,ac(bt))end
+c.set(bq+2,br,ab(bt,bp-4),b.title,b.bg)local bw,bu,by,bx=ak(bs)if bu==_.ENTER then return bn end
+if ao(bw,bu)then return nil end
+if bu==_.BACK then bn,bo=am(bn,1,ac(bn)-1),false else local bz=bx or af(bw)if bz then bn,bo=(
+bo and""or bn)..bz,false end end end end
+local function K(bk)
+local function bl()N("Confirm",bk,"warn","Y Yes · N No",0)end;bl()
+while true do local bm,bo=ak(bl)if ao(bm,bo)then return false end;local bn=ay(bm)if bn=="y"then
+return true end;if bn=="n"then return false end end end
+local function aV(bk,bl)r=nil
+local function bm()N("Warhead",bk,bl,"Any key to go on",0)end;bm()local bn,bo;repeat bn,bo=ak(bm)until bn or bo end
+local function D(bk,bl,bm)local bo=bm or""local bn,bp=1,1;local bq,br,bs,bt=6,4,d-12,p-7;local function bu()v()S(bk,bq,br,bs,bt)
+c.set(bq+2,
+br+bt-2,ab("Type to filter · Enter pick · "..ap().." cancel",bs-4),b.dim,b.bg)end;bu()
+while true do
+local bv={}
+for bD,bC in ipairs(bl)do if bo==""or aB(bC[1]):find(aB(bo),1,true)then bv[#bv+
+1]=bC end end;if bn>#bv then bn=math.max(1,#bv)end;local bx=bt-4
+if bn<bp then bp=bn end;if bn>bp+bx-1 then bp=bn-bx+1 end;local bz=
+(#bv==0 and 0 or bn).."/"..#bv
+c.set(bq+2,br+1,ab("Filter: "..bo.."_",
+bs-5-ac(bz)).." "..bz,b.title,b.bg)c.fill(bq+1,br+2,bs-2,bx," ",b.fg,b.bg)if#bv==0 then
+c.set(bq+2,br+2,"Nothing matches.",b.dim,b.bg)end
+for bC=0,bx-1 do local bD=bv[bp+bC]if bD then
+local bE=(bp+bC==bn)
+c.set(bq+1,br+2+bC,ab(" "..bD[1],bs-2),bE and b.selfg or H(bD[2]),bE and
+b.selbg or b.bg)end end;local by,bw,bB,bA=ak(bu)if ao(by,bw)then return nil end;if bw==_.ENTER then return
+bv[bn]and bv[bn][3]end
+if bw==_.UP then bn=math.max(1,bn-1)elseif bw==
+_.DOWN then bn=math.min(#bv,bn+1)elseif bw==_.PGUP then
+bn=math.max(1,bn-bx)elseif bw==_.PGDN then bn=math.min(#bv,bn+bx)elseif bw==_.BACK then
+bo=am(bo,1,ac(bo)-1)bn=1 elseif bA or af(by)then bo=bo.. (bA or af(by))bn=1 end end end;local G=30
+local function aW()local bk,bl={},nil
+for bn,bm in ipairs(q)do if bm.group~=bl then
+bk[#bk+1]={header=bm.group}bl=bm.group end;bk[#bk+1]={index=bn}end;return bk end
+local function aX()B("simulator")local bn=aW()local bk=1
+for bq,br in ipairs(bn)do if br.index==m then bk=bq end end;local bm=g-e+1;if bk<E then E=bk end;if bk>E+bm-1 then E=bk-bm+1 end
+c.fill(1,e,d,bm," ",b.fg,b.bg)
+for bq=0,bm-1 do local br=bn[E+bq]local bs=e+bq
+if br then
+if br.header then
+c.set(1,bs,ab(" "..br.header,G),b.title,b.bg)else local bu=q[br.index]local bt=br.index==m
+c.set(1,bs,ab("   "..bu.name,G),bt and
+b.selfg or b.fg,bt and b.selbg or b.bg)end end end;for bq=e,g do
+c.set(G+1,bq,c.mono and"|"or"│",b.dim,b.bg)end;local bo,bp=I()local bl=ad.lines(bo,l,bp)if
+q[m].kind==ae then bl[#bl+1]={"","fg"}
+bl[#bl+1]={"Enter opens the designer.","dim"}end;t(bl,G+3,e,d-G-3,g)
+C({"\226\134\145\226\134\147 Select","Enter Design","M Map","S Shelter","K Scan","C Config"})end;local O=16
+local function aY(bk)
+if bk==Z.DROP_UPGRADE.key then return"Drop Upgrade"end;local bl=aa.byKey[bk]return bl and bl.name or""end
+local function aZ()
+B("custom nuke designer".. (n and(" - "..n)or""))c.fill(1,e,d,g-e+1," ",b.fg,b.bg)
+c.set(2,e,"Slots (one item each; a stack counts once)",b.dim,b.bg)
+for bs=1,Z.CUSTOM_SLOTS do local bv=(bs-1)%3;local bw=math.floor((bs-1)/3)
+local bx=2+bv*O;local by=e+1+bw;local bz=j[bs]and aY(j[bs])or"."
+local bt=(bs==h)local bu=j[bs]and aa.byKey[j[bs]]local bA=bu and
+(bu.m and b.title or b.fg)or b.dim
+c.set(bx,by,ab(string.format("%2d %s",bs,bz),
+O-1),bt and b.selfg or bA,bt and b.selbg or b.bg)end;local bl=2+3*O+1;for bs=e,g do
+c.set(bl-1,bs,c.mono and"|"or"│",b.dim,b.bg)end;local bp,bq,br,bo=I()local bm=e
+c.set(bl+1,bm,"Stages",b.dim,b.bg)
+bm=t(ad.stageLines(br,bo,l),bl+1,bm+1,d-bl-1,g)bm=bm+1;local bk=ad.summary(bp,l,bq)if bo.fall then
+bk[#bk+1]={"Drop Upgrade: falls first, then goes off.","dim"}end
+if bo.unknown>0 then bk[#bk+1]={bo.unknown..
+" slot(s) add nothing","dim"}end;bk[#bk+1]={"","fg"}
+bk[#bk+1]={"M map, S shelter, ^Q back to the full report.","dim"}t(bk,bl+1,bm,d-bl-1,g-1)
+local bn=j[h]and aa.byKey[j[h]]if bn then
+c.set(2,g,ab(string.format("Slot %d: %s, %s %s%s",h,bn.name,Z.STAGE_NAME[bn.stage],bn.m and"x"or"+",ag(bn.v)),
+bl-3),b.dim,b.bg)end
+C({"Enter Pick","Del Clear","B Best","G Save","L Load","K Scan","M Map","S Shelter"})end
+local function T(bk)local bl={{"(empty slot)","dim",false}}
+for bn,bm in
+ipairs(Z.INGREDIENTS)do
+bl[#bl+1]={string.format("%-30s %-11s %s%s",bm.name,Z.STAGE_NAME[bm.stage],bm.m and"x"or"+",ag(bm.v)),
+bm.m and"title"or"fg",bm.key}end
+bl[#bl+1]={string.format("%-30s %-11s %s",Z.DROP_UPGRADE.name,"(any)","falls first"),"dim",Z.DROP_UPGRADE.key}return D("ingredient for slot "..h,bl,bk)end;local function U()return s and next(j)~=nil end
+local function P()return not U()or
+K("The design on the screen is not saved. Replace it?")end
+local function a_()if not P()then return end;x=x or require("warhead.best")
+local bl={}for br,bq in ipairs(x.ORDER)do
+bl[#bl+1]={x.GOALS[bq].name,"fg",bq}end
+bl[#bl+1]={"Anti Mass (beams)","fg","euph"}local bm=D("best design: which kind of blast?",bl)
+if not bm then return end;local bn={}local bo=aq()
+if bo and
+K("Design from the materials in a chest on the transposer?")then local bt=bo.sides()local bq={}for bw,bv in ipairs(bt)do
+bq[#bq+1]={
+bv.name.." ("..bv.size.." slots)","fg",bv.side}end
+local br=D("which chest?",bq)if br==nil then return end;local bu=ar(bo,br)or{}local bs
+bn.stock,bs=X.stockFromContents(bu)if bs==0 then
+k("That chest holds no custom nuke ingredients.","warn")return end end;if bm=="nuke"or bm=="hydro"then
+bn.salt=K("Fill the spare slots with Salted material (longer fallout)?")end;local bk,bp;if bm=="euph"then
+bk,bp=x.designEuph(l,bn)else bk,bp=x.design(bm,l,bn)end
+if not bk then k(
+"No design: "..tostring(bp),"warn")return end;j={}for bq,br in ipairs(bk.slots)do j[bq]=br.key end;n,s=nil,false;h=1
+k(string.format("Best %s: %d slots.",bk.goal.name:lower(),
+#bk.slots),"hi")end
+local function ba()local bk=J("Save design","Save design as:",n or"")bk=bk and
+X.cleanName(bk)if not bk or bk==""then return end;M()if
 
-"loses more. Radiation counts each block's own resistance, so obsidian shields it far ".."better than it stops the blast.","dim"}},3,aZ,
-d-6,i)end
-B({"\226\134\145\226\134\147 Distance","\226\134\144\226\134\146 Material","+/- Thickness"})end;local t=1;local v={}for aZ in pairs(W.CONFIG)do v[#v+1]=aZ end
-table.sort(v)
-local function aX()A(am)c.fill(1,f,d,i-f+1," ",b.fg,b.bg)
-c.set(3,f,"Your server's hbm.cfg values (sections 03_nukes and 06_explosions).",b.dim,b.bg)local aZ=i-f-1;local a_=math.max(1,t-aZ+1)
-for ba=0,aZ-1 do local bb=v[a_+ba]
-if bb then local bc=(
-a_+ba==t)local bd=e.cfg[bb]~=nil
-local be=string.format("%-24s %-8s %s",bb,tostring(j[bb]),
-bd and
-("(default "..tostring(W.CONFIG[bb])..")")or"")
-c.set(3,f+2+ba,Z(be,d-6),bc and b.selfg or(bd and b.hi or b.fg),
-bc and b.selbg or b.bg)end end;B({"Enter Change","R Reset"})end
-local function aY()local aZ=v[t]
-if W.CONFIG_BOOL[aZ]then e.cfg[aZ]=not j[aZ]else
-local bb=tonumber(
-E("Config",aZ..":",tostring(j[aZ]))or"")if not bb or bb<0 then return end;e.cfg[aZ]=bb end;if e.cfg[aZ]==W.CONFIG[aZ]then e.cfg[aZ]=nil end
-j=X.config(e.cfg)local a_,ba=ae(e)
-l(a_ and"Saved."or("NOT saved: "..tostring(ba)),
-a_ and"hi"or"warn")end
-u=function()
-if g=="list"then T()elseif g==af then aO()elseif g=="map"then aT()elseif g==ai then aW()elseif g==am then aX()end end;u()
-while true do local a_,aZ,ba=ah()
-if ba=="tos_focus"then u()elseif a_ or aZ then q=nil;local bb=a_ and a_>0 and
-string.char(a_):lower()or""
+i.designs[bk]and bk~=n and not
+K("There is a design called "..bk.." already. Write over it?")then return end;local bm={}for bo=1,Z.CUSTOM_SLOTS do
+bm[bo]=j[bo]end
+local bl,bn=F(function(bo)if not bo.designs[bk]then
+bo.order[#bo.order+1]=bk end;bo.designs[bk]=bm end)n=bk;if bl then s=false end
+k(bl and("Saved \""..bk.."\".")or(
+"NOT saved: "..tostring(bn)),
+bl and"hi"or"warn")end
+local function bb()M()if#i.order==0 then
+k("No saved designs yet (G saves one).","warn")return end;if not P()then return end;local bl={}
+for bn,bm in
+ipairs(i.order)do local bp=X.outcome(q[1],l,i.designs[bm])
+local bo=aa.effects(bp,l)
+bl[#bl+1]={string.format("%s %s %s",ab(bm,24),ad.ENGINE[bo.kind]or bo.kind,
+bo.radius and("r"..bo.radius)or""),"fg",bm}end;local bk=D("load design",bl)if not bk then return end;j={}for bm=1,Z.CUSTOM_SLOTS do
+j[bm]=i.designs[bk][bm]end;n,s=bk,false
+k("Loaded \""..bk.."\".")end
+local function V()local bm,bn=aq()
+if not bm then k(aC..bn..".","warn")return end;local bl={}
+for bp,bo in ipairs(bm.sides())do local bq=ar(bm,bo.side)local br=bq and
+X.identify(bo.size,bq)if br then
+bl[#bl+1]={entry=br,contents=bq,side=bo}end end;if#bl==0 then k("No HBM bomb next to the transposer.","warn")
+return end;local bk=bl[1]
+if#bl>1 then local bo={}for br,bq in ipairs(bl)do
+bo[#bo+1]={
+bq.side.name..": "..bq.entry.name,"fg",br}end;local bp=D("which bomb?",bo)if
+not bp then return end;bk=bl[bp]end
+if bk.entry.kind==ae then if not P()then return end;s=false;local bo
+j,bo=X.slotsFromContents(bk.contents)n="scanned "..bk.side.name;f=ai
+k(
+#bo>0 and string.format("Read it. %d slot(s) hold things that add nothing.",
+#bo)or"Read the custom nuke on the "..bk.side.name.." side.",
+#bo>0 and"warn"or"hi")else local br=aa.bombOutcome(bk.entry.ref,l,bk.contents)
+local bs=ad.lines(br,l)
+local function bo()
+B("scan - "..bk.side.name.." side")c.fill(1,e,d,g-e+1," ",b.fg,b.bg)t(bs,3,e,d-4,g)
+k("As loaded. Any key to go back.")C({})end;bo()local bp,bq;repeat bp,bq=ak(bo)until bp or bq;r=nil end end
+local function W(bk)local bl={}
+if bk.kind=="mk5"then
+bl[#bl+1]={r=bk.radius,ch="\226\150\136",mono="#",c="r1",label="destroyed"}
+bl[#bl+1]={r=bk.lethal,ch="\226\150\147",mono="%",c="r2",label="one tick kills"}bl[#bl+1]={r=bk.blast,ch=aE,mono="+",c="r3",label=aF}if
+bk.fallout and bk.fallout>bk.blast then
+bl[#bl+1]={r=bk.fallout,ch="\226\150\145",mono=".",c="r4",label="fallout"}end elseif bk.radius then
+bl[#bl+1]={r=bk.radius,ch="\226\150\136",mono="#",c="r1",label=
+bk.rinse and"rinsed"or"destroyed"}
+if bk.blast then
+bl[#bl+1]={r=bk.lethal,ch="\226\150\147",mono="%",c="r2",label="one tick kills"}bl[#bl+1]={r=bk.blast,ch=aE,mono="+",c="r3",label=aF}end elseif bk.blast then bl[#bl+1]={r=bk.blast,ch=aE,mono="+",c="r3",label=aF}end;return bl end
+local function bc(bk,bl)
+for bn,bm in ipairs(W(bk))do if bl<=bm.r then return bm.label,bm.c end end;return"untouched","fg"end
+local function bd()local bu,bs=I()B("map - ".. (bu.name or""))c.fill(1,e,d,
+g-e+1," ",b.fg,b.bg)local bp=W(bs)local bn=d-34
+local bt=g-e+1;local bm=1;for bw,bv in ipairs(bp)do if bv.r>bm then bm=bv.r end end;for bw,bv in
+ipairs(i.places)do
+local bx=math.sqrt(bv.dx*bv.dx+bv.dz*bv.dz)if bx>bm then bm=bx end end;bm=bm*
+1.05
+local bq,br=math.floor(bn/2)+1,e+math.floor(bt/2)local bo=math.max(bm/ (bn/2),bm/bt)
+for bv=e,g do local by,bx,bw=1,false,{}
+local function bz()if
+#bw>0 then
+c.set(by,bv,table.concat(bw),bx and b[bx]or b.fg,b.bg)end end
+for bA=1,bn do local bC=(bA-bq)*bo;local bD=(bv-br)*bo*2
+local bF=math.sqrt(bC*bC+bD*bD)local bE,bB=" ",nil
+for bH,bG in ipairs(bp)do if bF<=bG.r then
+bE=c.mono and bG.mono or bG.ch;bB=bG.c;break end end;if bB~=bx then bz()by,bx,bw=bA,bB,{}end;bw[#bw+1]=bE end;bz()end;c.set(bq,br,"X",b.bg,b.fg)
+for bw,bv in ipairs(i.places)do local bx=bq+
+math.floor(bv.dx/bo+0.5)local by=br+
+math.floor(bv.dz/ (bo*2)+0.5)if bx>=1 and bx<=bn and by>=e and
+by<=g then
+c.set(bx,by,tostring(bw%10),b.bg,b.title)end end;local bl=bn+3;local bk=e
+c.set(bl,bk,string.format("1 column = %s blocks",ag(bo)),b.dim,b.bg)bk=bk+1
+c.set(bl,bk,"north is up; X is ground zero",b.dim,b.bg)bk=bk+2
+for bw,bv in ipairs(bp)do
+c.set(bl,bk,c.mono and bv.mono or bv.ch,b[bv.c]or b.fg,b.bg)
+c.set(bl+2,bk,ab(string.format("%-15s %d",bv.label,math.floor(bv.r)),d-bl-
+2),b.fg,b.bg)bk=bk+1 end;bk=bk+1
+if#i.places==0 then
+t({{"A adds a place (your base, a farm) by its offset from ground zero.","dim"}},bl,bk,
+d-bl,g)else
+for bw,bv in ipairs(i.places)do if bk>g then break end
+local bx=math.sqrt(bv.dx*bv.dx+bv.dz*bv.dz)local by,bz=bc(bs,bx)
+c.set(bl,bk,ab(string.format("%d %s",bw%10,bv.name),d-bl),b.title,b.bg)bk=bk+1
+c.set(bl+2,bk,ab(string.format("%s out: %s",ag(bx),by),d-bl-2),
+b[bz]or b.fg,b.bg)bk=bk+1 end end;C({"A Add place","X Remove place"})end
+local function be()local bk=J("New place","Place name:","")
+bk=bk and X.cleanName(bk)if not bk or bk==""then return end;local bl={}
+for bo,bp in
+ipairs({"Blocks east of ground zero (west is negative):","Blocks south of ground zero (north is negative):"})do local af=J("New place",bp,"0")if not af then return end;local bq=tonumber(af)if not
+bq or math.abs(bq)>X.MOST then
+k("Not added: \""..af.."\" is no distance.","warn")return end
+bl[bo]=math.floor(bq)end
+local bm,bn=F(function(bo)
+bo.places[#bo.places+1]={name=bk,dx=bl[1],dz=bl[2]}end)
+k(bm and("Added "..bk..".")or
+("Added, but NOT saved: "..tostring(bn)),bm and"hi"or"warn")end
+local function bf()if#i.places==0 then return end;local bk={}for bp,bq in ipairs(i.places)do
+bk[#bk+1]={bq.name,"fg",bp}end;local bm=D("remove which place?",bk)if not
+bm then return end;local bl=i.places[bm]
+local bn,bo=F(function(bp)
+for br,bq in ipairs(bp.places)do if bq.name==bl.name and
+bq.dx==bl.dx and bq.dz==bl.dz then
+table.remove(bp.places,br)return end end end)
+k(bn and"Removed."or
+("Removed, but NOT saved: "..tostring(bo)),bn and"hi"or"warn")end
+local function bg()local bn,bl=I()local bm=Z.MATERIALS[y]
+B("shelter - ".. (bn.name or""))c.fill(1,e,d,g-e+1," ",b.fg,b.bg)local bk=e
+c.set(3,bk,string.format("Distance  %-6d  (Up/Down 1, PgUp/PgDn 10)",o),b.fg,b.bg)bk=bk+1
+c.set(3,bk,string.format("Material  %-26s  (Left/Right)",bm.name),b.fg,b.bg)bk=bk+1
+c.set(3,bk,string.format("Thickness %-6d  (+ / -)",z),b.fg,b.bg)bk=bk+2;local bo=aa.shelter(bn,bl,bm,o,z)
+bk=t(ad.shelterLines(bo,bm,bl),3,bk,d-6,g)
+if bl.kind=="mk5"then bk=bk+1
+c.set(3,bk,"Blocks of "..bm.name.." that stop it, by distance:",b.dim,b.bg)bk=bk+1;local bp={}
+for br,bq in ipairs({0.05,0.1,0.25,0.5,0.75,0.9})do local bs=math.max(1,math.floor(
+bl.radius*bq))
+local bt,bu=aa.wallStop(bl.radius,bm.nuke,bs)
+bp[#bp+1]=string.format("%d: %s",bs,bu and"never"or tostring(bt))end
+t({{table.concat(bp,"   "),"fg"}},3,bk,d-6,g)bk=bk+2
+t({{"A straight-on ray is the blast's shortest path through a wall; every slanted ray "..
+
+"loses more. Radiation counts each block's own resistance, so obsidian shields it far ".."better than it stops the blast.","dim"}},3,bk,
+d-6,g)end
+C({"\226\134\145\226\134\147 Distance","\226\134\144\226\134\146 Material","+/- Thickness"})end;local u=1;local w={}for bk in pairs(Z.CONFIG)do w[#w+1]=bk end
+table.sort(w)
+local function bh()B(as)c.fill(1,e,d,g-e+1," ",b.fg,b.bg)
+c.set(3,e,"Your server's hbm.cfg values (sections 03_nukes and 06_explosions).",b.dim,b.bg)local bk=g-e-1;local bl=math.max(1,u-bk+1)
+for bm=0,bk-1 do local bn=w[bl+bm]
+if bn then local bo=(
+bl+bm==u)local bp=i.cfg[bn]~=nil
+local bq=string.format("%-24s %-8s %s",bn,tostring(l[bn]),
+bp and
+("(default "..tostring(Z.CONFIG[bn])..")")or"")
+c.set(3,e+2+bm,ab(bq,d-6),bo and b.selfg or(bp and b.hi or b.fg),
+bo and b.selbg or b.bg)end end;C({"Enter Change","R Reset"})end
+local function bi()local bk=w[u]local bl
+if Z.CONFIG_BOOL[bk]then bl=not l[bk]else
+local af=J("Config",bk..":",tostring(l[bk]))if not af then return end;bl=X.whole(af,0)if not bl then
+k(bk..
+" needs a number, whole and at most "..X.MOST..".","warn")return end end;if bl==Z.CONFIG[bk]then bl=nil end
+local bm,bn=F(function(bo)bo.cfg[bk]=bl end)
+k(bm and"Saved."or("NOT saved: "..tostring(bn)),
+bm and"hi"or"warn")end;local function bj()
+local bk,bl=F(function(bm)bm.cfg[w[u]]=nil end)
+k(bk and"Reset."or("Reset, but NOT saved: "..tostring(bl)),
+bk and"hi"or"warn")end
+v=function()
 if
-aj(a_,aZ)then if g=="list"then break end
-g=(g=="map"or g==ai)and z or"list"elseif g=="list"then
-if aZ==Y.UP then m=math.max(1,m-1)elseif aZ==Y.DOWN then
-m=math.min(#p,m+1)elseif aZ==Y.PGUP then m=math.max(1,m-10)elseif aZ==Y.PGDN then
-m=math.min(#p,m+10)elseif aZ==Y.ENTER and p[m].kind==ab then g=af elseif bb=="m"then z="list"g="map"elseif bb=="s"then
-z="list"g=ai elseif bb=="c"then g=am elseif bb=="k"then O()end elseif g==af then
-if aZ==Y.LEFT then h=math.max(1,h-1)elseif aZ==Y.RIGHT then
-h=math.min(W.CUSTOM_SLOTS,h+1)elseif aZ==Y.UP then if h>3 then h=h-3 end elseif aZ==Y.DOWN then
-if h<=W.CUSTOM_SLOTS-3 then h=h+3 end elseif aZ==Y.DEL or aZ==Y.BACK then k[h]=nil elseif aZ==Y.ENTER then local bc=N()
-if bc~=nil then
-k[h]=bc or nil;h=math.min(W.CUSTOM_SLOTS,h+1)end elseif bb=="b"then aP()elseif bb=="g"then aQ()elseif bb=="l"then aR()elseif bb=="k"then O()elseif bb=="m"then z=af;g="map"elseif bb=="s"then z=af;g=ai elseif a_ and
-a_>=32 and a_<127 then local bc=N(string.char(a_))
-if bc~=nil then k[h]=bc or
-nil;h=math.min(W.CUSTOM_SLOTS,h+1)end end elseif g=="map"then if bb=="a"then aU()elseif bb=="x"then aV()end elseif g==ai then
-if aZ==Y.UP then n=n+1 elseif
-aZ==Y.DOWN then n=math.max(1,n-1)elseif aZ==Y.PGUP then n=n+10 elseif aZ==Y.PGDN then
-n=math.max(1,n-10)elseif aZ==Y.LEFT then x=(x-2)%#W.MATERIALS+1 elseif aZ==Y.RIGHT then x=x%
-#W.MATERIALS+1 elseif bb=="+"or bb=="="then y=math.min(64,y+1)elseif bb==
-"-"then y=math.max(1,y-1)end elseif g==am then
-if aZ==Y.UP then t=math.max(1,t-1)elseif aZ==Y.DOWN then t=math.min(#v,t+1)elseif aZ==
-Y.ENTER then aY()elseif bb=="r"then e.cfg[v[t]]=nil;j=X.config(e.cfg)ae(e)
-l("Reset.")end end;u()if q and aa(q)>d-2 then R(q,I)u()end end end;c.fill(1,1,d,o," ",b.fg,b.bg)end;local function aM(a,b)a=a or{}b=b or print;if a[1]and aJ(a,b)then return end
-if a[1]then au(b)return end;aL(b)end;return
-{commands={warhead=aM},text=V}
+f=="list"then aX()elseif f==ai then aZ()elseif f=="map"then bd()elseif f==al then bg()elseif f==as then bh()end end;local function aT(bk)if bk==nil then return end;j[h]=bk or nil;s=true
+h=math.min(Z.CUSTOM_SLOTS,h+1)end;v()local Q=false
+while true do
+local bl,bk,bm=ak()
+if bm=="tos_focus"then v()elseif bl or bk then r=nil;local bn=ay(bl)local bo=Q;Q=false
+if ao(bl,bk)then
+if f~="list"then f=(
+f=="map"or f==al)and A or"list"elseif U()and
+not bo then Q=true
+k("Your design is not saved: Enter opens it, G saves. "..ap().." again leaves.","warn")m=1 else break end elseif f=="list"then
+if bk==_.UP then m=math.max(1,m-1)elseif bk==_.DOWN then
+m=math.min(#q,m+1)elseif bk==_.PGUP then m=math.max(1,m-10)elseif bk==_.PGDN then
+m=math.min(#q,m+10)elseif bk==_.ENTER and q[m].kind==ae then f=ai elseif bn=="m"then A="list"f="map"elseif bn=="s"then
+A="list"f=al elseif bn=="c"then f=as elseif bn=="k"then V()end elseif f==ai then
+if bk==_.LEFT then h=math.max(1,h-1)elseif bk==_.RIGHT then
+h=math.min(Z.CUSTOM_SLOTS,h+1)elseif bk==_.UP then if h>3 then h=h-3 end elseif bk==_.DOWN then
+if h<=Z.CUSTOM_SLOTS-3 then h=h+3 end elseif bk==_.DEL or bk==_.BACK then s=s or j[h]~=nil;j[h]=nil elseif bk==_.ENTER then
+aT(T())elseif bn=="b"then a_()elseif bn=="g"then ba()elseif bn=="l"then bb()elseif bn=="k"then V()elseif bn=="m"then A=ai;f="map"elseif bn=="s"then A=ai;f=al elseif
+af(bl)and bl<128 then aT(T(af(bl)))end elseif f=="map"then if bn=="a"then be()elseif bn=="x"then bf()end elseif f==al then
+if bk==_.UP then o=o+1 elseif
+bk==_.DOWN then o=math.max(1,o-1)elseif bk==_.PGUP then o=o+10 elseif bk==_.PGDN then
+o=math.max(1,o-10)elseif bk==_.LEFT then y=(y-2)%#Z.MATERIALS+1 elseif bk==_.RIGHT then y=y%
+#Z.MATERIALS+1 elseif bn=="+"or bn=="="then z=math.min(64,z+1)elseif bn==
+"-"then z=math.max(1,z-1)end elseif f==as then
+if bk==_.UP then u=math.max(1,u-1)elseif bk==_.DOWN then u=math.min(#w,u+1)elseif bk==
+_.ENTER then bi()elseif bn=="r"then bj()end end;c.show(v)if r and ac(r)>d-2 then aV(r,L)v()end end end;c.fill(1,1,d,p," ",b.fg,b.bg)end;local function aS(a,b)a=a or{}b=b or print;if a[1]and aP(a,b)then return end
+if a[1]then aA(b)return end;aR(b)end;return
+{commands={warhead=aS},text=X}

@@ -16,15 +16,18 @@ local f={}for j=#d,1,-1 do f[#f+1]=d[j]end;local g=f[1]if not g then
 return false,"empty_reverse_path"end;local h=w.encode(e)
 local i=t.makePacket(n.RELAY_FORWARD,{dest=a,path=f,ttl=math.max(3,#f+1),inner=h,inner_type=b},{to=g})return u.send(g,i)end;return u.send(a,e)end
 function r.sendAssignment(b,a)
-local c={assignment_id=a.assignment_id,job_id=a.job_id,priority=a.priority or 5,deadline=a.deadline or 0,retry_policy=a.retry_policy or"safe",compute_profile=
-a.compute_profile or"mixed",tasks_inline=a.tasks_inline,tasks_ref=a.tasks_ref,store_addr=a.store_addr,store_addrs=a.store_addrs,inputs_inline=a.inputs_inline,inputs_ref=a.inputs_ref,result_sink=a.result_sink or"inline",result_prefix=a.result_prefix}return s(b,n.CLUSTER_ASSIGN,c)end
-function r.sendCancel(a,b)return s(a,n.CLUSTER_CANCEL,{assignment_id=b})end
+local c={assignment_id=a.assignment_id,job_id=a.job_id,priority=a.priority or 5,timeout=a.timeout or 0,retry_policy=a.retry_policy or"safe",compute_profile=
+a.compute_profile or"mixed",tasks_inline=a.tasks_inline,tasks_ref=a.tasks_ref,tasks_parts=a.tasks_parts,store_addr=a.store_addr,store_addrs=a.store_addrs,inputs_inline=a.inputs_inline,inputs_ref=a.inputs_ref,inputs_parts=a.inputs_parts,result_sink=
+a.result_sink or"inline",result_pass=a.result_pass,attempt=a.attempts}return s(b,n.CLUSTER_ASSIGN,c)end;function r.sendCancel(a,b,c)
+return s(a,n.CLUSTER_CANCEL,{assignment_id=b,attempt=c})end
+function r.sendResultAck(a,b)return
+s(a,n.CLUSTER_ASSIGN_ACK,{assignment_id=b,result=true})end
 function r.sendDrain(a)return s(a,n.CLUSTER_DRAIN,{drain=true})end
 function r.sendUndrain(a)return s(a,n.CLUSTER_DRAIN,{undrain=true})end
 function r.sendRegisterAck(d,c,b,e,a)a=a or{}
 local f={accepted=b and true or false,reason=e,domain_id=b and c or nil,worker_port=b and
 (2001+ (c or 0))or nil,heartbeat_interval=a.heartbeat_interval or 5,master_protocol=a.master_protocol or"1.0",min_supported_protocol=
-a.min_supported_protocol or"1.0"}return s(d,n.CLUSTER_REGISTER_ACK,f)end
+a.min_supported_protocol or"1.0",result_acks=true}return s(d,n.CLUSTER_REGISTER_ACK,f)end
 function r.sendStatusReq(a)return s(a,n.CLUSTER_STATUS_REQ,{})end
 function r.register(a)a=a or{}local function c(A)
 return a[A]or function()

@@ -1,143 +1,203 @@
-local O,K,T,F,C,G="cancelled","cluster.state","completed","failed","pending","running"
-local D=require("computer")local y={}local L=4096;local z,E;function y.setStore(a,b)z,E=a,b end;local P=40;local M=5120
-local Q={safe=5,once=2,none=1}local function H(a)return Q[a or"safe"]or 1 end
-local U={completed=true,failed=true,lost=true,cancelled=true}local I;local A
+
+local _,N,ah,P,L,O,ai="cancelled","cluster.state","completed","failed","pending","running","string"local M=require("computer")local H={}local U=4096;local aj=2048;local K,R
+function H.setStore(a,b)K,R=a,b end;local aa=40;local ak=5120;local Y=32*1024;local ab=64;local ac={safe=5,once=2,none=1}local function S(a)return
+ac[a or"safe"]or 1 end
+local ad={completed=true,failed=true,lost=true,cancelled=true}local Q;local I
 do local b,a=pcall(require,"kernel.log")if not
 (b and a and a.info)then b,a=pcall(require,"log")end;if
-b and a and a.info then A=a else
-A={info=function()end,warn=function()end,error=function()end}end end;local B="cluster.jobs"local function R(a)if not(E and E.encode)then return nil end
-local c,b=pcall(E.encode,a)
-return c and type(b)=="string"and#b or nil end
-function y.oversizedTask(a)
-if
-type(a)~="table"or type(a.tasks)~="table"then return nil end
-for b,c in ipairs(a.tasks)do local d=R(c)if d and d>M then return b,d,M end end end
-function y.planAssignments(b,a)local d=a.tasks or{}local e=#d
-local i=a.compute_profile or"mixed"local f=a.retry_policy or"safe"local j=a.deadline or 0
-local k=a.priority or 5;local l=a.storage_preference;local g=a.result_sink or"inline"
-local function m(n,o)if#n==0 then
-return n,nil,nil end;if not
-(z and z.available and z.available())then return n,nil,nil end;if not
-(E and E.encode)then return n,nil,nil end;local s,p=pcall(E.encode,n)
-if not
-s or type(p)~="string"or#p<=L then return n,nil,nil end;local q=z.tasksKey(b,o)local r,t=z.put(q,p)
-if not r then
-A.warn(B,string.format("job %d slice %d: %d bytes but Public write failed (%s); staying inline",b,o,
-#p,tostring(t)))return n,nil,nil end
-A.info(B,string.format("job %d slice %d: %d bytes -> %s",b,o,#p,q))return nil,"public://"..q,r end
-local function h(o,n)local s,q,p=m(o,n)local r=p and p.members
+b and a and a.info then I=a else
+I={info=function()end,warn=function()end,error=function()end}end end;local J="cluster.jobs"
+local function Z(a)
+local b=R and(R.compact or R.encode)if a==nil or not b then return nil end;local d,c=pcall(b,a)return
+d and type(c)==ai and c or nil end;local function W(a)return# (Z(a)or"")end;local function X()
 return
-{job_id=b,priority=k,deadline=j,retry_policy=f,compute_profile=i,storage_preference=l,tasks_inline=s,tasks_ref=q,tasks_lease=p and p.lease_id,tasks_leases=p and p.leases,store_addr=q and
-(
-(r and r[1])or(z.address and z.address()))or nil,store_addrs=q and r or nil,inputs_inline=a.inputs,inputs_ref=a.inputs_ref,result_sink=g,result_prefix=
-
-g=="public"and string.format("public://job-%d/results/",b)or nil,split_index=n,state=C,attempts=0,max_attempts=H(f)}end;local c={}
-if e==0 then c[1]=h({},1)else
-local r=z and z.available and z.available()local s=r and M or L;local n,o={},0;local p=1
-local function q()c[#c+1]=h(n,p)n,o={},0;p=p+1 end;for t=1,e do local u=R(d[t])or 0;if#n>0 and o+u>s then q()end;n[#n+1]=d[t]o=
-o+u;if#n>=P then q()end end;if#
-n>0 then q()end end;return c end
-function y.addPlanned(b,c,a)a=a or require(K)
+K~=nil and K.available~=nil and K.available()and R~=nil end
+function H.refusal(b,a)if a==nil then a=X()end
+local d=W(b.inputs)local c=a and Y or U;local e=a and""or
+(" (with a Storage Node, %d)"):format(Y)
+if d>c then return
+("inputs_too_large: the job's inputs are %d bytes; the most they can be is %d%s"):format(d,c,e)end;if not a then c=c-d end
+for f,g in ipairs(b.tasks or{})do local h=W(g)
+if h>c then return
+("task_too_large: task %d is %d bytes; the most one can be%s is %d%s"):format(f,h,(
+d>0 and not a)and" beside this job's inputs"or"",c,e)end end end
+local function ae(b,a,c)local f=a.tasks or{}local j=a.retry_policy or"safe"
+local d={job_id=b,priority=a.priority or 5,timeout=
+a.timeout or 0,retry_policy=j,compute_profile=a.compute_profile or"mixed",storage_preference=a.storage_preference,inputs_inline=a.inputs,result_sink="inline",state=L,attempts=0,max_attempts=S(j)}local g=U-W(a.inputs)
+if c and g<U-aj then
+local m,n=K.putJob(b,"inputs",Z(a.inputs))if not m then return nil,n end
+d.inputs_inline,d.inputs_ref,d.inputs_parts=nil,m.ref,m.parts;d.store_addrs,g=m.addrs,U end
+if a.result_sink=="public"then
+if c then local m,n=K.grantResults(b)
+if not m then return nil,n end;d.result_sink,d.result_pass="public",m.pass;d.store_addrs=m.addrs else
+I.warn(J,(
+"job %d asks for its results on Public storage and there is none; ".."they come back to the Master, 32 KB each at most"):format(b))end end;local i={}
+local function k(m)local o=#i+1;local n={split_index=o,tasks_inline=m}
+for q,r in pairs(d)do n[q]=r end;local p=c and#m>0 and Z(m)
+if p and#p>g then
+local q,r=K.putJob(b,"tasks/assignment-"..o,p)if not q then return nil,r end
+n.tasks_inline,n.tasks_ref,n.tasks_parts=nil,q.ref,q.parts;n.store_addrs=q.addrs end;n.store_addr=n.store_addrs and n.store_addrs[1]
+i[o]=n;return true end;local l=c and ak or g;local e,h={},0
+for m=1,#f do local o=W(f[m])
+if#e>0 and
+(h+o>l or#e>=aa)then local n,p=k(e)if not n then return nil,p end;e,h={},0 end;e[#e+1]=f[m]h=h+o end
+if#e>0 or#f==0 then local m,n=k(e)if not m then return nil,n end end;return i end
+function H.planAssignments(a,b)local e=X()local c,d=ae(a,b,e)if c then return c end;K.releaseJob(a,"")
+if
+H.refusal(b,false)then return nil,
+"storage_failed: the job needs Public storage, and it said: "..tostring(d)end
+I.warn(J,("job %d: Public storage did not take it (%s); sending everything inline"):format(a,tostring(d)))return(ae(a,b,false))end
+function H.addPlanned(b,c,a)a=a or require(N)
 local d=a.addAssignments(b,c)or{}
-A.info(B,string.format("job %d split into %d assignment(s)",b,#d))return d end;function y.splitIntoAssignments(a,b,c)
-return y.addPlanned(a,y.planAssignments(a,b),c)end
-function y.pendingAssignments(a)
-a=a or require(K)local b={}for d,c in pairs(a._data.jobs)do
-if c.state==C or c.state==G then for d,e in
-pairs(c.assignments)do if e.state==C then b[#b+1]=e end end end end
+I.info(J,string.format("job %d split into %d assignment(s)",b,#d))return d end
+function H.splitIntoAssignments(a,b,c)return
+H.addPlanned(a,assert(H.planAssignments(a,b)),c)end
+function H.pendingAssignments(a)a=a or require(N)local b={}for d,c in pairs(a._data.jobs)do
+if c.state==L or
+c.state==O then for d,e in pairs(c.assignments)do
+if e.state==L then b[#b+1]=e end end end end
 table.sort(b,function(c,d)local e=
-c.priority or 5;local f=d.priority or 5;if e~=f then return e>f end
-local g=(c.deadline and
-c.deadline>0)and c.deadline or math.huge;local h=(d.deadline and d.deadline>0)and d.deadline or
-math.huge
-if g~=h then return g<h end;return
-(c.assignment_id or 0)< (d.assignment_id or 0)end)return b end
-function y.dispatch(a,c,b,d)b=b or require(K)
-if not d then d=require("cluster.net")end;local i=D.uptime()local f=a.attempts or 0
-local j,h=b.setAssignmentState(a.job_id,a.assignment_id,G,{dispatched_at=i,assigned_to=c,attempts=f+1})
+c.priority or 5;local f=d.priority or 5;if e~=f then return e>f end;return
+(
+c.assignment_id or 0)< (d.assignment_id or 0)end)return b end
+function H.dispatch(a,c,b,d)b=b or require(N)
+if not d then d=require("cluster.net")end;local i=M.uptime()local f=a.attempts or 0
+local j,h=b.setAssignmentState(a.job_id,a.assignment_id,O,{dispatched_at=i,assigned_to=c,attempts=f+1})
 if not j then
-A.error(B,"dispatch: setAssignmentState failed for "..
-tostring(a.assignment_id)..": "..tostring(h))return false,h or"state_update_failed"end;local e=b.getJob(a.job_id)if e and e.state==C then
-b.setJobState(a.job_id,G)end;local k,g=d.sendAssignment(c,a)
+I.error(J,"dispatch: setAssignmentState failed for "..
+tostring(a.assignment_id)..": "..tostring(h))return false,h or"state_update_failed"end;local e=b.getJob(a.job_id)if e and e.state==L then
+b.setJobState(a.job_id,O)end;local k,g=d.sendAssignment(c,a)
 if not k then
 if
 tostring(g):find("too large",1,true)then
-A.error(B,string.format("asn %d cannot fit in a packet; failing it",a.assignment_id))
-b.setAssignmentState(a.job_id,a.assignment_id,F,{assigned_to=b.CLEAR,attempts=f,reason="packet_too_large",completed_at=D.uptime()})if e and I(e)then y.finalizeJob(a.job_id,b)end;return false,
+I.error(J,string.format("asn %d cannot fit in a packet; failing it",a.assignment_id))
+b.setAssignmentState(a.job_id,a.assignment_id,P,{assigned_to=b.CLEAR,attempts=f,reason="packet_too_large",completed_at=M.uptime()})if e and Q(e)then H.finalizeJob(a.job_id,b)end;return false,
 "packet_too_large"end
-A.warn(B,string.format("send failed to %s: %s; requeuing asn %d",tostring(c),tostring(g),a.assignment_id))
-b.setAssignmentState(a.job_id,a.assignment_id,C,{assigned_to=b.CLEAR,attempts=f})return false,"send_failed: "..tostring(g)end
-b.pushEvent("assignment_dispatched",{job_id=a.job_id,assignment_id=a.assignment_id,manager=c,attempt=a.attempts})return true end;local function N(a,b)
-for d,c in pairs(a._data.jobs)do local e=c.assignments[b]if e then return d,e,c end end;return nil end
-function y.onResult(a,c,b)b=b or
-require(K)local f,d,g=N(b,a)
-if not d then
-A.warn(B,"result for unknown assignment "..tostring(a))return false,"no_such_assignment"end
-if U[d.state]then
-A.warn(B,string.format("duplicate result for asn %d, already %s; keeping the first",a,tostring(d.state)))
-b.pushEvent("assignment_result_duplicate",{job_id=f,assignment_id=a,kept=d.state,discarded=c.status or"ok"})return false,"duplicate_result"end;if d.state~=G then
-A.info(B,string.format("result for requeued asn %d in state %s; accepting",a,tostring(d.state)))end
-local h=c.status or"ok"local e;if h=="ok"then e=T elseif h=="partial"then e=T elseif h==O then e=O else e=F end
-local i={completed_at=D.uptime(),result={status=h,output_inline=c.output_inline,output_ref=c.output_ref,errors=c.errors,stats=c.stats}}b.setAssignmentState(f,a,e,i)
-b.pushEvent("assignment_result",{job_id=f,assignment_id=a,status=h})
-if e==F and g and g.retry_policy~="none"then
-if(d.attempts or 0)<
-H(g.retry_policy)then
-b.setAssignmentState(f,a,C,{assigned_to=b.CLEAR,retry_reason="failed_result"})
-A.info(B,string.format("retrying asn %d (attempt %d/%d)",a,(d.attempts or 0),H(g.retry_policy)))return true end end;if I(g)then y.finalizeJob(f,b)end;return true end
-I=function(a)if not a then return false end;for c,b in pairs(a.assignments)do local d=b.state;if d==C or d==G then
-return false end end;return true end;local J={}
-local function V()local a=D.uptime()
-for b,c in pairs(J)do if
+I.warn(J,string.format("send failed to %s: %s; requeuing asn %d",tostring(c),tostring(g),a.assignment_id))
+b.setAssignmentState(a.job_id,a.assignment_id,L,{assigned_to=b.CLEAR,attempts=f})return false,"send_failed: "..tostring(g)end
+b.pushEvent("assignment_dispatched",{job_id=a.job_id,assignment_id=a.assignment_id,manager=c,attempt=a.attempts})return true end;local function V(a,b)
+for d,c in pairs(a._data.jobs)do local e=c.assignments[b]if e then return d,e,c end end;return nil end;function H.wantsResult(a,b)local d,c=V(
+b or require(N),a)return
+c~=nil and not ad[c.state]end
+local function al(b,a)
+local d,c=a.output_ref,tonumber(a.output_parts)
+if
+
+type(d)~=ai or type(a.output_addrs)~="table"or not c or c<1 or c>ab or#
+a.output_addrs==0 or
+#a.output_addrs>8 or d:sub(1,#
+("public://job-%d/results/"):format(b))~=
+("public://job-%d/results/"):format(b)then return{}end;return
+{ref=d,parts=math.floor(c),addrs=a.output_addrs,bytes=tonumber(a.output_bytes)}end
+function H.onResult(b,a,c,d)c=c or require(N)local f,e,h=V(c,b)
+if not e then
+I.warn(J,"result for unknown assignment "..
+tostring(b))return false,"no_such_assignment"end
+if ad[e.state]then
+I.warn(J,string.format("duplicate result for asn %d, already %s; keeping the first",b,tostring(e.state)))
+c.pushEvent("assignment_result_duplicate",{job_id=f,assignment_id=b,kept=e.state,discarded=a.status or"ok"})return false,"duplicate_result"end
+if
+a.status and a.status~="ok"and a.status~="partial"and((
+d and e.assigned_to~=d)or
+(a.attempt and a.attempt~=e.attempts))then
+I.info(J,string.format("asn %d: %s from an earlier try, ignored",b,tostring(a.status)))return false,"stale_result"end;if e.state~=O then
+I.info(J,string.format("result for requeued asn %d in state %s; accepting",b,tostring(e.state)))end
+local i=a.status or"ok"local g
+if i=="ok"then g=ah elseif i=="partial"then g=ah elseif i==_ then g=_ else g=P end;local j=al(f,a)local k=d or e.assigned_to
+local l={completed_at=M.uptime(),assigned_to=d,result={status=i,output_inline=a.output_inline,output_ref=j.ref,output_parts=j.parts,output_addrs=j.addrs,output_bytes=j.bytes,errors=a.errors,stats=a.stats}}c.setAssignmentState(f,b,g,l)
+c.pushEvent("assignment_result",{job_id=f,assignment_id=b,status=i,manager=k})
+if
+g==P and h and h.retry_policy~="none"and not a.final then
+if(e.attempts or 0)<S(h.retry_policy)then
+c.setAssignmentState(f,b,L,{assigned_to=c.CLEAR,retry_reason="failed_result"})
+I.info(J,string.format("retrying asn %d (attempt %d/%d)",b,(e.attempts or 0),S(h.retry_policy)))return true end end;if Q(h)then H.finalizeJob(f,c)end;return true end
+Q=function(a)if not a then return false end;for c,b in pairs(a.assignments)do local d=b.state;if d==L or d==O then
+return false end end;return true end;local T={}
+local function am()local a=M.uptime()
+for b,c in pairs(T)do if
 a- (c.last_touch or 0)>300 then
-A.warn(B,"discarding stale chunk buffer for asn "..tostring(b))J[b]=nil end end end
-function y.onResultChunk(a,c,d,e,b,f)V()local g=J[a]if not g then
-g={chunks={},expected=d,last_touch=D.uptime()}J[a]=g end;g.chunks[c]=e
-g.last_touch=D.uptime()if b then g.stats=b end;local h=0
-for k=1,g.expected do if g.chunks[k]~=nil then h=h+1 end end;if h~=g.expected then return false,"incomplete"end;local i={}for k=1,g.expected do
-i[k]=g.chunks[k]end;local j=table.concat(i)J[a]=nil;return
-y.onResult(a,{status="ok",output_inline=j,stats=g.stats},f)end
-function y.onAssignmentTimeout(b,a,c)a=a or require(K)
-if not c then c=require("cluster.net")end;local e,d,f=N(a,b)
-if not d or d.state~=G then return false,"wrong_state: not running"end
-if d.assigned_to then pcall(c.sendCancel,d.assigned_to,b)end
-a.pushEvent("assignment_timeout",{job_id=e,assignment_id=b})local g=f and f.retry_policy or"safe"local h=H(g)
+I.warn(J,"discarding stale chunk buffer for asn "..tostring(b))T[b]=nil end end end
+function H.onResultChunk(b,c,a,f,g,h,i,d,e)am()c,a=tonumber(c),tonumber(a)if type(f)~=ai or not c or
+not a or a<1 or a>ab then
+return false,"malformed_chunk"end;local j=T[b]if
+not j or j.expected~=a or j.from~=d or j.attempt~=e then
+j={chunks={},expected=a,from=d,attempt=e,last_touch=M.uptime()}T[b]=j end
+j.chunks[c]=f;j.last_touch=M.uptime()if g then j.stats=g end;local k=0;for n=1,j.expected do if
+j.chunks[n]~=nil then k=k+1 end end;if k~=j.expected then
+return false,"incomplete"end;local m={}
+for n=1,j.expected do m[n]=j.chunks[n]end;local l=table.concat(m)T[b]=nil
+if i then
+local o=R or require("kernel.serialize")local n,p=o.decode(l,{maxBytes=#l})if type(n)~="table"then
+n={status=P,final=true,attempt=e,errors={
+"the result arrived but could not be read: "..tostring(p)}}end;return
+H.onResult(b,n,h,d)end
+return H.onResult(b,{status="ok",output_inline=l,stats=j.stats},h,d)end
+function H.onRefused(b,c,d,a)a=a or require(N)local g,e=V(a,b)if not e then
+return false,"no_such_assignment"end;if e.state~=O or e.assigned_to~=c then return false,
+"wrong_state: not running there"end
+local f=e.refused or{}f[c]=M.uptime()
+a.setAssignmentState(g,b,L,{assigned_to=a.CLEAR,attempts=math.max(0,(e.attempts or 1)-1),refused=f,refused_reason=tostring(
+d or"no reason given"):sub(1,120),retry_reason="manager_rejected"})return true end
+function H.onAssignmentTimeout(b,a,c)a=a or require(N)
+if not c then c=require("cluster.net")end;local e,d,f=V(a,b)
+if not d or d.state~=O then return false,"wrong_state: not running"end
+if d.assigned_to then pcall(c.sendCancel,d.assigned_to,b,d.attempts)end
+a.pushEvent("assignment_timeout",{job_id=e,assignment_id=b})local g=f and f.retry_policy or"safe"local h=S(g)
 if g~="none"and(
 d.attempts or 0)<h then
-a.setAssignmentState(e,b,C,{assigned_to=a.CLEAR,retry_reason="deadline_exceeded"})
-A.info(B,string.format("asn %d timed out, requeued (attempts=%d/%d)",b,(d.attempts or 0),h))return true end
-a.setAssignmentState(e,b,F,{reason="deadline_exceeded",completed_at=D.uptime()})if I(f)then y.finalizeJob(e,a)end;return true end
-function y.onManagerOffline(b,a)a=a or require(K)
+a.setAssignmentState(e,b,L,{assigned_to=a.CLEAR,retry_reason="timed_out"})
+I.info(J,string.format("asn %d timed out, requeued (attempts=%d/%d)",b,(d.attempts or 0),h))return true end
+a.setAssignmentState(e,b,P,{reason="timed_out",completed_at=M.uptime()})if Q(f)then H.finalizeJob(e,a)end;return true end
+local function af(b,c,d,f,g,e)local a=g.retry_policy or"safe"
+if a~="none"and
+(f.attempts or 0)<S(a)then
+b.setAssignmentState(c,d,L,{assigned_to=b.CLEAR,retry_reason=e})else
+b.setAssignmentState(c,d,"lost",{reason=e,completed_at=M.uptime()})end end
+function H.onHeartbeat(b,c,a)a=a or require(N)local d,f=nil,10
+if
+type(c.assignments_running)=="table"then d={}for i,h in pairs(c.assignments_running)do d[h]=true end elseif
+c.workers_busy==0 then d,f={},60 else return 0 end;local g,e=M.uptime(),{}
+for i,h in pairs(a._data.jobs)do
+for k,j in pairs(h.assignments)do
+if j.state==O and
+j.assigned_to==b then
+if d[k]or
+g- (j.dispatched_at or 0)<f then j.missing=nil else
+j.missing=(j.missing or 0)+1;if j.missing>=2 then e[#e+1]={i,k,j,h}end end end end end
+for i,h in ipairs(e)do local j,k,l,m=table.unpack(h)l.missing=nil
+I.warn(J,string.format("asn %d is not on %s any more",k,tostring(b):sub(1,8)))af(a,j,k,l,m,"manager_lost_it")
+a.pushEvent("assignment_missing",{job_id=j,assignment_id=k,manager=b})if Q(m)then H.finalizeJob(j,a)end end;return#e end
+function H.onManagerOffline(b,a)a=a or require(N)
 local d=a.getManagerByDomainId(b)if not d then return end;local e=d.address;local c=0
-for f,g in pairs(a._data.jobs)do
+for g,f in pairs(a._data.jobs)do
 for i,h in
-pairs(g.assignments)do
-if h.state==G and h.assigned_to==e then
-local j=g.retry_policy or"safe"local k=H(j)
-if j~="none"and(h.attempts or 0)<k then
-a.setAssignmentState(f,i,C,{assigned_to=a.CLEAR,retry_reason="manager_offline"})else
-a.setAssignmentState(f,i,"lost",{reason="manager_offline",completed_at=D.uptime()})end;c=c+1 end end end
+pairs(f.assignments)do if h.state==O and h.assigned_to==e then
+af(a,g,i,h,f,"manager_offline")c=c+1 end end end
 a.pushEvent("manager_offline_reassign",{domain_id=b,affected=c})
 for g,f in pairs(a._data.jobs)do if
-(f.state==G or f.state==C)and I(f)then y.finalizeJob(g,a)end end end
-local function S(a,b)if
-not(z and z.available and z.available())then return 0 end;local c=0
-for e,d in pairs(b.assignments or{})do
-if
-d.tasks_ref and d.tasks_lease then
-local g=d.tasks_ref:gsub("^public://","")local f
-if type(d.tasks_leases)=="table"and z.releaseAll then
-f=pcall(z.releaseAll,g,d.tasks_leases)else f=pcall(z.release,g,d.tasks_lease,d.store_addr)end;if f then c=c+1 end end end;if c>0 then
-A.info(B,string.format("job %d: released %d Public key(s)",a,c))end;return c end
-function y.finalizeJob(b,a)a=a or require(K)local h=a.getJob(b)if not h then
-return false,"no_such_job"end;pcall(S,b,h)local d,e,f,g=0,0,0,0
-for j,i in pairs(h.assignments)do
-if
-i.state==T then d=d+1 elseif i.state==F then e=e+1 elseif i.state=="lost"then f=f+1 elseif i.state==O then g=g+1 end end;local c
-if g>0 and d==0 and e==0 and f==0 then c=O elseif e==0 and f==0 then c="done"elseif(
-h.retry_policy or"safe")=="none"then c=F else
-c=(d>0)and"done"or F end;a.setJobState(b,c)
-if c~=F and a.dropJobSpec then a.dropJobSpec(b)end
+(f.state==O or f.state==L)and Q(f)then H.finalizeJob(g,a)end end end
+local function ag(a)local b,c=false,false
+for e,d in pairs(a.assignments or{})do
+b=b or d.store_addrs~=nil;c=c or
+(d.result~=nil and d.result.output_ref~=nil)end;return b,c end
+function H.releaseStored(a,b,c)
+if not(X()and K.releaseJob)then return false end;local d,e=ag(b)if not d then return false end;if c or not e then
+return K.releaseJob(a,"")end;for g,f in ipairs({"tasks/","inputs","pass"})do
+K.releaseJob(a,f)end;return true end
+function H.keepStored(a)a=a or require(N)if not(X()and K.extendJob)then
+return 0 end;local b=0
+for d,c in pairs(a._data.jobs)do local e,f=ag(c)if
+f or(e and(c.state==L or
+c.state==O))then K.extendJob(d)b=b+1 end end;return b end
+function H.finalizeJob(b,a)a=a or require(N)local h=a.getJob(b)if not h then
+return false,"no_such_job"end;pcall(H.releaseStored,b,h)local d,e,f,g=0,0,0,0
+for j,i in
+pairs(h.assignments)do
+if i.state==ah then d=d+1 elseif i.state==P then e=e+1 elseif i.state=="lost"then f=f+1 elseif i.state==_ then g=g+1 end end;local c
+if g>0 and d==0 and e==0 and f==0 then c=_ elseif e==0 and f==0 then c="done"elseif(
+h.retry_policy or"safe")=="none"then c=P else
+c=(d>0)and"done"or P end;a.setJobState(b,c)
+if c~=P and a.dropJobSpec then a.dropJobSpec(b)end
 a.pushEvent("job_finalized",{job_id=b,state=c,completed=d,failed=e,lost=f,cancelled=g})
-A.info(B,string.format("job %d finalized: %s (ok=%d fail=%d lost=%d cancel=%d)",b,c,d,e,f,g))return true,c end
-y._internal={MAX_TASKS_PER_ASSIGNMENT=P,INLINE_TASK_BUDGET=L,releasePublicKeys=function(...)return S(...)end,POLICY_ATTEMPTS=Q,attemptsFor=H,resolveAssignment=N,allAssignmentsTerminal=function(a)return I(a)end,chunkBuffer=J}return y
+I.info(J,string.format("job %d finalized: %s (ok=%d fail=%d lost=%d cancel=%d)",b,c,d,e,f,g))return true,c end
+H._internal={MAX_TASKS_PER_ASSIGNMENT=aa,INLINE_BUDGET=U,STORED_MOST=Y,POLICY_ATTEMPTS=ac,attemptsFor=S,resolveAssignment=V,allAssignmentsTerminal=function(a)return Q(a)end,chunkBuffer=T}return H

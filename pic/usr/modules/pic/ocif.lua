@@ -58,10 +58,10 @@ g==255 and 0 or z(b,l,g)
 for f=1,a:u8()+c do local n=a:u8()+e;for f=1,a:u8()+c do d:set(
 a:u8()+e,n,k,m,i)end end end end end end end;function t.method(a)
 if type(a)=="string"and a:sub(1,4)=="OCIF"then return v(a,5)end end
-function t.size(a)local b=t.method(a)
-if b==5 then return v(a,6)*
-256+v(a,7),v(a,8)*256+v(a,9),b elseif
-b==6 or b==7 then return v(a,6),v(a,7),b elseif b==8 then return v(a,6)+1,v(a,7)+1,b end end
+function t.size(a)local b=t.method(a)if#a<9 then
+return nil end
+if b==5 then
+return v(a,6)*256+v(a,7),v(a,8)*256+v(a,9),b elseif b==6 or b==7 then return v(a,6),v(a,7),b elseif b==8 then return v(a,6)+1,v(a,7)+1,b end end
 function t.decode(a)local c=t.method(a)if not c then return nil,"not a .pic file"end
 if
 c<5 or c>8 then return nil,
